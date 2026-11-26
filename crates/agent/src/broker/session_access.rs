@@ -620,6 +620,7 @@ impl Broker {
                 return Err(error);
             }
         }
+        self.discovery_wake.notify_one();
         self.access_snapshot(p).await
     }
 

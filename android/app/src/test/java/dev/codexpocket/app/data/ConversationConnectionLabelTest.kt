@@ -33,4 +33,29 @@ class ConversationConnectionLabelTest {
         assertEquals("会话待恢复", reading.copy(conversationRecovery = mapOf(chat.key to
             ConversationRecovery("blocked"))).automaticConnectionLabel(local = true))
     }
+    @Test fun inFlightConnectionStepsAreNotAnUnconfirmedSend() {
+        fun command(method: String, status: String) = CommandEntity("$method:$status","pc",chat.key,method,status,1)
+        val state=PocketState(online=true,selected=chat,runtimes=listOf(runtime))
+        for (method in listOf("threads/takeover", BrokerCapability.AccessUpdate.method)) {
+            val opening=state.copy(commands=listOf(command(method,"submitted")))
+            assertFalse(method,opening.uncertainSend)
+            assertNotEquals(method,"确认结果中",opening.automaticConnectionLabel())
+            // A lost reply still needs confirming before anything else is written.
+            assertTrue(method,state.copy(commands=listOf(command(method,"unknown"))).uncertainSend)
+        }
+        assertTrue(state.copy(commands=listOf(command("turn/start","submitted"))).uncertainSend)
+    }
+    @Test fun recoveryThatCannotProceedNamesItsCauseWithoutSpinning() {
+        val history=chat.copy(runtimeId="history:store")
+        val state=PocketState(online=true,selected=history,conversationLoadState=ConversationLoadState.Ready,
+            conversationReadSource="persisted",capabilities=setOf(BrokerCapability.AccessRead.method))
+        val missing=state.copy(conversationRecovery=mapOf(history.key to ConversationRecovery("blocked","rollout_unavailable")))
+        assertEquals("会话记录缺失",missing.automaticConnectionLabel())
+        assertTrue(connectionLabelIsSettled("会话记录缺失"))
+        // A transient block still retries quietly under the usual label.
+        val transient=state.copy(conversationRecovery=mapOf(history.key to ConversationRecovery("blocked","unknown")))
+        assertFalse(transient.conversationRecovery.getValue(history.key).terminal)
+        assertEquals("历史会话",transient.automaticConnectionLabel())
+        assertFalse(connectionLabelIsSettled("连接中"))
+    }
 }

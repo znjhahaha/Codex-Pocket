@@ -3909,3 +3909,29 @@ fn legacy_main_conversation_has_persistent_metadata() {
     assert!(conversations[0]["createdAtMs"].is_i64());
     assert!(conversations[0]["updatedAtMs"].is_i64());
 }
+
+#[test]
+fn ended_unknown_coordinator_turn_settles_without_redispatch_and_unblocks_main() {
+    let mut f = Fixture::new();
+    let op = f.submit();
+    f.observe(&op, ExecutionStatus::Unknown, "lost", 1);
+    assert!(f.service.ended_coordinator_unknowns().is_empty(), "the current Host can still report it");
+    let Fixture { root, service } = f;
+    let native = service.executor.clone();
+    drop(service);
+    let mut service = AssistantService::open(&root.path().join("service.db"), "pc", "profile", "host-2", native).unwrap();
+    assert!(service.ended_coordinator_unknowns().is_empty(), "an ended but unreleased Host is not proof");
+    service.release_ended_resources(&["host-1".to_string()].into()).unwrap();
+    let ended = service.ended_coordinator_unknowns();
+    assert_eq!(ended.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(), [op.id.as_str()]);
+    let requests = service.executor.requests.len();
+    service.abandon_ended_unknown(&op.id, 2).unwrap();
+    assert_eq!(service.state.operations[&op.id].phase, OperationPhase::Paused);
+    assert!(service.ended_coordinator_unknowns().is_empty());
+    assert!(service.abandon_ended_unknown(&op.id, 3).is_err());
+    service.submit("phone-2", "Next objective", vec![root.path().join("work")], 4).unwrap();
+    service.tick(5).unwrap();
+    assert!(service.executor.requests[requests..].iter().all(|r| r.operation_id != op.id), "never redispatched");
+    assert!(service.operations().iter().any(|o| o.role == Role::Coordinator && o.id != op.id && o.phase.live()),
+        "the main conversation dispatches again");
+}

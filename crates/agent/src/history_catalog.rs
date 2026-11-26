@@ -54,6 +54,49 @@ pub(crate) fn rollout_path(home: &Path, thread: &str) -> Result<std::path::PathB
     ensure!(path.is_file(),"Rollout unavailable");
     Ok(path)
 }
+/// The file a native owner of this thread would hold open. Codex compresses
+/// idle rollouts to `<rollout>.zst` and removes the original; resuming writes it
+/// again. `None` means neither exists, so no native process can resume it.
+pub(crate) fn rollout_release_path(home: &Path, thread: &str) -> Result<Option<std::path::PathBuf>> {
+    ensure!(crate::settings::valid_thread(thread), "Invalid native thread identity");
+    let meta=metadata(&open(home,"state_5.sqlite")?,thread)?;
+    let recorded=std::path::PathBuf::from(meta["path"].as_str().context("Rollout path unavailable")?);
+    let home=dunce::canonicalize(home)?;
+    let inside=|path:&Path| path.starts_with(home.join("sessions")) || path.starts_with(home.join("archived_sessions"));
+    let mut compressed=recorded.clone().into_os_string();compressed.push(".zst");
+    for candidate in [recorded.clone(), compressed.into()] {
+        if candidate.is_file() {
+            let path=dunce::canonicalize(&candidate)?;
+            ensure!(inside(&path), "Rollout outside selected profile");
+            return Ok(Some(path));
+        }
+    }
+    let parent=recorded.parent().context("Rollout path unavailable")?;
+    let parent=dunce::canonicalize(parent).unwrap_or_else(|_|dunce::simplified(parent).to_owned());
+    ensure!(inside(&parent), "Rollout outside selected profile");
+    Ok(None)
+}
+/// A cheap version of a thread's persisted history: its rollout's length and
+/// modification time, its catalog row's update time, and the session title index.
+/// Any persisted change to a page moves at least one of them.
+pub(crate) fn rollout_version(home: &Path, thread: &str) -> Result<String> {
+    let db = open(home, "state_5.sqlite")?;
+    let meta = metadata(&db, thread)?;
+    let path = rollout_path(home, thread)?;
+    let stamp = |path: &Path| -> Result<(u64, u128)> {
+        let m = std::fs::metadata(path)?;
+        Ok((m.len(), m.modified()?.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0)))
+    };
+    let rollout = stamp(&path)?;
+    // Paginated pages are read from the projected history database, which can
+    // trail the rollout: its own writes must move the version too.
+    let mut version = format!("{}:{}:{}", rollout.0, rollout.1, meta["updatedAt"]);
+    for name in ["session_index.jsonl", "thread_history_1.sqlite", "thread_history_1.sqlite-wal"] {
+        let (len, modified) = stamp(&home.join(name)).unwrap_or((0, 0));
+        version.push_str(&format!(":{len}:{modified}"));
+    }
+    Ok(version)
+}
 fn decode(value: &str) -> Result<Value> {
     ensure!(value.len()<=8192,"Invalid history cursor");
     Ok(serde_json::from_slice(&URL_SAFE_NO_PAD.decode(value)?)?)

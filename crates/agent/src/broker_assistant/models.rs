@@ -27,7 +27,11 @@ impl Broker {
         let store = storage::config_store(&profile.config_home)?;
         let rpc = {
             let state = self.state.lock().await;
-            state.runtimes.values().find(|r|r.store==store && r.rpc.online()).map(|r|r.rpc.clone())
+            // Codex reads its catalog once at start. The assistant's long-lived Host is the
+            // likeliest to predate a newly added model, so ask it only when nothing else runs.
+            let online = || state.runtimes.values().filter(|r|r.store==store && r.rpc.online());
+            online().find(|r|!matches!(r.role,crate::native::NativeRole::ManagedHost{..}))
+                .or_else(||online().next()).map(|r|r.rpc.clone())
         };
         let mut models = BTreeMap::<String,Value>::new();
         if let Some(rpc) = rpc {

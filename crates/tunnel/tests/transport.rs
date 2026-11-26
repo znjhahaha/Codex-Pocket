@@ -52,6 +52,36 @@ async fn rejects_bad_frames_without_payload_in_errors() {
     assert!(read_json::<_, Value>(&mut bytes.as_slice()).await.is_err());
 }
 
+/// Counts poll_write calls: a frame must leave as one write so TLS emits one
+/// record (and the relay path one WebSocket message) per JSON message.
+struct Writes(Vec<usize>, Vec<u8>);
+impl tokio::io::AsyncWrite for Writes {
+    fn poll_write(mut self: std::pin::Pin<&mut Self>, _: &mut std::task::Context<'_>, buf: &[u8]) -> std::task::Poll<std::io::Result<usize>> {
+        self.0.push(buf.len());
+        self.1.extend_from_slice(buf);
+        std::task::Poll::Ready(Ok(buf.len()))
+    }
+    fn poll_flush(self: std::pin::Pin<&mut Self>, _: &mut std::task::Context<'_>) -> std::task::Poll<std::io::Result<()>> {
+        std::task::Poll::Ready(Ok(()))
+    }
+    fn poll_shutdown(self: std::pin::Pin<&mut Self>, _: &mut std::task::Context<'_>) -> std::task::Poll<std::io::Result<()>> {
+        std::task::Poll::Ready(Ok(()))
+    }
+}
+
+#[tokio::test]
+async fn frame_prefix_and_body_leave_in_one_write() {
+    let mut writer = Writes(Vec::new(), Vec::new());
+    write_json(&mut writer, &json!({"method":"ping","params":{"n":1}})).await.unwrap();
+    assert_eq!(writer.0.len(), 1);
+    let decoded: Value = read_json(&mut writer.1.as_slice()).await.unwrap().unwrap();
+    assert_eq!(decoded["params"]["n"], 1);
+    let mut writer = Writes(Vec::new(), Vec::new());
+    let large = "x".repeat(MAX_JSON_FRAME);
+    assert!(write_json(&mut writer, &json!({"v":large})).await.is_err());
+    assert!(writer.0.is_empty(), "an oversized frame writes nothing");
+}
+
 #[tokio::test]
 async fn serializes_only_objects_before_writing_any_bytes() {
     for value in [

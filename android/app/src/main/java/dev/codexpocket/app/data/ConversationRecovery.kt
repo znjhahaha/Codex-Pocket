@@ -7,12 +7,17 @@ data class ConversationRecovery(val phase: String, val reason: String? = null, v
     val pending get() = phase in setOf("queued", "waiting_idle", "waiting_release", "attaching")
     val uncertain get() = reason in setOf("resume_result_unknown", "request_result_unknown")
     val connecting get() = phase in setOf("queued", "attaching") && !uncertain
+    /** Retrying cannot help until something changes on the computer; say so instead of spinning. */
+    val terminal get() = phase == "blocked" && reason in terminalReasons
     val title get() = when {
         uncertain -> "等待确认"
         reason == "thread_busy" || phase == "waiting_idle" -> "等待本轮结束"
         reason == "external_runtime_active" -> "等待会话释放"
         reason in setOf("native_start_unconfirmed", "runtime_unavailable") -> "等待执行服务"
         reason == "native_takeover_unsupported" -> "暂无法接入"
+        reason == "rollout_unavailable" -> "会话记录缺失"
+        reason == "saved_settings_unavailable" -> "会话设置缺失"
+        reason == "device_revoked" -> "设备已移除"
         reason == "runtime_restarted" -> "执行服务已重启"
         reason == "runtime_disconnected" || phase == "disconnected" -> "连接已中断"
         phase == "queued" -> "正在准备连接"
@@ -28,6 +33,8 @@ data class ConversationRecovery(val phase: String, val reason: String? = null, v
         reason == "saved_settings_unavailable" -> "尚未读到原会话的模型或权限设置，请在电脑打开一次这条会话后重试。"
         reason in setOf("native_start_unconfirmed", "runtime_unavailable") -> "Codex 启动尚未确认，稍后会自动检查。"
         reason == "native_takeover_unsupported" -> "当前接入缺少恢复能力，请更新电脑端后检查连接。"
+        reason == "rollout_unavailable" -> "电脑上找不到这条会话的记录文件，无法继续执行。"
+        reason == "device_revoked" -> "这台手机在电脑上的授权已移除，请重新配对。"
         reason == "runtime_restarted" -> "重新连接后可在原会话继续。"
         reason == "runtime_disconnected" -> "正在核对原执行端，已有消息仍可阅读。"
         phase == "queued" -> "恢复请求已接收，正在检查原会话。"
@@ -42,10 +49,16 @@ data class ConversationRecovery(val phase: String, val reason: String? = null, v
         else -> "恢复控制"
     }
     companion object {
+        private val terminalReasons = setOf("rollout_unavailable", "saved_settings_unavailable",
+            "native_takeover_unsupported", "device_revoked")
         fun from(raw: JsonObject) = ConversationRecovery(raw.string("phase"), raw.string("reason").takeIf(String::isNotBlank),
             raw.string("operationId").takeIf(String::isNotBlank))
     }
 }
+
+/** Labels for states that are not making progress; the header must not animate them. */
+fun connectionLabelIsSettled(label: String) = label in setOf("离线", "等待本轮结束", "历史会话",
+    "会话记录缺失", "会话设置缺失", "暂无法接入", "设备已移除")
 
 /** Conversation chrome owns the small connection indicator; it never blocks the transcript. */
 fun PocketState.automaticConnectionLabel(local: Boolean = false): String? {
@@ -58,6 +71,7 @@ fun PocketState.automaticConnectionLabel(local: Boolean = false): String? {
     if (uncertainSend || recovery?.uncertain==true) return "确认结果中"
     if (ownershipVerifiedFor(chat) && !chat.conflict) return null
     if (recovery?.phase=="waiting_idle") return "等待本轮结束"
+    if (!local && recovery?.terminal == true) return recovery.title
     if (local) return when {
         recovery?.phase == "waiting_release" -> "等待本机会话释放"
         recovery?.pending == true -> "正在恢复会话"

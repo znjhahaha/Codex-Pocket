@@ -166,3 +166,20 @@ fn invalid_limits_and_runtime_are_rejected() {
         Err(JournalError::InvalidIdentity)
     ));
 }
+#[test]
+fn bounded_replay_turns_an_oversized_backlog_into_a_snapshot() {
+    let mut j = journal(16, 1 << 20);
+    let start = j.cursor();
+    for n in 0..4 {
+        j.append(event(json!({"delta":"x".repeat(100),"n":n}))).unwrap();
+    }
+    let (Replay::Events(all), size) = j.replay_bounded(&start, usize::MAX) else { panic!() };
+    assert_eq!(all.len(), 4);
+    assert_eq!(Replay::Events(all), j.replay(&start));
+    assert!(size > 400);
+    assert_eq!(j.replay_bounded(&start, size - 1).0, Replay::SnapshotRequired);
+    assert!(matches!(j.replay_bounded(&start, size), (Replay::Events(v), s) if v.len() == 4 && s == size));
+    let mut wrong = start.clone();
+    wrong.sequence = 99;
+    assert_eq!(j.replay_bounded(&wrong, usize::MAX).0, Replay::SnapshotRequired);
+}

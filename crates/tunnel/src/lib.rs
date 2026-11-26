@@ -96,8 +96,11 @@ where
     W: AsyncWrite + Unpin,
     T: Serialize + ?Sized,
 {
+    // The length prefix is reserved in place so the frame leaves in one write:
+    // over TLS a separate prefix write becomes its own record (and its own
+    // WebSocket message on the relay path).
     let mut buffer = BoundedJson {
-        bytes: Vec::new(),
+        bytes: vec![0; PREFIX],
         over_limit: false,
     };
     if serde_json::to_writer(&mut buffer, value).is_err() {
@@ -107,14 +110,15 @@ where
             Error::InvalidJson
         });
     }
-    validate_object(&buffer.bytes)?;
-    writer
-        .write_all(&(buffer.bytes.len() as u32).to_be_bytes())
-        .await?;
+    let body = buffer.bytes.len() - PREFIX;
+    validate_object(&buffer.bytes[PREFIX..])?;
+    buffer.bytes[..PREFIX].copy_from_slice(&(body as u32).to_be_bytes());
     writer.write_all(&buffer.bytes).await?;
     writer.flush().await?;
     Ok(())
 }
+
+const PREFIX: usize = 4;
 
 struct BoundedJson {
     bytes: Vec<u8>,
@@ -122,11 +126,11 @@ struct BoundedJson {
 }
 impl Write for BoundedJson {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        if bytes.len() > MAX_JSON_FRAME - self.bytes.len() {
+        if bytes.len() > MAX_JSON_FRAME + PREFIX - self.bytes.len() {
             self.over_limit = true;
             return Err(io::Error::other("JSON frame limit exceeded"));
         }
-        // Vec's geometric growth remains bounded by the 16 MiB power-of-two cap.
+        // Vec's geometric growth stays within twice the frame limit.
         self.bytes.extend_from_slice(bytes);
         Ok(bytes.len())
     }

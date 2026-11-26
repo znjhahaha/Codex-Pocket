@@ -44,6 +44,9 @@ fn main() {
     let mut answers = 0;
     let mut waiting: Option<String> = None;
     let mut deferred: Option<String> = None;
+    // Like Codex, the model catalog is read once when the process starts.
+    let models = std::fs::read_to_string(std::path::Path::new(&home).join("fixture-models.json"))
+        .unwrap_or_else(|_| "[]".into());
     for line in std::io::stdin().lock().lines() {
         let value = line.unwrap();
         let id = field(&value, "id").to_owned();
@@ -80,6 +83,7 @@ fn main() {
             "\"fixture/release\"" => { if let Some(original) = deferred.take() { emit(format!("{{\"id\":{original},\"result\":{{\"released\":true}}}}")); } "{}".into() }
             "\"thread/read\"" => "{\"thread\":{\"id\":\"fixture-thread\",\"turns\":[{\"id\":\"fixture-turn\",\"status\":\"completed\"}]}}".into(),
             "\"thread/loaded/list\"" => "{\"data\":[],\"nextCursor\":null}".into(),
+            "\"model/list\"" => format!("{{\"data\":{models},\"nextCursor\":null}}"),
             "\"fixture/exit\"" => break,
             _ => "{}".into(),
         };

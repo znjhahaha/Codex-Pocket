@@ -15,12 +15,26 @@ impl Broker {
         if self.coordinator_visibility()?.internal(store,Some(thread)){return Err(classify(anyhow::anyhow!("Private assistant thread"),Code::NotFound))}
         let cursor=p["cursor"].as_str().map(str::to_owned);let thread=thread.to_owned();
         let limit=p["limit"].as_u64().unwrap_or(20).clamp(1,100)as usize;
+        // A phone polling an open conversation sends the version it last read. The rollout
+        // grows with every persisted event, so an unchanged one means an unchanged page.
+        // The version is taken before reading: a write during the read shows up next poll.
+        let version={let home=home.clone();let thread=thread.clone();
+            tokio::task::spawn_blocking(move||crate::history_catalog::rollout_version(&home,&thread).ok()).await?};
+        let first_page=cursor.is_none();
+        if first_page && let (Some(known),Some(current))=(p["ifVersion"].as_str(),&version) && known==current {
+            if !self.device_exists(device).await{return Err(classify(anyhow::anyhow!("Device revoked"),Code::Revoked))}
+            return Ok(json!({"notModified":true,"version":current}));
+        }
         let native_page=self.native_history_page(store,&thread,cursor.as_deref(),limit).await?;
         let media=self.media.clone();let runtime=format!("history:{store}");
         let mut roots=image_roots(&self.state_dir);roots.push(home.join("generated_images"));
         let result=tokio::task::spawn_blocking(move|| -> Result<Value> {
-            let mut result=match native_page {Some(page)=>page,None=>crate::history_catalog::read(&home,&thread,cursor.as_deref(),limit)?};
-            crate::history_catalog::mark_internal_context(&home,&thread,&mut result);
+            // history_catalog::read already marks internal context; a second pass
+            // would reread and reparse the whole rollout.
+            let mut result=match native_page {
+                Some(mut page)=>{crate::history_catalog::mark_internal_context(&home,&thread,&mut page);page},
+                None=>crate::history_catalog::read(&home,&thread,cursor.as_deref(),limit)?,
+            };
             let mut native=result["thread"].clone();native["turns"]=result["data"].clone();
             if let Some(cwd)=native["cwd"].as_str(){roots.push(PathBuf::from(cwd));}
             let roots=roots.into_iter().filter_map(|r|crate::workspace::native_image_root(&r).ok()).take(32).collect();
@@ -35,6 +49,8 @@ impl Broker {
         }).await?
             .map_err(|e|classify(e,Code::NativeHistoryUnavailable))?;
         if !self.device_exists(device).await{return Err(classify(anyhow::anyhow!("Device revoked"),Code::Revoked))}
+        let mut result=result;
+        if first_page && let Some(version)=version {result["version"]=json!(version);}
         Ok(result)
     }
     pub(super) async fn persisted_directory(&self,p:&Value)->Result<(Vec<Value>,serde_json::Map<String,Value>,BTreeSet<String>,Vec<Value>)> {
@@ -80,6 +96,7 @@ impl Broker {
 mod tests {
     use super::*;
     use rusqlite::{Connection,params};
+    use std::io::Write;
     #[tokio::test]
     async fn native_history_reads_unowned_reverted_thread_without_resuming() {
         let (dir,b)=super::super::tests::fixture().await;
@@ -176,7 +193,15 @@ mod tests {
             json!({"id":"view","type":"imageView","path":viewed}).to_string()]).unwrap();
         let store=storage::config_store(dir.path()).unwrap();
         let p=json!({"configStoreId":store,"threadId":thread,"computerId":b.config.computer_id,"limit":1});
-        let reply=b.request("phone","threads/history/read",p).await.unwrap();
+        let reply=b.request("phone","threads/history/read",p.clone()).await.unwrap();
+        let version=reply["version"].as_str().expect("first pages carry a version").to_owned();
+        let mut conditional=p.clone();conditional["ifVersion"]=json!(version);
+        let unchanged=b.request("phone","threads/history/read",conditional.clone()).await.unwrap();
+        assert_eq!(unchanged,json!({"notModified":true,"version":version}));
+        std::fs::OpenOptions::new().append(true).open(&path).unwrap().write_all(b"{}
+").unwrap();
+        let changed=b.request("phone","threads/history/read",conditional).await.unwrap();
+        assert_ne!(changed["version"],json!(version));assert_eq!(changed["data"][0]["id"],"current");
         assert_eq!(reply["data"][0]["id"],"current");assert_eq!(reply["data"][0]["status"],"inProgress");
         assert_eq!(reply["data"][0]["items"][0]["text"],"current");
         assert_eq!(reply["thread"]["id"],thread);assert_eq!(reply["readOnly"],true);

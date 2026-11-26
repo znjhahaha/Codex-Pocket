@@ -19,7 +19,10 @@ impl<R: RuntimeIo> HostExecutor<R> {
         let mut effects=std::collections::BTreeSet::new();
         for op in self.state.operations.values() {
             ensure!(op.generation!=h.generation,"New Host generation already has conflicting local history");
-            for id in [&op.thread_rpc_id,&op.turn_rpc_id] {
+            // An interrupted turn also owns its turn/interrupt effect. Leaving it out
+            // made every later transition fail as an "unowned" effect.
+            let interrupt=rpc_id(&op.operation_id,"interrupt");
+            for id in [&op.thread_rpc_id,&op.turn_rpc_id,&interrupt] {
                 let key=native_key(id)?;
                 if let Some(effect)=self.state.effects.get(&key) {
                     ensure!(effects.insert(key),"Effect has multiple owners");
@@ -110,7 +113,8 @@ impl<R: RuntimeIo> HostExecutor<R> {
                     && run["threadId"] == mapping.thread_id && run["turnId"] == mapping.turn_id
                     && run["state"] == "completed").count() == 1, "Original mapped run completion missing or ambiguous");
             }
-            for id in [&record.thread_rpc_id, &record.turn_rpc_id] {
+            let interrupt = rpc_id(&record.operation_id, "interrupt");
+            for id in [&record.thread_rpc_id, &record.turn_rpc_id, &interrupt] {
                 let key = native_key(id)?;
                 if let Some(effect) = self.state.effects.get(&key) {
                     ensure!(identified.insert(key.clone(), record.operation_id.clone()).is_none(),
@@ -124,7 +128,7 @@ impl<R: RuntimeIo> HostExecutor<R> {
                             "Original command receipt identity invalid");
                     }
                     receipts.insert(key, record.generation.clone());
-                } else {
+                } else if !std::ptr::eq(id, &interrupt) {
                     ensure!(record.mapping.is_none() && record.rejected, "Mapped operation effect inventory missing");
                 }
             }

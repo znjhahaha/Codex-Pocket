@@ -55,6 +55,8 @@ where S:AsyncRead+AsyncWrite+Unpin+Send+'static {
   let mut _authenticated_phone=None;
   let deadline=tokio::time::Instant::now()+Duration::from_secs(30);let mut attempts=0;
   let mut tick=tokio::time::interval(Duration::from_secs(1));
+  let started=tokio::time::Instant::now();
+  let mut device_checked=started.checked_sub(Duration::from_secs(1)).unwrap_or(started);
   loop{tokio::select!{
    request=requests.recv()=>{
     if !broker.connection.remote_enabled(){bail!("Remote access paused")}
@@ -96,7 +98,9 @@ where S:AsyncRead+AsyncWrite+Unpin+Send+'static {
     if item.finished(){chunk_bytes-=item.bytes()}else{chunks.push_back(item)}
    }
    event=events.recv()=>{match event{
-    Ok(value)=>{if let Some(d)=&device{if !broker.device_exists(d).await{bail!("Device revoked")};tokio::time::timeout(Duration::from_secs(10),write_json(&mut writer,&value)).await??;}},
+    // Revocation is rechecked at most every 250ms here (and each second on the tick):
+    // a per-event check takes the broker state lock for every streamed delta.
+    Ok(value)=>{if let Some(d)=&device{if device_checked.elapsed()>=Duration::from_millis(250){if !broker.device_exists(d).await{bail!("Device revoked")};device_checked=tokio::time::Instant::now();}tokio::time::timeout(Duration::from_secs(10),write_json(&mut writer,&value)).await??;}},
     // Busy desktop threads can outrun a phone that is receiving a large reply. Skipped
     // journal events are recoverable with `sync`; closing here made every heavy
     // stream look like "connected, then disconnected when entering a chat".

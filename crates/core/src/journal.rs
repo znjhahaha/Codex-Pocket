@@ -144,6 +144,29 @@ impl EventJournal {
                 .collect(),
         )
     }
+    /// As [`replay`](Self::replay), but a replay larger than `max_bytes` of
+    /// serialized events is reported as SnapshotRequired: a fresh snapshot is
+    /// cheaper than delivering it. Returns the replayed size.
+    pub fn replay_bounded(&self, cursor: &Cursor, max_bytes: usize) -> (Replay, usize) {
+        if !self.covers(cursor) {
+            return (Replay::SnapshotRequired, 0);
+        }
+        let pending = self
+            .events
+            .iter()
+            .filter(|(e, _)| e.cursor.sequence > cursor.sequence);
+        let size = pending.clone().map(|(_, size)| *size).sum::<usize>();
+        if size > max_bytes {
+            return (Replay::SnapshotRequired, 0);
+        }
+        (Replay::Events(pending.map(|(e, _)| e.clone()).collect()), size)
+    }
+    fn covers(&self, cursor: &Cursor) -> bool {
+        cursor.runtime == self.runtime
+            && cursor.epoch == self.epoch
+            && cursor.sequence <= self.sequence
+            && cursor.sequence >= self.floor
+    }
     pub fn retained_bytes(&self) -> usize {
         self.bytes
     }
@@ -195,6 +218,7 @@ mod tests {
             Err(JournalError::SequenceExhausted)
         );
         assert_eq!(j.cursor(), last);
+        assert!(matches!(j.replay_bounded(&last, 0), (Replay::Events(e), 0) if e.is_empty()));
         assert_eq!(j.reset_epoch().sequence, 0);
         assert!(j
             .append(NativeEvent {

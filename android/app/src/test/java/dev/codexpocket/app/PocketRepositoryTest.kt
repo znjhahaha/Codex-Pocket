@@ -208,6 +208,22 @@ class PocketRepositoryTest {
         assertEquals(1,server.calls.count {it.method=="threads/takeover"})
     }
 
+    @Test fun missingRolloutIsShownAtOnceAndRetriedOnlyWhenAsked() = runBlocking<Unit> {
+        update {it.copy(capabilities=it.capabilities+setOf("threads/history/read","threads/takeover","threads/takeover/status"))}
+        val disk=repo.state.value.selected!!.copy(runtimeId="history:store")
+        server.intercept={method,_,_->when(method){
+            "threads/history/read"->buildJsonObject {put("thread",server.thread("t"));put("data",buildJsonArray {});put("nextCursor",JsonNull)}
+            "threads/takeover/status","threads/takeover"->buildJsonObject {put("phase","blocked");put("reason","rollout_unavailable")}
+            else->null
+        }}
+        repo.select(disk,true).join()
+        repo.takeoverHistory().join()
+        assertTrue(repo.state.value.conversationRecovery[key]?.terminal==true)
+        assertEquals(0,server.calls.count {it.method=="threads/takeover"})
+        repo.takeoverHistory(retryBlocked=true).join()
+        assertEquals(1,server.calls.count {it.method=="threads/takeover"})
+    }
+
     @Test fun existingDesktopHistoryAttachesToOriginalOwnerAndLoadsNativeControlsWithoutResume() = runBlocking<Unit> {
         update { it.copy(capabilities=it.capabilities+setOf("threads/control/read","threads/history/read","threads/settings/read","threads/catalog/read")) }
         val disk=repo.state.value.selected!!.copy(runtimeId="history:store")

@@ -543,8 +543,16 @@ impl Broker {
             let Some(profile)=profile else {
                 return Ok(());
             };
-            if !self.fenced_assistant_bootstrap() && !crate::assistant_product::retained::needs_attachment(&self.state_dir.join("assistant"))? { return Ok(()); }
-            ensure(profile).await.map(|_| ()).map_err(runtime_restore_error)
+            let fenced=self.fenced_assistant_bootstrap();
+            if !fenced && !crate::assistant_product::retained::needs_attachment(&self.state_dir.join("assistant"))? { return Ok(()); }
+            match ensure(profile).await.map(|_| ()).map_err(runtime_restore_error) {
+                // Restore only attaches. When the Host it would attach to has ended, an
+                // unfenced helper leaves the assistant idle: the next preparation (a send or
+                // retry) starts a Host. Reporting it as a failure left the phone showing a
+                // preparation problem that nothing would ever retry.
+                Err(error) if !fenced && error.downcast_ref::<RestoreFailure>()==Some(&RestoreFailure::ProfileMigrationFenced) => Ok(()),
+                result => result,
+            }
         }
         .await;
         *self.assistant_error.lock().await=result.as_ref().err().map(|e|assistant_preparation_error(e,true));
@@ -731,6 +739,43 @@ impl Broker {
         let controller = Controller::new(installation, registry.clone());
         self.assistant_with_mode(profile, &controller, &registry,attach_only)
             .await
+    }
+
+    /// Codex reads its model catalog once, when its process starts. A model added to the
+    /// account afterwards is offered to the phone by a newer runtime of the same account but
+    /// is unknown to the assistant's Host. Replace that Host only while it is idle; Ok(false)
+    /// leaves the running Host and worker exactly as they were.
+    async fn restart_idle_assistant_runtime(&self, profile: Profile) -> Result<bool> {
+        let executable = std::env::current_exe()?;
+        let generation = crate::installation::current()["generation"].as_str()
+            .context("Installed generation unavailable")?.to_string();
+        let installation = Installation::new(executable.parent().context("Missing installation")?, generation)?;
+        let registry = Registry::new(self.state_dir.join("managed-runtimes"))?;
+        let controller = Controller::new(installation, registry.clone());
+        self.restart_idle_assistant_with(profile, &controller, &registry).await
+    }
+    async fn restart_idle_assistant_with(&self, profile: Profile, controller: &Controller, registry: &Registry) -> Result<bool> {
+        self.check_write_fence()?;
+        let selected = SelectedProfile::new(&profile.config_home, &profile.native_binary)?;
+        {
+            let mut current = self.assistant.lock().await;
+            let Some(actor) = current.as_ref().filter(|actor| actor.is_alive()).cloned() else { return Ok(false); };
+            // Parked, the worker dispatches nothing new while the Host decides.
+            actor.park_for_runtime_transition().await?;
+            match controller.retire_idle(&selected).await {
+                Ok(false) => { actor.resume_after_runtime_check().await?; return Ok(false); }
+                retired => {
+                    actor.stop_parked_worker().await?;
+                    *current = None;
+                    retired?;
+                }
+            }
+        }
+        // The replacement keeps the runtime id. Its ended predecessor is released first so the
+        // new native process is registered rather than refused as a changed identity.
+        self.release_terminated_owners(&mut *self.state.lock().await)?;
+        self.assistant_with_mode(profile, controller, registry, false).await?;
+        Ok(true)
     }
 
     #[cfg(test)]
@@ -1190,10 +1235,34 @@ impl Broker {
                     &self.state_dir.join("assistant/input-images"))?)?;
             }
         }
-        actor
-            .request_from_device(method, parameters, field(p, "commandId")?.into(), directory, device.into())
-            .await
-            .map_err(|e| {let code=if e.downcast_ref::<crate::assistant_product::ModelSelectionUnavailable>().is_some() {Code::Rejected}else{Code::Unknown};classify(e,code)})
+        let unavailable = |e: &anyhow::Error| e.downcast_ref::<crate::assistant_product::ModelSelectionUnavailable>().is_some();
+        let classified = |e: anyhow::Error| {let code=if unavailable(&e) {Code::Rejected}else{Code::Unknown};classify(e,code)};
+        let command: String = field(p, "commandId")?.into();
+        let result = actor
+            .request_from_device(method, parameters.clone(), command.clone(), directory.clone(), device.into())
+            .await;
+        // A refused choice writes no receipt, so the same command may be offered once more.
+        let Err(error) = result else { return result; };
+        if method != "assistant/settings/update" || !unavailable(&error) || !self.offered_to_phone(p, &profile).await {
+            return Err(classified(error));
+        }
+        if !self.restart_idle_assistant_runtime(profile).await.map_err(|e| classify(e, Code::RuntimeUnavailable))? {
+            return Err(classify(error.context("The assistant runtime started before this model was added and is still working; switch again when it is idle"),
+                Code::AssistantRuntimeBusy));
+        }
+        let actor = self.assistant.lock().await.clone().context("Assistant runtime restart did not finish")?;
+        actor.request_from_device(method, parameters, command, directory, device.into()).await.map_err(classified)
+    }
+
+    /// Whether every model this settings change newly names is one the phone was shown.
+    async fn offered_to_phone(&self, p: &Value, profile: &Profile) -> bool {
+        let requested = ["model", "coordinator_model"].into_iter()
+            .filter_map(|key| p["patch"][key].as_str().or_else(|| p["settings"][key].as_str()))
+            .collect::<Vec<_>>();
+        let Ok(catalog) = self.assistant_models(Some(profile)).await else { return false; };
+        let offered = catalog.as_array().into_iter().flatten()
+            .filter_map(|model| model["model"].as_str()).collect::<BTreeSet<_>>();
+        !requested.is_empty() && requested.iter().all(|model| offered.contains(model))
     }
 }
 
@@ -1868,6 +1937,54 @@ mod tests {
         )
         .unwrap();
         ended(&descriptor).await;
+    }
+
+    #[cfg(windows)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_model_added_after_host_start_is_loaded_by_restarting_only_an_idle_host() {
+        use super::preparation_fixture::*;
+        let f = Fixture::new();
+        let root = f.dir.path().join("broker");
+        storage::private_directory(&root).unwrap();
+        let models = f.profile.config_home().join("fixture-models.json");
+        std::fs::write(&models, br#"[{"id":"old","model":"old"}]"#).unwrap();
+        let (broker, rx) = Broker::open(Config::create("wss://example.org/pocket".into()).unwrap(), root).unwrap();
+        let events = tokio::spawn(broker.clone().receive_events(rx));
+        broker.prepare_assistant_using(|| Ok(f.profile.clone()),
+            async |profile| broker.ensure_assistant_with(profile, &f.controller, &f.registry).await).await.unwrap();
+        let profile = broker.assistant_read_profile().unwrap().unwrap();
+        let descriptor = || pocket_runtime_ipc::load_descriptor(&f.state().join("descriptor.json"), f.profile.config_home()).unwrap();
+        let before = descriptor();
+        std::fs::write(&models, br#"[{"id":"old","model":"old"},{"id":"fresh","model":"fresh"}]"#).unwrap();
+        let choose = |id: &str| { let actor = broker.assistant.try_lock().unwrap().clone().unwrap(); let id = id.to_owned();
+            async move { actor.request("assistant/settings/update", json!({"patch":{"coordinator_model":"fresh"}}), id, None).await } };
+        let stale = choose("stale").await.unwrap_err();
+        assert!(stale.downcast_ref::<crate::assistant_product::ModelSelectionUnavailable>().is_some(), "{stale:#}");
+
+        // Unfinished native work keeps the Host and its worker exactly as they were.
+        let runtime = Arc::new(f.controller.ensure(&f.profile).await.unwrap());
+        let held = { let runtime = runtime.clone(); tokio::spawn(async move { runtime.request(json!("hold"), "fixture/deferred", json!({})).await }) };
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(!broker.restart_idle_assistant_with(profile.clone(), &f.controller, &f.registry).await.unwrap());
+        assert_eq!(descriptor().generation, before.generation);
+        assert!(broker.assistant.lock().await.as_ref().unwrap().is_alive());
+        // The held request owns the runtime's control lane; release it through its own client.
+        let mut independent = pocket_runtime_ipc::HostClient::attach(&before).await.unwrap();
+        independent.request(json!("release"), "fixture/release", json!({})).await.unwrap();
+        drop(independent);
+        held.await.unwrap().unwrap();
+        drop(runtime);
+
+        assert!(broker.restart_idle_assistant_with(profile, &f.controller, &f.registry).await.unwrap());
+        ended(&before).await;
+        let after = descriptor();
+        assert_ne!(after.generation, before.generation);
+        choose("fresh").await.unwrap();
+        assert_eq!(broker.assistant_read(&json!({})).await.unwrap()["settings"]["coordinator_model"], "fresh");
+        events.abort();
+        drop(broker);
+        f.controller.ensure(&f.profile).await.unwrap().shutdown_idle().await.unwrap();
+        ended(&after).await;
     }
     #[test]
     fn review_assistant_permission_reader_registered_on_broker_open() {

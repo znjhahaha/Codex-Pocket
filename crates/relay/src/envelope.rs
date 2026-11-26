@@ -28,6 +28,19 @@ pub struct EnvelopeError;
 
 impl Envelope {
     pub fn decode(bytes: &[u8]) -> Result<Self, EnvelopeError> {
+        Self::decode_with(bytes, Bytes::copy_from_slice)
+    }
+
+    /// Helper frames arrive as shared buffers; their payload is a view of the
+    /// received frame rather than a copy.
+    pub fn decode_helper(bytes: &Bytes) -> Result<Self, EnvelopeError> {
+        match Self::decode_with(bytes, |_| bytes.slice(ENVELOPE_HEADER..))? {
+            Self::Connect(_) => Err(EnvelopeError),
+            event => Ok(event),
+        }
+    }
+
+    fn decode_with(bytes: &[u8], payload: impl FnOnce(&[u8]) -> Bytes) -> Result<Self, EnvelopeError> {
         if bytes.len() < ENVELOPE_HEADER || bytes.len() > ENVELOPE_HEADER + MAX_CHUNK {
             return Err(EnvelopeError);
         }
@@ -38,17 +51,8 @@ impl Envelope {
         match (bytes[0], bytes.len()) {
             (1, ENVELOPE_HEADER) => Ok(Self::Connect(id)),
             (2, ENVELOPE_HEADER) => Ok(Self::Disconnect(id)),
-            (3, n) if n > ENVELOPE_HEADER => {
-                Ok(Self::Data(id, Bytes::copy_from_slice(&bytes[17..])))
-            }
+            (3, n) if n > ENVELOPE_HEADER => Ok(Self::Data(id, payload(&bytes[ENVELOPE_HEADER..]))),
             _ => Err(EnvelopeError),
-        }
-    }
-
-    pub fn decode_helper(bytes: &[u8]) -> Result<Self, EnvelopeError> {
-        match Self::decode(bytes)? {
-            Self::Connect(_) => Err(EnvelopeError),
-            event => Ok(event),
         }
     }
 

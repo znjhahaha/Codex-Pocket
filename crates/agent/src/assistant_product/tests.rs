@@ -3393,3 +3393,30 @@ async fn stream_epoch_changes_after_restart() {
     let delta = after.iter().find(|frame| frame["kind"] == "coordinator_delta").unwrap();
     assert_eq!(delta["delta"], "First second");
 }
+
+#[test]
+fn ended_turn_rollout_evidence_distinguishes_completed_unfinished_and_absent() {
+    let home = tempfile::tempdir().unwrap();
+    let sessions = home.path().join("sessions");
+    std::fs::create_dir(&sessions).unwrap();
+    let rollout = |name: &str, thread: &str, records: &[serde_json::Value]| {
+        let path = sessions.join(name);
+        let mut lines = vec![json!({"type":"session_meta","payload":{"id":thread}})];
+        lines.extend_from_slice(records);
+        std::fs::write(&path, lines.iter().map(|v| v.to_string()).collect::<Vec<_>>().join("\n") + "\n").unwrap();
+        path
+    };
+    let done = rollout("done.jsonl", "done", &[json!({"type":"event_msg","payload":{"type":"task_started","turn_id":"t"}}),
+        json!({"type":"event_msg","payload":{"type":"task_complete","turn_id":"t"}})]);
+    let open = rollout("open.jsonl", "open", &[json!({"type":"turn_context","payload":{"turn_id":"t"}}),
+        json!({"type":"event_msg","payload":{"type":"task_complete","turn_id":"other"}})]);
+    let db = rusqlite::Connection::open(home.path().join("state_5.sqlite")).unwrap();
+    db.execute_batch("CREATE TABLE threads(id TEXT,source TEXT,title TEXT,preview TEXT,cwd TEXT,updated_at INTEGER,archived INTEGER,rollout_path TEXT)").unwrap();
+    for (id, path) in [("done", &done), ("open", &open)] {
+        db.execute("INSERT INTO threads VALUES(?1,'cli','','','/p',1,0,?2)", rusqlite::params![id, path.to_str().unwrap()]).unwrap();
+    }
+    assert!(rollout_turn_completed(home.path(), "done", "t").unwrap());
+    assert!(!rollout_turn_completed(home.path(), "open", "t").unwrap());
+    assert!(rollout_turn_completed(home.path(), "open", "missing-turn").is_err(), "an absent turn proves nothing");
+    assert!(rollout_turn_completed(home.path(), "unknown-thread", "t").is_err());
+}

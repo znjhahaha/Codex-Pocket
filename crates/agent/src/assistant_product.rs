@@ -852,6 +852,30 @@ struct Worker<R: RuntimeIo + Clone> {
     stream: stream::Stream,
     stream_clock: std::time::Instant,
 }
+/// Whether a native turn's persisted rollout records its completion. Errors
+/// (no rollout, too large, unreadable) are not evidence either way.
+fn rollout_turn_completed(home: &Path, thread: &str, turn: &str) -> Result<bool> {
+    ensure!(!turn.is_empty(), "Turn identity missing");
+    let path = crate::history_catalog::rollout_path(home, thread)?;
+    let bytes = crate::storage::read_physical(&path, 64 * 1024 * 1024)?;
+    let mut lines = bytes.split(|b| *b == b'\n');
+    let header: Value = serde_json::from_slice(lines.next().unwrap_or_default())?;
+    ensure!(header["type"] == "session_meta" && header["payload"]["id"] == thread, "Rollout identity mismatch");
+    let mut started = false;
+    for line in lines {
+        let Ok(record) = serde_json::from_slice::<Value>(line) else { continue };
+        let payload = &record["payload"];
+        if record["type"] != "event_msg" || payload["turn_id"] != turn { continue }
+        match payload["type"].as_str() {
+            Some("task_complete") => return Ok(true),
+            Some("task_started") => started = true,
+            _ => {}
+        }
+    }
+    // The turn must be in its rollout at all; a missing turn proves nothing.
+    ensure!(started || bytes.windows(turn.len()).any(|w| w == turn.as_bytes()), "Turn absent from rollout");
+    Ok(false)
+}
 fn messages_db(path: &Path) -> Result<Connection> {
     let db = Connection::open(path)?;
     db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
@@ -1702,6 +1726,31 @@ impl<R: RuntimeIo + Clone> Worker<R> {
         }
         Ok(json!({"accepted":true,"commandId":r.id}))
     }
+    /// Unknown coordinator turns of an ended Host would otherwise block the
+    /// conversation forever. A mapped turn is settled only when its own rollout
+    /// shows it never completed; one that completed (or cannot be read) waits.
+    fn settle_ended_coordinator_unknowns(&mut self) {
+        if !self.executor.current_generation_ready(&self.generation).unwrap_or(false) {
+            return;
+        }
+        let ended = self.service.ended_coordinator_unknowns();
+        if ended.is_empty() {
+            return;
+        }
+        let home = self.workspace.parent().and_then(|root| {
+            let bytes = crate::storage::read_physical(&root.join("profile.json"), 16384).ok()?;
+            serde_json::from_slice::<Value>(&bytes).ok()?["configHome"].as_str().map(PathBuf::from)
+        });
+        for (id, mapping) in ended {
+            if let Some(mapping) = &mapping {
+                let Some(home) = &home else { continue };
+                if !matches!(rollout_turn_completed(home, &mapping.thread_id, &mapping.turn_id), Ok(false)) {
+                    continue;
+                }
+            }
+            let _ = self.service.abandon_ended_unknown(&id, (self.clock)());
+        }
+    }
     fn reconcile_only(&mut self) {
         for op in self.service.operations().into_iter().filter(|o| {
             matches!(
@@ -2018,6 +2067,7 @@ impl<R: RuntimeIo + Clone> Worker<R> {
                     {
                         self.error = Some("service_reconciliation_required");
                     }
+                    self.settle_ended_coordinator_unknowns();
                     // A typed pre-dispatch rejection can be resolved locally
                     // in this same response without polling every live turn.
                     if self

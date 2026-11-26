@@ -388,6 +388,9 @@ internal fun ChatScreen(s: PocketState, repo: PocketRepository, onModels: () -> 
                 if (!s.online) Notice(stringResource(R.string.offline_history), action = stringResource(R.string.reconnect), onAction = repo::reconnect)
                 // The visible-conversation observer restores control automatically. Connection
                 // progress belongs in the existing header, never a second blocking banner.
+                // A recovery that cannot proceed on its own explains why once, in place.
+                else if (locationKind != ExecutionTargetKind.ThisPhone && s.conversationRecovery[chat.key]?.terminal == true)
+                    ConversationRecoveryNotice(s, onRecover = { repo.takeoverHistory(retryBlocked = true) })
                 }
                 }
                 }

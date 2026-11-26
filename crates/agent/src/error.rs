@@ -18,6 +18,7 @@ pub enum Code {
     RequestTimeout,
     NativeHistoryUnavailable,
     DeviceLimitReached,
+    AssistantRuntimeBusy,
 }
 impl Code {
     pub fn as_str(self) -> &'static str {
@@ -39,6 +40,7 @@ impl Code {
             Self::RequestTimeout => "request_timeout",
             Self::NativeHistoryUnavailable => "native_history_unavailable",
             Self::DeviceLimitReached => "device_limit_reached",
+            Self::AssistantRuntimeBusy => "busy",
         }
     }
     pub fn message(self) -> &'static str {
@@ -60,6 +62,7 @@ impl Code {
             Self::RequestTimeout => "The read operation timed out; the connection may still be available",
             Self::NativeHistoryUnavailable => "The current Codex runtime cannot read this thread history; cached messages and drafts are retained",
             Self::DeviceLimitReached => "Maximum paired devices reached; remove an unused device before pairing again",
+            Self::AssistantRuntimeBusy => "The assistant runtime must finish its current work before it can load this model",
         }
     }
 }

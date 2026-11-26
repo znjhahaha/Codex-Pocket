@@ -300,4 +300,6 @@ data class PendingApproval(val runtimeId: String, val requestId: JsonElement, va
 object CommandPolicy {
     fun canAutomaticallyReplay(@Suppress("UNUSED_PARAMETER") status: String) = false
     fun blocksNewSend(status: String) = status in setOf("submitted", "unknown", "not_found")
+    /** Writes that only connect a conversation; sending is gated by their access/recovery state. */
+    val connectionMethods = setOf("threads/takeover", "thread/access/update")
 }

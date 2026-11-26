@@ -100,7 +100,9 @@ data class PocketState(
         return method in advertised || "native:$method" in advertised
     }
     val unresolvedCommands get() = commands.filter { !it.method.startsWith("assistant/") && (it.chatKey == selected?.key || it.chatKey == null) && CommandPolicy.blocksNewSend(it.status) }
-    val uncertainSend get() = unresolvedCommands.any { it.method != "approvals/respond" }
+    /** An in-flight connection step has its own recovery status; only a lost reply needs confirming. */
+    val uncertainSend get() = unresolvedCommands.any { it.method != "approvals/respond" &&
+        !(it.status == "submitted" && it.method in CommandPolicy.connectionMethods) }
     fun currentAgents(): List<AgentRosterEntry> {
         val parent = selected ?: return emptyList()
         val states = agentStatuses.filterKeys { it.computerId == parent.key.computerId && it.configStoreId == parent.key.configStoreId }
@@ -145,6 +147,9 @@ class PocketRepository(
     private var backgroundDisconnectJob: Job? = null
     private val persistedHistoryRead = Mutex()
     private val persistedHistoryEpochs = BoundedCache<ThreadKey, String>(12)
+    /** The helper's version of the latest persisted page applied on a connection; a poll that
+     *  sends it gets `notModified` instead of the page when nothing was persisted since. */
+    private val persistedVersions = BoundedCache<ThreadKey, Pair<Long, String>>(12)
     private val historyRecoveries = ConcurrentHashMap.newKeySet<ThreadKey>()
     private var connectionJob: Job? = null
     @Volatile private var foreground = false
@@ -467,7 +472,8 @@ class PocketRepository(
         catch (error: Exception) {
             if(!sending) rejectSendDraft(safeError(error))
             val commands=actionPair?.let {dao.uncertain(it.computerId)}.orEmpty()
-            if(currentAction() && sendId == null) _state.update { it.copy(assistant = it.assistant.copy(error = safeError(error)).withCommandFeedback(commands)) }
+            val shown = if (action.method == "assistant/settings/update") assistantSettingsError(error) else safeError(error)
+            if(currentAction() && sendId == null) _state.update { it.copy(assistant = it.assistant.copy(error = shown).withCommandFeedback(commands)) }
         }
         finally { if(currentAction()) _state.update { it.copy(assistant = it.assistant.copy(pendingActions = it.assistant.pendingActions - action.method)) } }
         } finally { if (ownsSend) assistantSendGate.unlock() }
@@ -1329,8 +1335,12 @@ class PocketRepository(
         var nextPermissionCheck = 0L
         var nextControlCheck=0L
         var checkedLink=-1L
+        var first=true
         while (isActive && _state.value.selected?.key == key) {
-            delay(2_000)
+            // Opening a conversation connects it now; a queued recovery is
+            // usually ready within a second, so poll it faster than idle history.
+            delay(if (first) 300 else if (_state.value.conversationRecovery[key]?.pending == true) 1_000 else 2_000)
+            first=false
             var s = _state.value
             var chat = s.selected?.takeIf { it.key == key } ?: break
             if (!foreground || !s.online) continue
@@ -1392,7 +1402,7 @@ class PocketRepository(
                 if (_state.value.uncertainSend) return
             }
             if (chat.runtimeId.startsWith("history:") || _state.value.runtimes.none {it.id==chat.runtimeId&&it.online}) {
-                if ("threads/takeover" in _state.value.capabilities) takeoverHistory().join()
+                if ("threads/takeover" in _state.value.capabilities) takeoverHistory(ownerChecked = true).join()
                 else attachExistingControl(chat,selectionGeneration.get())?.let {select(it,true).join()}
             } else if (_state.value.supports(BrokerCapability.AccessRead)) {
                 recheckThreadOwnership().join()
@@ -2005,11 +2015,12 @@ class PocketRepository(
         }
     }
 
-    private suspend fun persistedPage(chat: ChatEntity, cursor: JsonElement? = null, limit: Int = HISTORY_FIRST_PAGE): JsonObject {
+    private suspend fun persistedPage(chat: ChatEntity, cursor: JsonElement? = null, limit: Int = HISTORY_FIRST_PAGE, ifVersion: String? = null): JsonObject {
         val transport = client ?: throw WireException("offline", "Offline")
         return transport.request("threads/history/read", buildJsonObject {
             put("computerId", chat.key.computerId); put("configStoreId", chat.key.configStoreId)
             put("threadId", chat.key.nativeId); put("limit", limit); cursor?.let { put("cursor", it) }
+            ifVersion?.let { put("ifVersion", it) }
         }).asObject()
     }
 
@@ -2022,8 +2033,13 @@ class PocketRepository(
         try {
             // A foreground poll normally changes only the tail. The cursor loop below still
             // reaches the previous window after multiple new turns, including its final state.
-            var response = persistedPage(chat, limit = if (refresh) 1 else HISTORY_FIRST_PAGE)
+            val known = persistedVersions[chat.key]?.takeIf { (applied, _) -> refresh && applied == link &&
+                verifiedHistoryLinks[chat.key] == link && _state.value.conversationReadSource == "persisted" &&
+                _state.value.conversationLoadState == ConversationLoadState.Ready }?.second
+            var response = persistedPage(chat, limit = if (refresh) 1 else HISTORY_FIRST_PAGE, ifVersion = known)
             if (!current()) return@withLock false
+            if (known != null && response.flag("notModified")) return@withLock true
+            val version = response["version"]?.let { (it as? JsonPrimitive)?.contentOrNull }
             require(response.obj("thread").string("id") == chat.key.nativeId)
             val metadata = response.obj("thread")
             val epoch = response.string("historyEpoch", "disk")
@@ -2068,6 +2084,7 @@ class PocketRepository(
                     conversationCached = true, conversationReadSource = "persisted").withAsyncQuestions(chat.key, timeline) else it }
                 conversationWindows[chat.key] = ConversationWindow(chat.runtimeId, chat.conflict, older, exhausted, ConversationLoadState.Ready, readSource = "persisted")
                 persistedHistoryEpochs[chat.key] = epoch
+                if (version != null) persistedVersions[chat.key] = link to version else persistedVersions.remove(chat.key)
             }
             true
         } catch (cancelled: CancellationException) { throw cancelled }
@@ -2561,7 +2578,12 @@ class PocketRepository(
         }
     }
 
-    fun takeoverHistory(): Job {
+    /**
+     * [retryBlocked] asks the computer again even when it already reported a cause
+     * that waiting cannot fix; only the user's explicit retry does that.
+     * [ownerChecked] skips the control read the caller has just made.
+     */
+    fun takeoverHistory(retryBlocked: Boolean = false, ownerChecked: Boolean = false): Job {
         val chat=_state.value.selected ?: return scope.launch {}
         if (!historyRecoveries.add(chat.key)) return scope.launch {}
         val transport=client;val link=connectionGeneration.get();val selection=selectionGeneration.get()
@@ -2569,7 +2591,7 @@ class PocketRepository(
         return action(lock=null,statusKey="access:${chat.key.encoded}",globalBusy=false,reportGlobalError=false) {
             try {
             if (!current()) return@action
-            val owner=attachExistingControl(chat,selection)
+            val owner=if (ownerChecked) null else attachExistingControl(chat,selection)
             // Room may publish this verified owner before the read returns, advancing
             // selectionGeneration. That is our own result, not a different selection.
             if (owner!=null && client===transport && connectionGeneration.get()==link &&
@@ -2588,6 +2610,12 @@ class PocketRepository(
                 applyHistoryRecovery(chat,selection,transport!!,link,buildJsonObject {
                     put("phase","blocked");put("reason","request_result_unknown")
                 })
+                return@action
+            }
+            // A missing rollout or settings file stays missing; show the cause now
+            // instead of queueing another attempt that can only end the same way.
+            if (status.terminal && !retryBlocked) {
+                applyHistoryRecovery(chat,selection,transport!!,link,result)
                 return@action
             }
             if (status.phase !in setOf("ready","queued","waiting_release","waiting_idle","attaching")&&!status.uncertain) {
@@ -4559,11 +4587,17 @@ class PocketRepository(
             if (key != null && (owner == null || owner.runtimeId == runtime) && threadId.isNotBlank() && requestId == null && watermark?.covers(next) != true && method !in setOf("serverRequest/resolved", "pocket/approvalResolved")) {
                 val old = timelineBase(key)
                 val updated = NativeReducer.reduce(old, event, "${next.epoch}:${next.sequence}")
-                val changed = updated.items.values.filter { old.items[it.key] !== it || old.turns[it.turnId] != updated.turns[it.turnId] }
-                val order = updated.items.keys.withIndex().associate { it.value to it.index.toLong() }
-                dao.putItems(changed.map { ItemEntity.from(key, it.withTurnCache(updated.turns[it.turnId]), order.getValue(it.key)) })
+                // One pass over the map's own keys: a streamed delta changes one row, and
+                // rebuilding every row's key and position per event dominated long chats.
+                val changed = ArrayList<Pair<TimelineItem, Long>>()
+                var index = 0L
+                for ((itemKey, item) in updated.items) {
+                    if (old.items[itemKey] !== item || old.turns[item.turnId] != updated.turns[item.turnId]) changed += item to index
+                    index++
+                }
+                dao.putItems(changed.map { (item, position) -> ItemEntity.from(key, item.withTurnCache(updated.turns[item.turnId]), position) })
                 associateOutgoingLocked(key, updated)
-                timelines.update(key, withOutgoing(key, updated), changed)
+                timelines.update(key, withOutgoing(key, updated), changed.map { it.first })
                 if (_state.value.selected?.key == key && _state.value.selected?.runtimeId == runtime) _state.update { it.copy(timeline = withOutgoing(key, updated), stopping = stopKey(key, updated.activeTurn) in stoppingTurns) }
                 _state.update { s -> if (s.agentReader?.child?.key == key && s.agentReader.child.runtimeId == runtime)
                     s.copy(agentReader = s.agentReader.copy(timeline = updated, updatedAt = System.currentTimeMillis())) else s }
@@ -5610,6 +5644,12 @@ class PocketRepository(
             }
         }
         if (lock == null) execute() else lock.withLock { execute() }
+    }
+    /** A refused model choice names the cause; the generic text points at directories. */
+    private fun assistantSettingsError(e: Exception): String = when ((e as? WireException)?.code) {
+        "rejected" -> "电脑上的 Codex 不提供这个模型或推理强度，请刷新模型列表后重选"
+        "busy" -> "助理启动时还没有这个模型，正在进行的任务结束后再切换即可"
+        else -> safeError(e)
     }
     private fun safeError(e: Exception): String = when (e) {
         is PocketOperationException -> e.failure.label

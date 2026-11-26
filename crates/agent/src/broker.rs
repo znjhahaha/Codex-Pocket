@@ -586,6 +586,9 @@ struct State {
     attachments: HashMap<String, Attachment>,
     ownership: BTreeMap<String, OwnershipClaim>,
     ownership_persist_failed: bool,
+    /// Bytes last written to ownership.json by this process. An identical
+    /// inventory is not rewritten: each write is two fsyncs under the state lock.
+    ownership_persisted: Option<Vec<u8>>,
 }
 pub struct Broker {
     assistant_permission_reader: std::sync::OnceLock<Arc<dyn crate::assistant_executor::ProjectPermissionReader>>,
@@ -597,6 +600,10 @@ pub struct Broker {
     access_drive: Mutex<()>,
     desktop_launch: Mutex<Option<u64>>,
     cli_launch: Mutex<()>,
+    /// Per config store: no CLI daemon start for session recovery before this.
+    cli_start_retry: std::sync::Mutex<HashMap<String, std::time::Instant>>,
+    /// Wakes discovery early when a phone queued work it is waiting for.
+    discovery_wake: tokio::sync::Notify,
     desktop_attach: Mutex<()>,
     inventory_refresh: Mutex<()>,
     media: Arc<crate::media::MediaStore>,
@@ -1896,6 +1903,8 @@ impl Broker {
                 access_drive: Mutex::new(()),
                 desktop_launch: Mutex::new(None),
                 cli_launch: Mutex::new(()),
+                cli_start_retry: Default::default(),
+                discovery_wake: tokio::sync::Notify::new(),
                 desktop_attach: Mutex::new(()),
                 inventory_refresh: Mutex::new(()),
                 media: Arc::new(crate::media::MediaStore::new(&state_dir)?),
@@ -1932,6 +1941,7 @@ impl Broker {
                         .map(|a| (a.advertisement.id.runtime_id.clone(), a))
                         .collect(),
                     ownership_persist_failed: false,
+                    ownership_persisted: None,
                 }),
                 writes: Mutex::new(()),
                 lifecycle_reads: Mutex::new(()),
@@ -2099,13 +2109,17 @@ impl Broker {
     }
     fn save_ownership(&self, state: &mut State) -> Result<()> {
         let values = self.ownership_values(state);
+        let bytes = serde_json::to_vec(&values.values().collect::<Vec<_>>())?;
+        if !state.ownership_persist_failed && state.ownership_persisted.as_deref() == Some(bytes.as_slice()) {
+            state.ownership = values;
+            return Ok(());
+        }
         state.ownership_persist_failed = true;
-        storage::atomic_write(
-            &self.state_dir.join("ownership.json"),
-            &serde_json::to_vec(&values.values().collect::<Vec<_>>())?,
-        )?;
+        state.ownership_persisted = None;
+        storage::atomic_write(&self.state_dir.join("ownership.json"), &bytes)?;
         state.ownership = values;
         state.ownership_persist_failed = false;
+        state.ownership_persisted = Some(bytes);
         Ok(())
     }
     fn directory(&self, state: &State) -> Result<RuntimeDirectory> {
@@ -2608,7 +2622,10 @@ impl Broker {
             self.drive_access_operations().await;
             self.drive_history_migrations().await;
             self.state.lock().await.discovery_errors = errors;
-            tokio::time::sleep(Duration::from_secs(2)).await;
+            tokio::select! {
+                _ = tokio::time::sleep(Duration::from_secs(2)) => {}
+                _ = self.discovery_wake.notified() => {}
+            }
         }
     }
     // Capability discovery can finish after authenticated registration. Keep it
@@ -4527,12 +4544,17 @@ impl Broker {
         state.questions.save(&self.state_dir).map_err(|e|classify(e,Code::Unknown))?;
         Ok(json!({"status":"submitted"}))
     }
+    const SYNC_REPLAY_BYTES: usize = 2 * 1024 * 1024;
     async fn sync(&self, p: &Value) -> Result<Value> {
         let visibility = self.coordinator_visibility()?;
         let s = self.state.lock().await;
         let mut events = vec![];
         let mut snapshots = vec![];
         let mut cursors = serde_json::Map::new();
+        // A long offline gap can retain up to 16 MB per runtime. Past this budget a
+        // runtime is resynchronized from a snapshot instead: delivering the replay
+        // can outlast the phone's sync timeout and turn into a reconnect loop.
+        let mut budget = Self::SYNC_REPLAY_BYTES;
         for (id, r) in &s.runtimes {
             let c = &p["cursors"][id];
             let parsed = c["epoch"]
@@ -4540,17 +4562,18 @@ impl Broker {
                 .and_then(|v| uuid::Uuid::parse_str(v).ok())
                 .zip(c["sequence"].as_u64());
             let replay = parsed.map(|(epoch, sequence)| {
-                r.journal.replay(&Cursor {
+                r.journal.replay_bounded(&Cursor {
                     runtime: RuntimeId {
                         computer_id: self.config.computer_id.clone(),
                         runtime_id: id.clone(),
                     },
                     epoch,
                     sequence,
-                })
+                }, budget)
             });
             match replay {
-                Some(Replay::Events(items)) => {
+                Some((Replay::Events(items), size)) => {
+                    budget -= size;
                     for e in items {
                         if visibility.internal(&r.store, e.event.native_thread_id.as_deref())
                             || visibility.event(&r.store, &e.event.payload) { continue; }

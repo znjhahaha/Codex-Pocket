@@ -177,6 +177,20 @@ impl super::Controller {
     pub(crate) async fn attach_existing(&self,profile:&SelectedProfile)->Result<ManagedRuntime> {
         ensure_mode(&self.installation,&self.registry,profile,false,false).await
     }
+    /// Stop this profile's Host only if it is idle so the next ensure starts a fresh native
+    /// process. Ok(false): the Host refused (any live run, request or unconfirmed write) and
+    /// keeps running. Ok(true): both Host and native exited. An error after an accepted
+    /// shutdown means exit could not be proven; nothing may be started in its place yet.
+    pub(crate) async fn retire_idle(&self,profile:&SelectedProfile)->Result<bool> {
+        let runtime=self.attach_existing(profile).await?;
+        if runtime.shutdown_idle().await.is_err() {return Ok(false);}
+        let until=tokio::time::Instant::now()+Duration::from_secs(10);
+        while let Err(error)=require_ended(&runtime.descriptor) {
+            if tokio::time::Instant::now()>=until {return Err(error);}
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        }
+        Ok(true)
+    }
 }
 async fn ensure_mode(installation:&Installation,registry:&Registry,profile:&SelectedProfile,allow_start:bool,allow_legacy_upgrade:bool)->Result<ManagedRuntime> {
     // Revalidate physical paths every time, including after a controller restart.

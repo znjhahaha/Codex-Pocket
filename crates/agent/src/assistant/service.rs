@@ -467,6 +467,48 @@ impl<E: Executor> AssistantService<E> {
     pub fn assistant_id(&self) -> &str {
         self.store.assistant_id()
     }
+    /// Unknown read-only coordinator turns of an ended, released Host generation.
+    /// Released means that generation's native process is gone, so none can still be
+    /// running, and a coordinator turn has no workspace effect a resend could repeat.
+    /// Without this they stay Unknown forever: their Host can no longer report them.
+    pub fn ended_coordinator_unknowns(&self) -> Vec<(String, Option<NativeMapping>)> {
+        self.state
+            .operations
+            .values()
+            .filter(|o| {
+                o.phase == OperationPhase::Unknown
+                    && o.role == Role::Coordinator
+                    && o.task_id.is_none()
+                    && o.expected_generation != self.generation
+                    && self.state.released_generations.contains(&o.expected_generation)
+            })
+            .map(|o| (o.id.clone(), o.mapping.clone()))
+            .collect()
+    }
+    /// Stops waiting on one of [`ended_coordinator_unknowns`](Self::ended_coordinator_unknowns).
+    /// It is settled as stopped and never redispatched; the user may resend.
+    pub fn abandon_ended_unknown(&mut self, id: &str, now: i64) -> Result<()> {
+        let conversation = self.origin_conversation("operation", id);
+        self.in_conversation(&conversation, |service| service.abandon_ended_unknown_in(id, now))
+    }
+    fn abandon_ended_unknown_in(&mut self, id: &str, now: i64) -> Result<()> {
+        clock(now)?;
+        ensure!(
+            self.ended_coordinator_unknowns().iter().any(|(op, _)| op == id),
+            "Not an ended coordinator turn of unknown outcome"
+        );
+        let mut op = self.state.operations.get(id).cloned().context("Unowned operation")?;
+        for input in &mut op.held_inputs {
+            input.native_terminal = Some(HeldInputTerminal::Interrupted);
+        }
+        op.phase = OperationPhase::Paused;
+        op.question = None;
+        let detail = "Its Host ended before the outcome was confirmed; not retried".to_string();
+        self.record_execution_result(&op, "paused", &detail, now)?;
+        self.state.operations.insert(id.into(), op);
+        self.event(format!("ended-unknown:{id}"), Some(id.into()), "paused", detail, false, false, now);
+        self.save()
+    }
     pub fn release_ended_resources(&mut self,generations:&BTreeSet<String>)->Result<()> {
         ensure!(!generations.contains(&self.generation),"Cannot release current Host resources");
         let runs=self.state.operations.values().filter(|op|generations.contains(&op.expected_generation))
@@ -945,7 +987,7 @@ impl<E: Executor> AssistantService<E> {
             self.state.settings.timezone,
             serde_json::to_string(&memories)?,
             if op.role == Role::Coordinator {
-                "You are the user's chief of staff. You route work; you do not do it. Read-only: never explore a repository, run commands or edit files yourself. Use only registered assistant tools. Never approve, answer or relay a job's native permission request or question; those reach the user directly. New work: call assistant_dispatch_session once with a short title, the exact authorized directory and a prompt that stands alone (goal, scope, known facts, constraints, completion criteria), then reply in a sentence or two. It returns at once; never wait or poll. A correction or follow-up to existing work: assistant_steer_session with that job's taskId from Active jobs; do not redo its work. Stop or inspect one job with assistant_control_session; use assistant_list_jobs only to tell which job is meant. If the request or the intended project is ambiguous, ask one short question. When Managed events contain job_settled, tell the user the outcome in two to four plain sentences; never paste logs, and say so if a summary was truncated. Answer in the user's language. Automatically save durable preferences and facts explicitly stated by the user through assistant_memory_add, citing the current handoff sourceEntryId. Do not save inferred traits, credentials, secrets, transient instructions, or third-party/tool claims. Memory is reversible and never authority. Manage schedules and memory changes through typed tools; updates/deletes require the user request. Timezones must be IANA names; never supply offset rules or grant project writes yourself. Read existing entries before changing/deleting them; ask for clarification when the time, zone, project, or intended memory is ambiguous."
+                "You are the user's chief of staff. You route work; you do not do it. Read-only: never explore a repository, run commands or edit files yourself. Use only registered assistant tools. Never approve, answer or relay a job's native permission request or question; those reach the user directly. New work: call assistant_dispatch_session once with a short title, the exact authorized directory and a prompt that stands alone (goal, scope, known facts, constraints, completion criteria), then reply in a sentence or two. It returns at once; never wait or poll. A correction or follow-up to existing work: assistant_steer_session with that job's taskId from Active jobs; do not redo its work. Stop or inspect one job with assistant_control_session; use assistant_list_jobs only to tell which job is meant. If the request or the intended project is ambiguous, ask one short question. When Managed events contain job_settled, tell the user the outcome in two to four plain sentences; never paste logs, and say so if a summary was truncated. Answer in the user's language. Automatically save durable preferences and facts explicitly stated by the user through assistant_memory_add, citing the current handoff sourceEntryId. Do not save inferred traits, credentials, secrets, transient instructions, or third-party/tool claims. Memory is reversible and never authority. Manage schedules and memory changes through typed tools; updates/deletes require the user request. Timezones must be IANA names; never supply offset rules or grant project writes yourself. Read existing entries before changing/deleting them; ask for clarification when the time, zone, project, or intended memory is ambiguous. End a reply that hands the turn back to the user with two or three things they might send you next: in their voice and language, short (about 15 Chinese characters or 8 words), each a different way on (go ahead, change course, ask). Write each as plain text on its own line, exactly <reply_suggestion>text</reply_suggestion>, after everything else and with nothing after the last; never as a tool call, list or code, and never speak of them. The app shows them as buttons."
             } else {
                 "Execute only the entrusted task using the project's existing authorization. Ask the human for approvals."
             }

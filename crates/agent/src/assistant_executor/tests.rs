@@ -283,6 +283,19 @@ fn rebuild_scoped_generation_retains_old_unknown_and_starts_only_fresh_attempts(
 }
 
 #[test]
+fn rebuild_scoped_generation_owns_an_interrupted_turns_interrupt_effect() {
+    let mut f=Fixture::new();let old=f.start("old",Role::Coordinator);
+    f.executor.interrupt(old.clone()).unwrap();
+    assert!(f.executor.state.effects.contains_key(&native_key(&rpc_id("old","interrupt")).unwrap()));
+    let mut f=generation_reopen(f,"host-2");
+    f.executor.runtime.scoped_admission=true;f.executor.runtime.reconciliation_required=true;
+    f.executor.runtime.recovery_snapshot=Some(json!({"generation":"host-2","sequence":1,"commandCount":3,"answerCount":0,
+        "evidenceDigest":"a".repeat(64),"pendingRequests":[],"runs":[]}));
+    assert!(f.executor.adopt_scoped_generation().unwrap(), "an interrupt must not leave an unowned effect");
+    assert!(f.executor.current_generation_ready("host-2"));
+}
+
+#[test]
 fn rebuild_scoped_generation_missing_original_receipt_and_failed_save_preserve_fence() {
     for fail_save in [false,true] {
         let mut f=Fixture::new();f.start("old",Role::Execution);

@@ -3,6 +3,8 @@ package dev.codexpocket.app.ui
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -314,7 +316,14 @@ private fun AssistantStage(state: AssistantUiState, workspaces: List<AssistantWo
                 AssistantAttentionCapsule(attention, { attentionOpen = true })
             }
         }, dock = {
-            AssistantInputDock(composer, state.copy(snapshot = snapshot), workspaces, canAct, connected, act, { tools = !tools }, tools, Modifier.assistantChromeVeil(false), models, modelPanelVisible)
+            Column {
+                // Offered only once the reply is finished, and only into an empty composer:
+                // a tap fills it for editing, it never sends by itself.
+                val suggestions = remember(lastReply?.id, lastReply?.text) { lastReply?.let { ReplySuggestions.of(it.text) }.orEmpty() }
+                if (suggestions.isNotEmpty() && streamOp == null && !working && composer.draft.isBlank() && connected)
+                    AssistantReplySuggestions(suggestions) { composer.edit(it) }
+                AssistantInputDock(composer, state.copy(snapshot = snapshot), workspaces, canAct, connected, act, { tools = !tools }, tools, Modifier.assistantChromeVeil(false), models, modelPanelVisible)
+            }
         }) { padding ->
             AssistantConversation(state, snapshot, rows, recoveries, handoffs, streamOp, working, composer.key, arrivals, list, padding, canAct, connected,
                 act, navigate, open, outgoing, { entry -> act { requireNotNull(composer.outbox.retry(entry.key)) } }) { confirm = it }
@@ -428,13 +437,29 @@ private fun AssistantConversation(state: AssistantUiState, snapshot: AssistantSn
             val fresh = remember { arrivals.take("stream") }
             Column(Modifier.fillMaxWidth().assistantArrival(fresh).testTag("assistant-streaming"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 AssistantAuthor("助理 · 正在回复", sweep = true)
-                MarkdownText(state.streamingCoordinatorText, "assistant:$scope:stream:$streamOp")
+                MarkdownText(ReplySuggestions.strip(state.streamingCoordinatorText), "assistant:$scope:stream:$streamOp")
             }
         } else if (working) item("working") {
             val fresh = remember { arrivals.take("working") }
             Box(Modifier.fillMaxWidth().assistantArrival(fresh).testTag("assistant-working")) { AssistantAuthor("正在处理…", sweep = true) }
         }
         item("tail") { Spacer(Modifier.height(1.dp)) }
+    }
+}
+
+/** The assistant's suggested next messages, as chips above the composer. */
+@Composable
+private fun AssistantReplySuggestions(suggestions: List<String>, pick: (String) -> Unit) {
+    val c = Pocket.colors
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 6.dp)
+        .testTag("assistant-reply-suggestions"), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        suggestions.forEachIndexed { index, text ->
+            PSurface(Modifier.testTag("assistant-reply-suggestion:$index")
+                .pocketPressable(role = Role.Button, pressedScale = .96f) { pick(text) },
+                PocketRadii.capsule, c.surface, border = BorderStroke(1.dp, c.line)) {
+                PText(text, Modifier.padding(horizontal = 14.dp, vertical = 8.dp), style = Pocket.type.labelSmall, color = c.ink, maxLines = 1)
+            }
+        }
     }
 }
 
@@ -469,7 +494,7 @@ internal fun AssistantMessageRow(message: AssistantChatMessage, scope: String, s
         }
     } else Column(Modifier.fillMaxWidth().testTag("assistant-message:${message.id}"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         if (showAuthor) AssistantAuthor(message.authorName?.takeIf(String::isNotBlank) ?: "助理")
-        MarkdownText(message.text, "assistant:$scope:${message.id}")
+        MarkdownText(ReplySuggestions.strip(message.text), "assistant:$scope:${message.id}")
     }
 }
 

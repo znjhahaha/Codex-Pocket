@@ -38,6 +38,11 @@ async fn run() -> Result<(), &'static str> {
         .await
         .map_err(|_| "cannot bind relay listener")?;
     let shutdown_state = state.clone();
+    // Envelopes are small interactive frames; never hold them for Nagle.
+    use axum::serve::ListenerExt;
+    let listener = listener.tap_io(|tcp| {
+        let _ = tcp.set_nodelay(true);
+    });
     axum::serve(listener, router(state))
         .with_graceful_shutdown(async move {
             shutdown_signal().await;

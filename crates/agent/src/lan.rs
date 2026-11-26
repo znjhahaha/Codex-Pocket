@@ -119,6 +119,7 @@ impl Server {
                         let Ok((stream,peer))=incoming else {observed.route_phase_at(generation,&task_route,"failed",false,None);break;};
                         if observed.generation()!=generation{break;}
                         if !super::private_ip(peer.ip()) {continue;}
+                        let _=stream.set_nodelay(true);
                         let Ok(permit)=permits.clone().try_acquire_owned() else {continue;};
                         let identity=identity.clone();let sessions=sessions.clone();let health=observed.clone();
                         let id=task_route.clone();

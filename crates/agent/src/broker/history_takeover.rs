@@ -22,6 +22,12 @@ impl Migration {
     pub(super) fn blocks_write(&self)->bool {self.phase!="ready" && (self.pending() || self.native.is_some())}
 }
 
+/// Session-scoped release evidence for one rollout.
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub(super) enum Release { Confirmed, Held, Missing }
+/// How long a failed CLI daemon start waits before discovery tries again.
+pub(super) const CLI_START_RETRY: Duration = Duration::from_secs(20);
+
 impl Broker {
     // A queued recovery has not acquired a native session. If the original
     // session is already loaded by one verified runtime, join that owner instead
@@ -98,19 +104,35 @@ impl Broker {
                 }
             } else if op.phase!="blocked" || op.reason.as_deref()==Some("resume_result_unknown") || op.native.is_some() {return Ok(op.snapshot())}
         }
+        // Without its rollout no runtime can resume it. Answer now rather than
+        // after a discovery cycle so the phone can name the cause at once.
+        let missing=match self.history_homes().await.remove(store) {
+            Some(home)=>{let thread=thread.to_owned();
+                matches!(tokio::task::spawn_blocking(move||crate::history_catalog::rollout_release_path(&home,&thread)).await,Ok(Ok(None)))}
+            None=>false,
+        };
         let mut access=self.access.lock().await;
         ensure!(access.migrations.len()<128||previous.is_some(),"Too many retained migrations");
         let op=Migration{operation_id:uuid::Uuid::new_v4().to_string(),device:device.into(),store:store.into(),thread:thread.into(),
-            phase:"queued".into(),reason:None,runtime:None,native:None};
+            phase:if missing {"blocked"} else {"queued"}.into(),reason:missing.then(||"rollout_unavailable".into()),runtime:None,native:None};
         access.migrations.insert(key.clone(),op.clone());
         if let Err(e)=access.save(&self.state_dir) {
             if let Some(old)=previous {access.migrations.insert(key,old);}else{access.migrations.remove(&key);}
             return Err(e)
         }
+        // The phone is waiting on this; do not leave it for the next 2s cycle.
+        if !missing {self.discovery_wake.notify_one();}
         Ok(op.snapshot())
     }
     pub(super) async fn drive_history_migrations(&self) {
-        let Ok(_write)=self.writes.try_lock() else{return};
+        // Only a recovery that is ready to resume needs the CLI daemon. One
+        // waiting for an external owner asks again after that owner releases.
+        let starting=self.access.lock().await.migrations.values()
+            .filter(|m|m.pending()&&m.phase!="attaching"&&matches!(m.reason.as_deref(),None|Some("native_start_unconfirmed")))
+            .map(|m|m.store.clone()).collect::<BTreeSet<_>>();
+        for store in starting {self.prepare_cli_runtime(&store).await;}
+        // A wake usually arrives while the queuing write is still returning.
+        let Ok(_write)=tokio::time::timeout(Duration::from_millis(500),self.writes.lock()).await else{return};
         if self.check_write_fence().is_err(){return}
         let operations=self.access.lock().await.migrations.values().filter(|m|m.pending()).cloned().collect::<Vec<_>>();
         for op in operations {
@@ -143,10 +165,13 @@ impl Broker {
             .is_some_and(Migration::blocks_write)
     }
     async fn external_release_unconfirmed(&self, home: &std::path::Path, thread: &str) -> bool {
+        self.external_release(home, thread).await != Release::Confirmed
+    }
+    async fn external_release(&self, home: &std::path::Path, thread: &str) -> Release {
         self.external_release_with(home, thread, rollout_owners::holders).await
     }
     async fn external_release_with(&self, home: &std::path::Path, thread: &str,
-        inspect: impl FnOnce(&std::path::Path)->Result<Vec<NativeProcess>> + Send + 'static) -> bool {
+        inspect: impl FnOnce(&std::path::Path)->Result<Vec<NativeProcess>> + Send + 'static) -> Release {
         // Inspect holders of this exact rollout, not every Codex process on the
         // computer. A stale descriptor or reused PID is never release evidence.
         let mut known = self.state.lock().await.runtimes.values()
@@ -158,10 +183,46 @@ impl Broker {
         let home = home.to_owned();
         let thread = thread.to_owned();
         tokio::task::spawn_blocking(move || {
-            let path = crate::history_catalog::rollout_path(&home,&thread)?;
+            let Some(path) = crate::history_catalog::rollout_release_path(&home,&thread)? else {return Ok(Release::Missing)};
             let owners = inspect(&path)?;
-            Ok::<bool,anyhow::Error>(unregistered_identities(&known,&owners,|p|NativeProcess::capture(p.pid).ok()))
-        }).await.ok().and_then(Result::ok).unwrap_or(true)
+            Ok::<Release,anyhow::Error>(if unregistered_identities(&known,&owners,|p|NativeProcess::capture(p.pid).ok())
+                {Release::Held} else {Release::Confirmed})
+        }).await.ok().and_then(Result::ok).unwrap_or(Release::Held)
+    }
+    /// Starting the shared CLI daemon can take seconds. It does not touch any
+    /// thread, so it runs before (never under) the write lock that gates every
+    /// phone write, and a failed start is not retried every discovery cycle.
+    async fn prepare_cli_runtime(&self, store: &str) {
+        if crate::managed_runtime::packaged() {return}
+        let online=|s:&State|s.runtimes.values().any(|r|r.store==store&&r.rpc.online()&&r.source=="cli"&&!r.role.assistant_private());
+        if online(&*self.state.lock().await) {return}
+        let Ok(_launch)=self.cli_launch.try_lock() else {return};
+        {
+            let mut retry=self.cli_start_retry.lock().unwrap_or_else(|e|e.into_inner());
+            if retry.get(store).is_some_and(|at|std::time::Instant::now()<*at) {return}
+            retry.insert(store.into(),std::time::Instant::now()+CLI_START_RETRY);
+        }
+        let Some(home)=self.history_homes().await.remove(store) else {return};
+        let started=async {
+            let home_copy=home.clone();
+            let profile=tokio::task::spawn_blocking(move||crate::managed_runtime::discovery::for_cli_home(&home_copy)).await??;
+            let mut command=tokio::process::Command::new(profile.native_binary());
+            command.args(["app-server","daemon","start"]).env("CODEX_HOME",profile.config_home())
+                .kill_on_drop(true)
+                .env_remove("CODEX_CLI_PATH").stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+            #[cfg(windows)] command.creation_flags(0x08000000);
+            let status=tokio::time::timeout(Duration::from_secs(15),command.status()).await??;
+            ensure!(status.success(),"Codex CLI daemon start failed: {status}");
+            if !online(&*self.state.lock().await) {
+                let connected=native::cli(&home,self.native_events.clone()).await?;
+                self.add_runtime(connected).await?;
+            }
+            Ok::<(),anyhow::Error>(())
+        };
+        match started.await {
+            Ok(()) => {self.cli_start_retry.lock().unwrap_or_else(|e|e.into_inner()).remove(store);}
+            Err(error) => eprintln!("Codex CLI daemon is not available for session recovery: {error:#}"),
+        }
     }
 
     async fn takeover_history(&self,op:&Migration)->Result<Value>{
@@ -169,8 +230,11 @@ impl Broker {
         ensure!(crate::settings::valid_thread(thread),"Invalid native thread identity");
         let home=self.history_homes().await.remove(store).context("Unknown history profile")?;
         if self.coordinator_visibility()?.internal(store,Some(thread)){bail!("Private assistant thread")}
-        if self.external_release_unconfirmed(&home,thread).await {
-            return Ok(json!({"phase":"waiting_release","reason":"external_runtime_active","canSend":false}))
+        match self.external_release(&home,thread).await {
+            Release::Confirmed => {},
+            // Waiting cannot help: without its rollout no runtime can resume it.
+            Release::Missing => return Ok(json!({"phase":"blocked","reason":"rollout_unavailable","canSend":false})),
+            Release::Held => return Ok(json!({"phase":"waiting_release","reason":"external_runtime_active","canSend":false})),
         }
         let settings_home=home.clone();let settings_thread=thread.to_owned();
         let resume=match tokio::task::spawn_blocking(move||crate::history_catalog::resume::params(&settings_home,&settings_thread)).await? {
@@ -179,28 +243,14 @@ impl Broker {
         };
         let existing={let s=self.state.lock().await;s.runtimes.iter().find(|(_,r)|r.store==store&&r.rpc.online()&&r.source=="cli"&&!r.role.assistant_private()).map(|(id,_)|id.clone())};
         let hosted=crate::managed_runtime::packaged();
-        if existing.is_none()&&!hosted{
-            let home_copy=home.clone();
-            let profile=tokio::task::spawn_blocking(move||{
-                crate::managed_runtime::discovery::for_cli_home(&home_copy)
-            }).await??;
-            if self.external_release_unconfirmed(&home,thread).await {return Ok(json!({"phase":"waiting_release","reason":"external_runtime_active","canSend":false}))}
-            let mut command=tokio::process::Command::new(profile.native_binary());
-            command.args(["app-server","daemon","start"]).env("CODEX_HOME",profile.config_home())
-                .kill_on_drop(true)
-                .env_remove("CODEX_CLI_PATH").stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
-            #[cfg(windows)] command.creation_flags(0x08000000);
-            let mut child=command.spawn()?;
-            let status=tokio::time::timeout(Duration::from_secs(15),child.wait()).await;
-            if !matches!(status,Ok(Ok(s))if s.success()){return Ok(json!({"phase":"waiting_release","reason":"native_start_unconfirmed","canSend":false}))}
-        }
         let runtime=if let Some(id)=existing{id}else if hosted{
             match self.ensure_device_runtime().await {
                 Ok(id)=>id,
                 Err(_)=>return Ok(json!({"phase":"waiting_release","reason":"native_start_unconfirmed","canSend":false})),
             }
         }else{
-            let connected=native::cli(&home,self.native_events.clone()).await?;let id=connected.runtime_id.clone();self.add_runtime(connected).await?;id
+            // prepare_cli_runtime starts the daemon outside the write lock.
+            return Ok(json!({"phase":"waiting_release","reason":"native_start_unconfirmed","canSend":false}))
         };
         self.refresh_loaded().await?;
         let (rpc,generation)={let s=self.state.lock().await;
@@ -275,8 +325,40 @@ mod tests {
                     Ok(NativeProcess {pid,created_at:process.created_at ^ u64::from(fault=="reused")})
                 }, |path|Ok(std::fs::read(path)?==selected))
             }).await;
-            assert_eq!(blocked,fault!="none","{fault}");
+            assert_eq!(blocked==Release::Held,fault!="none","{fault}");
         }
+    }
+    #[tokio::test]
+    async fn compressed_idle_rollout_is_release_evidence_and_a_missing_one_blocks_at_once() {
+        let (dir,b)=super::super::tests::fixture().await;
+        let sessions=dir.path().join("sessions");std::fs::create_dir(&sessions).unwrap();
+        let path=sessions.join("history.jsonl");
+        let db=rusqlite::Connection::open(dir.path().join("state_5.sqlite")).unwrap();
+        db.execute_batch("CREATE TABLE threads(id TEXT PRIMARY KEY,source TEXT,title TEXT,preview TEXT,cwd TEXT,updated_at INTEGER,archived INTEGER,rollout_path TEXT);").unwrap();
+        db.execute("INSERT INTO threads VALUES('t','cli','saved','','',1,0,?1)",[path.to_str().unwrap()]).unwrap();
+        // Codex compressed the idle rollout and removed the original.
+        std::fs::write(sessions.join("history.jsonl.zst"),b"compressed").unwrap();
+        let inspected=std::sync::Arc::new(std::sync::Mutex::new(None));
+        let seen=inspected.clone();
+        let release=b.external_release_with(dir.path(),"t",move |selected| {
+            *seen.lock().unwrap()=Some(selected.to_owned());Ok(Vec::new())
+        }).await;
+        assert_eq!(release,Release::Confirmed);
+        assert!(inspected.lock().unwrap().as_ref().unwrap().ends_with("history.jsonl.zst"));
+        // A holder of the compressed file still blocks release.
+        let release=b.external_release_with(dir.path(),"t",|_|Ok(vec![NativeProcess{pid:17,created_at:31}])).await;
+        assert_eq!(release,Release::Held);
+        std::fs::remove_file(sessions.join("history.jsonl.zst")).unwrap();
+        assert_eq!(b.external_release_with(dir.path(),"t",|_|panic!("nothing to inspect")).await,Release::Missing);
+        let store=storage::config_store(dir.path()).unwrap();
+        let p=json!({"configStoreId":store,"threadId":"t"});
+        // The request itself answers; no discovery cycle is needed to learn this.
+        let begun=b.begin_history_migration("phone",&p).await.unwrap();
+        assert_eq!(begun["phase"],"blocked");assert_eq!(begun["reason"],"rollout_unavailable");
+        assert_eq!(b.migration_status(&p).await.unwrap()["reason"],"rollout_unavailable");
+        let op=b.access.lock().await.migrations.values().next().unwrap().clone();
+        let result=b.takeover_history(&op).await.unwrap();
+        assert_eq!(result["phase"],"blocked");assert_eq!(result["reason"],"rollout_unavailable");
     }
     #[cfg(windows)]
     #[tokio::test]
