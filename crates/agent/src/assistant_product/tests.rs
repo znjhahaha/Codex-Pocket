@@ -1913,9 +1913,7 @@ impl Fixture {
         Ok(reply)
     }
     async fn read(&self) -> Value {
-        self.call("assistant/read", json!({}), "read", false)
-            .await
-            .unwrap()
+        read_fixture_snapshot(self.actor.as_ref().unwrap()).await.unwrap()
     }
     async fn send(&self, id: &str) -> Value {
         self.call(
@@ -1951,6 +1949,93 @@ impl Fixture {
         );
         self.read().await
     }
+}
+
+async fn read_fixture_snapshot(actor: &Actor) -> Result<Value> {
+    // A busy parallel runner can exceed the production read's 1.5 s budget.
+    // Wait for a fresh worker snapshot; never replay a mutation or use the cache.
+    tokio::time::timeout(Duration::from_secs(15), async {
+        loop {
+            match actor.request("assistant/read", json!({}), "read".into(), None).await {
+                Err(error) if error.to_string() == "Assistant result pending"
+                    && error.is::<tokio::time::error::Elapsed>() => {}
+                result => return result,
+            }
+        }
+    })
+    .await
+    .context("Fixture read did not finish within 15 seconds")?
+}
+
+fn fixture_read_actor() -> (Actor, mpsc::Receiver<Request>) {
+    let (sender, receiver) = mpsc::sync_channel(32);
+    let (frames, _) = tokio::sync::broadcast::channel(1);
+    (Actor {
+        sender,
+        snapshot: Arc::new(Mutex::new(json!({"stale":true}))),
+        alive: Arc::new(AtomicBool::new(true)),
+        frames,
+    }, receiver)
+}
+
+#[tokio::test(start_paused = true)]
+async fn collaboration_actor_fixture_read_refreshes_after_result_pending() {
+    let (actor, requests) = fixture_read_actor();
+    let read = tokio::spawn(async move { read_fixture_snapshot(&actor).await });
+    tokio::task::yield_now().await;
+    let first = requests.try_recv().unwrap();
+    assert_eq!(first.method, "assistant/read");
+    tokio::time::advance(Duration::from_millis(1501)).await;
+    tokio::task::yield_now().await;
+    assert!(first.reply.is_closed());
+    let refresh = requests.try_recv().expect("timed-out read must request a fresh snapshot");
+    assert_eq!(refresh.method, "assistant/read");
+    assert_eq!(refresh.parameters, json!({}));
+    assert!(refresh.directory.is_none());
+    refresh.reply.send(Ok(json!({"fresh":true}))).unwrap();
+    assert_eq!(read.await.unwrap().unwrap(), json!({"fresh":true}));
+    assert!(requests.try_recv().is_err());
+}
+
+#[tokio::test(start_paused = true)]
+async fn collaboration_actor_fixture_read_preserves_other_errors() {
+    let elapsed = tokio::time::timeout(Duration::ZERO, std::future::pending::<()>())
+        .await.unwrap_err();
+    for error in [
+        anyhow::anyhow!("Assistant queue busy"),
+        anyhow::anyhow!("Assistant worker unavailable"),
+        anyhow::anyhow!("Invalid assistant read cursor"),
+        anyhow::anyhow!("Assistant result pending"),
+        anyhow::anyhow!("reply lost").context("Assistant result pending"),
+        anyhow::Error::new(elapsed).context("Different timeout"),
+    ] {
+        let expected = format!("{error:#}");
+        let (actor, requests) = fixture_read_actor();
+        let read = tokio::spawn(async move { read_fixture_snapshot(&actor).await });
+        tokio::task::yield_now().await;
+        requests.try_recv().unwrap().reply.send(Err(error)).unwrap();
+        assert_eq!(format!("{:#}", read.await.unwrap().unwrap_err()), expected);
+        assert!(requests.try_recv().is_err(), "must not retry {expected}");
+    }
+    let (actor, requests) = fixture_read_actor();
+    let read = tokio::spawn(async move { read_fixture_snapshot(&actor).await });
+    tokio::task::yield_now().await;
+    drop(requests.try_recv().unwrap().reply);
+    assert!(read.await.unwrap().unwrap_err().is::<tokio::sync::oneshot::error::RecvError>());
+    assert!(requests.try_recv().is_err());
+}
+
+#[tokio::test(start_paused = true)]
+async fn collaboration_actor_fixture_read_stops_at_total_deadline() {
+    let (actor, requests) = fixture_read_actor();
+    let started = tokio::time::Instant::now();
+    let error = read_fixture_snapshot(&actor).await.unwrap_err();
+    assert_eq!(started.elapsed(), Duration::from_secs(15));
+    assert!(error.is::<tokio::time::error::Elapsed>());
+    assert_eq!(error.to_string(), "Fixture read did not finish within 15 seconds");
+    let reads: Vec<_> = requests.try_iter().collect();
+    assert!(reads.len() > 1);
+    assert!(reads.iter().all(|r| r.method == "assistant/read" && r.reply.is_closed()));
 }
 
 #[test]

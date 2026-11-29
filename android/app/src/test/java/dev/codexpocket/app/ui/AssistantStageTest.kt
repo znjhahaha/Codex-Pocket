@@ -60,6 +60,14 @@ class AssistantStageTest {
         is TextView -> listOf(view); is ViewGroup -> (0 until view.childCount).flatMap { textViews(view.getChildAt(it)) }; else -> emptyList()
     }
     private fun rendered(text: String) = textViews(compose.activity.window.decorView).count { it.isShown && text in it.text.toString() }
+    private fun awaitRenderedOnce(vararg text: String) {
+        compose.waitUntil(5_000) {
+            // The parser completes off the frame clock. Its result still needs a
+            // frame to recompose the AndroidView while autoAdvance is disabled.
+            compose.settleAssistantFrames(1)
+            compose.runOnIdle { text.all { rendered(it) == 1 } }
+        }
+    }
 
     @Test fun singleStageHasNoBottomNavAndSubpagesReturnPreservingDraft() {
         val history = List(30) { AssistantChatMessage("h$it", "User", "记录 $it\n第二行\n第三行", fx.At + it) }
@@ -277,7 +285,7 @@ class AssistantStageTest {
         compose.settleAssistantFrames()
         compose.onNodeWithTag("assistant-streaming").assertIsDisplayed()
         compose.onNodeWithTag("assistant-working").assertDoesNotExist()
-        compose.waitUntil(5_000) { rendered(live) == 1 }
+        awaitRenderedOnce(live)
         val tail = bounds("assistant-streaming")
         assertTrue("The live reply is the last thing above the dock", tail.bottom <= bounds("assistant-chat-viewport").bottom + 1f)
 
@@ -286,7 +294,7 @@ class AssistantStageTest {
         compose.settleAssistantFrames()
         compose.onNodeWithTag("assistant-streaming").assertDoesNotExist()
         compose.onNodeWithTag("assistant-message:a3").assertIsDisplayed()
-        compose.waitUntil(5_000) { rendered(live) == 1 }
+        awaitRenderedOnce(live)
         // Then the data layer drops what it held and the turn ends: still one, and no hint.
         compose.runOnIdle { state = state.copy(streamingCoordinatorOpId = null, streamingCoordinatorText = "", snapshot = state.snapshot!!.copy(
             operations = state.snapshot!!.operations.map { if (it.id == "c2") it.copy(phase = AssistantOperationPhase.Completed) else it })) }
@@ -312,20 +320,20 @@ class AssistantStageTest {
         compose.onNodeWithTag("assistant-typing").assertIsDisplayed()
         // Markdown is parsed on Dispatchers.Default, outside the Compose frame
         // clock. The bubble can be laid out before its Android TextView is ready.
-        compose.waitUntil(5_000) { rendered(comment.text) == 1 }
+        awaitRenderedOnce(comment.text)
         assertEquals(1, rendered(comment.text))
         compose.runOnIdle { state = state.copy(messages = state.messages + AssistantChatMessage(comment.id,"Assistant","我先读",fx.At+3_000,"c2"),
             streamingCoordinatorMessages = listOf(comment,answer)) }
         compose.settleAssistantFrames()
         compose.onNodeWithTag("assistant-message:${answer.id}").assertIsDisplayed()
-        compose.waitUntil(5_000) { rendered(comment.text) == 1 && rendered(answer.text) == 1 }
+        awaitRenderedOnce(comment.text, answer.text)
         assertEquals(1, rendered(comment.text)); assertEquals(1, rendered(answer.text))
         compose.runOnIdle { state = state.copy(messages = state.messages.filterNot {it.operationId=="c2"} + listOf(comment,answer).mapIndexed { index,item ->
             AssistantChatMessage(item.id,"Assistant",item.text,fx.At+3_000+index,"c2") },
             snapshot=state.snapshot!!.copy(operations=state.snapshot!!.operations.map {if(it.id=="c2") it.copy(phase=AssistantOperationPhase.Completed) else it})).withoutStream() }
         compose.settleAssistantFrames()
         compose.onNodeWithTag("assistant-typing").assertDoesNotExist()
-        compose.waitUntil(5_000) { rendered(comment.text) == 1 && rendered(answer.text) == 1 }
+        awaitRenderedOnce(comment.text, answer.text)
         assertEquals(1, rendered(comment.text)); assertEquals(1, rendered(answer.text))
         assertTrue(actions.isEmpty())
     }
