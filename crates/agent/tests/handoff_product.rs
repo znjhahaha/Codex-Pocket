@@ -1085,8 +1085,19 @@ fn concurrent_release_reuses_one_final_checkpoint() {
             // may be refused. It did not commit a different release.
             error(value, "not_ready");
         } else {
+            // A duplicate may reach release after another response has flushed.
+            // The final checkpoint stays immutable while shutdown advances.
+            let receipt = &value["result"];
+            match receipt["phase"].as_str() {
+                Some("release_pending") => assert_eq!(receipt["shutdownRequested"], false),
+                Some("released") => assert_eq!(receipt["shutdownRequested"], true),
+                phase => panic!("unexpected successful release phase: {phase:?}"),
+            }
+            let mut expected = accepted[0]["result"].clone();
+            expected["phase"] = receipt["phase"].clone();
+            expected["shutdownRequested"] = receipt["shutdownRequested"].clone();
             assert_eq!(
-                value["result"], accepted[0]["result"],
+                receipt, &expected,
                 "duplicate releases must bind one final checkpoint"
             );
         }
