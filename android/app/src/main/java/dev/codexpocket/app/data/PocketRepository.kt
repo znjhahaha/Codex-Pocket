@@ -1361,17 +1361,22 @@ class PocketRepository(
                                     }
                                     // A new helper may know the old runtime ID before its desktop
                                     // subscription is ready. Revalidate the original owner first.
-                                    if (chat.runtimeId.startsWith("history:") || chat.source == "desktop" ||
+                                    val controlAttachment = if (chat.runtimeId.startsWith("history:") || chat.source == "desktop" ||
                                         chat.runtimeId.startsWith("desktop-follower-")) {
                                         launch {
                                             val owner = attachExistingControl(chat, restoredSelectionGeneration)
                                             if (owner != null && owner.runtimeId != chat.runtimeId) select(owner, forceRefresh = true).join()
                                         }
-                                    }
+                                    } else null
                                     coroutineScope {
                                         launch { loadConversation(chat, restoredSelectionGeneration) }
                                         launch { runCatching { refreshContext() } }
-                                        launch { refreshPermissions(chat, restoredSelectionGeneration, background = true).join() }
+                                        launch {
+                                            // Permissions need the restored subscription; history and
+                                            // optional metadata can still progress while it attaches.
+                                            controlAttachment?.join()
+                                            refreshPermissions(chat, restoredSelectionGeneration, background = true).join()
+                                        }
                                         launch { runCatching { loadModels(chat.runtimeId) } }
                                         launch { runCatching { loadQueue(chat, restoredSelectionGeneration) } }
                                     }

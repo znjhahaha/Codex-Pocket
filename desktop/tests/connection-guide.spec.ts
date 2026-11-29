@@ -13,6 +13,7 @@ async function fixture(page:Page,existing=false,localReady=false,options:Fixture
   w.__TAURI_INTERNALS__={invoke:async(cmd:string,args:any)=>{
    w.guideCalls.push({cmd,args});
    if(cmd==='detect_lan'){if(w.detectionFailure)throw {code:'network_detection_failed',stage:'network',message:'局域网检测失败，可继续公网',operationId:'fixture',retryable:true};return w.lanRows;}
+   if(cmd==='assistant_storage_read')return {root:'C:/Pocket',defaultFolder:'C:/Pocket/conversations',cache:{count:0,fileBytes:0,diskBytes:0,canClean:false,blockedReason:null},sharedDatabase:{fileBytes:0,diskBytes:0},conversations:[],nativeHistoryRetained:true};
    const routes=()=>[...(preferences.lan?[{id:'lan',kind:'lan',url:'ws://'+preferences.lan.bind,priority:0}]:[]),...preferences.routes,...(publicMethod==='cloudflare'&&w.guidePhase==='tunnel_connected'?[{id:'cf',kind:'cloudflare',url:'wss://fixture.trycloudflare.com/pocket',priority:10}]:[])];
    if(cmd==='dashboard'){
     if(w.failNextRead){w.failNextRead=false;w.guideReady=false;w.readyIdsOverride=[];}
@@ -35,7 +36,7 @@ async function fixture(page:Page,existing=false,localReady=false,options:Fixture
  },{existing,localReady,options});
  await page.goto('/',{waitUntil:'domcontentloaded'});
 }
-async function mutations(page:Page){return page.evaluate(()=>(window as any).guideCalls.filter((c:any)=>!['dashboard','detect_lan'].includes(c.cmd)))}
+async function mutations(page:Page){return page.evaluate(()=>(window as any).guideCalls.filter((c:any)=>!['dashboard','detect_lan','assistant_storage_read'].includes(c.cmd)))}
 async function choose(page:Page,name:string){await page.getByRole('button',{name:'开启连接',exact:true}).first().click();await page.getByRole('button',{name,exact:true}).click()}
 
 test('routes read failure retains its stage and retry never writes settings',async({page})=>{
@@ -316,6 +317,8 @@ test('navigating to Settings cancels the remaining wizard sequence',async({page}
  await expect(page.getByRole('region',{name:'连接引导'})).toHaveCount(0);
  await page.evaluate(()=>{(window as any).finishSave()});
  await expect(page.getByRole('switch',{name:'登录后自动运行'})).toBeEnabled();
+ await expect(page.getByRole('region',{name:'Pocket 存储管理'})).toContainText('还没有 Pocket 对话资料。');
+ await expect(page.getByRole('alert')).toHaveCount(0);
  expect((await mutations(page)).map((c:any)=>c.cmd)).toEqual(['configure_routes']);
 });
 

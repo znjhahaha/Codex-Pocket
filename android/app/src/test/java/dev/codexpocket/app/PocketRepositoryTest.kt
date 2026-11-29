@@ -347,8 +347,11 @@ class PocketRepositoryTest {
 
     @Test fun helperRestartReattachesSelectedControlBeforeReadingPermissionsAndKeepsDraft() = runBlocking<Unit> {
         val capabilities = repo.state.value.capabilities + "threads/control/read"
-        var attached = true
-        var generation = "first"
+        val attached = java.util.concurrent.atomic.AtomicBoolean(true)
+        val restarted = java.util.concurrent.atomic.AtomicBoolean(false)
+        val controlEntered = CompletableDeferred<Unit>()
+        val releaseControl = CompletableDeferred<Unit>()
+        val earlyPermissionReads = AtomicInteger()
         server.intercept = { method, params, _ -> when (method) {
             "hello" -> buildJsonObject {
                 put("protocol", 1); put("computerId", "computer"); put("computerName", "Fixture")
@@ -356,14 +359,19 @@ class PocketRepositoryTest {
             }
             "threads/control/read" -> {
                 assertEquals(key.nativeId, params.string("threadId"))
-                attached = true
+                controlEntered.complete(Unit)
+                releaseControl.await()
+                attached.set(true)
                 buildJsonObject { put("runtimeId", server.owner); put("runtimes", server.runtimes()) }
             }
             "thread/permissions/read" -> {
-                if (!attached) throw WireException("offline", "Follower subscription lost after helper restart")
+                if (!attached.get()) {
+                    earlyPermissionReads.incrementAndGet()
+                    throw WireException("offline", "Follower subscription lost after helper restart")
+                }
                 buildJsonObject {
                     put("runtimeId", server.owner); put("threadId", key.nativeId); put("status", "ready")
-                    put("revision", generation); put("currentPresetId", "full"); put("currentLabel", "完全访问权限")
+                    put("revision", if (restarted.get()) "restarted" else "first"); put("currentPresetId", "full"); put("currentLabel", "完全访问权限")
                     put("presets", buildJsonArray {})
                 }
             }
@@ -376,10 +384,23 @@ class PocketRepositoryTest {
         val draft = repo.state.value.draft
         val selected = repo.state.value.selected!!.key
         val before = server.calls.size
-        attached = false; generation = "restarted"
+        attached.set(false); restarted.set(true)
         server.links.last().close(); network.emit(Unit)
-        await { it.online && it.permissions.revision == JsonPrimitive("restarted") }
-        assertTrue(attached)
+        try {
+            withTimeout(5_000) { controlEntered.await() }
+            // A held subscription must not stop independent history reads or queued live events.
+            await { it.online && it.settingsFresh && it.conversationLoadState == ConversationLoadState.Ready }
+            server.emit("item/completed", buildJsonObject {
+                put("threadId", key.nativeId); put("turnId", "after-restart")
+                put("item", buildJsonObject { put("id", "live"); put("type", "agentMessage"); put("text", "live during attachment") })
+            })
+            await { it.timeline.items.values.any { item -> item.text == "live during attachment" } }
+            assertEquals("Permission reads must wait for the follower subscription", 0, earlyPermissionReads.get())
+            releaseControl.complete(Unit)
+            await { it.online && it.permissions.revision == JsonPrimitive("restarted") }
+        } finally { releaseControl.complete(Unit) }
+        assertTrue(attached.get())
+        assertEquals("No permission read may overtake attachment", 0, earlyPermissionReads.get())
         assertEquals(selected, repo.state.value.selected!!.key)
         assertEquals(draft, repo.state.value.draft)
         assertNull(repo.state.value.permissions.error)
