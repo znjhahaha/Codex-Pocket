@@ -2113,6 +2113,9 @@ mod tests {
             .unwrap();
         let first = broker.assistant_read(&json!({})).await.unwrap();
         assert_eq!(first["preparation"]["status"], "needs_login", "{first}");
+        assert_eq!(first["accountReady"], false);
+        assert_eq!(first["ready"], false);
+        assert_eq!(first["acceptingMessages"], false);
         assert_eq!(
             first["preparation"]["recoveryAction"],
             "login_with_codex_cli"
@@ -2154,11 +2157,31 @@ mod tests {
                 .unwrap(),
         )
         .unwrap();
-        let logged_in = broker
-            .assistant_read(&json!({"before":0,"limit":1}))
-            .await
-            .unwrap();
+        // Account evidence is refreshed by the worker on its five-second cadence,
+        // independently of reads. Wait for that evidence, not a fixed delay.
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+        let logged_in = loop {
+            let snapshot = broker
+                .assistant_read(&json!({"before":0,"limit":1}))
+                .await
+                .unwrap();
+            if snapshot["accountReady"] == true {
+                break snapshot;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "Worker did not observe the native account becoming ready: {snapshot}"
+            );
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        };
         assert_eq!(logged_in["preparation"]["status"], "ready", "{logged_in}");
+        assert_eq!(logged_in["accountFresh"], true);
+        assert_eq!(logged_in["ready"], true);
+        assert_eq!(logged_in["acceptingMessages"], true);
+        assert!(logged_in["error"].is_null(), "{logged_in}");
+        assert!(logged_in["preparation"]["recoveryAction"].is_null());
+        assert_eq!(logged_in["assistantId"], first["assistantId"]);
+        assert_eq!(logged_in["runtimeId"], first["runtimeId"]);
         let runtime = f.controller.ensure(&f.profile).await.unwrap();
         let info = runtime
             .request(json!("inspect"), "fixture/info", json!({}))

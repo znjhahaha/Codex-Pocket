@@ -38,7 +38,9 @@ fn assistant_storage_folder_defaults_override_and_legacy_dedup_keep_task_cwd() {
     crate::assistant::conversation_storage::set_default_folder(f.root.path(),default.to_str().unwrap()).unwrap();
     let a=f.service.create_conversation("default",None,1).unwrap();
     let b=f.service.create_conversation_in_folder("chosen",None,Some(chosen.to_str().unwrap()),2).unwrap();
-    assert_eq!(a.folder,Some(default));assert_eq!(b.folder,Some(chosen));
+    // Storage records canonical paths; Windows TEMP may use an 8.3 short name.
+    assert_eq!(a.folder,Some(dunce::canonicalize(default).unwrap()));
+    assert_eq!(b.folder,Some(dunce::canonicalize(chosen).unwrap()));
     assert!(f.service.create_conversation_in_folder("chosen",None,Some(f.root.path().to_str().unwrap()),2).is_err());
     let project=dunce::canonicalize(f.root.path().join("work")).unwrap();
     let receipt=f.service.in_conversation(&b.id,|s|s.apply("task-cwd",Command::CreateTask{prompt:"Read project".into(),directory:project.clone(),writes:false,not_before_ms:1},3)).unwrap();

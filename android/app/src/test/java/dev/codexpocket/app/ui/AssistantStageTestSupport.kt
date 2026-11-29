@@ -49,9 +49,16 @@ internal fun ComposeTestRule.scrollAssistantChatTo(tag: String): SemanticsNodeIn
 
 /** Secondary work actions are available only after opening that work's menu. */
 internal fun ComposeTestRule.openAssistantWorkMenu(taskId: String, listTag: String = "assistant-chat-list") {
-    onNodeWithTag(listTag).performScrollToNode(hasTestTag("assistant-work-more:$taskId"))
+    val list = onNodeWithTag(listTag)
+    val button = onNodeWithTag("assistant-work-more:$taskId")
+    list.performScrollToNode(hasTestTag("assistant-work-more:$taskId"))
     settleAssistantFrames()
-    onNodeWithTag("assistant-work-more:$taskId").performClick()
+    // The chat deliberately scrolls behind floating chrome. ScrollToNode can leave
+    // a card under the progress bar, so bring its button into the middle before tapping.
+    val offset = button.fetchSemanticsNode().boundsInRoot.center.y - list.fetchSemanticsNode().boundsInRoot.center.y
+    list.performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.ScrollBy) { it(0f, offset) }
+    settleAssistantFrames()
+    button.assertIsDisplayed().performClick()
     settleAssistantFrames()
 }
 

@@ -73,6 +73,8 @@ class StashCaptureActivity : ComponentActivity() {
 }
 
 class StashTileService : TileService() {
+    // The Intent overload is required below API 34; newer devices use PendingIntent.
+    @android.annotation.SuppressLint("StartActivityAndCollapseDeprecated")
     @Suppress("DEPRECATION")
     override fun onClick() {
         super.onClick()

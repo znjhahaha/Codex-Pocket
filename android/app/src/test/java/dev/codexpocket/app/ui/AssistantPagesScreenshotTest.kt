@@ -28,6 +28,9 @@ class AssistantPagesScreenshotTest {
 
     private fun render(name: String, theme: String, font: Float, state: AssistantUiState = fx.pages(), steps: () -> Unit) {
         compose.mainClock.autoAdvance = false
+        // These pictures do not inspect traces. Robolectric retains every completed
+        // Compose trace section until reset, otherwise the gallery exhausts its heap.
+        compose.runOnIdle { org.robolectric.shadows.ShadowTrace.reset() }
         compose.activity.runOnUiThread { compose.activity.setContent { PocketTheme(theme) {
             view = LocalView.current
             val density = LocalDensity.current
@@ -40,8 +43,15 @@ class AssistantPagesScreenshotTest {
             }
         } } }
         compose.settleAssistantFrames()
-        steps()
-        compose.settleAssistantFrames()
+        try {
+            steps()
+            compose.settleAssistantFrames()
+        } finally {
+            capture(name)
+        }
+    }
+
+    private fun capture(name: String) {
         compose.runOnIdle {
             val bitmap = android.graphics.Bitmap.createBitmap(view.width, view.height, android.graphics.Bitmap.Config.ARGB_8888)
             view.draw(android.graphics.Canvas(bitmap))
@@ -56,9 +66,15 @@ class AssistantPagesScreenshotTest {
         list.performScrollToIndex(0)
         compose.settleAssistantFrames(4)
         repeat(40) {
-            if (compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()) {
-                compose.onNodeWithTag(tag).performScrollTo()
+            // Lazy items may already have semantics while still below the viewport.
+            if (compose.onNodeWithTag(tag).isDisplayed()) {
+                // performScrollTo synchronously waits for bring-into-view, which
+                // cannot settle while this gallery's animation clock is frozen.
+                val offset = compose.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot.center.y -
+                    list.fetchSemanticsNode().boundsInRoot.center.y
+                list.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, offset) }
                 compose.settleAssistantFrames()
+                compose.onNodeWithTag(tag).assertIsDisplayed()
                 return
             }
             list.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 300f) }
