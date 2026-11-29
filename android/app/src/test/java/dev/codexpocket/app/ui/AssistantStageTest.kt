@@ -310,17 +310,22 @@ class AssistantStageTest {
         compose.settleAssistantFrames()
         compose.onNodeWithTag("assistant-message:${comment.id}").assertIsDisplayed()
         compose.onNodeWithTag("assistant-typing").assertIsDisplayed()
+        // Markdown is parsed on Dispatchers.Default, outside the Compose frame
+        // clock. The bubble can be laid out before its Android TextView is ready.
+        compose.waitUntil(5_000) { rendered(comment.text) == 1 }
         assertEquals(1, rendered(comment.text))
         compose.runOnIdle { state = state.copy(messages = state.messages + AssistantChatMessage(comment.id,"Assistant","我先读",fx.At+3_000,"c2"),
             streamingCoordinatorMessages = listOf(comment,answer)) }
         compose.settleAssistantFrames()
         compose.onNodeWithTag("assistant-message:${answer.id}").assertIsDisplayed()
+        compose.waitUntil(5_000) { rendered(comment.text) == 1 && rendered(answer.text) == 1 }
         assertEquals(1, rendered(comment.text)); assertEquals(1, rendered(answer.text))
         compose.runOnIdle { state = state.copy(messages = state.messages.filterNot {it.operationId=="c2"} + listOf(comment,answer).mapIndexed { index,item ->
             AssistantChatMessage(item.id,"Assistant",item.text,fx.At+3_000+index,"c2") },
             snapshot=state.snapshot!!.copy(operations=state.snapshot!!.operations.map {if(it.id=="c2") it.copy(phase=AssistantOperationPhase.Completed) else it})).withoutStream() }
         compose.settleAssistantFrames()
         compose.onNodeWithTag("assistant-typing").assertDoesNotExist()
+        compose.waitUntil(5_000) { rendered(comment.text) == 1 && rendered(answer.text) == 1 }
         assertEquals(1, rendered(comment.text)); assertEquals(1, rendered(answer.text))
         assertTrue(actions.isEmpty())
     }
