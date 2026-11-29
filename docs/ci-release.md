@@ -1,5 +1,22 @@
 # Release workflows
 
+## Everyday checks
+
+Pushes to `main` and `codex/*`, and pull requests, run the lightweight **Checks**
+workflow. Documentation-only changes do not start it. Its two jobs cover:
+
+- Windows: locked Rust compilation, core tests, frontend tests and build, and
+  release routing/signing fixtures. Rust check output is cached across runs.
+- Android: Kotlin compilation, wire tests, and the repository/settings/reconnect
+  tests for messaging and recovery. No native P2P rebuild or screenshot suite.
+
+Run **Full checks** manually from Actions when a change needs broader validation.
+It retains the previous Windows integration and browser tests, Android full unit
+suite and lint, native P2P fixtures, installer checks, and relay container build.
+These checks are no longer repeated on every push or inside release packaging.
+
+## Build and publish
+
 Push a version tag to build a full release draft. The tag must match the versions
 in `Cargo.toml` and `desktop/package.json`. Review the resulting assets before
 publishing the draft.
@@ -8,8 +25,11 @@ An already published release is immutable. The **Release draft** workflow checks
 its metadata and exits without rebuilding or replacing its assets. This also
 supports component releases uploaded and published outside that workflow.
 To inspect an existing release with the current workflow, run **Release draft**
-from `main` and supply its version tag. A new or draft release still runs all
-packaging checks against the selected tag's source.
+from `main` and supply its version tag. A new or draft release builds the selected
+tag's source. CD passes `-SkipTests` to `scripts/ci-release.ps1`: it builds the
+release binaries, signs and packages them without repeating CI's test suites.
+Direct script callers retain the original full-test behavior unless they also
+select `-SkipTests`.
 
 The full draft includes the signed ARM64 APK, Windows installer and update package,
 source archive, and relay image archive. The Android package retains the on-demand
@@ -21,8 +41,9 @@ app does not rebuild or relabel those binaries.
 A green routing check for an already published version does not validate packaging.
 Full CD acceptance requires the `windows_android`, `relay`, and `draft` jobs to
 succeed for a new tag, followed by actual relay publication after the draft is
-published. The existing host checks run before signing and packaging; no phone or
-emulator is started by these workflows.
+published. Version consistency, the original APK signing identity, APK runtime
+contents, Windows update signatures and package inventories are still checked.
+No phone or emulator is started by these workflows.
 
 **Publish approved relay** runs after publication. It publishes the versioned
 relay archive only when both `codex-pocket-<version>-relay-amd64.tar.gz` and
@@ -47,5 +68,5 @@ approved public key and allowed hosts. No per-version asset-base variable is
 needed.
 
 Run `python -m unittest discover -s scripts -p test_release_state.py` to check
-release routing. The ordinary **Checks** workflow runs these tests alongside the
-relay build and retains the existing Android and Windows checks.
+release routing. The ordinary **Checks** workflow runs these tests; the relay
+container build runs in **Full checks** and in release packaging.

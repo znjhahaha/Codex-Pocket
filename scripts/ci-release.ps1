@@ -1,7 +1,7 @@
 #requires -Version 7.0
 [CmdletBinding()]
 param([Parameter(Mandatory)][string]$OutputDirectory,
-    [string]$OnDeviceRuntime,[string[]]$OnDeviceAbis)
+    [string]$OnDeviceRuntime,[string[]]$OnDeviceAbis,[switch]$SkipTests)
 $ErrorActionPreference='Stop'
 $root=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $OutputDirectory=$ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
@@ -32,27 +32,31 @@ try {
     Remove-Item Env:POCKET_SIGNING_PASSWORD
     Push-Location $root
     try {
-        # Managed-runtime tests copy a real isolated host and run fake native peers.
-        # Match the ordinary Checks job instead of depending on a runner-local host.
         & cargo fetch --locked --manifest-path crates/runtime-host/Cargo.toml
         if ($LASTEXITCODE -ne 0) { throw 'Runtime Host locked dependency fetch failed.' }
         & cargo fetch --locked --manifest-path crates/runtime-ipc/Cargo.toml
         if ($LASTEXITCODE -ne 0) { throw 'Runtime IPC locked dependency fetch failed.' }
-        & cargo build --locked --manifest-path crates/runtime-host/Cargo.toml --all-features --bins --target-dir crates/runtime-host/target
-        if ($LASTEXITCODE -ne 0) { throw 'Runtime Host fixture build failed.' }
-        $env:MANAGED_RUNTIME_TEST_HOST=Join-Path $root 'crates/runtime-host/target/debug/pocket-runtime-host.exe'
-        & cargo test --locked --workspace
-        if ($LASTEXITCODE -ne 0) { throw 'Native regression tests failed.' }
-        & cargo test --locked --manifest-path desktop/Cargo.toml -p pocket-desktop-runtime
-        if ($LASTEXITCODE -ne 0) { throw 'Desktop runtime tests failed.' }
-        & ./android/gradlew.bat -p android :wire:test :app:testDebugUnitTest :app:lintDebug --no-daemon
-        if ($LASTEXITCODE -ne 0) { throw 'Android host checks failed.' }
-        $buildArguments=@{SigningDirectory=$signing;OutputDirectory=$OutputDirectory;UpdateTrustPath=(Join-Path $signing 'update-trust.json')}
+        if (-not $SkipTests) {
+            # Managed-runtime tests copy a real isolated host and run fake native peers.
+            # Match the full Checks job instead of depending on a runner-local host.
+            & cargo build --locked --manifest-path crates/runtime-host/Cargo.toml --all-features --bins --target-dir crates/runtime-host/target
+            if ($LASTEXITCODE -ne 0) { throw 'Runtime Host fixture build failed.' }
+            $env:MANAGED_RUNTIME_TEST_HOST=Join-Path $root 'crates/runtime-host/target/debug/pocket-runtime-host.exe'
+            & cargo test --locked --workspace
+            if ($LASTEXITCODE -ne 0) { throw 'Native regression tests failed.' }
+            & cargo test --locked --manifest-path desktop/Cargo.toml -p pocket-desktop-runtime
+            if ($LASTEXITCODE -ne 0) { throw 'Desktop runtime tests failed.' }
+            & ./android/gradlew.bat -p android :wire:test :app:testDebugUnitTest :app:lintDebug --no-daemon
+            if ($LASTEXITCODE -ne 0) { throw 'Android host checks failed.' }
+        }
+        $buildArguments=@{SigningDirectory=$signing;OutputDirectory=$OutputDirectory;UpdateTrustPath=(Join-Path $signing 'update-trust.json');SkipTests=$SkipTests}
         if ($PSBoundParameters.ContainsKey('OnDeviceRuntime')) { $buildArguments.OnDeviceRuntime=$OnDeviceRuntime }
         if ($PSBoundParameters.ContainsKey('OnDeviceAbis')) { $buildArguments.OnDeviceAbis=$OnDeviceAbis }
         & ./scripts/build-release.ps1 @buildArguments
-        & cargo test --locked --manifest-path desktop/Cargo.toml -p pocket-desktop
-        if ($LASTEXITCODE -ne 0) { throw 'Desktop native command checks failed.' }
+        if (-not $SkipTests) {
+            & cargo test --locked --manifest-path desktop/Cargo.toml -p pocket-desktop
+            if ($LASTEXITCODE -ne 0) { throw 'Desktop native command checks failed.' }
+        }
         $manifest=Get-Content -LiteralPath (Join-Path $OutputDirectory 'release-manifest.json') -Raw | ConvertFrom-Json
         if ($manifest.build.apkSignerSha256 -ne $env:POCKET_EXPECTED_SIGNER.ToLowerInvariant()) { throw 'APK signer differs from the approved original certificate.' }
         & ./scripts/package-windows-release.ps1 -ReleaseDirectory $OutputDirectory -PrivateKeyPath (Join-Path $signing 'update-key.pem') -TrustPath (Join-Path $signing 'update-trust.json') -AssetBase $env:POCKET_UPDATE_ASSET_BASE
