@@ -84,18 +84,18 @@ class PocketAssistantIntegrationTest {
         file.outputStream().use {assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG,100,it))}
     }
 
-    @Test fun realBottomPocketEntryIsSixtyDpAndCloseReturnsToAttentionTab()=fixture {_,_->
-        compose.onNodeWithTag("home-tab-attention").performClick().assertIsSelected()
+    @Test fun realBottomPocketEntryIsSixtyDpAndCloseReturnsToStashTab()=fixture {_,_->
+        compose.onNodeWithTag("home-tab-stash").performClick().assertIsSelected()
         compose.onNodeWithTag("assistant-pocket-button").assertWidthIsEqualTo(60.dp).assertHeightIsEqualTo(60.dp).assertHasClickAction()
-        screenshot("root-attention-before")
+        screenshot("root-stash-before")
         compose.onNodeWithTag("assistant-pocket-button").performClick()
         compose.onNodeWithTag("assistant-workspace").assertIsDisplayed()
         compose.onNodeWithText("服务已就绪").assertDoesNotExist()
         screenshot("root-assistant-open")
         compose.onNodeWithTag("assistant-back").performClick()
         compose.onNodeWithTag("assistant-workspace").assertDoesNotExist()
-        compose.onNodeWithTag("home-tab-attention").assertIsSelected()
-        screenshot("root-attention-returned")
+        compose.onNodeWithTag("home-tab-stash").assertIsSelected()
+        screenshot("root-stash-returned")
     }
 
     @Test fun actualAndroidBackDispatcherReturnsToManagementTab()=fixture {_,_->
@@ -146,8 +146,8 @@ class PocketAssistantIntegrationTest {
         } finally {readGate.unlock()}
     }
 
-    @Test fun childPageBackButtonReturnsToChatBeforeClosingToAttentionTab()=fixture(true) {_,_->
-        compose.onNodeWithTag("home-tab-attention").performClick().assertIsSelected()
+    @Test fun childPageBackButtonReturnsToChatBeforeClosingToStashTab()=fixture(true) {_,_->
+        compose.onNodeWithTag("home-tab-stash").performClick().assertIsSelected()
         compose.onNodeWithTag("assistant-pocket-button").performClick()
         compose.onNodeWithTag(AssistantDraft).performTextInput("往返后继续填写")
         listOf("Memory","Settings").forEach {page->
@@ -160,13 +160,13 @@ class PocketAssistantIntegrationTest {
         }
         compose.onNodeWithTag("assistant-back").performClick()
         compose.onNodeWithTag("assistant-workspace").assertDoesNotExist()
-        compose.onNodeWithTag("home-tab-attention").assertIsSelected()
+        compose.onNodeWithTag("home-tab-stash").assertIsSelected()
     }
 
     @Test fun offlineCachedDraftSurvivesClosingAndReopeningTheRealAssistantWithoutDispatch()=fixture(true) {repo,db->
         val transport=RecordingOfflineConnection()
         assign(repo,"client",transport)
-        compose.onNodeWithTag("home-tab-attention").performClick().assertIsSelected()
+        compose.onNodeWithTag("home-tab-stash").performClick().assertIsSelected()
         compose.onNodeWithTag("assistant-pocket-button").performClick()
         compose.waitForIdle()
         compose.waitUntil(5_000) {repo.state.value.assistant.error!=null}
@@ -181,7 +181,7 @@ class PocketAssistantIntegrationTest {
         compose.onNodeWithTag("assistant-back").performClick()
         compose.onNodeWithTag("assistant-workspace").assertDoesNotExist()
         compose.onNodeWithTag(AssistantDraft).assertDoesNotExist()
-        compose.onNodeWithTag("home-tab-attention").assertIsSelected()
+        compose.onNodeWithTag("home-tab-stash").assertIsSelected()
 
         compose.onNodeWithTag("assistant-pocket-button").performClick()
         compose.onNodeWithTag("assistant-workspace").assertIsDisplayed()
@@ -193,7 +193,7 @@ class PocketAssistantIntegrationTest {
         compose.onNodeWithTag(AssistantDraft).performTextReplacement(revised)
         compose.runOnIdle {compose.activity.onBackPressedDispatcher.onBackPressed()}
         compose.onNodeWithTag("assistant-workspace").assertDoesNotExist()
-        compose.onNodeWithTag("home-tab-attention").assertIsSelected()
+        compose.onNodeWithTag("home-tab-stash").assertIsSelected()
         compose.onNodeWithTag("assistant-pocket-button").performClick()
         compose.onNodeWithTag(AssistantDraft).assertIsEnabled().assertTextEquals(revised)
         compose.onNodeWithTag(AssistantSend).assertIsNotEnabled()

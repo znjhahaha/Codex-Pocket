@@ -177,11 +177,6 @@ async fn connect(
     let committed = cursor.after;
     let initial = replay(&mut event_client, &mut cursor, fresh_attachment).await?;
     let reconciliation_required = initial.reconciliation_required;
-    let mut requests = Vec::new();
-    for _ in 0..REQUEST_CLIENTS {
-        requests.push(HostClient::attach(&descriptor).await?);
-    }
-    let response_client = HostClient::attach(&descriptor).await?;
     let (tx, rx) = mpsc::channel(128);
     let (response_tx, response_rx) = mpsc::channel(64);
     let (stop, stopped) = watch::channel(false);
@@ -190,9 +185,9 @@ async fn connect(
     let sequence = Arc::new(AtomicU64::new(committed));
     let connection_id = uuid::Uuid::new_v4().to_string();
     let rx = Arc::new(Mutex::new(rx));
-    for client in requests {
+    for _ in 0..REQUEST_CLIENTS {
         tokio::spawn(request_worker(
-            client,
+            descriptor.clone(),
             rx.clone(),
             events.clone(),
             descriptor.runtime_id.clone(),
@@ -202,7 +197,7 @@ async fn connect(
         ));
     }
     tokio::spawn(response_worker(
-        response_client,
+        descriptor.clone(),
         response_rx,
         stop.clone(),
         stopped.clone(),
@@ -301,7 +296,7 @@ async fn connect(
 }
 
 async fn request_worker(
-    mut client: HostClient,
+    descriptor: Descriptor,
     rx: Arc<Mutex<mpsc::Receiver<Outgoing>>>,
     events: mpsc::Sender<NativeEvent>,
     runtime_id: String,
@@ -316,8 +311,14 @@ async fn request_worker(
         };
         let result = tokio::select! {
             _ = stopped.changed() => Err(RpcFailure::Disconnected),
-            _ = reply.closed() => { stop.send_replace(true); break; },
-            result = client.request(value["id"].clone(), value["method"].as_str().unwrap_or(""), value["params"].clone()) => {
+            _ = reply.closed() => { continue; },
+            result = async {
+                // A cancelled read or uncertain write owns only this socket.
+                // Preserve its receipt; never resend it or detach the independent
+                // event observer. Idle sockets cannot accumulate native broadcasts.
+                let mut client = HostClient::attach(&descriptor).await?;
+                client.request(value["id"].clone(), value["method"].as_str().unwrap_or(""), value["params"].clone()).await
+            } => {
                 match result {
                     Ok(value) => if let Some(error) = value.get("error") { Err(RpcFailure::Native(error.clone())) } else { Ok(value["result"].clone()) },
                     Err(error) if error.is::<pocket_runtime_ipc::client::AdmissionRejected>() => {
@@ -327,7 +328,7 @@ async fn request_worker(
                         Err(RpcFailure::Native(json!({"code":"reconciliation_required",
                             "notDispatched":true,"message":error.to_string()})))
                     },
-                    Err(_) => { stop.send_replace(true); Err(RpcFailure::Timeout) }, // Outcome unknown; never resubmit.
+                    Err(_) => Err(RpcFailure::Timeout), // Outcome unknown; never resubmit.
                 }
             }
         };
@@ -366,7 +367,7 @@ async fn request_worker(
 }
 
 async fn response_worker(
-    mut client: HostClient,
+    descriptor: Descriptor,
     mut rx: mpsc::Receiver<Outgoing>,
     stop: watch::Sender<bool>,
     mut stopped: watch::Receiver<bool>,
@@ -380,10 +381,12 @@ async fn response_worker(
         };
         let result = tokio::select! {
             _ = stopped.changed() => Err(RpcFailure::Disconnected),
-            result = client.respond(value["id"].clone(), json!({"result":value["result"]})) => {
+            result = async {
+                HostClient::attach(&descriptor).await?.respond(value["id"].clone(), json!({"result":value["result"]})).await
+            } => {
                 match result {
                     Ok(receipt) if receipt.generation == generation && receipt.state == "completed" => Ok(()),
-                    _ => { stop.send_replace(true); Err(RpcFailure::Timeout) },
+                    _ => Err(RpcFailure::Timeout), // Original answer stays unknown; no retry.
                 }
             }
         };
@@ -425,73 +428,80 @@ mod admission_tests {
     use pocket_runtime_ipc::{PROTOCOL, read_frame, write_frame};
     use tokio::io::BufReader;
 
+    async fn request_peer(listener:&tokio::net::TcpListener, descriptor:&Descriptor)
+        -> (tokio::io::BufReader<tokio::net::tcp::OwnedReadHalf>,tokio::net::tcp::OwnedWriteHalf,Value) {
+        let (socket,_)=listener.accept().await.unwrap();
+        let (read,mut write)=socket.into_split();
+        let mut read=BufReader::new(read);
+        let auth=read_frame(&mut read).await.unwrap().unwrap();
+        assert_eq!(auth["generation"],descriptor.generation);
+        let health=read_frame(&mut read).await.unwrap().unwrap();
+        assert_eq!(health["method"],"host/status");
+        write_frame(&mut write,&json!({"id":health["id"],"result":{
+            "protocol":PROTOCOL,"runtimeId":descriptor.runtime_id,"generation":descriptor.generation,
+            "pid":descriptor.pid,"nativePid":descriptor.native_pid,"hostProcess":descriptor.host_process,
+            "nativeProcess":descriptor.native_process,"initialized":true,
+            "capabilities":pocket_runtime_ipc::Capabilities::default(),"activeTurns":0,
+            "pendingRequests":0,"reconciliationRequired":true}})).await.unwrap();
+        let request=read_frame(&mut read).await.unwrap().unwrap();
+        assert_eq!(request["method"],"host/request");
+        (read,write,request)
+    }
+
     #[tokio::test]
-    async fn managed_admission_refusal_is_definite_and_keeps_the_request_worker_connected() {
-        for proven in [true, false] {
-            let home = tempfile::tempdir().unwrap();
-            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-            let process = NativeProcess::capture(std::process::id()).unwrap();
-            let descriptor = Descriptor {
-                protocol: PROTOCOL, runtime_id: "fixture".into(), generation: uuid::Uuid::new_v4().to_string(),
-                pid: process.pid, native_pid: process.pid, host_process: Some(process.clone()),
-                native_process: Some(process), port: listener.local_addr().unwrap().port(),
-                token: "a".repeat(64), config_home: home.path().into(), source: "cli".into(),
+    async fn managed_request_refusal_unknown_and_cancelled_read_keep_observer_and_never_replay() {
+        for mode in ["proven", "unknown", "cancelled"] {
+            let home=tempfile::tempdir().unwrap();
+            let listener=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let process=NativeProcess::capture(std::process::id()).unwrap();
+            let descriptor=Descriptor {
+                protocol:PROTOCOL,runtime_id:"fixture".into(),generation:uuid::Uuid::new_v4().to_string(),
+                pid:process.pid,native_pid:process.pid,host_process:Some(process.clone()),
+                native_process:Some(process),port:listener.local_addr().unwrap().port(),
+                token:"a".repeat(64),config_home:home.path().into(),source:"cli".into(),
             };
-            let host = tokio::spawn({
-                let descriptor = descriptor.clone();
-                async move {
-                    let (socket, _) = listener.accept().await.unwrap();
-                    let (read, mut write) = socket.into_split();
-                    let mut read = BufReader::new(read);
-                    let auth = read_frame(&mut read).await.unwrap().unwrap();
-                    assert_eq!(auth["generation"], descriptor.generation);
-                    let health = read_frame(&mut read).await.unwrap().unwrap();
-                    assert_eq!(health["method"], "host/status");
-                    write_frame(&mut write, &json!({"id":health["id"],"result":{
-                        "protocol":PROTOCOL,"runtimeId":descriptor.runtime_id,"generation":descriptor.generation,
-                        "pid":descriptor.pid,"nativePid":descriptor.native_pid,
-                        "hostProcess":descriptor.host_process,"nativeProcess":descriptor.native_process,
-                        "initialized":true,"capabilities":pocket_runtime_ipc::Capabilities::default(),
-                        "activeTurns":0,"pendingRequests":0,"reconciliationRequired":true}})).await.unwrap();
-                    let request = read_frame(&mut read).await.unwrap().unwrap();
-                    assert_eq!(request["method"], "host/request");
-                    assert_eq!(request["params"]["request"]["id"], "blocked-create");
-                    let mut error = json!({"code":"reconciliation_required"});
-                    if proven { error["notDispatched"] = json!(true); }
-                    write_frame(&mut write, &json!({"id":request["id"],"error":error})).await.unwrap();
-                    if proven {
-                        let request = read_frame(&mut read).await.unwrap().unwrap();
-                        assert_eq!(request["params"]["request"]["method"], "thread/list");
-                        write_frame(&mut write, &json!({"id":request["id"],"result":{
-                            "generation":descriptor.generation,"state":"completed","response":{
-                                "id":request["params"]["request"]["id"],"result":{"data":[]}}}})).await.unwrap();
-                    }
+            let (seen,saw)=tokio::sync::oneshot::channel();
+            let host=tokio::spawn({let descriptor=descriptor.clone();async move {
+                let (mut read,mut write,request)=request_peer(&listener,&descriptor).await;
+                assert_eq!(request["params"]["request"]["id"],"original");
+                let _=seen.send(());
+                if mode=="cancelled" {
+                    assert!(tokio::time::timeout(Duration::from_secs(3),read_frame(&mut read)).await.unwrap().unwrap().is_none());
+                } else {
+                    let mut error=json!({"code":"reconciliation_required"});
+                    if mode=="proven" {error["notDispatched"]=json!(true);}
+                    write_frame(&mut write,&json!({"id":request["id"],"error":error})).await.unwrap();
                 }
-            });
-            let client = HostClient::attach(&descriptor).await.unwrap();
-            let (tx, rx) = mpsc::channel(4);
-            let (events, _events) = mpsc::channel(4);
-            let (stop, stopped) = watch::channel(false);
-            let worker = tokio::spawn(request_worker(client, Arc::new(Mutex::new(rx)), events,
-                "fixture".into(), "connection".into(), stop.clone(), stopped));
-            let (reply, result) = tokio::sync::oneshot::channel();
-            tx.send(Outgoing::Request {value: json!({"id":"blocked-create","method":"thread/start","params":{"cwd":home.path()}}), reply}).await.unwrap();
-            let result = tokio::time::timeout(Duration::from_secs(3), result).await.unwrap().unwrap();
-            if proven {
-                let Err(RpcFailure::Native(error)) = result else { panic!("proven refusal lost dispatch certainty: {result:?}"); };
-                assert_eq!(error["code"], "reconciliation_required");
-                assert_eq!(error["notDispatched"], true);
-                assert!(!*stop.borrow());
-                let (reply, result) = tokio::sync::oneshot::channel();
-                tx.send(Outgoing::Request {value: json!({"id":"after-refusal","method":"thread/list","params":{}}), reply}).await.unwrap();
-                assert_eq!(tokio::time::timeout(Duration::from_secs(3), result).await.unwrap().unwrap().unwrap(), json!({"data":[]}));
-            } else {
-                assert!(matches!(result, Err(RpcFailure::Timeout)), "an old Host error proves no dispatch boundary");
-                assert!(*stop.borrow());
+                drop(read);drop(write);
+                let (_,mut write,request)=request_peer(&listener,&descriptor).await;
+                assert_eq!(request["params"]["request"]["id"],"independent-read","Never replay the cancelled/uncertain original");
+                assert_eq!(request["params"]["request"]["method"],"thread/list");
+                write_frame(&mut write,&json!({"id":request["id"],"result":{
+                    "generation":descriptor.generation,"state":"completed","response":{
+                        "id":"independent-read","result":{"data":[]}}}})).await.unwrap();
+            }});
+            let (tx,rx)=mpsc::channel(4);
+            let (events,_events)=mpsc::channel(4);
+            let (stop,stopped)=watch::channel(false);
+            let worker=tokio::spawn(request_worker(descriptor,Arc::new(Mutex::new(rx)),events,
+                "fixture".into(),"connection".into(),stop.clone(),stopped));
+            let (reply,result)=tokio::sync::oneshot::channel();
+            tx.send(Outgoing::Request{value:json!({"id":"original","method":if mode=="cancelled" {"thread/read"} else {"thread/start"},"params":{}}),reply}).await.unwrap();
+            tokio::time::timeout(Duration::from_secs(3),saw).await.unwrap().unwrap();
+            if mode=="cancelled" {drop(result);} else {
+                let result=tokio::time::timeout(Duration::from_secs(3),result).await.unwrap().unwrap();
+                if mode=="proven" {
+                    let Err(RpcFailure::Native(error))=result else {panic!("Dispatch certainty lost: {result:?}");};
+                    assert_eq!(error["notDispatched"],true);
+                } else {assert!(matches!(result,Err(RpcFailure::Timeout)));}
             }
+            assert!(!*stop.borrow(),"{mode} must affect only the caller, not the independent observer");
+            let (reply,result)=tokio::sync::oneshot::channel();
+            tx.send(Outgoing::Request{value:json!({"id":"independent-read","method":"thread/list","params":{}}),reply}).await.unwrap();
+            assert_eq!(tokio::time::timeout(Duration::from_secs(3),result).await.unwrap().unwrap().unwrap(),json!({"data":[]}));
+            assert!(!*stop.borrow());
             stop.send_replace(true);
-            worker.await.unwrap();
-            host.await.unwrap();
+            worker.await.unwrap();host.await.unwrap();
         }
     }
 }

@@ -45,9 +45,9 @@ class AssistantChatNavigationTest {
             compose.activity.setContent {
                 PocketTheme("light") {
                     CompositionLocalProvider(LocalPocketGlass provides false) {
-                        AssistantScreen(state(), emptyList(), runtimes, workspaces,
+                        PocketOverlayHost { AssistantScreen(state(), emptyList(), runtimes, workspaces,
                             { actions += it }, { runtime, thread -> opens += runtime to thread }, onBack,
-                            nowMs = 1_893_456_000_000L, connected = connected)
+                            nowMs = 1_893_456_000_000L, connected = connected) }
                     }
                 }
             }
@@ -264,39 +264,34 @@ class AssistantChatNavigationTest {
         assertEquals(0, exits)
     }
 
-    @Test fun allTasksMenuShowsCompactCardsAndOpeningOneDoesNotExecuteIt() {
+    @Test fun allTasksMenuOpensNativeWorkOnceAndKeepsStopInItsMenu() {
         val actions = mutableListOf<AssistantAction>()
         val opens = mutableListOf<Pair<String, String>>()
         content({ AssistantUiState(snapshot) }, actions, opens)
         compose.openAssistantPage("Tasks")
-        compose.onNodeWithTag("assistant-task:task").assertIsDisplayed()
-        compose.onNodeWithTag("assistant-task-stop:task").assertIsDisplayed().assertIsEnabled()
+        compose.onNodeWithTag("assistant-work-open:task").assertIsDisplayed().assertHasClickAction()
+        compose.onNodeWithTag("assistant-job-stop:task").assertDoesNotExist()
         compose.onNodeWithText("真实任务详情").assertDoesNotExist()
-        compose.onNodeWithTag("assistant-task-open:task").assertHasClickAction().performClick()
-        compose.onNodeWithText("真实任务详情").assertIsDisplayed()
-        val page = compose.onNodeWithTag("assistant-task-detail-page:task")
-        page.performScrollToNode(hasTestTag("assistant-task-stop:task"))
-        compose.onNodeWithTag("assistant-task-stop:task").assertIsDisplayed().assertIsEnabled()
-        assertTrue(actions.isEmpty())
-        assertTrue(opens.isEmpty())
-        page.performScrollToNode(hasTestTag("assistant-task-section:Process"))
-        compose.onNodeWithTag("assistant-task-section:Process").performClick()
-        page.performScrollToNode(hasText("完整执行过程"))
-        compose.onNodeWithText("完整执行过程").performClick()
+        compose.onNodeWithTag("assistant-work-open:task").performClick()
         assertEquals(listOf("r" to "native-task"), opens)
+        compose.onNodeWithTag("assistant-task-detail-page:task").assertDoesNotExist()
+        compose.onNodeWithTag("assistant-tasks-list").assertIsDisplayed()
         assertTrue(actions.isEmpty())
-        page.performScrollToNode(hasTestTag("assistant-task-stop:task"))
-        compose.onNodeWithTag("assistant-task-stop:task").performClick()
+        compose.openAssistantWorkMenu("task", "assistant-tasks-list")
+        compose.onNodeWithTag("assistant-job-stop:task").assertIsEnabled().performClick()
         assertTrue(actions.isEmpty())
         compose.onNodeWithText("确认停止").performClick()
         assertEquals("assistant/task/pause", actions.single().method)
         assertEquals("task", actions.single().params.string("taskId"))
+        assertEquals("Opening the stop menu must not open another thread", 1, opens.size)
     }
     @Test fun taskListStopsOnlyTheChosenTaskAfterConfirmation() {
         val actions = mutableListOf<AssistantAction>()
-        content({ AssistantUiState(snapshot.copy(tasks = snapshot.tasks + snapshot.tasks.single().copy(id = "other", prompt = "另一项任务"))) }, actions)
+        content({ AssistantUiState(snapshot.copy(tasks = snapshot.tasks + snapshot.tasks.single().copy(id = "other", prompt = "另一项任务", activeRunId = null))) }, actions)
         compose.openAssistantPage("Tasks")
-        compose.onNodeWithTag("assistant-task-stop:task").performClick()
+        compose.onNodeWithTag("assistant-job-stop:task").assertDoesNotExist()
+        compose.openAssistantWorkMenu("task", "assistant-tasks-list")
+        compose.onNodeWithTag("assistant-job-stop:task").performClick()
         assertTrue(actions.isEmpty())
         compose.onNodeWithText("确认停止").performClick()
         assertEquals("assistant/task/pause", actions.single().method)

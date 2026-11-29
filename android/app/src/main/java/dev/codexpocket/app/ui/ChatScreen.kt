@@ -195,7 +195,8 @@ internal fun ChatScreen(s: PocketState, repo: PocketRepository, onModels: () -> 
             loading = trigger != null && s.supports("references/list") && (!queryMatches || s.advanced.referencesLoading),
             data = if (queryMatches) s.advanced.references else emptyList(),
             error = if (queryMatches) s.advanced.referencesError else null,
-            unsupported = s.advanced.referencesUnsupported, actions = suggestionActions)
+            unsupported = s.advanced.referencesUnsupported, actions = suggestionActions,
+            stash = LocalStash.current?.store?.notes?.collectAsState()?.value.orEmpty())
         var capture by rememberSaveable { mutableStateOf<String?>(null) }
         val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { success ->
             val uri = capture?.let(android.net.Uri::parse)
@@ -385,11 +386,11 @@ internal fun ChatScreen(s: PocketState, repo: PocketRepository, onModels: () -> 
                 }
                 Column(Modifier.align(Alignment.CenterHorizontally).widthIn(max = 752.dp).fillMaxWidth().padding(horizontal = 16.dp)) {
                 s.error?.takeUnless(::automaticConnectionMessage)?.let { Notice(it, error = true, action = stringResource(R.string.dismiss), onAction = repo::clearError) }
-                if (!s.online) Notice(stringResource(R.string.offline_history), action = stringResource(R.string.reconnect), onAction = repo::reconnect)
+                if (!s.online && !s.connectionLoading) Notice(stringResource(R.string.offline_history), action = stringResource(R.string.reconnect), onAction = repo::reconnect)
                 // The visible-conversation observer restores control automatically. Connection
                 // progress belongs in the existing header, never a second blocking banner.
                 // A recovery that cannot proceed on its own explains why once, in place.
-                else if (locationKind != ExecutionTargetKind.ThisPhone && s.conversationRecovery[chat.key]?.terminal == true)
+                else if (s.online && locationKind != ExecutionTargetKind.ThisPhone && s.conversationRecovery[chat.key]?.terminal == true)
                     ConversationRecoveryNotice(s, onRecover = { repo.takeoverHistory(retryBlocked = true) })
                 }
                 }

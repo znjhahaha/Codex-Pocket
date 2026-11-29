@@ -301,7 +301,9 @@ private fun ModelsPage(s: PocketState, onSelect: (NativeModel, String?) -> Unit,
     var query by rememberSaveable(s.selected?.key?.encoded) { mutableStateOf("") }
     var retries by remember { mutableIntStateOf(0) }
     if (!ready) {
-        val status = if (!s.online) ModelCatalogState.Offline else s.modelCatalogState
+        val status = if (s.modelCatalogError != null) ModelCatalogState.Failed
+            else if (s.connectionLoading) ModelCatalogState.Loading
+            else if (!s.online && s.modelCatalogError == null) ModelCatalogState.Offline else s.modelCatalogState
         val message = when (status) {
             ModelCatalogState.Idle -> "尚未读取模型目录"
             ModelCatalogState.Loading -> "正在读取模型目录"

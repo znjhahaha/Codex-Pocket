@@ -161,15 +161,13 @@ impl Server {
                             }
                             Some("routes/read") => Ok(routes.read().await),
                             Some("assistant/status") => Ok(broker.assistant_status().await),
+                            Some("assistant/storage/read") => broker.assistant_storage_read(&request["params"]).await,
+                            Some("assistant/storage/clean") => broker.assistant_storage_clean(&request["params"]).await,
                             Some("assistant/prepare") => {
-                                if request["params"].as_object().is_none_or(|p| p.len() != 1 || p.get("commandId").and_then(Value::as_str).is_none_or(|id| id.is_empty() || id.len() > 128)) {
-                                    Err(anyhow::anyhow!("Invalid assistant preparation request"))
-                                } else {
-                                    match broker.prepare_assistant().await {
+                                    match broker.prepare_assistant_with_folder(&request["params"]).await {
                                         Ok(()) => Ok(broker.assistant_status().await),
                                         Err(error) => Err(error),
                                     }
-                                }
                             },
                             Some(
                                 method @ ("session/preferences"

@@ -233,7 +233,7 @@ class HomeInteractionTest {
         compose.onNodeWithTag("home-settings").assertDoesNotExist()
         compose.onAllNodesWithTag("home-new-chat").assertCountEquals(1)
         compose.onNodeWithText("管理").assertExists()
-        listOf("home-host", "home-header-search", "home-new-chat", "home-tab-chats", "home-tab-attention", "home-tab-devices").forEach { tag ->
+        listOf("home-host", "home-header-search", "home-new-chat", "home-tab-chats", "home-tab-stash", "home-tab-devices").forEach { tag ->
             compose.onNodeWithTag(tag).assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
         }
         compose.onNodeWithTag("home-new-chat").performClick()

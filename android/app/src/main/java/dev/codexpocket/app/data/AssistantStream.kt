@@ -2,6 +2,9 @@ package dev.codexpocket.app.data
 
 import kotlinx.serialization.json.*
 
+/** Public native assistant messages only; reasoning and tool output never enter this list. */
+data class AssistantLiveMessage(val id: String, val text: String)
+
 /** One display-only line about what a dispatched job is doing now. The snapshot stays the only truth. */
 data class AssistantLiveJobStage(val status:String,val stage:String,val stageLabel:String,val activeSubagents:Int,
     val operationId:String,val threadId:String? = null) {
@@ -12,7 +15,7 @@ data class AssistantLiveJobStage(val status:String,val stage:String,val stageLab
 data class AssistantStreamFrame(val runtimeId:String,val epoch:String,val sequence:Long,val kind:String,
     val operationId:String? = null,val taskId:String? = null,val threadId:String? = null,val requestId:String? = null,
     val delta:String = "",val reset:Boolean = false,val status:String = "",val stage:String = "",val stageLabel:String = "",
-    val activeSubagents:Int = 0, val conversationId:String? = null) {
+    val activeSubagents:Int = 0, val conversationId:String? = null, val messages:List<AssistantLiveMessage>? = null) {
     companion object {
         /** Null for anything this client cannot place: a missing identity, a wrong type or an oversized identifier. */
         fun from(o:JsonObject):AssistantStreamFrame? {
@@ -23,7 +26,7 @@ data class AssistantStreamFrame(val runtimeId:String,val epoch:String,val sequen
             if(f.malformed || runtime==null || epoch==null || kind==null || sequence==null || sequence<1) return null
             val frame=when(kind) {
                 "coordinator_delta" -> AssistantStreamFrame(runtime,epoch,sequence,kind,f.id("operationId",true),threadId=f.id("threadId"),
-                    delta=f.text("delta",true).orEmpty().streamTail(),reset=f.flag("reset") ?: false)
+                    delta=f.text("delta",true).orEmpty().streamTail(),reset=f.flag("reset") ?: false,messages=f.messages())
                 "coordinator_done" -> AssistantStreamFrame(runtime,epoch,sequence,kind,f.id("operationId",true),threadId=f.id("threadId"),
                     status=f.word("status",true).orEmpty())
                 "job_stage" -> AssistantStreamFrame(runtime,epoch,sequence,kind,f.id("operationId",true),f.id("taskId"),f.id("threadId"),
@@ -50,6 +53,7 @@ object AssistantStream {
     const val MAX_TEXT=65536
     const val MAX_LABEL=80
     const val MAX_JOBS=256
+    const val MAX_MESSAGES=512
     val TERMINAL=setOf("completed","failed","paused")
     /** Null when the frame is malformed or is not from the runtime this assistant state was read from. */
     fun reduce(state:AssistantUiState,raw:JsonObject):AssistantStreamReduction? {
@@ -77,7 +81,7 @@ fun AssistantUiState.reduceStream(frame:AssistantStreamFrame):AssistantStreamRed
         frame.kind=="coordinator_delta" && operation!=null -> AssistantStreamReduction(when {
             // Frames can trail a snapshot that already holds this turn's final message.
             snapshot.streamFinished(operation) -> if(base.streamingCoordinatorOpId==operation) base.withoutCoordinatorStream() else base
-            else -> base.copy(streamingCoordinatorOpId=operation,streamCoordinatorEnd=0,streamingCoordinatorText=
+            else -> base.copy(streamingCoordinatorOpId=operation,streamCoordinatorEnd=0,streamingCoordinatorMessages=frame.messages,streamingCoordinatorText=
                 ((if(base.streamingCoordinatorOpId==operation && !frame.reset) base.streamingCoordinatorText else "")+frame.delta).streamTail())
         },!contiguous || (frame.conversationId != null && snapshot?.activeCoordinatorOperationId != operation))
         // The text stays until the snapshot read after this frame is stored; see streamReconciled.
@@ -99,7 +103,7 @@ fun AssistantUiState.reduceStream(frame:AssistantStreamFrame):AssistantStreamRed
 /** A new link, worker or sequence starts with nothing held. The revision only grows, so an older read settles nothing newer. */
 fun AssistantUiState.withoutStream():AssistantUiState =
     if(streamingCoordinatorOpId==null && liveJobStages.isEmpty() && streamJobEnds.isEmpty() && lastStreamEpoch==null && lastStreamSequence==0L) this
-    else copy(streamingCoordinatorOpId=null,streamingCoordinatorText="",liveJobStages=emptyMap(),lastStreamEpoch=null,lastStreamSequence=0,
+    else copy(streamingCoordinatorOpId=null,streamingCoordinatorText="",streamingCoordinatorMessages=null,liveJobStages=emptyMap(),lastStreamEpoch=null,lastStreamSequence=0,
         streamCoordinatorEnd=0,streamJobEnds=emptyMap(),streamRevision=streamRevision+1)
 
 /** Notifications were skipped, so every held entry may already be over: the next fresh snapshot replaces what no frame renews. */
@@ -125,7 +129,7 @@ fun AssistantUiState.streamReconciled(previousRuntimeId:String?,mark:Long?):Assi
     return (if(coordinatorOver) withoutCoordinatorStream() else this).let {it.copy(liveJobStages=it.liveJobStages-settled,streamJobEnds=it.streamJobEnds-settled)}
 }
 
-private fun AssistantUiState.withoutCoordinatorStream()=copy(streamingCoordinatorOpId=null,streamingCoordinatorText="",streamCoordinatorEnd=0)
+private fun AssistantUiState.withoutCoordinatorStream()=copy(streamingCoordinatorOpId=null,streamingCoordinatorText="",streamingCoordinatorMessages=null,streamCoordinatorEnd=0)
 private fun AssistantSnapshot?.streamFinished(operation:String)=this?.operations?.any {
     it.id==operation && it.phase in setOf(AssistantOperationPhase.Completed,AssistantOperationPhase.Failed,AssistantOperationPhase.Paused)}==true
 private fun String.streamTail()=if(length<=AssistantStream.MAX_TEXT) this else substring(length-AssistantStream.MAX_TEXT).let {if(it[0].isLowSurrogate()) it.substring(1) else it}
@@ -134,6 +138,29 @@ private fun String.streamLabel()=if(length<=AssistantStream.MAX_LABEL) this else
 /** Absent and null are the same; a present value of the wrong type or size makes the whole frame unusable. */
 private class StreamFields(private val o:JsonObject) {
     var malformed=false
+    fun messages():List<AssistantLiveMessage>? {
+        val raw=o["messages"]?.takeUnless {it is JsonNull} ?: return null
+        val array=raw as? JsonArray
+        if(array==null || array.size>AssistantStream.MAX_MESSAGES) {malformed=true;return null}
+        val ids=mutableSetOf<String>()
+        var remaining=AssistantStream.MAX_TEXT
+        val items=array.mapNotNull { value ->
+            val obj=value as? JsonObject
+            if(obj==null) {malformed=true;return@mapNotNull null}
+            val fields=StreamFields(obj)
+            val id=fields.id("id",true); val text=fields.text("text",true)
+            if(fields.malformed || id==null || text==null || !ids.add(id)) {malformed=true;null}
+            else AssistantLiveMessage(id,text)
+        }
+        // Like the legacy aggregate, keep the newest bounded text without splitting a surrogate.
+        return items.asReversed().mapNotNull { item ->
+            if(remaining==0) null else {
+                val tail=item.text.takeLast(remaining).let { if(it.firstOrNull()?.isLowSurrogate()==true) it.drop(1) else it }
+                remaining-=tail.length
+                item.copy(text=tail)
+            }
+        }.asReversed()
+    }
     private fun string(key:String,required:Boolean):String? {
         val raw=o[key]?.takeUnless {it is JsonNull}
         if(raw==null) {if(required) malformed=true;return null}

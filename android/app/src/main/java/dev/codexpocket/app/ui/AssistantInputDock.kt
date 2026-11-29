@@ -157,9 +157,9 @@ internal fun AssistantInputDock(composer: AssistantComposer, state: AssistantUiS
     val mention = if (composer.target == null) assistantMention(composer.draft) else null
     val offered = mention?.let { (_, query) -> open.filter { query.isBlank() || title(it).contains(query, true) }.take(8) }.orEmpty()
     val files = composer.attachments.files
-    val canSend = connected && snapshot.enabled != null && !state.loading && state.readError == null && snapshot.errorCode.isNullOrBlank() && snapshot.preparationStatus !in setOf("starting", "preparing", "needs_login", "missing_cli", "config", "missing_config", "recoverable_error") && snapshot.paused != true && (composer.draft.isNotBlank() || files.isNotEmpty()) &&
-        "assistant/prepare" !in state.pendingActions && composer.sentId == null && !missingTarget
-    val note = when { snapshot.paused == true -> "助理已暂停"; !connected -> "电脑离线 · 草稿已保存"; else -> null }
+    val canSend = connected && snapshot.enabled != null && !state.loading && state.readError == null && state.preparationFailure == null &&
+        snapshot.paused != true && snapshot.messageWaiting == null && (composer.draft.isNotBlank() || files.isNotEmpty()) && composer.sentId == null && !missingTarget
+    val note = when { snapshot.paused == true -> "助理已暂停"; !connected && LocalConnectionLoading.current -> "正在连接电脑 · 草稿已保存"; !connected -> "电脑离线 · 草稿已保存"; state.preparationFailure != null -> null; else -> snapshot.messageWaiting ?: snapshot.preparationWaiting }
     val currentReply = snapshot.operations.lastOrNull { it.role == "Coordinator" &&
         (snapshot.conversationId == null || it.id == snapshot.activeCoordinatorOperationId) &&
         it.phase in setOf(AssistantOperationPhase.Running, AssistantOperationPhase.Unknown) }
@@ -176,7 +176,6 @@ internal fun AssistantInputDock(composer: AssistantComposer, state: AssistantUiS
     }
     Column(modifier.fillMaxWidth().navigationBarsPadding().padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 8.dp).testTag("assistant-bottom-dock"),
         verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        AssistantModelControls(state, models, connected, modelPanelVisible, act)
         if (offered.isNotEmpty()) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).testTag("assistant-mention-strip"),
             horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             offered.forEach { task -> key(task.id) {
@@ -234,6 +233,7 @@ internal fun AssistantInputDock(composer: AssistantComposer, state: AssistantUiS
                 }
             }
         }
+        AssistantModelControls(state, models, connected, modelPanelVisible, act)
     }
 }
 

@@ -18,15 +18,23 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         if (savedInstanceState == null) receiveShare(intent)
+        val stash = (application as PocketApplication).stash
         setContent {
-            dev.codexpocket.app.ui.ExecutionLocationsRoot(locations)
+            androidx.compose.runtime.CompositionLocalProvider(dev.codexpocket.app.ui.LocalStash provides stash) {
+                dev.codexpocket.app.ui.ExecutionLocationsRoot(locations)
+            }
         }
     }
+    companion object { const val OPEN_STASH = "pocketStash" }
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); setIntent(intent); receiveShare(intent) }
     @Suppress("DEPRECATION")
     private fun receiveShare(intent: Intent?) = lifecycleScope.launch {
         val repository = locations.active.filterNotNull().first()
         if (intent == null) return@launch
+        intent.getIntExtra(OPEN_STASH, 0).takeIf { it > 0 }?.let { id ->
+            (application as PocketApplication).stash.openRequests.value = id
+            intent.removeExtra(OPEN_STASH)
+        }
         intent?.getStringExtra("pocketChat")?.let { encoded ->
             runCatching { dev.codexpocket.app.data.ThreadKey.decode(encoded) }.getOrNull()?.let { locations.openChat(it) }
             intent.removeExtra("pocketChat")

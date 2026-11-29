@@ -242,7 +242,7 @@ class AssistantCollaborationDeviceTest {
     }
 
     @Test fun preparationRetryKeepsDraftAndDoesNotSelectARuntime() = step("preparation_draft") {
-        compose.runOnIdle { state = AssistantUiState(AssistantSnapshot(enabled = false)) }
+        compose.runOnIdle { state = AssistantUiState(AssistantSnapshot(enabled = false, preparationStatus = "recoverable_error")) }
         node(INPUT).performTextReplacement(DRAFT); hideKeyboard()
         node("assistant-prepare").performClick()
         assertEquals("assistant/prepare", actions.single().method); assertTrue(actions.single().params.isEmpty())
@@ -276,21 +276,21 @@ class AssistantCollaborationDeviceTest {
         node(INPUT).performTextReplacement(DRAFT); hideKeyboard()
         scroll(GROUP); node(TASK).assertDoesNotExist(); capture("group-collapsed")
         scroll(GROUP_TOGGLE); node(GROUP_TOGGLE).performClick(); waitForNode(TASK)
-        // A task's card discloses its summary and actions; only its explicit action opens the task's page.
-        node(TASK_OPEN).assertDoesNotExist()
-        scroll(TASK_TOGGLE); node(TASK_TOGGLE).performClick(); waitForNode(TASK_OPEN)
+        node(TASK_OPEN).assertIsDisplayed()
+        node("assistant-group-detail:g").assertDoesNotExist()
         node("assistant-chat-task-title:task", unmerged = true).assertTextEquals("核查资料并引用可验证来源")
         scroll(TASK_OPEN)
         val chatTop = bounds(TASK_OPEN).top
         node(TASK_OPEN).performClick()
-        waitForNode("assistant-task-detail-page:task")
-        node(INPUT).assertDoesNotExist()
-        compose.onAllNodesWithText("核查资料并引用可验证来源").onFirst().assertIsDisplayed()
-        scroll("assistant-task-section:Process"); node("assistant-task-section:Process").performClick()
-        node("assistant-task-section:Process").assertIsSelected()
-        capture("task-process")
-        node("assistant-back").performClick(); assertDraft(DRAFT)
-        assertEquals("Chat reading position survives the task page", chatTop, bounds(TASK_OPEN).top, 2f)
+        assertEquals(listOf(RUNTIME to THREAD),opened)
+        node("assistant-task-detail-page:task").assertDoesNotExist()
+        assertDraft(DRAFT)
+        scroll(TASK_MORE); node(TASK_MORE).performClick()
+        node("assistant-work-brief:task").performClick()
+        compose.onAllNodesWithText("核查资料并引用可验证来源").onLast().assertIsDisplayed()
+        capture("work-brief")
+        compose.onNodeWithContentDescription("关闭").performClick()
+        assertEquals("Chat reading position survives the work brief", chatTop, bounds(TASK_OPEN).top, 2f)
         node("assistant-title-menu").performClick(); node("assistant-menu:Memory").performClick()
         compose.onNodeWithText("保留阅读位置和草稿").assertIsDisplayed(); capture("memory-details")
         node("assistant-back").performClick(); assertDraft(DRAFT)
@@ -299,9 +299,9 @@ class AssistantCollaborationDeviceTest {
         capture("returned-preserved-state")
         scroll(GROUP_TOGGLE); node(GROUP_TOGGLE).performClick(); node(TASK).assertDoesNotExist()
         node(GROUP_TOGGLE).performClick(); waitForNode(TASK)
-        // Both disclosures are remembered: the card is open as it was left.
+        // The group stays expanded, with one direct entry for its work.
         node(TASK_OPEN).assertExists()
-        assertTrue(actions.isEmpty()); assertTrue(opened.isEmpty())
+        assertTrue(actions.isEmpty()); assertEquals(listOf(RUNTIME to THREAD),opened)
     }
 
     @Test fun hardwareGlassLightDarkLargeFontAndReducedMotion() = step("hardware_glass_and_appearance") {
@@ -317,13 +317,12 @@ class AssistantCollaborationDeviceTest {
         compose.runOnIdle { optics = true; theme = "light"; fontScale = 1.4f; reducedMotion = true }
         node(INPUT).performTextReplacement(DRAFT); hideKeyboard(); assertChrome(); assertDraft(DRAFT)
         scroll(GROUP_TOGGLE); node(GROUP_TOGGLE).performClick(); waitForNode(TASK)
-        scroll(TASK_TOGGLE); node(TASK_TOGGLE).performClick(); waitForNode(TASK_OPEN)
-        scroll(TASK_OPEN); node(TASK_OPEN).performClick()
-        waitForNode("assistant-task-detail-page:task")
-        node("assistant-task-section:Overview").assertIsDisplayed()
-        node(INPUT).assertDoesNotExist()
-        capture("font-1_4-task-page")
-        node("assistant-back").performClick(); assertChrome(); assertDraft(DRAFT); capture("font-1_4-reduced-motion")
+        scroll(TASK_MORE); node(TASK_MORE).performClick()
+        node("assistant-work-brief:task").performClick()
+        compose.onAllNodesWithText("核查资料并引用可验证来源").onLast().assertIsDisplayed()
+        capture("font-1_4-work-brief")
+        compose.onNodeWithContentDescription("关闭").performClick()
+        assertChrome(); assertDraft(DRAFT); capture("font-1_4-reduced-motion")
         compose.runOnIdle { fontScale = 1f; reducedMotion = false }
         assertChrome(); assertDraft(DRAFT); assertTrue(actions.isEmpty())
     }
@@ -395,7 +394,7 @@ class AssistantCollaborationDeviceTest {
         assertEquals("assistant/send", dispatched.method)
         assertFalse(dispatched.params.containsKey("taskId"))
         assertNotNull(dispatched.commandId)
-        assertDraft("整理本周行业动态，输出一份可分享的简报")
+        assertDraft("")
         val binding = checkNotNull(dispatched.composerBinding)
         compose.runOnIdle {
             state = productState().copy(sendReceipts = listOf(AssistantSendReceipt(checkNotNull(dispatched.commandId),
@@ -407,12 +406,15 @@ class AssistantCollaborationDeviceTest {
         listOf("assistant-schedules", "assistant-title-menu", "assistant-attention").forEach { node(it).assertIsDisplayed() }
         node("assistant-title-menu").performClick(); node("assistant-menu:Tasks").performClick()
         node("assistant-tasks-pending").performClick()
-        scroll("assistant-task-open:product-task"); node("assistant-task-open:product-task").assertIsDisplayed()
+        scroll("assistant-work-open:product-task"); node("assistant-work-open:product-task").assertIsDisplayed()
         node("assistant-back").performClick(); assertDraft(DRAFT)
         node("assistant-title-menu").performClick(); node("assistant-menu:Tasks").performClick()
-        scroll("assistant-task-open:product-task"); capture("product-task-list")
-        node("assistant-task-open:product-task").performClick()
-        scroll("assistant-approve:product-operation"); capture("product-detail-approval")
+        scroll("assistant-work-open:product-task"); capture("product-task-list")
+        node("assistant-work-open:product-task").performClick()
+        assertEquals(listOf(RUNTIME to THREAD),opened)
+        node("assistant-task-detail-page:product-task").assertDoesNotExist()
+        node("assistant-back").performClick(); assertDraft(DRAFT)
+        scroll("assistant-approve:product-operation"); capture("product-inline-approval")
         node("assistant-approve:product-operation").performClick()
         val approval = actions.last()
         assertEquals("assistant/respond", approval.method)
@@ -454,24 +456,26 @@ class AssistantCollaborationDeviceTest {
                     "# 本周简报\n\n已核对来源，以下内容仅为隔离测试夹具。", null, "product-v1", NOW, "available", THREAD)))
         }
         node("assistant-respond:product-operation").assertDoesNotExist()
-        scroll("assistant-task-section:Artifacts"); node("assistant-task-section:Artifacts").performClick()
-        scroll("assistant-artifact-open:product-text"); node("assistant-artifact-open:product-text").performClick()
-        scroll("assistant-artifact-save"); node("assistant-artifact-share").assertIsDisplayed()
-        capture("product-artifact-preview")
+        scroll("assistant-group-expand:product-goal"); node("assistant-group-expand:product-goal").performClick()
+        scroll("assistant-work-files:product-task"); node("assistant-work-files:product-task").performClick()
         node("assistant-artifact-preview:product-text").assertExists()
-        node("assistant-back").performClick()
-        scroll("assistant-task-section:Artifacts"); node("assistant-task-section:Artifacts").assertIsSelected()
-        node("assistant-back").performClick()
-        node("assistant-tasks-list").assertExists()
+        node("assistant-delivery-position").assertDoesNotExist()
+        node("assistant-delivery-next").assertDoesNotExist()
+        node("assistant-artifact-save").assertDoesNotExist()
+        node("assistant-artifact-more").performClick()
+        node("assistant-artifact-save").assertIsDisplayed()
+        node("assistant-artifact-share").assertIsDisplayed()
+        capture("product-artifact-options")
+        compose.runOnUiThread {activity.onBackPressedDispatcher.onBackPressed()}
+        node("assistant-artifact-preview:product-text").assertExists()
         node("assistant-back").performClick(); assertDraft(DRAFT)
         node("assistant-title-menu").performClick(); node("assistant-menu:Artifacts").performClick()
-        scroll("assistant-artifact-open:product-text"); node("assistant-artifact-open:product-text").performClick()
+        node("assistant-artifact-filter").performTextInput("本周简报")
         node("assistant-artifact-preview:product-text").assertExists()
-        node("assistant-back").performClick()
         node("assistant-artifact-filter").assertExists()
         node("assistant-back").performClick(); assertDraft(DRAFT)
         assertEquals(listOf("assistant/send", "assistant/respond", "assistant/read", "assistant/respond"), actions.map {it.method})
-        assertTrue(opened.isEmpty()); capture("product-returned-main-draft")
+        assertEquals(listOf(RUNTIME to THREAD),opened); capture("product-returned-main-draft")
     }
 
     @Test fun productSchedulesMemoryAndLargeFontReturnToOrigin() = step("product_schedule_memory_large_font") {
@@ -507,9 +511,9 @@ class AssistantCollaborationDeviceTest {
         scroll("assistant-schedule-history:product-schedule"); node("assistant-schedule-history:product-schedule").performClick()
         scroll("assistant-schedule-task:product-run-done"); capture("product-schedule-history")
         node("assistant-schedule-task:product-run-done").performClick()
-        node("assistant-task-detail-page:product-done").assertExists()
-        // Pages are pushed one over another; Back unwinds them to the stage, where the menu is.
-        node("assistant-back").performClick(); node("assistant-schedules-list").assertExists()
+        assertEquals(listOf(RUNTIME to "fixture-done-thread"),opened)
+        node("assistant-task-detail-page:product-done").assertDoesNotExist()
+        node("assistant-schedules-list").assertExists()
         node("assistant-back").performClick(); node(INPUT).assertExists()
         node("assistant-title-menu").performClick(); node("assistant-menu:Memory").performClick()
         scroll("assistant-memory-edit:product-memory"); node("assistant-memory-edit:product-memory").performClick()
@@ -526,18 +530,21 @@ class AssistantCollaborationDeviceTest {
         node("assistant-memory-undo:product-memory").assertDoesNotExist()
         node("assistant-back").performClick(); node(INPUT).assertExists()
         assertEquals(listOf("assistant/schedule/update", "assistant/schedule/pause", "assistant/schedule/run", "assistant/memory/undo"), actions.map {it.method})
-        assertTrue(opened.isEmpty())
+        assertEquals(listOf(RUNTIME to "fixture-done-thread"),opened)
     }
 
-    @Test fun productTaskFollowupKeepsDraftUntilMatchingReceipt() = step("product_followup_receipt") {
+    @Test fun productArtifactFollowupKeepsTaskVersionAndDraftUntilMatchingReceipt() = step("product_followup_receipt") {
         compose.runOnIdle { state = productState() }
-        node("assistant-title-menu").performClick(); node("assistant-menu:Tasks").performClick()
-        scroll("assistant-task-open:product-done"); node("assistant-task-open:product-done").performClick()
-        scroll("assistant-task-primary:product-done"); node("assistant-task-primary:product-done").performClick()
+        node("assistant-title-menu").performClick(); node("assistant-menu:Artifacts").performClick()
+        node("assistant-artifact-filter").performTextInput("上次简报")
+        node("assistant-artifact-more").performClick()
+        node("assistant-artifact-followup:product-previous-result").performClick()
         scroll("assistant-task-draft:product-done"); node("assistant-task-draft:product-done").performTextReplacement("基于这份成果整理一个简短版本")
         hideKeyboard(); scroll("assistant-task-send:product-done"); node("assistant-task-send:product-done").performClick()
         val action = actions.single(); val binding = checkNotNull(action.composerBinding)
         assertEquals("assistant/send", action.method); assertEquals(JsonPrimitive("product-done"), action.params["taskId"])
+        assertEquals(JsonPrimitive("product-previous-result"), action.params["artifactId"])
+        assertEquals(JsonPrimitive("product-previous-v1"), action.params["artifactVersion"])
         node("assistant-task-send:product-done").assertIsNotEnabled()
         scroll("assistant-task-draft:product-done"); node("assistant-task-draft:product-done").performTextReplacement("收到后再增加图表，保留这份新草稿")
         hideKeyboard()
@@ -548,7 +555,7 @@ class AssistantCollaborationDeviceTest {
         scroll("assistant-task-draft:product-done"); assertEquals("收到后再增加图表，保留这份新草稿", node("assistant-task-draft:product-done").fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
         // Leaving the page and coming back keeps the draft that is bound to this task.
         node("assistant-back").performClick()
-        scroll("assistant-task-open:product-done"); node("assistant-task-open:product-done").performClick()
+        node("assistant-title-menu").performClick(); node("assistant-menu:Artifacts").performClick()
         scroll("assistant-task-draft:product-done"); assertEquals("收到后再增加图表，保留这份新草稿", node("assistant-task-draft:product-done").fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
         compose.runOnIdle { state = state.copy(snapshot = state.snapshot!!.copy(fresh = false)) }
         scroll("assistant-task-send:product-done"); node("assistant-task-send:product-done").assertIsNotEnabled()
@@ -718,8 +725,8 @@ class AssistantCollaborationDeviceTest {
         const val GROUP = "assistant-group:g"
         const val GROUP_TOGGLE = "assistant-group-expand:g"
         const val TASK = "assistant-chat-task:task"
-        const val TASK_TOGGLE = "assistant-chat-task-toggle:task"
-        const val TASK_OPEN = "assistant-chat-task-open:task"
+        const val TASK_MORE = "assistant-work-more:task"
+        const val TASK_OPEN = "assistant-work-open:task"
         const val DRAFT = "保留草稿，返回后继续核查"
         const val READY_IMAGE = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
         const val RETRY_IMAGE = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"

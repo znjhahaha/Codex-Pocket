@@ -39,6 +39,9 @@ pub(super) struct Stream {
     /// Coordinator text already sent, and when.
     sent_text: BTreeMap<String, (String, i64)>,
     latest_text: BTreeMap<String, String>,
+    latest_messages: BTreeMap<String, Vec<PublicMessage>>,
+    sent_messages: BTreeMap<String, Vec<PublicMessage>>,
+    closed: BTreeSet<String>,
     /// Coordinator turns seen running, so each one's end is announced exactly once.
     coordinators: BTreeSet<String>,
     sent_lines: BTreeMap<String, (JobLine, i64)>,
@@ -47,6 +50,13 @@ pub(super) struct Stream {
 }
 
 impl Stream {
+    pub(super) fn forget(&mut self,operations:&BTreeSet<String>) {
+        self.sent_text.retain(|id,_|!operations.contains(id));self.latest_text.retain(|id,_|!operations.contains(id));
+        self.latest_messages.retain(|id,_|!operations.contains(id));self.sent_messages.retain(|id,_|!operations.contains(id));
+        self.closed.retain(|id|!operations.contains(id));
+        self.coordinators.retain(|id|!operations.contains(id));self.sent_lines.retain(|id,_|!operations.contains(id));
+        self.latest_stages.retain(|id,_|!operations.contains(id));self.attention.retain(|(id,_)|!operations.contains(id));
+    }
     pub fn new(sender: broadcast::Sender<Value>) -> Self {
         Self {
             sender,
@@ -56,6 +66,9 @@ impl Stream {
             primed: false,
             sent_text: BTreeMap::new(),
             latest_text: BTreeMap::new(),
+            latest_messages: BTreeMap::new(),
+            sent_messages: BTreeMap::new(),
+            closed: BTreeSet::new(),
             coordinators: BTreeSet::new(),
             sent_lines: BTreeMap::new(),
             latest_stages: BTreeMap::new(),
@@ -64,7 +77,13 @@ impl Stream {
     }
     /// The coordinator's accumulated text. A job's own text is never passed here.
     pub fn text(&mut self, operation: &str, text: String) {
+        if self.closed.contains(operation) { return; }
         self.latest_text.insert(operation.into(), text);
+    }
+    pub fn messages(&mut self, observation: &StreamObservation) {
+        if self.closed.contains(&observation.operation_id) { return; }
+        self.text(&observation.operation_id, observation.text.clone());
+        self.latest_messages.insert(observation.operation_id.clone(), observation.messages.clone());
     }
     pub fn stage(&mut self, stage: StageObservation) {
         self.latest_stages.insert(stage.operation_id.clone(), stage);
@@ -80,11 +99,19 @@ impl Stream {
     pub fn text_pending(&self) -> bool {
         self.latest_text
             .iter()
-            .any(|(op, text)| self.sent_text.get(op).is_none_or(|(sent, _)| sent != text))
+            .any(|(op, text)| self.sent_text.get(op).is_none_or(|(sent, _)| sent != text)
+                || self.latest_messages.get(op) != self.sent_messages.get(op))
     }
 
     /// Compare what was last sent with what is true now and send the difference.
     pub fn flush(&mut self, runtime: &str, generation: &str, operations: &[OperationView], now: i64) -> Vec<Value> {
+        self.flush_inner(runtime, generation, operations, now, false)
+    }
+    /// A synchronous tool can occupy the worker beyond the batching window.
+    pub fn flush_before_work(&mut self, runtime: &str, generation: &str, operations: &[OperationView], now: i64) -> Vec<Value> {
+        self.flush_inner(runtime, generation, operations, now, true)
+    }
+    fn flush_inner(&mut self, runtime: &str, generation: &str, operations: &[OperationView], now: i64, force: bool) -> Vec<Value> {
         let mut frames = vec![];
         let find = |id: &str| operations.iter().find(|o| o.id == id);
         // An outcome still being verified has not ended: closing it here would resend its text.
@@ -105,7 +132,9 @@ impl Stream {
 
         let coordinators: BTreeSet<&str> = operations.iter().filter(|o| o.coordinator).map(|o| o.id.as_str()).collect();
         self.latest_text.retain(|op, _| coordinators.contains(op.as_str()));
-        self.coordinators.extend(operations.iter().filter(|o| o.coordinator && live(o.status)).map(|o| o.id.clone()));
+        self.latest_messages.retain(|op, _| coordinators.contains(op.as_str()));
+        self.coordinators.extend(operations.iter().filter(|o| o.coordinator && live(o.status) && !self.closed.contains(&o.id)).map(|o| o.id.clone()));
+        self.coordinators.extend(self.latest_text.keys().filter(|op| !self.closed.contains(*op)).cloned());
         for op in self.coordinators.clone() {
             let Some(view) = find(&op) else {
                 self.coordinators.remove(&op);
@@ -114,21 +143,31 @@ impl Stream {
             let text = self.latest_text.get(&op).cloned().unwrap_or_default();
             let (sent, at) = self.sent_text.get(&op).cloned().unwrap_or_default();
             let finished = !live(view.status);
-            if text != sent && (finished || sent.is_empty() || now - at >= DELTA_INTERVAL_MS) {
+            let messages = self.latest_messages.get(&op);
+            if (text != sent || messages != self.sent_messages.get(&op))
+                && (force || finished || sent.is_empty() || now - at >= DELTA_INTERVAL_MS) {
                 // Native text only grows; anything else is sent whole and replaces the bubble.
                 let (delta, reset) = match text.strip_prefix(sent.as_str()) {
                     Some(suffix) => (suffix, false),
                     None => (text.as_str(), true),
                 };
-                frames.push(json!({"kind":"coordinator_delta","operationId":op,"threadId":view.thread_id,
-                    "delta":delta,"reset":reset}));
+                let mut frame = json!({"kind":"coordinator_delta","operationId":op,"threadId":view.thread_id,
+                    "delta":delta,"reset":reset});
+                if let Some(messages) = messages {
+                    frame["messages"] = json!(messages);
+                    self.sent_messages.insert(op.clone(), messages.clone());
+                }
+                frames.push(frame);
                 self.sent_text.insert(op.clone(), (text.clone(), now));
             }
             if finished {
                 frames.push(json!({"kind":"coordinator_done","operationId":op,"threadId":view.thread_id,"status":view.status}));
                 self.latest_text.remove(&op);
                 self.sent_text.remove(&op);
+                self.latest_messages.remove(&op);
+                self.sent_messages.remove(&op);
                 self.coordinators.remove(&op);
+                self.closed.insert(op);
             }
         }
 

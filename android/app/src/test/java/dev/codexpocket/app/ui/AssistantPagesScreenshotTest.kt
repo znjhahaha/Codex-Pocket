@@ -27,6 +27,7 @@ class AssistantPagesScreenshotTest {
     private val fx = AssistantStageFixtures
 
     private fun render(name: String, theme: String, font: Float, state: AssistantUiState = fx.pages(), steps: () -> Unit) {
+        compose.mainClock.autoAdvance = false
         compose.activity.runOnUiThread { compose.activity.setContent { PocketTheme(theme) {
             view = LocalView.current
             val density = LocalDensity.current
@@ -38,9 +39,9 @@ class AssistantPagesScreenshotTest {
                 }
             }
         } } }
-        compose.waitForIdle()
+        compose.settleAssistantFrames()
         steps()
-        compose.waitForIdle()
+        compose.settleAssistantFrames()
         compose.runOnIdle {
             val bitmap = android.graphics.Bitmap.createBitmap(view.width, view.height, android.graphics.Bitmap.Config.ARGB_8888)
             view.draw(android.graphics.Canvas(bitmap))
@@ -51,30 +52,48 @@ class AssistantPagesScreenshotTest {
         }
     }
     private fun scrollTo(tag: String) {
-        compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollToIndex)).onFirst().performScrollToNode(hasTestTag(tag))
-        compose.waitForIdle()
+        val list = compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollToIndex)).onFirst()
+        list.performScrollToIndex(0)
+        compose.settleAssistantFrames(4)
+        repeat(40) {
+            if (compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()) {
+                compose.onNodeWithTag(tag).performScrollTo()
+                compose.settleAssistantFrames()
+                return
+            }
+            list.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 300f) }
+            compose.settleAssistantFrames(4)
+        }
+        error("Could not reveal $tag after 40 frame-stepped scrolls")
     }
-    private fun openTask(id: String) { compose.openAssistantPage("Tasks"); scrollTo("assistant-task-open:$id"); compose.onNodeWithTag("assistant-task-open:$id").performClick(); compose.waitForIdle() }
+    private fun openTask(id: String) { compose.openAssistantPage("Tasks"); scrollTo("assistant-work-open:$id"); compose.onNodeWithTag("assistant-work-open:$id").performClick(); compose.settleAssistantFrames() }
 
     private fun all(suffix: String, theme: String, font: Float) {
         fun shot(name: String, state: AssistantUiState = fx.pages(), steps: () -> Unit) = render("page-$name-$suffix", theme, font, state, steps)
         shot("tasks") { compose.openAssistantPage("Tasks") }
         shot("tasks-pending") { compose.openAssistantPage("Tasks"); compose.onNodeWithTag("assistant-tasks-pending").performClick() }
-        shot("task-overview") { openTask("login") }
-        shot("task-process") { openTask("login"); compose.onNodeWithTag("assistant-task-section:Process").performClick() }
-        shot("task-artifacts") { openTask("login"); compose.onNodeWithTag("assistant-task-section:Artifacts").performClick() }
-        shot("task-actions") { openTask("report"); scrollTo("assistant-task-send:report") }
+        shot("task-waiting") { openTask("docs"); compose.onNodeWithTag("assistant-task-detail-page:docs").assertIsDisplayed() }
+        shot("work-brief") { compose.openAssistantWorkMenu("login"); compose.onNodeWithTag("assistant-work-brief:login").performClick() }
+        shot("work-files") { compose.scrollAssistantChatTo("assistant-work-files:login").performClick() }
+        shot("task-followup") { openTask("docs"); scrollTo("assistant-task-send:docs") }
+        shot("work-retry-menu") { compose.openAssistantWorkMenu("report"); compose.onNodeWithText("重试",substring=false).assertIsDisplayed() }
         shot("task-unknown") { openTask("sync") }
-        shot("task-stop-dialog", fx.running()) { openTask("login"); scrollTo("assistant-task-stop:login"); compose.onNodeWithTag("assistant-task-stop:login").performClick() }
+        shot("task-stop-dialog", fx.running()) { compose.openAssistantWorkMenu("login"); compose.onNodeWithTag("assistant-job-stop:login").performClick() }
         shot("results") { compose.openAssistantPage("Artifacts") }
-        shot("artifact-text") { compose.openAssistantPage("Artifacts"); compose.onNodeWithTag("assistant-artifact-open:a-text").performClick() }
-        shot("artifact-file") { compose.openAssistantPage("Artifacts"); scrollTo("assistant-artifact-open:a-file"); compose.onNodeWithTag("assistant-artifact-open:a-file").performClick() }
-        shot("result") { compose.expandAssistantTask("login"); compose.scrollAssistantChatTo("assistant-result-detail:run-login").performClick() }
+        shot("artifact-text") { compose.openAssistantPage("Artifacts") }
+        shot("artifact-file") { compose.openAssistantPage("Artifacts"); compose.onNodeWithTag("assistant-delivery-next").performClick() }
+        shot("artifact-menu") {
+            compose.openAssistantPage("Artifacts")
+            compose.onNodeWithTag("assistant-artifact-filter").performTextInput("登录超时修复说明")
+            compose.settleAssistantFrames()
+            compose.onNodeWithTag("assistant-artifact-more").performClick()
+        }
         shot("plans") { compose.openAssistantPage("Plans") }
         shot("plans-history") { compose.openAssistantPage("Plans"); compose.onNodeWithTag("assistant-schedule-history:s").performClick() }
         shot("plan-create") { compose.openAssistantPage("Plans"); compose.onNodeWithTag("assistant-schedule-add").performClick() }
         shot("plan-create-choice") {
             compose.openAssistantPage("Plans"); compose.onNodeWithTag("assistant-schedule-add").performClick()
+            compose.settleAssistantFrames()
             compose.onNodeWithTag("assistant-schedule-kind").performScrollTo().performClick()
         }
         shot("plan-edit") { compose.openAssistantPage("Plans"); scrollTo("assistant-schedule-edit:s2"); compose.onNodeWithTag("assistant-schedule-edit:s2").performClick() }

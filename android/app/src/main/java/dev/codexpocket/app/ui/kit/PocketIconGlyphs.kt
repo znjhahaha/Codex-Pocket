@@ -229,13 +229,35 @@ internal object IconGlyphs {
         path("M3 6v4c0 1.1.9 2 2 2h3M3 10v6c0 1.1.9 2 2 2h3")
         line(8f, 6f, 8f + 13f * again(t, 0f, .4f), 6f); line(13f, 12f, 13f + 8f * again(t, .2f, .6f), 12f); line(13f, 18f, 13f + 8f * again(t, .4f, .8f), 18f)
     }
-    /** The bulb gives off light for a moment. */
+    private const val BulbGlass = "M8 14a6 6 0 1 1 8 0c-1 .8-1 2-1 2H9s0-1.2-1-2z"
+    private const val BulbOutline = "M9 18h6M10 21h4$BulbGlass"
+    /** Unit directions of the rays from the centre of the glass, with the order they light in: top, upper corners, sides. */
+    private val BulbRays = listOf(Triple(0f, -1f, 0), Triple(.79f, -.62f, 1), Triple(-.79f, -.62f, 1), Triple(1f, 0f, 2), Triple(-1f, 0f, 2))
+    /**
+     * The bulb switches on: it settles into its base, then stands up as the glass fills with light and
+     * the rays burst out one after another, top first. The light flickers once as it catches, then goes out.
+     */
     val Bulb = MotionGlyph { t ->
-        path("M9 18h6M10 21h4M8 14a6 6 0 1 1 8 0c-1 .8-1 2-1 2H9s0-1.2-1-2z")
-        val glow = pulse(t)
-        if (glow > 0f) {
-            line(12f, 1f, 12f, 1.9f, glow); line(3.1f, 9.5f, 4.2f, 9.5f, glow); line(19.8f, 9.5f, 20.9f, 9.5f, glow)
-            line(6.2f, 3.8f, 5.4f, 3f, glow); line(17.8f, 3.8f, 18.6f, 3f, glow)
+        val gather = pulse(window(t, 0f, .24f))
+        val lit = pulse(window(t, .14f, 1f))
+        val flicker = 1f - .45f * pulse(window(t, .3f, .42f))
+        val sx = 1f + .06f * gather + .03f * lit
+        val sy = 1f - .09f * gather + .06f * lit
+        val lift = -.6f * lit
+        move(0f, lift) { stretch(sx, sy, 12f, 21f) {
+            if (lit > .01f) path(BulbGlass, .3f * lit * flicker, filled = true)
+            path(BulbOutline)
+        } }
+        // Drawn unstretched from where the glass now is, so every ray keeps the outline's weight.
+        val cy = 21f - 11.5f * sy + lift
+        for ((dx, dy, order) in BulbRays) {
+            val start = .2f + .07f * order
+            val fade = pulse(window(t, start, 1f)) * flicker
+            if (fade <= .01f) continue
+            val burst = window(t, start, start + .55f)
+            val inner = 6.8f + .8f * burst
+            val outer = inner + .3f + .8f * pulse(burst)
+            line(12f + dx * inner, cy + dy * inner, 12f + dx * outer, cy + dy * outer, fade)
         }
     }
     val Bolt = MotionGlyph { t -> move(0f, -1.2f * pulse(window(t, 0f, .35f))) { rotate(9f * swing(t, 2f)) { path("M13 2L4 14h7l-1 8 10-12h-7z") } } }

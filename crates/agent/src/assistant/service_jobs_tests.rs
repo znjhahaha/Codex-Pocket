@@ -1,5 +1,153 @@
 use super::*;
 
+#[test]
+fn job_thread_naming_uses_the_job_title_once_without_naming_the_coordinator() {
+    let mut f = Fixture::new();
+    let lead = f.submit();
+    let task = dispatch(&mut f, &lead, "report-naming", "项目概览报告与验证脚本", None);
+    f.service.tick(2).unwrap();
+    let execution = running(&f, &task);
+    let thread = execution.mapping.as_ref().unwrap().thread_id.clone();
+    assert_eq!(f.service.executor.thread_names, vec![(thread, "项目概览报告与验证脚本".into())]);
+    assert_ne!(f.service.executor.thread_names[0].0, lead.mapping.unwrap().thread_id);
+    f.service.tick(3).unwrap();
+    assert_eq!(f.service.executor.thread_names.len(), 1);
+    assert_eq!(f.service.executor.requests.len(), 2);
+}
+
+#[test]
+fn job_thread_naming_backfills_existing_completed_jobs_after_reopen_without_dispatch() {
+    let mut f = Fixture::new();
+    let lead = f.submit();
+    let task = dispatch(&mut f, &lead, "old-report", "项目状态检查", None);
+    f.service.tick(2).unwrap();
+    let execution = running(&f, &task);
+    finish(&mut f, &execution, 3);
+    // Older installations already have the native mapping and saved job title.
+    f.service.executor.thread_names.clear();
+    let mut f = reopen_fixture(f);
+    let requests = f.service.executor.requests.len();
+    let operations = f.service.operations();
+    f.service.name_one_job_thread(4);
+    assert_eq!(f.service.executor.thread_names, vec![(execution.mapping.unwrap().thread_id, "项目状态检查".into())]);
+    assert_eq!(f.service.executor.requests.len(), requests);
+    assert_eq!(f.service.operations(), operations);
+}
+
+#[test]
+fn job_thread_naming_failure_does_not_fail_or_restart_work_and_waits_before_retry() {
+    let mut f = Fixture::new();
+    f.service.executor.fail_thread_name = true;
+    let lead = f.submit();
+    let task = dispatch(&mut f, &lead, "name-retry", "修复连接提示", None);
+    f.service.tick(2).unwrap();
+    let started = running(&f, &task);
+    assert_eq!(started.phase, OperationPhase::Running);
+    assert_eq!(f.service.executor.thread_names.len(), 1);
+    f.service.tick(3).unwrap();
+    assert_eq!(f.service.executor.thread_names.len(), 1);
+    f.service.executor.fail_thread_name = false;
+    f.service.name_one_job_thread(30_002);
+    assert_eq!(f.service.executor.thread_names.len(), 2);
+    assert_eq!(f.service.executor.requests.len(), 2);
+    assert_eq!(running(&f, &task).mapping, started.mapping);
+}
+
+fn retained_job_fixture() -> Fixture {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::create_dir(root.path().join("work")).unwrap();
+    let service = AssistantService::open(&root.path().join("assistant.db"), "pc", "profile", "host-1", Fake::default()).unwrap();
+    Fixture { root, service }
+}
+
+fn assert_retained_jobs(f: &Fixture) -> Vec<serde_json::Value> {
+    let mut expected = f.service.jobs().unwrap();
+    for job in &mut expected {
+        job["conversationId"] = serde_json::json!(f.service.origin_conversation("task", job["taskId"].as_str().unwrap()));
+    }
+    let before: String = f.service.store.db.query_row("SELECT data FROM assistant_service_state", [], |r|r.get(0)).unwrap();
+    let calls = f.service.executor.requests.len();
+    let retained = crate::assistant_product::retained::snapshot(f.root.path(), &serde_json::json!({})).unwrap();
+    assert_eq!(retained["jobs"], serde_json::json!(expected), "Retained and normal service projections must match in every field");
+    let after: String = f.service.store.db.query_row("SELECT data FROM assistant_service_state", [], |r|r.get(0)).unwrap();
+    assert_eq!(before, after, "A retained read must not migrate or write the saved state");
+    assert_eq!(f.service.executor.requests.len(), calls);
+    assert!(!f.root.path().join("executor.db").exists());
+    assert!(!f.root.path().join("managed-runtimes").exists());
+    expected
+}
+
+#[test]
+fn retained_jobs_preserve_followup_status_and_worktree_metadata_without_native_access() {
+    use crate::assistant::worktree::{DiffStats, JobWorktree, MergeOutcome, ModeReason};
+    let mut f = retained_job_fixture();
+    let lead = f.submit();
+    let root = dispatch(&mut f, &lead, "report", "Project report", Some("gpt-6-luna"));
+    f.service.tick(2).unwrap();
+    let first = running(&f, &root);
+    finish(&mut f, &first, 3);
+    f.service.tool(lead.mapping.clone().unwrap(), "followup", ToolCall::SteerSession {
+        task_id:root.clone(), instruction:"Add the verification result".into(),
+    }, 4).unwrap();
+    f.service.tick(5).unwrap();
+    let view = assert_retained_jobs(&f);
+    let followup = view[0]["activeTaskId"].as_str().unwrap().to_owned();
+    assert_ne!(followup, root);
+    assert_eq!(view[0]["status"], "running");
+    let active = running(&f, &followup);
+    f.service.state.operations.get_mut(&active.id).unwrap().suspended = true;
+    f.service.save().unwrap();
+    assert_eq!(assert_retained_jobs(&f)[0]["status"], "stop_requested");
+    f.service.state.operations.get_mut(&active.id).unwrap().suspended = false;
+    f.service.state.operations.get_mut(&active.id).unwrap().phase = OperationPhase::Unknown;
+    f.service.save().unwrap();
+    assert_eq!(assert_retained_jobs(&f)[0]["status"], "needs_verification");
+    f.service.state.operations.get_mut(&active.id).unwrap().phase = OperationPhase::Running;
+    finish(&mut f, &active, 6);
+    // Saved metadata is enough for a read. These paths deliberately do not exist.
+    let job = f.service.state.jobs.get_mut(&root).unwrap();
+    let tree = f.root.path().join("unavailable-worktree");
+    job.worktree = Some(JobWorktree { repository:f.root.path().join("project"), path:tree.clone(),
+        branch:"pocket/job-report".into(), base:"base-commit".into(), directory:tree });
+    job.mode_reason = Some(ModeReason::Requested);
+    job.diff_stats = Some(DiffStats { files:2, insertions:14, deletions:3 });
+    job.last_merge = Some(MergeAttempt { outcome:MergeOutcome::Conflict { files:vec!["report.md".into()] }, at_ms:7 });
+    f.service.save().unwrap();
+    let view = assert_retained_jobs(&f);
+    assert_eq!(view[0]["workspaceMode"], "worktree");
+    assert_eq!(view[0]["readyToMerge"], true);
+    assert_eq!(view[0]["diffStats"]["insertions"], 14);
+    assert_eq!(view[0]["lastMerge"]["outcome"], "conflict");
+    let job = f.service.state.jobs.get_mut(&root).unwrap();
+    job.merged_at_ms = Some(8);
+    job.discarded_at_ms = Some(9);
+    f.service.save().unwrap();
+    let view = assert_retained_jobs(&f);
+    assert_eq!(view[0]["readyToMerge"], false);
+    assert_eq!(view[0]["mergedAtMs"], 8);
+    assert_eq!(view[0]["discardedAtMs"], 9);
+}
+
+#[test]
+fn retained_jobs_accept_legacy_optional_fields_and_absent_jobs_without_writes() {
+    let mut f = retained_job_fixture();
+    let lead = f.submit();
+    let root = dispatch(&mut f, &lead, "legacy", "Legacy report", None);
+    f.service.tick(2).unwrap();
+    f.service.state.jobs.insert(root, serde_json::from_value(serde_json::json!({"title":"Legacy report", "created_at_ms":1})).unwrap());
+    f.service.save().unwrap();
+    let view = assert_retained_jobs(&f);
+    assert_eq!(view[0]["workspaceMode"], "direct");
+    assert!(view[0]["modeReason"].is_null());
+    assert!(view[0]["model"].is_null());
+    f.service.state.jobs.clear();
+    f.service.save().unwrap();
+    let mut saved = serde_json::to_value(&f.service.state).unwrap();
+    saved.as_object_mut().unwrap().remove("jobs");
+    f.service.store.db.execute("UPDATE assistant_service_state SET data=?1", [saved.to_string()]).unwrap();
+    assert!(assert_retained_jobs(&f).is_empty());
+}
+
 fn dispatch(f: &mut Fixture, lead: &Operation, call: &str, title: &str, model: Option<&str>) -> String {
     let result = f
         .service
@@ -163,6 +311,9 @@ fn steer_session_routes_running_and_idle_jobs_idempotently() {
     f.service.tick(11).unwrap();
     assert_eq!(f.service.executor.requests.len(), 3);
 
+    assert_eq!(f.service.executor.thread_names, vec![("thread-2".into(), "季度简报".into())],
+        "A continuation must retain the job's original name");
+
     // Still one job: the follow-up is its newest task, not a second card.
     let jobs = f.service.jobs().unwrap();
     assert_eq!(jobs.len(), 1);
@@ -230,7 +381,7 @@ fn control_session_reads_status_and_stops_only_on_native_evidence() {
 }
 
 #[test]
-fn settled_jobs_wake_coordinator_with_bounded_summary_only() {
+fn settled_jobs_wake_coordinator_with_bounded_review_notice() {
     let mut f = Fixture::new();
     let lead = f.submit();
     let a = dispatch(&mut f, &lead, "job-a", "修复登录超时", None);
@@ -265,9 +416,14 @@ fn settled_jobs_wake_coordinator_with_bounded_summary_only() {
     assert_eq!(detail["title"], "修复登录超时");
     assert_eq!(detail["status"], "completed");
     assert_eq!(detail["threadId"], op_a.mapping.as_ref().unwrap().thread_id);
+    assert_eq!(detail["resultArtifactId"], format!("result:{}",op_a.id));
+    assert_eq!(detail["resultArtifactVersion"], op_a.id);
+    assert_eq!(detail["reviewRequired"], true);
     assert_eq!(detail["truncated"], true);
     assert!(detail["summary"].as_str().unwrap().len() <= 1000);
     assert!(detail["error"].is_null());
+    assert!(coordinator_requests(&f)[0].instructions.contains("review before delivering"));
+    assert!(coordinator_requests(&f)[0].instructions.contains("leave test markers, command exit codes and raw logs in execution records"));
 
     // Inside the window nothing starts; the second result joins the same wake.
     f.service.tick(1100).unwrap();

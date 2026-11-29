@@ -210,17 +210,17 @@ class KitSlideUiTest {
         assertEquals(tabs[0], bounds("home-tab-selection"))
         compose.onNodeWithTag("home-tab-chats").performTouchInput {
             down(center)
-            repeat(10) { moveBy(Offset(item * .2f, 0f)) }
+            repeat(5 * HomeTab.entries.size) { moveBy(Offset(item * .2f, 0f)) }
         }
         compose.waitForIdle()
         val carried = bounds("home-tab-selection")
-        assertTrue("The pill is over the last tab: $carried", abs(carried.center.x - tabs[2].center.x) < item * .2f)
+        assertTrue("The pill is over the last tab: $carried", abs(carried.center.x - tabs.last().center.x) < item * .2f)
         compose.runOnIdle { assertEquals("The page has not changed yet", HomeTab.Chats, tab) }
         compose.onNodeWithTag("home-tab-chats").assertIsSelected()
         compose.onNodeWithTag("home-tab-chats").performTouchInput { up() }
         compose.waitForIdle()
         compose.runOnIdle { assertEquals(HomeTab.Devices, tab) }
-        assertEquals(tabs[2], bounds("home-tab-selection"))
+        assertEquals(tabs.last(), bounds("home-tab-selection"))
         compose.onNodeWithTag("home-tab-devices").assertIsSelected()
         assertEquals("Hit targets never moved", tabs, HomeTab.entries.map { bounds("home-tab-${it.name.lowercase()}") })
     }

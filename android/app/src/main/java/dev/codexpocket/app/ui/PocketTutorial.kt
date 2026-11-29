@@ -44,7 +44,7 @@ internal val PocketTourChapters: List<TourChapter> = listOf(
             TourPoint(PocketIcons.Terminal, "Linux · SSH：核对主机指纹，用密码或密钥连接"),
             TourPoint(PocketIcons.Smartphone, "此手机：需安装包支持，并登录账号或配置模型服务"))),
     TourChapter(TourScene.Home, "首页", "所有会话，一眼看全",
-        "底部三个页签：会话、待处理、管理。点一行，会话从那一行展开；返回时收回原处。", listOf(
+        "底部三个页签：会话、灵感、管理。点一行，会话从那一行展开；返回时收回原处。灵感只存在手机上，离线也能记。", listOf(
             TourPoint(PocketIcons.Edit, "右上角新建会话，选好项目和模型就能开聊"),
             TourPoint(PocketIcons.Search, "搜索会话标题，会话按项目归组"),
             TourPoint(PocketIcons.Tune, "底栏和分段控件都可以按住拖动切换"))),
@@ -59,7 +59,7 @@ internal val PocketTourChapters: List<TourChapter> = listOf(
             TourPoint(PocketIcons.Description, "有文件改动时，回合末的卡片可逐个查看差异"),
             TourPoint(PocketIcons.ArrowDownward, "往上翻历史时，点输入框上方的箭头回到最新"))),
     TourChapter(TourScene.Approve, "确认", "需要你点头的事，不会错过",
-        "需要审批或回答问题时，请求会出现在会话和「待处理」里。是否需要审批，取决于当前会话权限。", listOf(
+        "需要审批或回答问题时，请求会出现在会话里，并汇总到会话列表顶部的「需要你确认」。是否需要审批，取决于当前会话权限。", listOf(
             TourPoint(PocketIcons.ShieldCheck, "按请求提供的选项允许或拒绝，有时可选「本会话允许」"),
             TourPoint(PocketIcons.Checklist, "计划完成后，可选「是，实施此计划」或「提出修改…」"),
             TourPoint(PocketIcons.NotificationsNone, "开启「后台关注」并允许通知，接收完成和待处理提醒"))),

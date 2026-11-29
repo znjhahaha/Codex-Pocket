@@ -38,9 +38,23 @@ class AssistantOutboxTest {
         preferences.edit().putString("draft", "second").commit()
         store.settle(binding.receiptKey("one"), "unknown", "核对中")
         assertFalse(store.messages(binding).single().canRetry)
+        store.settle(binding.receiptKey("one"), "waiting")
+        assertEquals("unknown", store.messages(binding).single().status)
         store.settle(binding.receiptKey("one"), "accepted")
         assertEquals("second", preferences.getString("draft", null))
         assertEquals("accepted", store.messages(binding).single().status)
+    }
+
+    @Test fun waitingForPreparationIsDurableAndKeepsTheOriginalIdentity() {
+        val store = AssistantOutbox(preferences)
+        store.enqueue(action("one", "first"), "draft", "attachments")
+        store.settle(binding.receiptKey("one"), "waiting")
+        val restored = AssistantOutbox(preferences).messages(binding).single()
+        assertEquals("waiting", restored.status)
+        assertEquals("one", restored.action().commandId)
+        assertEquals(binding, restored.action().composerBinding)
+        assertFalse(restored.canRetry)
+        assertNull(store.retry(restored.key))
     }
 
     @Test fun retryRequiresDefiniteFailureAndKeepsMessageWhileCreatingANewAdmission() {

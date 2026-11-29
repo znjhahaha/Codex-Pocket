@@ -65,7 +65,7 @@ internal fun ExtensionManagementPanel(s: PocketState, onRuntime: (String) -> Uni
                     horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     PText(runtime?.let { context.extensionRuntimeLabel(it, s.runtimes, locationKind) } ?: "尚未发现运行时", Modifier.weight(1f),
                         style = Pocket.type.labelSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    PText(if (s.online && runtime?.online == true) "已连接" else "离线", style = Pocket.type.caption)
+                    PText(if (s.connectionLoading) "连接中" else if (s.online && runtime?.online == true) "已连接" else "离线", style = Pocket.type.caption)
                     PIcon(PocketIcons.ExpandMore, "选择运行时", Modifier.size(16.dp))
                 }
             }
@@ -176,6 +176,9 @@ private data class ExtensionNotice(val key: String, val title: String, val nextS
 
 private fun extensionNotice(s: PocketState, runtime: RuntimeInfo?, data: ExtensionManagementState?,
     kind: String, empty: Boolean): ExtensionNotice = when {
+    s.connectionLoading && data?.error == null -> ExtensionNotice("loading", "正在连接电脑", "已保留上次列表，等待连接恢复。")
+    (!s.online || s.connectionLoading) && data?.error != null && !connectionFailureMessage(data.error) -> ExtensionNotice("failure",
+        if (data.uncertainIds.isNotEmpty()) "更新结果待核对" else "扩展未能更新", "已有列表已保留，请核对后重试。", data.error)
     runtime == null -> ExtensionNotice("no-runtime", "尚未发现运行时", "在电脑上打开 Codex 或 CLI，再检查“电脑连接”中的连接状态。")
     !s.online -> ExtensionNotice("offline", "电脑已离线",
         if (data?.entries?.isNotEmpty() == true) "当前显示此运行时的上次列表。连接电脑后刷新，再修改扩展。"

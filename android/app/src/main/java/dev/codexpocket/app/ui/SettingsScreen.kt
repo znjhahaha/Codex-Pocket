@@ -196,7 +196,8 @@ internal fun SettingsScreen(s: PocketState, repo: PocketRepository, onPair: (() 
                             SettingsCircleIcon(PocketIcons.Computer)
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 PText(s.computerName, style = Pocket.type.title)
-                                PText(context.stateLabel(s.connection), style = Pocket.type.bodySmall,
+                                if (s.connectionLoading) PocketProgressStatus("正在连接电脑")
+                                else PText(context.stateLabel(s.connection), style = Pocket.type.bodySmall,
                                     color = Pocket.colors.inkMuted)
                             }
                         }

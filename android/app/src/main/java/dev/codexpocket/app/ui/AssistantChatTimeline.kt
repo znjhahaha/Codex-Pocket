@@ -25,20 +25,30 @@ internal sealed interface AssistantTimeline {
 
 internal fun assistantTimeline(state:AssistantUiState):List<AssistantTimeline> {
     val snapshot=state.snapshot ?: return emptyList()
-    val replies=snapshot.coordinatorReplies
-    val nativeMessages=state.messages.filter {it.role=="User" || it.role=="Assistant"}.map {message ->
+    val displayed=assistantLiveMessages(state)
+    val itemOperations=displayed.filter {it.role=="Assistant" && it.id.startsWith("assistant-item:")}.mapNotNull {it.operationId}.toSet()
+    val replies=snapshot.coordinatorReplies.filter {it.operationId !in itemOperations}
+    val nativeMessages=displayed.filter {it.role=="User" || it.role=="Assistant"}.map {message ->
         if(message.role=="Assistant" && message.atMs==null && message.operationId!=null) {
             message.copy(atMs=replies.firstOrNull {it.operationId==message.operationId && it.text==message.text && it.atMs!=null}?.atMs)
         } else message
     }
     val messages=(nativeMessages + replies.filter {reply ->
-        state.messages.none {it.role=="Assistant" && ((it.eventId!=null && it.eventId==reply.eventId) ||
+        displayed.none {it.role=="Assistant" && ((it.eventId!=null && it.eventId==reply.eventId) ||
             (it.operationId!=null && it.operationId==reply.operationId && it.text==reply.text && (it.memberId==null || reply.memberId==null || it.memberId==reply.memberId)))}
     }).distinctBy {it.id}
     val events=snapshot.events.groupBy {it.operationId}
     fun at(operation:String?,last:Boolean=false):Long? = operation?.let {id ->
         val times=events[id].orEmpty().mapNotNull {it.atMs}
         if(last) times.maxOrNull() else times.minOrNull()
+    }
+    // The active attempt is cleared on completion. A job keeps its creation time across retries,
+    // so old deliveries must not become untimed rows behind the newest message.
+    fun taskTime(task:AssistantTask):Long? = snapshot.job(task.id)?.createdAtMs ?: run {
+        val attempts = snapshot.taskOperations(task).map { it.id }.toSet()
+        snapshot.events.filter { it.taskId == task.id || it.operationId in attempts ||
+            (task.activeRunId != null && it.operationId == task.activeRunId) }.mapNotNull { it.atMs }.minOrNull()
+            ?: snapshot.taskArtifacts(task.id).mapNotNull { it.createdAtMs }.minOrNull()
     }
     val items=buildList {
         messages.forEach {add(AssistantTimeline.Message(it))}
@@ -48,11 +58,11 @@ internal fun assistantTimeline(state:AssistantUiState):List<AssistantTimeline> {
             if(tasks.isNotEmpty()) {
                 grouped+=tasks.map {it.id}
                 val taskIds=tasks.map {it.id}.toSet()
-                val time=(snapshot.events.filter {it.groupId==group.id || it.taskId in taskIds}.mapNotNull {it.atMs}+tasks.mapNotNull {at(it.activeRunId)}).minOrNull()
+                val time=(snapshot.events.filter {it.groupId==group.id || it.taskId in taskIds}.mapNotNull {it.atMs}+tasks.mapNotNull(::taskTime)).minOrNull()
                 add(AssistantTimeline.Group(group,tasks,time))
             }
         }
-        snapshot.tasks.distinctBy {it.id}.filter {it.id !in grouped}.forEach {add(AssistantTimeline.Task(it,at(it.activeRunId)))}
+        snapshot.tasks.distinctBy {it.id}.filter {it.id !in grouped}.forEach {add(AssistantTimeline.Task(it,taskTime(it)))}
         snapshot.operations.filter {it.handoffRecovery!=null && it.role=="Coordinator" && it.phase==AssistantOperationPhase.Paused && !it.suspended && it.threadId==null}
             .distinctBy {it.id}.forEach {add(AssistantTimeline.HandoffRecovery(it,at(it.id,true)))}
         snapshot.deliveries.filter {it.status != "sent"}.distinctBy {it.id}.forEach {add(AssistantTimeline.Delivery(it))}
@@ -70,4 +80,24 @@ internal fun assistantTimeline(state:AssistantUiState):List<AssistantTimeline> {
     }
     // Unknown timestamps keep their source order at the end; never fabricate a send time.
     return items.sortedBy {it.atMs ?: Long.MAX_VALUE}
+}
+
+/** A poll may lag behind the live frame. Update the same bubble instead of hiding the remainder. */
+private fun assistantLiveMessages(state:AssistantUiState):List<AssistantChatMessage> {
+    val operation=state.streamingCoordinatorOpId ?: return state.messages
+    if(state.snapshot?.operations?.any {it.id==operation && it.phase in setOf(AssistantOperationPhase.Completed,AssistantOperationPhase.Failed,AssistantOperationPhase.Paused)}==true)
+        return state.messages
+    val public=state.streamingCoordinatorMessages
+    fun newest(stored:String,live:String)=if(stored.startsWith(live)) stored else live
+    if(public==null) return state.messages.map { message ->
+        if(message.role=="Assistant" && message.operationId==operation && state.streamingCoordinatorText.isNotBlank())
+            message.copy(text=newest(message.text,state.streamingCoordinatorText)) else message
+    }
+    val byId=state.messages.associateBy {it.id}
+    val live=public.filter {it.text.isNotBlank()}.map { item ->
+        byId[item.id]?.let {it.copy(text=newest(it.text,item.text))}
+            ?: AssistantChatMessage(item.id,"Assistant",item.text,operationId=operation)
+    }
+    val ids=live.map {it.id}.toSet()
+    return state.messages.filterNot {it.id in ids || (it.role=="Assistant" && it.operationId==operation && !it.id.startsWith("assistant-item:"))} + live
 }

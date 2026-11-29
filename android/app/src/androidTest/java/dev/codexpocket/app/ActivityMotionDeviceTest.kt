@@ -66,14 +66,14 @@ class ActivityMotionDeviceTest {
         val output=File(compose.activity.getExternalFilesDir(null),"rc37-motion").apply {mkdirs()}
         NativeWindowRecording(compose.activity,output,intervalMillis=33,maxFrames=1000).use {
             compose.runOnIdle {entrance++}
-            play(1100);compose.runOnIdle {tab=HomeTab.Attention;segment=1}
+            play(1100);compose.runOnIdle {tab=HomeTab.Stash;segment=1}
             play(1100);compose.runOnIdle {tab=HomeTab.Devices;segment=2}
             play(1100);compose.runOnIdle {tab=HomeTab.Chats;segment=0}
             play(1500)
             compose.runOnIdle {running=false};play(1200)
             org.junit.Assert.assertEquals(bounds,compose.onNodeWithTag("stable-body").fetchSemanticsNode().boundsInRoot)
             compose.runOnIdle {theme="dark";running=true;entrance++}
-            play(1100);compose.runOnIdle {tab=HomeTab.Attention;segment=1}
+            play(1100);compose.runOnIdle {tab=HomeTab.Stash;segment=1}
             play(1100);compose.runOnIdle {tab=HomeTab.Devices;segment=2}
             play(1100);compose.runOnIdle {tab=HomeTab.Chats;segment=0}
             play(1500)

@@ -3,6 +3,8 @@
     <string name="v02_chats">聊天</string>
     <string name="v02_attention">待处理</string>
     <string name="v02_devices">设备</string>
+    <string name="v02_stash">灵感</string>
+    <string name="stash_widget_description">一点就能记下一条灵感</string>
     <string name="v02_home_title">让工作继续。</string>
     <string name="v02_home_subtitle">电脑上的 Codex，随身同行</string>
     <string name="v02_recent">最近聊天</string>

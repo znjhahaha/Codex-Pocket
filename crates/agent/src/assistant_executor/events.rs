@@ -1,5 +1,13 @@
 use super::*;
 
+/// Typed public messages only. Reasoning and non-assistant channels never enter the cache.
+fn public_fields(value: &Value) -> bool {
+    (value["role"].is_null() || value["role"] == "assistant")
+        && (value["channel"].is_null() || matches!(value["channel"].as_str(), Some("commentary" | "final")))
+        && (value["phase"].is_null() || matches!(value["phase"].as_str(), Some("commentary" | "final_answer" | "final")))
+}
+fn public_item(value: &Value) -> bool { value["type"] == "agentMessage" && public_fields(value) }
+
 impl<R: RuntimeIo> HostExecutor<R> {
     pub fn ingest(&mut self, generation: &str, event: RuntimeEvent) -> Result<EventProjection> {
         self.healthy(generation, false)?;
@@ -59,8 +67,8 @@ impl<R: RuntimeIo> HostExecutor<R> {
                 .cloned();
             if let Some(op) = op {
                 let mapping = op.mapping.clone().unwrap();
-                if method == "item/agentMessage/delta"
-                    || (method == "item/completed" && p["item"]["type"] == "agentMessage")
+                if (method == "item/agentMessage/delta" && public_fields(p))
+                    || (method == "item/completed" && public_item(&p["item"]))
                 {
                     if self.state.threads[&mapping.thread_id]
                         .current_operation
@@ -89,11 +97,8 @@ impl<R: RuntimeIo> HostExecutor<R> {
                         }
                         .context("Streaming text missing")?;
                         self.store_stream(&op.operation_id, item, text, method != "item/completed");
-                        if let Some(text) = self.stream_text(&op.operation_id) {
-                            projection.streams.push(StreamObservation {
-                                operation_id: op.operation_id.clone(),
-                                text,
-                            });
+                        if let Some(stream) = self.stream_observation(&op.operation_id) {
+                            projection.streams.push(stream);
                         }
                     }
                 } else if op.role == Role::Execution
@@ -220,6 +225,9 @@ impl<R: RuntimeIo> HostExecutor<R> {
                     } else {
                         ExecutionStatus::Running(mapping)
                     };
+                    if method == "turn/completed" && let Some(stream) = self.stream_observation(&op.operation_id) {
+                        projection.streams.push(stream);
+                    }
                     self.statuses
                         .insert(op.operation_id.clone(), status.clone());
                     projection.observations.push(StatusObservation {
@@ -515,7 +523,7 @@ impl<R: RuntimeIo> HostExecutor<R> {
                         let items = turn["items"]
                             .as_array()
                             .context("Full native stream items missing")?;
-                        for item in items.iter().filter(|item| item["type"] == "agentMessage") {
+                        for item in items.iter().filter(|item| public_item(item)) {
                             let id = item["id"]
                                 .as_str()
                                 .context("Native stream snapshot item ID missing")?;
@@ -525,10 +533,9 @@ impl<R: RuntimeIo> HostExecutor<R> {
                                 .context("Native stream snapshot text missing")?;
                             self.store_stream(&op.operation_id, id, text, false);
                         }
-                        result.streams.push(StreamObservation {
-                            operation_id: op.operation_id.clone(),
-                            text: self.stream_text(&op.operation_id).unwrap_or_default(),
-                        });
+                    }
+                    if let Some(stream) = self.stream_observation(&op.operation_id) {
+                        result.streams.push(stream);
                     }
                     self.statuses
                         .insert(op.operation_id.clone(), status.clone());
@@ -623,7 +630,7 @@ impl<R: RuntimeIo> HostExecutor<R> {
                     .into_iter()
                     .flatten()
                     .take(100)
-                    .filter(|item| item["type"] == "agentMessage")
+                    .filter(|item| public_item(item))
                     .filter_map(|item| item["text"].as_str())
                     .collect::<Vec<_>>();
                 let text = clip_stream(&parts.join("\n"), 65536);
@@ -662,7 +669,16 @@ impl<R: RuntimeIo> HostExecutor<R> {
                 .find(|op| op.mapping.as_ref() == Some(mapping))
                 .map(|op| op.operation_id.clone())
             {
-                self.clear_stream(&id);
+                // A completed notification may contain only the final item. Keep earlier
+                // commentary and append newly observed items in the native order.
+                if !self.state.streaming_stopped.contains(&id) {
+                    self.state.streaming_order.entry(id.clone()).or_default();
+                    for item in turn["items"].as_array().into_iter().flatten().filter(|item| public_item(item)) {
+                        if let (Some(item_id), Some(text)) = (item["id"].as_str(), item["text"].as_str()) {
+                            if small(item_id).is_ok() { self.store_stream(&id, item_id, text, false); }
+                        }
+                    }
+                }
                 self.state.streaming_stopped.insert(id);
             }
         }
@@ -703,29 +719,36 @@ impl<R: RuntimeIo> HostExecutor<R> {
         let meta = self.query(
             "thread/read",
             json!({"threadId":thread,"includeTurns":false}),
-        )?;
+        ).context(StartFailure::ThreadStateRead)?;
         ensure!(
             meta["thread"]["id"] == thread,
-            "Resume thread identity mismatch"
+            StartFailure::ThreadIdentityMismatch
         );
+        // Like the CLI lifecycle reader, accept the tagged native systemError:
+        // the prior turn failed, but the native thread has no active work.
+        // Exact previous-turn, inventory and retained-input checks still apply.
         ensure!(
             matches!(
                 meta["thread"]["status"]["type"].as_str(),
-                Some("idle" | "notLoaded")
+                Some("idle" | "notLoaded" | "systemError")
             ),
-            "Current native thread is active or unverified; keep the entrusted task paused"
+            StartFailure::ThreadNotIdle
         );
-        let page = self.query("thread/turns/list", json!({"threadId":thread,"limit":100,"sortDirection":"desc","itemsView":"full","cursor":null}))?;
+        if meta["thread"]["status"]["type"]=="systemError" {
+            ensure!(!self.pending.values().any(|p|p.mapping.thread_id==thread),StartFailure::PendingThreadInput);
+        }
+        let page = self.query("thread/turns/list", json!({"threadId":thread,"limit":100,"sortDirection":"desc","itemsView":"full","cursor":null}))
+            .context(StartFailure::TurnInventoryRead)?;
         let turns = page["data"]
             .as_array()
-            .context("Resume turn inventory unavailable")?;
+            .context(StartFailure::TurnInventoryInvalid)?;
         ensure!(
             turns.len() <= 100
                 && turns.iter().all(|t| matches!(
                     t["status"].as_str(),
                     Some("completed" | "failed" | "interrupted")
                 )),
-            "Current native thread has an active or unverified turn; keep the entrusted task paused"
+            StartFailure::TurnNotTerminal
         );
         Ok(())
     }

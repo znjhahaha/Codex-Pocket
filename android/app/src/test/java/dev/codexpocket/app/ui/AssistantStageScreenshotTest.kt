@@ -25,6 +25,7 @@ class AssistantStageScreenshotTest {
     private lateinit var view: android.view.View
 
     private fun render(name: String, state: AssistantUiState, theme: String = "light", font: Float = 1f, connected: Boolean = true, then: () -> Unit = {}) {
+        compose.mainClock.autoAdvance = false
         compose.activity.runOnUiThread { compose.activity.setContent { PocketTheme(theme) {
             view = LocalView.current
             val density = LocalDensity.current
@@ -36,7 +37,7 @@ class AssistantStageScreenshotTest {
                     nowMs = AssistantStageFixtures.At, connected = connected) } }
             }
         } } }
-        compose.waitForIdle()
+        compose.settleAssistantFrames()
         then()
         capture(name)
     }
@@ -72,14 +73,21 @@ class AssistantStageScreenshotTest {
         compose.onNodeWithTag("assistant-chat-list").assertIsDisplayed()
     }
 
-    @Test fun expandedCardSheetsAndMenu() {
-        render("stage-delivered-expanded", AssistantStageFixtures.delivered())
-        render("stage-conflict-expanded-dark", AssistantStageFixtures.delivered(AssistantJobMerge("conflict", AssistantStageFixtures.At, files = listOf("src/login.kt")), false), "dark")
+    @Test fun workReferencesBriefSheetsAndMenus() {
+        render("stage-delivered-reference", AssistantStageFixtures.delivered())
+        render("stage-conflict-brief-dark", AssistantStageFixtures.delivered(AssistantJobMerge("conflict", AssistantStageFixtures.At, files = listOf("src/login.kt")), false), "dark") {
+            compose.openAssistantWorkMenu("login")
+            compose.onNodeWithTag("assistant-work-brief:login").performClick()
+        }
         render("stage-attention-sheet", AssistantStageFixtures.pending()) { compose.onNodeWithTag("assistant-attention").performClick() }
         render("stage-attention-sheet-running-dark", AssistantStageFixtures.running(), "dark") { compose.onNodeWithTag("assistant-attention").performClick() }
         render("stage-menu", AssistantStageFixtures.idle()) { compose.onNodeWithTag("assistant-title-menu").performClick() }
         render("stage-tools-sheet", AssistantStageFixtures.idle()) { compose.onNodeWithTag("assistant-tools").performClick() }
         render("stage-mention", AssistantStageFixtures.running()) { compose.onNodeWithTag(AssistantDraft).performTextInput("@") }
-        render("stage-merge-dialog", AssistantStageFixtures.delivered()) { compose.onNodeWithTag("assistant-job-merge:login").performClick() }
+        render("stage-work-menu", AssistantStageFixtures.delivered()) { compose.openAssistantWorkMenu("login") }
+        render("stage-merge-dialog", AssistantStageFixtures.delivered()) {
+            compose.openAssistantWorkMenu("login")
+            compose.onNodeWithTag("assistant-job-merge:login").performClick()
+        }
     }
 }

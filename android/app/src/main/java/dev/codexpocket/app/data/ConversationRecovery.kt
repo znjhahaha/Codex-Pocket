@@ -56,38 +56,67 @@ data class ConversationRecovery(val phase: String, val reason: String? = null, v
     }
 }
 
-/** Labels for states that are not making progress; the header must not animate them. */
-fun connectionLabelIsSettled(label: String) = label in setOf("离线", "等待本轮结束", "历史会话",
-    "会话记录缺失", "会话设置缺失", "暂无法接入", "设备已移除")
+/** Only an active operation animates. Waiting, failed and unfamiliar states stay still. */
+fun connectionLabelIsSettled(label: String) = label !in setOf("连接中", "正在启动本机 Codex",
+    "正在恢复会话", "正在检查会话", "正在读取会话", "正在准备连接", "正在连接会话",
+    "正在启动桌面", "正在释放 CLI", "正在连接桌面会话", "更新中", "同步中", "加载历史中")
 
 /** Conversation chrome owns the small connection indicator; it never blocks the transcript. */
 fun PocketState.automaticConnectionLabel(local: Boolean = false): String? {
     val chat=selected ?: return null
     if (chat.archived || chat.isSubagent) return null
+    if (!online && connectionGraceExpired) return if (local) "本机运行时未启动" else "离线"
     if (!online) return if (local) {
         if (connectionPhase in setOf("offline", "authorization_required")) "本机运行时未启动" else "正在启动本机 Codex"
     } else if (connectionPhase in setOf("offline","authorization_required")) "离线" else "连接中"
     val recovery=conversationRecovery[chat.key]
-    if (uncertainSend || recovery?.uncertain==true) return "确认结果中"
-    if (ownershipVerifiedFor(chat) && !chat.conflict) return null
-    if (recovery?.phase=="waiting_idle") return "等待本轮结束"
-    if (!local && recovery?.terminal == true) return recovery.title
-    if (local) return when {
-        recovery?.phase == "waiting_release" -> "等待本机会话释放"
-        recovery?.pending == true -> "正在恢复会话"
-        recovery?.phase in setOf("blocked", "disconnected") || chat.conflict -> "会话待恢复"
-        conversationLoadState == ConversationLoadState.Failed -> "会话读取失败"
-        conversationLoadState == ConversationLoadState.Ready -> null
-        else -> "正在读取会话"
+    // A real unresolved write remains gated even after control returns. A retained
+    // recovery snapshot, however, cannot override a freshly verified owner.
+    if (uncertainSend) return "确认结果中"
+    val controlReady = !chat.conflict && (ownershipVerifiedFor(chat) ||
+        !supports(BrokerCapability.AccessRead) && activeRuntime?.online == true &&
+        activeRuntime?.configStoreId == chat.key.configStoreId)
+    if (!controlReady) {
+        if (recovery?.uncertain == true) return "确认结果中"
+        if (recovery?.terminal == true) return recovery.title
+        val access = accessFor(chat)?.takeIf { chat.key in accessFresh }
+        when (access?.phase) {
+            AccessPhase.WaitingIdle -> return "等待本轮结束"
+            AccessPhase.WaitingRelease -> return if (local) "等待本机会话释放" else "等待会话释放"
+            AccessPhase.StartingDesktop, AccessPhase.ReleasingCli, AccessPhase.AttachingDesktop,
+            AccessPhase.Blocked, AccessPhase.Failed, AccessPhase.Cancelled -> return access.phase.label
+            AccessPhase.Ready, null -> Unit
+        }
+        if (recovery?.phase == "waiting_idle" || recovery?.reason == "thread_busy") return "等待本轮结束"
+        if (recovery?.reason in setOf("native_start_unconfirmed", "runtime_unavailable")) return "等待执行服务"
+        if (recovery?.phase == "waiting_release" || recovery?.reason == "external_runtime_active")
+            return if (local) "等待本机会话释放" else "等待会话释放"
+        if (recovery?.connecting == true) return "正在恢复会话"
+        if (ownershipChecks[chat.key] == OwnershipCheck.Checking || actionStatus["access:${chat.key.encoded}"]?.loading == true)
+            return "正在检查会话"
     }
+    // Transcript reads and control recovery are separate operations from transport.
+    if (conversationLoadState == ConversationLoadState.Loading) return "正在读取会话"
+    if (conversationLoadState == ConversationLoadState.Failed) return "会话读取失败"
+    if (controlReady) return null
+    if (chat.key in accessFresh && accessFor(chat)?.phase == AccessPhase.Ready && !accessAllowsSending(chat))
+        return "会话待恢复"
+    if (local) return when {
+        activeRuntime?.online == false -> "本机运行时未启动"
+        recovery?.phase in setOf("blocked", "disconnected") || chat.conflict -> "会话待恢复"
+        conversationLoadState == ConversationLoadState.Ready -> null
+        else -> "会话待恢复"
+    }
+    if (recovery?.phase == "disconnected") return recovery.title
     if (chat.runtimeId.startsWith("history:") && !chat.conflict && recovery?.pending != true &&
         conversationLoadState == ConversationLoadState.Ready && conversationReadSource == "persisted") return "历史会话"
+    if (recovery?.phase == "blocked") return recovery.title
     // Reading and sending have separate readiness. Once native history/events
     // are visible, a control-ownership probe is not a transport connection.
     if (!chat.conflict && activeRuntime?.online == true && conversationLoadState == ConversationLoadState.Ready &&
         conversationReadSource == "native" && recovery?.pending != true) return null
     if (chat.conflict || chat.runtimeId.startsWith("history:") || activeRuntime?.online!=true ||
-        supports(BrokerCapability.AccessRead)&&!accessAllowsSending(chat)) return "连接中"
+        supports(BrokerCapability.AccessRead)&&!accessAllowsSending(chat)) return "会话待恢复"
     return null
 }
 
@@ -107,12 +136,13 @@ fun automaticConnectionMessage(message: String): Boolean = message in setOf(Pock
     PocketFailure.OwnerUncertain.label,PocketFailure.MultipleOwners.label,PocketFailure.Handoff.label,PocketFailure.Runtime.label)
 
 internal fun conversationReadFailure(failure: Exception, cached: Boolean): String {
-    val reason = when ((failure as? WireException)?.code) {
+    val reason = if (connectionFailure(failure)) "电脑的会话读取连接已断开，请重新连接。" else when ((failure as? WireException)?.code) {
         "offline", "disconnected", "runtime_offline", "runtime_unavailable" -> "电脑的会话读取连接已断开，请重新连接。"
         "request_timeout", "timeout" -> "电脑读取超时，可稍后重新读取。"
         "native_history_unavailable" -> "电脑暂时无法读取这条会话的历史，请恢复会话连接后重试。"
         "not_found" -> "电脑未找到这条会话，请刷新列表确认它是否已移动或归档。"
         "unsupported", "unsupported_method", "-32601" -> "电脑助手不支持此历史格式，请更新电脑助手。"
+        "permission_denied", "forbidden", "access_denied", "unauthorized", "revoked" -> "访问被拒绝，请在电脑端核对目录与会话权限后重试。"
         else -> "最新消息同步失败，可重新读取或恢复会话连接。"
     }
     return reason + if (cached) " 已显示的正文与草稿已保留。" else " 草稿已保留。"

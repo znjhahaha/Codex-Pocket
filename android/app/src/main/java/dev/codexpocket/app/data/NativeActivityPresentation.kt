@@ -41,6 +41,21 @@ object NativeActivityPresentation {
     /** Legacy preview budget retained for API compatibility; projection no longer truncates text. */
     const val OUTPUT_LIMIT = 16_000
 
+    /** Native snapshots keep output in raw; live deltas append it to text after the command. */
+    fun commandOutput(item: TimelineItem): String {
+        if (item.type != "commandExecution") return ""
+        val raw = item.raw
+        val command = raw.string("command").ifBlank { if (raw.isEmpty()) item.text.substringBefore('\n') else "" }
+        return when {
+            command.isNotBlank() && item.text.startsWith(command) -> {
+                val start = command.length + if (item.text.startsWith("\n\n", command.length)) 2 else 0
+                item.text.substring(start)
+            }
+            item.text.isNotBlank() -> item.text
+            else -> raw.string("aggregatedOutput")
+        }.ifBlank { raw.string("aggregatedOutput") }
+    }
+
     fun attentionBoundary(item: TimelineItem): Boolean {
         val raw = item.raw
         val interaction = setOf("request_user_input", "requestUserInput", "send_user_message")
@@ -102,14 +117,7 @@ object NativeActivityPresentation {
             "commandExecution" -> {
                 // Live outputDelta appends to the model's command + initial output text.
                 val command = raw.string("command").ifBlank { if (raw.isEmpty()) item.text.substringBefore('\n') else "" }
-                val output = when {
-                    command.isNotBlank() && item.text.startsWith(command) -> {
-                        val start = command.length + if (item.text.startsWith("\n\n", command.length)) 2 else 0
-                        item.text.substring(start)
-                    }
-                    item.text.isNotBlank() -> item.text
-                    else -> raw.string("aggregatedOutput")
-                }.ifBlank { raw.string("aggregatedOutput") }
+                val output = commandOutput(item)
                 PresentedActivity(item.key, ActivityKind.Command, state, command, raw.string("cwd"),
                     bounded(sequenceOf(output)).let { if (raw.flag("pocketOutputTruncated")) it.copy(truncated = true) else it }, ActivityCommand(command, raw.string("cwd"), (raw["exitCode"] as? JsonPrimitive)?.intOrNull,
                         displayCommand(raw, command), (raw["durationMs"] as? JsonPrimitive)?.longOrNull?.takeIf { it >= 0 }, commandSteps(raw)))

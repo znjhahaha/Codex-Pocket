@@ -14,12 +14,15 @@ impl Broker {
             Ok(v)
         }).transpose().map_err(|e|classify(e,Code::InvalidParams))?;
         if cursor.is_some() && bound.is_none() {return Ok(None)} // Keep disk paging on its original source.
+        let visibility=self.coordinator_visibility()?;
+        if visibility.internal(store,Some(thread)) {return Ok(None);}
         let read=json!({"threadId":thread,"includeTurns":false});
         let mut page=json!({"threadId":thread,"limit":limit,"sortDirection":"desc","itemsView":"full"});
         if let Some(b)=&bound {page["cursor"]=b["cursor"].clone();}
         let candidate={let s=self.state.lock().await;
             s.runtimes.iter().filter(|(id,r)|r.store==store&&r.rpc.online()&&
-                !r.role.assistant_private()&&!matches!(r.role,native::NativeRole::DesktopFollower)&&
+                (!r.role.assistant_private() || visibility.execution_runtime(store,thread)==Some(id.as_str()))
+                &&!matches!(r.role,native::NativeRole::DesktopFollower)&&
                 bound.as_ref().is_none_or(|b| b["runtime"]==id.as_str()&&b["generation"]==r.connection_id)&&
                 r.capabilities.supports("thread/read",&read)&&r.capabilities.supports("thread/turns/list",&page))
                 // An unloaded reader can project another process's live turn as

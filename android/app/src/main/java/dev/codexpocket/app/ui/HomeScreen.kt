@@ -60,7 +60,7 @@ import kotlinx.coroutines.flow.collect
 import java.text.DateFormat
 import java.util.Date
 
-internal enum class HomeTab(val label: Int) { Chats(R.string.v02_chats), Attention(R.string.v02_attention), Devices(R.string.v02_devices) }
+internal enum class HomeTab(val label: Int) { Chats(R.string.v02_chats), Stash(R.string.v02_stash), Devices(R.string.v02_devices) }
 
 @Composable
 internal fun HomeNavigation(tab: HomeTab, attention: Int, onSelect: (HomeTab) -> Unit) = PocketHomeNavigation(tab, attention, onSelect = onSelect)
@@ -221,14 +221,15 @@ private fun LazyItemScope.homeItemMotion(motion: Boolean): Modifier =
 @Composable
 private fun HomeSyncState(s: PocketState, onRetry: () -> Unit) {
     val locationKind = LocalExecutionLocation.current?.kind
+    val restoring = s.restoringConnection && s.directoryError == null
     Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp).testTag("home-sync-state"),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        if (s.restoringConnection || (s.online && s.directoryLoading && s.directoryError == null)) PocketLoader()
+        if (restoring || (s.online && s.directoryLoading && s.directoryError == null)) PocketLoader()
         else PIcon(if (s.directoryError != null) PocketIcons.ErrorOutline else PocketIcons.Computer, null, Modifier.size(18.dp),
             tint = if (s.directoryError != null) Pocket.colors.danger else Pocket.colors.inkMuted)
         PText(when {
-            s.restoringConnection -> "正在恢复连接 · 已保留本机记录"
             s.directoryError != null -> s.directoryError
+            restoring -> "正在恢复连接 · 已保留本机记录"
             !s.online -> when (locationKind) {
                 ExecutionTargetKind.ThisPhone -> "此手机的 Codex 未连接，显示已缓存的会话"
                 ExecutionTargetKind.LinuxSsh -> "SSH 主机离线，显示已缓存的会话"
@@ -408,6 +409,10 @@ internal fun ChatHomeRow(
                     tint = c.inkMuted.copy(alpha = .65f))
                 PText(title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
                     style = Pocket.type.body, fontWeight = if (unread) FontWeight.SemiBold else FontWeight.Medium)
+                LocalStashChatTags.current[chat.key.encoded]?.let { ids ->
+                    PText(ids.joinToString(" ") { "#$it" }, Modifier.testTag("home-stash-${chat.key.encoded}"), maxLines = 1,
+                        style = Pocket.type.labelSmall, color = c.accent)
+                }
                 if (relative.isNotBlank()) PText(relative, maxLines = 1, style = Pocket.type.labelSmall, color = c.inkMuted)
             }
             val line = when (status) {

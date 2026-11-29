@@ -449,6 +449,34 @@ pub async fn set_startup(context:State<'_,Context>,enabled:bool)->Result<(),Oper
     }).await.map_err(join_error)?
 }
 #[tauri::command]
+pub async fn assistant_storage_read(context:State<'_,Context>)->Result<Value,OperationError>{
+    let c=context.inner().clone();
+    tauri::async_runtime::spawn_blocking(move||{
+        preflight(&c)?;
+        process::local_control(&c.state,"assistant/storage/read",json!({})).map_err(|e|fail("assistant_storage",e))
+    }).await.map_err(join_error)?
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all="camelCase",deny_unknown_fields)]
+pub struct StorageCleanRequest {command_id:String,conversation_ids:Vec<String>,cache:bool}
+
+#[tauri::command]
+pub async fn assistant_storage_clean(context:State<'_,Context>,request:StorageCleanRequest)->Result<Value,OperationError>{
+    let c=context.inner().clone();
+    tauri::async_runtime::spawn_blocking(move||{
+        if request.command_id.is_empty()||request.command_id.len()>256||request.conversation_ids.len()>256||
+            request.conversation_ids.iter().any(|id|id.is_empty()||id.len()>256||id.chars().any(char::is_control))||
+            request.command_id.chars().any(char::is_control)||(!request.cache&&request.conversation_ids.is_empty()) {
+            return Err(OperationError::new("assistant_storage","invalid_params",false));
+        }
+        let _guard=c.operation.try_lock().map_err(|_|OperationError::new("assistant_storage","operation_busy",true))?;
+        preflight(&c)?;
+        process::local_control(&c.state,"assistant/storage/clean",json!({"commandId":request.command_id,"conversationIds":request.conversation_ids,"cache":request.cache})).map_err(|e|fail("assistant_storage",e))
+    }).await.map_err(join_error)?
+}
+
+#[tauri::command]
 pub async fn export_diagnostics(context:State<'_,Context>)->Result<String,OperationError>{
     let c=context.inner().clone();
     tauri::async_runtime::spawn_blocking(move||{

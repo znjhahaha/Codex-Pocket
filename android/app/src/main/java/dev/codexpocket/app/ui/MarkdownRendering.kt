@@ -45,7 +45,8 @@ import org.commonmark.node.OrderedList
 internal data class MarkdownPart(val spans: Spanned? = null, val code: String? = null, val language: String = "", val tableColumns: Int = 0,
     val table: MarkdownTableData? = null)
 internal data class MarkdownHeading(val title: String, val level: Int, val partIndex: Int, val anchor: String)
-internal data class RenderedMarkdown(val source: String, val spans: Spanned, val code: List<String>, val parts: List<MarkdownPart> = emptyList(), val images: List<String> = emptyList(), val headings: List<MarkdownHeading> = emptyList())
+internal data class RenderedMarkdown(val source: String, val spans: Spanned, val code: List<String>, val parts: List<MarkdownPart> = emptyList(), val images: List<String> = emptyList(), val headings: List<MarkdownHeading> = emptyList(),
+    val references: List<AssistantConversationLink> = emptyList())
 
 /** All parser, visitor, highlighter and cache access is confined to this dispatcher. */
 internal class MarkdownRenderCache(context: Context, foreground: Int, keyword: Int, literal: Int) {
@@ -92,11 +93,13 @@ internal class MarkdownRenderCache(context: Context, foreground: Int, keyword: I
             }
         }).build()
 
-    suspend fun render(messageKey: String, source: String): RenderedMarkdown = withContext(dispatcher) {
-        cache[messageKey]?.takeIf { it.source == source }?.let { return@withContext it }
+    suspend fun render(messageKey: String, source: String, assistantReferences: Boolean = false): RenderedMarkdown = withContext(dispatcher) {
+        val cacheKey = "$assistantReferences:$messageKey"
+        cache[cacheKey]?.takeIf { it.source == source }?.let { return@withContext it }
         ensureActive()
         val document = markwon.parse(source)
         decorateThreadLinks(document)
+        val references = if (assistantReferences) extractAssistantReferences(document) else emptyList()
         val blocks = mutableListOf<String>()
         val images = mutableListOf<String>()
         val lists = mutableListOf<Pair<OrderedList, Int>>()
@@ -159,12 +162,12 @@ internal class MarkdownRenderCache(context: Context, foreground: Int, keyword: I
             node = next
         }
         flush()
-        val rendered = RenderedMarkdown(source, full, blocks, parts, images.distinct(), headings)
+        val rendered = RenderedMarkdown(source, full, blocks, parts, images.distinct(), headings, references)
         ensureActive()
-        cache.remove(messageKey)?.let { cachedCharacters -= it.source.length + it.spans.length }
+        cache.remove(cacheKey)?.let { cachedCharacters -= it.source.length + it.spans.length }
         val size = source.length + rendered.spans.length
         if (size <= 1_000_000) {
-            cache[messageKey] = rendered
+            cache[cacheKey] = rendered
             cachedCharacters += size
             while (cache.size > 64 || cachedCharacters > 1_000_000) {
                 val oldest = cache.entries.iterator().next()
@@ -223,22 +226,22 @@ private class MarkdownView(context: Context) : TextView(context) {
 }
 
 @Composable
-internal fun MarkdownText(text: String, messageKey: String) {
+internal fun MarkdownText(text: String, messageKey: String, assistantReferences: Boolean = false) {
     val context = LocalContext.current
     val renderer = checkNotNull(LocalMarkdownCache.current)
     val color = Pocket.colors.ink.toArgb()
     val link = Pocket.colors.solid.toArgb()
     val clipboard = LocalClipboardManager.current
-    var rendered by remember(renderer, messageKey) { mutableStateOf<RenderedMarkdown?>(null) }
-    LaunchedEffect(renderer, messageKey, text) {
+    var rendered by remember(renderer, messageKey, assistantReferences) { mutableStateOf<RenderedMarkdown?>(null) }
+    LaunchedEffect(renderer, messageKey, text, assistantReferences) {
         // Cancellation at withContext's return prevents old stream revisions reaching the view.
-        rendered = renderer.render(messageKey, text)
+        rendered = renderer.render(messageKey, text, assistantReferences)
     }
     val current = rendered
     val parts = current?.parts.orEmpty()
     // Markdown owns its block flow. Callers may host it in a Box (plans/tool details),
     // so emitting sibling AndroidViews here would paint every heading at the same origin.
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    val body: @Composable () -> Unit = { Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
     // Until the off-thread render lands, show the prose without Markdown punctuation instead of flashing `**`.
     if (current == null) PText(remember(text) { markdownPreview(text) }, style = Pocket.type.body)
     parts.forEachIndexed { index, part ->
@@ -254,7 +257,15 @@ internal fun MarkdownText(text: String, messageKey: String) {
     current?.code?.forEachIndexed { index, code ->
         if (topCodes.contains(code)) topCodes.remove(code) else PocketTextButton(onClick = { clipboard.setText(AnnotatedString(code)) }) { PText(context.getString(R.string.copy_code_number, index + 1)) }
     }
-    }
+    } }
+    if (assistantReferences) Column(Modifier.fillMaxWidth().padding(end = 36.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (current == null || parts.isNotEmpty() || current.images.isNotEmpty())
+            PSurface(Modifier.fillMaxWidth(), PocketRadii.card, Pocket.colors.surface,
+                border = androidx.compose.foundation.BorderStroke(1.dp, Pocket.colors.line)) {
+                Box(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) { body() }
+            }
+        current?.references?.forEach { reference -> key(reference.nativeId) { AssistantConversationReference(reference) } }
+    } else body()
 }
 
 @Composable

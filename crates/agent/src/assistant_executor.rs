@@ -24,6 +24,8 @@ mod shared;
 mod answer_recovery;
 #[path = "assistant_executor/generation.rs"]
 mod generation;
+#[path = "assistant_executor/naming.rs"]
+mod naming;
 pub(crate) use permissions::project_permission_reader;
 pub use permissions::{
     ProjectPermissionProof, ProjectPermissionReader, register_project_permission_reader,
@@ -31,7 +33,7 @@ pub use permissions::{
 pub use protocol::dynamic_tools;
 pub(crate) use protocol::normalize_input_answers;
 pub use shared::SharedHostExecutor;
-const TOOL_REVISION: u32 = 5;
+const TOOL_REVISION: u32 = 9;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RuntimeHealth {
@@ -127,6 +129,12 @@ pub trait RuntimeIo {
     fn account(&mut self) -> Result<AccountReadiness> {
         Ok(AccountReadiness::Unavailable)
     }
+    fn directory(&mut self, _request: project_directory::DirectoryRequest) -> Result<Value> {
+        anyhow::bail!("Project/session directory unavailable")
+    }
+    fn artifact(&mut self, _id: &str, _version: &str, _offset: u64) -> Result<Value> {
+        anyhow::bail!("Retained artifact content unavailable")
+    }
     fn project_permissions(
         &mut self,
         _: &str,
@@ -176,6 +184,8 @@ pub struct OperationRecord {
     pub rejected: bool,
     #[serde(default)]
     pub tool_revision: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_error: Option<StartFailure>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct ThreadOwner {
@@ -216,6 +226,8 @@ struct MissingDispatchReceipts {
 }
 #[derive(Clone, Default, Serialize, Deserialize)]
 struct Durable {
+    #[serde(default)]
+    redacted_operations: std::collections::BTreeSet<String>,
     runtime_id: String,
     generation: String,
     cursor: u64,
@@ -223,6 +235,8 @@ struct Durable {
     threads: BTreeMap<String, ThreadOwner>,
     effects: BTreeMap<String, Effect>,
     answers: BTreeMap<String, Effect>,
+    #[serde(default)]
+    thread_names: BTreeMap<String, naming::ThreadName>,
     #[serde(default)]
     streaming: BTreeMap<String, String>,
     #[serde(default)]
@@ -240,12 +254,27 @@ struct Durable {
     #[serde(default)]
     scoped_generations: Vec<Value>,
 }
+/// Retained maintenance owns the existing executor lock; it never creates a
+/// Host or performs RPC. All command and native ownership evidence is retained.
+pub(crate) fn forget_retained_conversation_text(path:&Path,operations:&std::collections::BTreeSet<String>)->Result<()> {
+    if !path.try_exists()? {return Ok(());}
+    crate::assistant::conversation_storage::physical(path)?;
+    let owner=OpenOptions::new().create(true).truncate(false).read(true).write(true).open(path.with_extension("executor-lock"))?;
+    fs2::FileExt::try_lock_exclusive(&owner).context("HostExecutor already owned")?;
+    let db=Connection::open_with_flags(path,rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+    let raw:Option<String>=db.query_row("SELECT data FROM assistant_executor_state WHERE singleton=1",[],|r|r.get(0)).optional()?;
+    let Some(raw)=raw else {return Ok(());};let mut state:Durable=serde_json::from_str(&raw)?;
+    for id in operations {state.streaming.retain(|key,_|!key.starts_with(&format!("{id}:")));state.streaming_order.remove(id);state.redacted_operations.insert(id.clone());}
+    db.execute("UPDATE assistant_executor_state SET data=?1 WHERE singleton=1",[serde_json::to_string(&state)?])?;
+    Ok(())
+}
 impl Durable {
     fn empty_native_history(&self) -> bool {
         self.operations.is_empty()
             && self.threads.is_empty()
             && self.effects.is_empty()
             && self.answers.is_empty()
+            && self.thread_names.is_empty()
             && self.streaming.is_empty()
             && self.streaming_order.is_empty()
             && self.streaming_stopped.is_empty()
@@ -300,6 +329,13 @@ pub struct StageObservation {
 pub struct StreamObservation {
     pub operation_id: String,
     pub text: String,
+    /// Public native items, in native order. IDs are shared by live and retained UI.
+    pub messages: Vec<PublicMessage>,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PublicMessage {
+    pub id: String,
+    pub text: String,
 }
 
 pub struct HostExecutor<R: RuntimeIo> {
@@ -311,6 +347,9 @@ pub struct HostExecutor<R: RuntimeIo> {
     statuses: BTreeMap<String, ExecutionStatus>,
     /// Native child agents seen per operation and whether each is still working.
     subagents: BTreeMap<String, BTreeMap<String, bool>>,
+    /// Worker-validated job continuations, scoped to an already entrusted thread.
+    /// Cleared with every project-grant refresh and never persisted as authority.
+    continuations: BTreeMap<String, Option<(PathBuf,bool)>>,
     event_gap: bool,
     _owner: File,
 }
@@ -391,6 +430,7 @@ impl<R: RuntimeIo> HostExecutor<R> {
             pending: BTreeMap::new(),
             statuses: BTreeMap::new(),
             subagents: BTreeMap::new(),
+            continuations: BTreeMap::new(),
             event_gap,
             _owner: owner,
         };
@@ -401,6 +441,11 @@ impl<R: RuntimeIo> HostExecutor<R> {
         self.state.operations.values().cloned().collect()
     }
     pub fn streaming_text(&self) -> Vec<StreamObservation> {
+        self.retained_streams().into_iter()
+            .filter(|s| !self.state.streaming_stopped.contains(&s.operation_id)).collect()
+    }
+    /// Includes terminal items until the product has committed them to its timeline.
+    pub fn retained_streams(&self) -> Vec<StreamObservation> {
         if self.state.streaming_gap {
             return vec![];
         }
@@ -408,13 +453,29 @@ impl<R: RuntimeIo> HostExecutor<R> {
             .operations
             .values()
             .filter_map(|op| {
-                self.stream_text(&op.operation_id)
-                    .map(|text| StreamObservation {
-                        operation_id: op.operation_id.clone(),
-                        text,
-                    })
+                self.stream_observation(&op.operation_id)
             })
             .collect()
+    }
+    pub fn acknowledge_streams(&mut self, operations: &[String]) -> Result<()> {
+        let mut changed = false;
+        for id in operations {
+            if self.state.streaming_stopped.contains(id) && self.state.streaming_order.contains_key(id) {
+                self.clear_stream(id);
+                changed = true;
+            }
+        }
+        if changed { self.save()?; }
+        Ok(())
+    }
+    fn stream_observation(&self, operation: &str) -> Option<StreamObservation> {
+        let order = self.state.streaming_order.get(operation)?;
+        let messages = order.iter().filter_map(|item| {
+            self.state.streaming.get(&format!("{operation}:{item}"))
+                .filter(|text| !text.trim().is_empty())
+                .map(|text| PublicMessage { id: format!("assistant-item:{operation}:{item}"), text: text.clone() })
+        }).collect();
+        Some(StreamObservation { operation_id: operation.into(), text: self.stream_text(operation).unwrap_or_default(), messages })
     }
     fn stream_text(&self, operation: &str) -> Option<String> {
         let order = self.state.streaming_order.get(operation)?;
@@ -430,6 +491,7 @@ impl<R: RuntimeIo> HostExecutor<R> {
         (!parts.is_empty()).then(|| clip_stream(&parts.join("\n\n"), 65536))
     }
     fn store_stream(&mut self, operation: &str, item: &str, text: &str, append: bool) {
+        if self.state.redacted_operations.contains(operation) {return;}
         let key = format!("{operation}:{item}");
         let old = self.state.streaming.get(&key);
         if append && old.is_some_and(|text| text.ends_with(STREAM_TRUNCATED)) {
@@ -472,6 +534,11 @@ impl<R: RuntimeIo> HostExecutor<R> {
             .streaming
             .retain(|key, _| !key.starts_with(&prefix));
         self.state.streaming_order.remove(operation);
+    }
+    pub(crate) fn forget_conversation_text(&mut self,operations:&std::collections::BTreeSet<String>)->Result<()> {
+        ensure!(!self.pending.values().any(|p|operations.contains(&p.operation_id)),"Conversation has pending native requests");
+        for id in operations {self.clear_stream(id);self.statuses.remove(id);self.state.redacted_operations.insert(id.clone());}
+        self.save()
     }
     pub fn pending_requests(&self) -> Vec<PendingRequest> {
         self.pending.values().cloned().collect()
@@ -522,7 +589,53 @@ impl<R: RuntimeIo> HostExecutor<R> {
             }
         }
         self.policy.grants = verified;
+        self.continuations.clear();
         Ok(())
+    }
+    pub(crate) fn authorize_job_continuation(&mut self,thread:&str,directory:&Path,writes:bool,source_authorized:bool)->Result<()> {
+        // A denied continuation must not fall through to the general grant for
+        // Pocket-owned worktrees or a new native thread in the same tick.
+        self.continuations.insert(thread.into(),None);
+        ensure!(source_authorized,"Original job project authorization unavailable or revoked");
+        let directory=canonical(directory)?;
+        self.verify_job_continuation(thread,&directory,writes)?;
+        self.continuations.insert(thread.into(),Some((directory,writes)));
+        Ok(())
+    }
+    fn verify_job_continuation(&mut self,thread:&str,directory:&Path,writes:bool)->Result<()> {
+        let generation=self.state.generation.clone();
+        self.healthy(&generation,true)?;
+        let owner=self.state.threads.get(thread).context("Job native owner unavailable")?;
+        ensure!(owner.role==Role::Execution && owner.directory==directory && owner.writes==writes,
+            "Job continuation cannot change directory or writes");
+        let original=self.state.operations.get(owner.current_operation.as_deref().context("Job owner operation unavailable")?)
+            .context("Job original operation unavailable")?.clone();
+        let mapping=original.mapping.as_ref().context("Job original native mapping unavailable")?;
+        ensure!(mapping.thread_id==thread && original.role==Role::Execution && original.directory==directory
+            && original.writes==writes && !original.rejected,"Job original scope mismatch");
+        ensure!(matches!(self.read_exact_status(&original.operation_id,mapping)?,
+            ExecutionStatus::Completed(..)|ExecutionStatus::Failed(..)|ExecutionStatus::Interrupted(..)),"Job original turn not terminal");
+        ensure!(!self.pending.values().any(|p|p.mapping.thread_id==thread),"Job still has pending input");
+        self.require_idle_thread(thread)?;
+        // Broker proof requires the exact current loaded owner/process and fresh
+        // native settings. Retained cwd or a readable history alone cannot grant it.
+        let proof=self.runtime.project_permissions(&self.state.runtime_id.clone(),thread,directory)?;
+        ensure!(proof.runtime_id==self.state.runtime_id && proof.thread_id==thread
+            && !proof.generation.is_empty() && !proof.revision.is_empty() && canonical(&proof.cwd)?==directory,
+            "Job current permission identity changed");
+        let settings=crate::settings::canonical(&proof.settings);
+        ensure!(settings["activePermissionProfile"]["id"].is_null()
+            && matches!(settings["sandboxPolicy"]["type"].as_str(),Some("readOnly"|"workspaceWrite"|"dangerFullAccess"))
+            && (!writes || crate::assistant_product::project_writable(&settings)),"Job current permissions no longer allow original scope");
+        self.healthy(&generation,true)?;
+        Ok(())
+    }
+    fn continuation_authorized(&mut self,thread:&str,directory:&Path,writes:bool)->Result<bool> {
+        let Some(scope)=self.continuations.get(thread) else {return Ok(false)};
+        ensure!(scope.as_ref().is_some_and(|(root,allowed)|root==directory && *allowed==writes),
+            "Original job continuation scope is not authorized");
+        self.verify_job_continuation(thread,directory,writes)?;
+        Ok(true)
     }
     /// Main may reject a validation error only before any native answer attempt.
     pub fn has_tool_answer_attempt(&self, scope: &NativeMapping, call_id: &str) -> Result<bool> {
@@ -653,7 +766,7 @@ impl<R: RuntimeIo> HostExecutor<R> {
         );
         Ok(Some(response))
     }
-    fn dispatch(&mut self, req: StartRequest, resume: bool) -> Result<NativeMapping> {
+    fn dispatch(&mut self, req: StartRequest, resume: bool, stage: &mut StartFailure) -> Result<NativeMapping> {
         small(&req.operation_id)?;
         small(&req.host_generation)?;
         ensure!(!self.state.not_dispatched.contains_key(&req.operation_id), "Original operation proven not dispatched; explicit new intent required");
@@ -661,11 +774,13 @@ impl<R: RuntimeIo> HostExecutor<R> {
         crate::assistant::inputs::validate_inputs(&req.inputs)?;
         bounded_text(&req.instructions, 131072)?;
         req.settings.validate()?;
+        *stage=StartFailure::HostReadiness;
         self.healthy(&req.host_generation, true)?;
         ensure!(
             req.thread_id.is_some() == resume,
             "Start/resume thread mismatch"
         );
+        *stage=StartFailure::DirectoryAuthorization;
         let directory = match req.role {
             Role::Coordinator => {
                 ensure!(
@@ -680,19 +795,25 @@ impl<R: RuntimeIo> HostExecutor<R> {
                         .as_ref()
                         .context("Execution directory required")?,
                 )?;
+                let continuation=match req.thread_id.as_deref() {
+                    Some(thread) if self.state.operations.contains_key(&req.operation_id)=>self.continuations.get(thread).and_then(Option::as_ref)
+                        .is_some_and(|(root,writes)|root==&directory && *writes==req.writes),
+                    Some(thread)=>self.continuation_authorized(thread,&directory,req.writes)?,None=>false,
+                };
                 ensure!(
                     self.policy
                         .grants
                         .iter()
                         .any(|g| within(&directory, &g.root)
                             && (!req.writes || g.writable)
-                            && canonical(&g.root).is_ok_and(|actual| actual == g.root)),
+                            && canonical(&g.root).is_ok_and(|actual| actual == g.root)) || continuation,
                     "Execution directory/write not authorized"
                 );
                 directory
             }
         };
         let fingerprint = request_hash(&req)?;
+        *stage=StartFailure::OriginalOperation;
         if let Some(saved) = self.state.operations.get(&req.operation_id) {
             ensure!(
                 saved.fingerprint == fingerprint,
@@ -707,19 +828,22 @@ impl<R: RuntimeIo> HostExecutor<R> {
                 .context("Original start unresolved; do not resubmit");
         }
         if let Some(thread) = &req.thread_id {
+            *stage=StartFailure::ThreadOwnership;
             let owner = self
                 .state
                 .threads
                 .get(thread)
                 .context("Unmanaged thread is observation-only")?;
             ensure!(
-                owner.generation == req.host_generation
+                    (owner.generation == req.host_generation || self.continuations.get(thread).and_then(Option::as_ref)
+                        .is_some_and(|(root,writes)|req.role==Role::Execution && root==&directory && *writes==req.writes))
                     && owner.role == req.role
                     && owner.directory == directory
                     && owner.writes == req.writes,
                 "Thread role/directory/permission changed"
             );
             if let Some(previous) = owner.current_operation.clone() {
+                *stage=StartFailure::PreviousTurnUnverified;
                 let mapping = self.state.operations[&previous]
                     .mapping
                     .clone()
@@ -735,10 +859,12 @@ impl<R: RuntimeIo> HostExecutor<R> {
                     "Previous turn is not proven stopped; resume could steer it"
                 );
             }
+            *stage=StartFailure::ThreadStateRead;
             self.require_idle_thread(thread)?;
         }
         // None deliberately inherits the native profile's model/provider. The
         // public directory may omit custom provider models and is not a default.
+        *stage=StartFailure::ModelSelection;
         let model = if let Some(effort) = req.settings.effort.as_deref() {
             Some(crate::assistant::model_capabilities::verify_native_effort(
                 req.settings.model.as_deref(), effort, |method, params| self.query(method, params),
@@ -766,8 +892,10 @@ impl<R: RuntimeIo> HostExecutor<R> {
             mapping: None,
             rejected: false,
             tool_revision,
+            last_error: None,
         };
         self.state.operations.insert(req.operation_id.clone(), op);
+        *stage=StartFailure::IntentPersistence;
         self.save()?;
         self.state
             .operations
@@ -776,6 +904,7 @@ impl<R: RuntimeIo> HostExecutor<R> {
             .thread_submitted = true;
         self.save()?;
         let thread_params = protocol::thread_params(&req, &directory, model.as_deref(), resume);
+        *stage=StartFailure::NativeThreadRequest;
         let result = self.effect(
             thread_rpc_id,
             if resume {
@@ -785,6 +914,7 @@ impl<R: RuntimeIo> HostExecutor<R> {
             },
             thread_params,
         )?;
+        *stage=StartFailure::NativeThreadReadback;
         ensure!(
             model
                 .as_ref()
@@ -844,25 +974,31 @@ impl<R: RuntimeIo> HostExecutor<R> {
             .unwrap()
             .thread_id = Some(thread.clone());
         self.save()?;
+        *stage=StartFailure::HostReadiness;
         self.healthy(&req.host_generation, true)?;
+        *stage=StartFailure::DirectoryAuthorization;
         ensure!(
             canonical(&directory)? == directory,
             "Directory changed before native turn"
         );
         if resume {
+            *stage=StartFailure::ThreadStateRead;
             self.require_idle_thread(&thread)?;
         }
+        *stage=StartFailure::IntentPersistence;
         self.state
             .operations
             .get_mut(&req.operation_id)
             .unwrap()
             .turn_submitted = true;
         self.save()?;
+        *stage=StartFailure::NativeTurnRequest;
         let result = self.effect(
             turn_rpc_id,
             "turn/start",
             protocol::turn_params(&req, &thread, &directory, model.as_deref()),
         )?;
+        *stage=StartFailure::NativeTurnReadback;
         let turn = result["turn"]["id"]
             .as_str()
             .context("turn/start missing actual native id")?
@@ -1044,7 +1180,11 @@ impl<R: RuntimeIo> HostExecutor<R> {
         self.runtime.confirm_answer_receipt(&pending.mapping.host_generation, &pending.native_id)
     }
     fn attempt(&mut self, req: StartRequest, resume: bool) -> Result<NativeMapping> {
-        let result = self.dispatch(req.clone(), resume);
+        let existing=self.state.operations.contains_key(&req.operation_id);
+        let mut stage=StartFailure::RequestValidation;
+        let result=self.dispatch(req.clone(),resume,&mut stage).map_err(|error| {
+            if error.downcast_ref::<StartFailure>().is_some() {error} else {error.context(stage)}
+        });
         // A locally rejected preflight that made no native effect has positive
         // evidence of non-dispatch, rather than leaking an unreconcilable lease.
         if result.is_err()
@@ -1080,12 +1220,20 @@ impl<R: RuntimeIo> HostExecutor<R> {
                     mapping: None,
                     rejected: true,
                     tool_revision: TOOL_REVISION,
+                    last_error: result.as_ref().err().and_then(|e|e.downcast_ref::<StartFailure>()).copied(),
                 },
             );
             if let Err(error) = self.save() {
                 self.state.operations.remove(&req.operation_id);
                 return Err(error);
             }
+        }
+        if !existing && let Err(error)=&result
+            && let Some(record)=self.state.operations.get_mut(&req.operation_id)
+            && record.last_error.is_none()
+        {
+            record.last_error=error.downcast_ref::<StartFailure>().copied();
+            self.save()?;
         }
         result
     }
@@ -1149,6 +1297,9 @@ impl<R: RuntimeIo> HostExecutor<R> {
     }
 }
 impl<R: RuntimeIo> Executor for HostExecutor<R> {
+    fn name_thread_if_unnamed(&mut self, thread: &str, name: &str) -> Result<()> {
+        self.name_execution_thread(thread, name)
+    }
     fn validate_directory(&mut self, directory: &Path, writes: bool) -> Result<()> {
         self.healthy(&self.state.generation.clone(), true)?;
         let directory = canonical(directory)?;
@@ -1299,7 +1450,8 @@ impl<R: RuntimeIo> Executor for HostExecutor<R> {
         let Some(directory) = directory else {
             return Ok(false);
         };
-        if owner.generation != self.state.generation
+        let continuation=role==Role::Execution && self.continuation_authorized(thread,&canonical(directory)?,writes)?;
+        if (owner.generation != self.state.generation && !continuation)
             || owner.role != role
             || owner.directory != canonical(directory)?
             || owner.writes != writes
@@ -1366,6 +1518,17 @@ impl<R: RuntimeIo> Executor for HostExecutor<R> {
                 Ok(vec![view])
             }
         }
+    }
+    fn directory(&mut self, request: project_directory::DirectoryRequest) -> Result<Value> {
+        request.validate()?;
+        let value = self.runtime.directory(request)?;
+        bounded_json(&value)?;
+        Ok(value)
+    }
+    fn artifact(&mut self, id: &str, version: &str, offset: u64) -> Result<Value> {
+        let value = self.runtime.artifact(id, version, offset)?;
+        bounded_json(&value)?;
+        Ok(value)
     }
     fn status(&mut self, req: StatusRequest) -> Result<ExecutionStatus> {
         let Some(op) = self.state.operations.get(&req.operation_id).cloned() else {

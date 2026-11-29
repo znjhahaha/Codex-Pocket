@@ -81,7 +81,7 @@ internal fun ContextIndicator(s: PocketState, onCompact: () -> Unit, onRefresh: 
                 }
             }
             if (usage.used != null && (!s.online || snapshot.status != "ok" || snapshot.error != null)) PText(
-                when { !s.online -> "离线 · 上次记录"; snapshot.error != null -> "刷新失败 · 保留上次记录"; else -> "用量待更新" },
+                when { snapshot.error != null -> "刷新失败 · 保留上次记录"; s.connectionLoading -> "正在连接 · 保留上次记录"; !s.online -> "离线 · 上次记录"; else -> "用量待更新" },
                 style = Pocket.type.caption, color = if (snapshot.error != null) c.danger else c.inkMuted)
             Row(Modifier.fillMaxWidth().heightIn(min = 32.dp).clickable { details = !details }.testTag("context-details-toggle"),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -119,7 +119,8 @@ internal fun compactContextCount(value: Long): String = when {
 internal enum class ConversationEditor { None, Rename, Goal, Fork, SideChat }
 
 @Composable
-internal fun ConversationPanel(s: PocketState, repo: PocketRepository, anchor: Rect?, onDismiss: () -> Unit, onFiles: (() -> Unit)?, initialEditor: ConversationEditor = ConversationEditor.None) {
+internal fun ConversationPanel(s: PocketState, repo: PocketRepository, anchor: Rect?, onDismiss: () -> Unit, onFiles: (() -> Unit)?, initialEditor: ConversationEditor = ConversationEditor.None,
+    onStash: (() -> Unit)? = null) {
     var showAccess by rememberSaveable(s.selected?.key?.encoded) { mutableStateOf(false) }
     var editor by rememberSaveable(s.selected?.key?.encoded, initialEditor) { mutableStateOf(initialEditor) }
     var text by rememberSaveable(editor, s.selected?.key?.encoded) { mutableStateOf(when (editor) {
@@ -196,6 +197,7 @@ internal fun ConversationPanel(s: PocketState, repo: PocketRepository, anchor: R
                     onDismiss()
                 }
                 PocketMenuItem("项目文件", PocketIcons.FolderOpen, { onDismiss(); onFiles?.invoke() }, enabled = onFiles != null)
+                if (onStash != null) PocketMenuItem("存到灵感", PocketIcons.Lightbulb, { onDismiss(); onStash() }, hint = "记下这个会话和项目")
                 listOf(Triple("重命名", "thread/name/set", ConversationEditor.Rename), Triple("分支聊天", "thread/fork", ConversationEditor.Fork),
                     Triple("旁支讨论", "thread/fork", ConversationEditor.SideChat), Triple("目标", "thread/goal/set", ConversationEditor.Goal)).forEach { (label, method, page) ->
                     val reason = actionUnavailableReason(s, method)
@@ -239,8 +241,8 @@ private fun QuotaPanel(s: PocketState, repo: PocketRepository) {
         if (choosing) q.sources.forEach { option -> PocketMenuItem(option.string("label"), null,
             { choosing = false; repo.refreshQuota(option.string("id")) }, selected = option.string("id") == q.selectedSourceId,
             hint = if (option.string("status") == "unconfigured") "未配置查询" else null) }
-        if (q.loading && s.online) PocketProgressStatus("正在查询额度")
-        val state = if (!s.online) "offline" else q.status
+        if (q.loading) PocketProgressStatus("正在查询额度")
+        val state = if (s.connectionLoading && q.status == "loading") "loading" else if (!s.online && q.status in setOf("idle", "ready", "ok")) "offline" else q.status
         val stale = q.result?.flag("stale") == true || state !in setOf("ready", "ok", "idle", "cooldown", "rate_limited")
         quotaStatusMessage(state, stale)?.let { PText(it, style = Pocket.type.bodySmall, color = c.inkMuted) }
         q.result?.array("items")?.forEach { element ->

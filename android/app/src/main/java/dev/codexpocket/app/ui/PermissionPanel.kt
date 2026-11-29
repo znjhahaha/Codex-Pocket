@@ -42,10 +42,12 @@ internal fun PermissionPanel(state: PermissionState, online: Boolean, running: B
     val busy = state.loading || updating
     val writable = online && !busy && state.status == "ready" && state.revision != null && state.error == null
     val c = Pocket.colors
+    val connecting = LocalConnectionLoading.current && state.error == null
     val notice = when {
+        state.error != null -> state.error.take(300)
+        connecting -> "正在连接电脑"
         !online -> "离线 · 连接运行端后可选择权限"
         busy -> null
-        state.error != null -> state.error.take(300)
         state.status == "initializing" -> "正在读取原生能力，请稍候"
         state.status == "update_required" -> "电脑仍在使用旧桥接，重启 Codex 后启用"
         state.status == "unsupported" -> "当前运行时不支持会话权限选择"

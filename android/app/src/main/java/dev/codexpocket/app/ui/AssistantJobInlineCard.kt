@@ -51,7 +51,9 @@ internal fun AssistantUiState.liveJobStage(task: AssistantTask): AssistantLiveJo
 internal fun AssistantUiState.jobView(task: AssistantTask): AssistantJobView {
     val snapshot = snapshot ?: AssistantSnapshot()
     val record = snapshot.taskRecord(task.id)
-    val job = snapshot.job(task.id)
+    val directJob = snapshot.job(task.id)
+    val thread = directJob?.threadId ?: snapshot.taskOperations(task).lastOrNull { it.threadId != null }?.threadId
+    val job = directJob ?: thread?.let { id -> snapshot.jobs.firstOrNull { it.threadId == id } }
     val live = liveJobStage(task)
     val pending = snapshot.pendingOperations().filter { it.taskId == task.id }
     // An execution whose outcome is not established is never presented as finished or failed.
@@ -66,7 +68,7 @@ internal fun AssistantUiState.jobView(task: AssistantTask): AssistantJobView {
     }
     return AssistantJobView(task, job, live, label, live?.stageLabel?.takeIf(String::isNotBlank) ?: snapshot.taskStage(task), tone,
         task.status == AssistantTaskStatus.Running && !unknown, unknown,
-        job?.threadId ?: snapshot.taskOperations(task).lastOrNull { it.threadId != null }?.threadId, pending,
+        thread, pending,
         task.status in setOf(AssistantTaskStatus.Running, AssistantTaskStatus.Queued, AssistantTaskStatus.WaitingUser) && record?.state != "stop_requested",
         record?.unread == true)
 }
@@ -153,123 +155,13 @@ internal fun AssistantCardAction(text: String, onClick: () -> Unit, modifier: Mo
     }
 }
 
-/**
- * One card per task, changed in place as the task moves. Collapsed it says what the task is and what it is doing;
- * opened it adds the summary, the change and the actions. A request waiting for the user is always shown.
- */
-@OptIn(ExperimentalLayoutApi::class)
+/** Work entries open the actual conversation; no nested task dashboard. */
 @Composable
 internal fun AssistantJobInlineCard(task: AssistantTask, state: AssistantUiState, canAct: Boolean, act: (() -> AssistantAction) -> Unit,
     navigate: (String) -> Unit, open: (String, String) -> Unit, confirm: (AssistantJobConfirm) -> Unit, modifier: Modifier = Modifier,
-    nested: Boolean = false) {
-    val snapshot = state.snapshot ?: return
-    val c = Pocket.colors
-    val motion = rememberPocketMotion()
-    val runtime = snapshot.runtimeId.orEmpty()
-    val view = state.jobView(task)
-    val job = view.job
-    val outcome = job?.let(::assistantMergeOutcome)
-    // Opens by itself when there is something to decide; the reader's own choice then stays.
-    var chosen by rememberSaveable(task.id) { mutableStateOf<Boolean?>(null) }
-    val expanded = chosen ?: (job?.readyToMerge == true || outcome?.second == PTone.Warning)
-    PCard(modifier.pocketMorphSource("Task:${task.id}", 20.dp).testTag("assistant-chat-task:${task.id}").animateContentSize(PocketMotion.resize<androidx.compose.ui.unit.IntSize>().orSnap(motion)),
-        color = if (nested) c.sunken else c.surface, padding = PaddingValues(0.dp), spacing = 0.dp,
-        border = if (nested) null else BorderStroke(1.dp, (if (view.pending.isNotEmpty()) c.warning.copy(alpha = .55f) else c.line.copy(alpha = if (c.dark) .5f else .7f)))) {
-        Column(Modifier.fillMaxWidth().pocketPressable(role = Role.Button, pressedScale = .99f, onClickLabel = if (expanded) "收起任务" else "展开任务") { chosen = !expanded }
-            .testTag("assistant-chat-task-toggle:${task.id}").semantics { stateDescription = if (expanded) "已展开" else "已收起" }
-            .padding(start = 16.dp, end = 12.dp, top = 12.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                AssistantJobGlyph(view)
-                Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    PText(view.label, Modifier.weight(1f, fill = false), style = Pocket.type.labelSmall, color = assistantToneInk(view.tone), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (view.unread) PBadge("新进展", tone = PTone.Accent)
-                }
-                PToggleGlyph(MotionGlyphs.Chevron, expanded, Modifier.size(18.dp), c.inkFaint)
-            }
-            PText(view.title, Modifier.testTag("assistant-chat-task-title:${task.id}"), style = Pocket.type.titleSmall, maxLines = if (expanded) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis)
-            view.project?.let { project ->
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    PIcon(PocketIcons.Folder, null, Modifier.size(13.dp), c.inkFaint)
-                    PText(project, style = Pocket.type.caption, color = c.inkFaint, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-            }
-            AssistantJobStageLine(view, Modifier.fillMaxWidth().testTag("assistant-job-stage:${task.id}"))
-            if (!expanded && job?.diffStats != null && job.diffStats.files > 0) PText(assistantDiffStats(job.diffStats), style = Pocket.type.labelSmall, maxLines = 1)
-        }
-        // Inside a group the request stays where it already is, in the conversation, so it is never shown twice.
-        if (view.pending.isNotEmpty() && !nested) Column(Modifier.padding(start = 10.dp, end = 10.dp, bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            view.pending.forEach { key(it.id) { AssistantHumanQuestion(it, runtime, state, canAct, act) } }
-        }
-        if (expanded) AssistantJobDetails(view, state, canAct, navigate, open, confirm, outcome)
-    }
-}
+    nested: Boolean = false) = AssistantWorkReference(task, state, canAct, act, navigate, open, confirm, modifier, nested)
 
-/** The job's branch can still be merged or dropped: it exists and neither has happened yet. */
 internal fun AssistantJob.branchUndecided() = workspaceMode == "worktree" && branch != null && mergedAtMs == null && discardedAtMs == null
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun AssistantJobDetails(view: AssistantJobView, state: AssistantUiState, canAct: Boolean, navigate: (String) -> Unit,
-    open: (String, String) -> Unit, confirm: (AssistantJobConfirm) -> Unit, outcome: Pair<String, PTone>?) {
-    val snapshot = state.snapshot ?: return
-    val c = Pocket.colors
-    val task = view.task
-    val job = view.job
-    val runtime = snapshot.runtimeId.orEmpty()
-    val children = snapshot.orderedTasks().filter { snapshot.taskRecord(it.id)?.parentId == task.id }
-    val artifacts = snapshot.taskArtifacts(task.id)
-    val result = snapshot.taskOperations(task).lastOrNull { it.role == "Execution" && !it.result.isNullOrBlank() &&
-        it.phase in setOf(AssistantOperationPhase.Completed, AssistantOperationPhase.Failed) }
-    Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        PDivider(color = c.line.copy(alpha = .6f))
-        (task.detail ?: job?.detail)?.takeIf(String::isNotBlank)?.let {
-            PText(it, style = Pocket.type.bodySmall, color = c.inkMuted, maxLines = 6, overflow = TextOverflow.Ellipsis)
-        }
-        if (children.isNotEmpty()) PText("子任务 ${children.count { it.status == AssistantTaskStatus.Done }}/${children.size} 已完成", style = Pocket.type.bodySmall)
-        result?.let { op ->
-            Column(Modifier.fillMaxWidth().testTag("assistant-result:${op.id}"), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                snapshot.operationMemberId(op.id, op.taskId)?.let { id -> snapshot.members.firstOrNull { it.id == id } }?.let { member ->
-                    PText(member.name, style = Pocket.type.labelSmall, color = c.inkMuted)
-                }
-                PText(remember(op.result) { markdownPreview(op.result.orEmpty()) }, style = Pocket.type.body, maxLines = 4, overflow = TextOverflow.Ellipsis)
-                AssistantCardAction("查看完整结果", { navigate("Result:${op.id}") }, Modifier.testTag("assistant-result-detail:${op.id}"))
-            }
-        }
-        val branch = if (job?.workspaceMode == "worktree") job.branch else null
-        if (job?.diffStats != null || branch != null) FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            job?.diffStats?.let { PText(assistantDiffStats(it), Modifier.testTag("assistant-job-diff:${task.id}"), style = Pocket.type.labelSmall, maxLines = 1) }
-            if (branch != null) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                PIcon(PocketIcons.CallSplit, null, Modifier.size(13.dp), c.inkFaint)
-                PText(branch, style = Pocket.type.mono, color = c.inkMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        }
-        outcome?.let { (text, tone) ->
-            PText(text, Modifier.testTag("assistant-job-merge-outcome:${task.id}"), style = Pocket.type.bodySmall, color = assistantToneInk(tone))
-        }
-        if (artifacts.isEmpty()) { if (task.status != AssistantTaskStatus.Done) PText("成果尚未交付", style = Pocket.type.caption, color = c.inkFaint) }
-        else {
-            PText("成果 · ${artifacts.size}", style = Pocket.type.labelSmall, color = c.inkMuted)
-            artifacts.take(2).forEach { artifact ->
-                PRow(artifact.name, { navigate("Artifact:${artifact.id}") }, icon = PocketIcons.Description, trailing = { PIcon(PocketIcons.ChevronRight, null, Modifier.size(15.dp), c.inkFaint) })
-            }
-        }
-        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            if (job?.readyToMerge == true) AssistantCardAction("合入", { confirm(AssistantJobConfirm(AssistantJobConfirmKind.Merge, task.id)) },
-                Modifier.testTag("assistant-job-merge:${task.id}"), enabled = canAct && !state.busy("assistant/v2/task/merge", job.taskId), primary = true,
-                leading = { PPulseGlyph(MotionGlyphs.Merge, job.lastMerge?.atMs, Modifier.size(15.dp)) })
-            view.threadId?.let { thread ->
-                AssistantCardAction(if (job?.diffStats != null) "查看过程/Diff" else "查看过程", { open(runtime, thread) },
-                    Modifier.testTag("assistant-job-thread:${task.id}"), enabled = runtime.isNotBlank())
-            }
-            AssistantCardAction("查看任务", { navigate("Task:${task.id}") }, Modifier.testTag("assistant-chat-task-open:${task.id}"))
-            if (job != null && job.branchUndecided() && !view.canStop) AssistantCardAction("丢弃分支", { confirm(AssistantJobConfirm(AssistantJobConfirmKind.Discard, task.id)) },
-                Modifier.testTag("assistant-job-discard:${task.id}"), enabled = canAct && !state.busy("assistant/v2/task/discard_worktree", job.taskId), tone = PTone.Danger)
-            if (view.canStop) AssistantCardAction("停止", { confirm(AssistantJobConfirm(AssistantJobConfirmKind.Stop, task.id)) },
-                Modifier.testTag("assistant-job-stop:${task.id}"), enabled = canAct && !state.busy("assistant/task/pause", task.id), tone = PTone.Danger)
-        }
-    }
-}
-
 /** Related tasks under one heading. Closed it gives the count; open it holds each task's own card. */
 @Composable
 internal fun AssistantGroupInlineCard(group: AssistantGroup, tasks: List<AssistantTask>, state: AssistantUiState, canAct: Boolean,
@@ -297,7 +189,6 @@ internal fun AssistantGroupInlineCard(group: AssistantGroup, tasks: List<Assista
         }
         if (expanded) Column(Modifier.padding(start = 10.dp, end = 10.dp, bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             tasks.forEach { task -> key(task.id) { AssistantJobInlineCard(task, state, canAct, act, navigate, open, confirm, nested = true) } }
-            AssistantCardAction("查看目标与分工", { navigate("Group:${group.id}") }, Modifier.testTag("assistant-group-detail:${group.id}"))
         }
     }
 }
@@ -308,7 +199,7 @@ internal fun AssistantJobConfirmDialog(confirm: AssistantJobConfirm, state: Assi
     dismiss: () -> Unit) {
     val snapshot = state.snapshot
     val runtime = snapshot?.runtimeId.orEmpty()
-    val job = snapshot?.job(confirm.taskId)
+    val job = snapshot?.tasks?.firstOrNull { it.id == confirm.taskId }?.let { state.jobView(it).job } ?: snapshot?.job(confirm.taskId)
     val id = job?.taskId ?: confirm.taskId
     // A second tap can land before the dialog leaves; only the first one sends.
     var sent by remember(confirm) { mutableStateOf(false) }

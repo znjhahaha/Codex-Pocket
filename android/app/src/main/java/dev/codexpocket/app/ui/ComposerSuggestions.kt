@@ -35,10 +35,12 @@ internal fun ComposerSuggestions(
     val sections = remember(trigger, state) { composerSuggestionGroups(trigger, state) }
     val current = state.trigger == trigger
     val searching = state.online && (!current || state.loading)
+    val connecting = LocalConnectionLoading.current && state.error == null
     val status = when {
+        state.error != null -> state.error.ifBlank { "读取引用失败" }
+        connecting -> "正在连接电脑"
         !state.online -> "连接 Codex 后可用"
         searching -> "正在查找引用…"
-        state.error != null -> state.error.ifBlank { "读取引用失败" }
         sections.isEmpty() -> if (trigger.kind == ComposerTriggerKind.Command) "没有匹配的命令或技能" else "没有匹配的引用"
         else -> null
     }
@@ -76,7 +78,7 @@ internal fun ComposerSuggestions(
                 if (status != null) item(key = "status", contentType = "status") {
                     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 16.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        if (searching) PSpinner(Modifier.size(16.dp), 2.dp, Pocket.colors.solid)
+                        if (searching || connecting) PSpinner(Modifier.size(16.dp), 2.dp, Pocket.colors.solid)
                         PText(status, style = Pocket.type.bodySmall, color = Pocket.colors.inkMuted,
                             maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
@@ -97,6 +99,7 @@ private fun ComposerSuggestionRow(candidate: ComposerSuggestion, onClick: () -> 
         ComposerSuggestionGroup.Skills -> PocketIcons.Cube
         ComposerSuggestionGroup.Files -> if (candidate.reference?.string("type") == "directory") PocketIcons.Folder else PocketIcons.Description
         ComposerSuggestionGroup.Plugins -> PocketIcons.Link
+        ComposerSuggestionGroup.Stash -> PocketIcons.Lightbulb
     }
     val title = candidate.reference?.let(::referenceDisplayName) ?: candidate.title
     val source = candidate.reference?.let { value ->

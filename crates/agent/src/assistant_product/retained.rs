@@ -7,11 +7,11 @@ pub(super) fn scheduler_started_at() -> Option<i64> { SCHEDULER_START.get().copi
 pub(crate) fn create_conversation(root:&Path,computer:&str,profile:&str,caller:&str,p:&Value)->Result<Value> {
     crate::storage::private_directory(root)?;
     let command=text(p,"commandId")?;
-    let conversation=crate::assistant::create_retained_conversation(&root.join("assistant.db"),computer,profile,command,p["title"].as_str(),now())?;
+    let conversation=crate::assistant::create_retained_conversation_in_folder(&root.join("assistant.db"),computer,profile,command,p["title"].as_str(),p["folder"].as_str(),now())?;
     let receipt=json!({"accepted":true,"commandId":command,"conversation":conversation});
     let db=messages_db(&root.join("messages.db"))?;
     let (reply,_)=oneshot::channel();
-    let request=Request{method:"assistant/v2/conversation/create".into(),parameters:p.clone(),id:command.into(),caller:Some(caller.into()),directory:None,reply};
+    let request=Request{method:"assistant/v2/conversation/create".into(),parameters:p.clone(),id:command.into(),caller:Some(caller.into()),directory:None,storage:None,reply};
     command_receipts::record(&db,&request,&receipt)?;
     let mut response=receipt.clone();response["result"]=receipt;
     if let Ok(value)=snapshot(root,&json!({"conversationId":conversation.id})) {response["snapshot"]=value;}
@@ -43,6 +43,8 @@ fn read_db(path: &Path) -> Result<Option<Connection>> {
 
 pub(super) fn state(root: &Path) -> Result<Value> {
     let Some(db) = read_db(&root.join("assistant.db"))? else { return Ok(Value::Null); };
+    // Keep service records and the tasks used for job projection in one read snapshot.
+    let _snapshot = db.unchecked_transaction()?;
     let saved: Option<(String,String)> = db.query_row("SELECT assistant_id,data FROM assistant_service_state LIMIT 1", [], |r| Ok((r.get(0)?,r.get(1)?))).optional()?;
     let Some((id, data)) = saved else { return Ok(Value::Null); };
     let mut value: Value = serde_json::from_str(&data)?;
@@ -81,7 +83,8 @@ fn wake_from_state(value: &Value, now: i64) -> bool {
 
 pub(crate) fn snapshot(root: &Path, p: &Value) -> Result<Value> {
     let value = state(root)?;
-    let main=value["assistantId"].as_str().map(|id|format!("main:{id}"));
+    let legacy=value["assistantId"].as_str().map(|id|format!("main:{id}"));
+    let main=value["default_conversation"].as_str().map(str::to_owned).or(legacy.clone());
     let mut conversations=value["conversations"].as_object().map(|v|v.values().cloned().collect::<Vec<_>>()).unwrap_or_default();
     if conversations.is_empty() && let Some(id)=&main {
         let times=value["events"].as_array().into_iter().flatten().filter_map(|e|e["at_ms"].as_i64()).collect::<Vec<_>>();
@@ -91,16 +94,17 @@ pub(crate) fn snapshot(root: &Path, p: &Value) -> Result<Value> {
     let selected=p["conversationId"].as_str().map(str::to_owned).or(main.clone());
     if let Some(id)=p["conversationId"].as_str() {ensure!(conversations.iter().any(|c|c["id"]==id),"Assistant conversation not found");}
     let context=if selected==main {&value} else {&value["conversation_coordinators"][selected.as_deref().unwrap_or_default()]};
-    let origin=|kind:&str,id:&str|value["conversation_origins"][format!("{kind}:{id}")].as_str().map(str::to_owned).or(main.clone());
+    let origin=|kind:&str,id:&str|value["conversation_origins"][format!("{kind}:{id}")].as_str().map(str::to_owned).or(legacy.clone());
     let values = |key:&str| value[key].as_object().map(|m|m.values().cloned().collect::<Vec<_>>()).unwrap_or_default();
     let mut out = json!({"enabled":value["assistantId"].is_string(),"ready":false,"fresh":true,"runtimeReady":false,
         "assistantId":value["assistantId"],"runtimeId":coordinator_identity(root)?.runtime_id,"coordinatorThreadId":context["coordinator_thread"],"conversationId":selected,"conversations":conversations,
         "activeCoordinatorOperationId":context["coordinator_attempt"].as_str().filter(|id|matches!(value["operations"][*id]["phase"].as_str(),Some("Running"|"Waiting"|"Unknown"))),"paused":value["paused"],
         "settings":value.get("settings").cloned().unwrap_or(serde_json::to_value(Settings::default())?),
         "tasks":value.get("tasks").cloned().unwrap_or(json!([])),"operations":values("operations"),"events":value.get("events").cloned().unwrap_or(json!([])),
-        "schedules":values("schedules"),"jobs":values("jobs"),"scheduleRuns":values("schedule_runs"),"messages":[],
+        "schedules":values("schedules"),"jobs":crate::assistant::retained_job_views(&value)?,"scheduleRuns":values("schedule_runs"),"messages":[],
         "memories":value.get("memories").cloned().unwrap_or(json!([])),"memoryMetadata":value["memory_metadata"],"memoryUsage":value["memory_usage"],
         "memoryDisabledTasks":value["memory_disabled_tasks"],"artifacts":value.get("artifacts").cloned().unwrap_or(json!([])),"snapshotSource":"retained"});
+    out["defaultFolder"]=json!(crate::assistant::conversation_storage::default_folder(root)?);
     for key in ["members","groups","deliveries"] {
         out[key]=json!(value["collaboration"][key].as_object().map(|m|m.values().cloned().collect::<Vec<_>>()).unwrap_or_default());
     }
@@ -138,9 +142,13 @@ pub(crate) fn snapshot(root: &Path, p: &Value) -> Result<Value> {
         }
     }
     for (field,kind) in [("operations","operation"),("tasks","task"),("events","event"),("deliveries","delivery"),("schedules","schedule")] {
+        if let Some(entries)=out[field].as_array_mut() {entries.retain(|e|e["id"].as_str().is_none_or(|id|origin(kind,id).as_deref().is_none_or(|c|value["deleted_conversations"].get(c).is_none())));}
         for entry in out[field].as_array_mut().into_iter().flatten() {
             if let Some(id)=entry["id"].as_str() {entry["conversationId"]=json!(origin(kind,id));}
         }
+    }
+    for job in out["jobs"].as_array_mut().into_iter().flatten() {
+        if let Some(id) = job["taskId"].as_str() { job["conversationId"] = json!(origin("task", id)); }
     }
     if let Some(operations)=out["operations"].as_array_mut() {operations.retain(|op|op["role"]=="Execution" || op["conversationId"].as_str()==selected.as_deref());}
     if let Some(history)=out["questionHistory"].as_array_mut() {history.retain(|e|e["operationId"].as_str().is_some_and(|id|origin("operation",id)==selected || value["operations"][id]["role"]=="Execution"));}

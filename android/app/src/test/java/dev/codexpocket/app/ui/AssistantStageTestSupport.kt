@@ -17,9 +17,10 @@ internal fun ComposeTestRule.openAssistantPage(page: String) {
     if (destination == "Plans") onNodeWithTag("assistant-schedules").assertIsDisplayed().performClick()
     else {
         onNodeWithTag("assistant-title-menu").assertIsDisplayed().performClick()
+        settleAssistantFrames()
         onNodeWithTag("assistant-menu:$destination").assertIsDisplayed().performClick()
     }
-    waitForIdle()
+    settleAssistantFrames()
 }
 
 internal fun AssistantUiState.acceptSend(action: AssistantAction, status: String = "accepted"): AssistantUiState {
@@ -29,7 +30,7 @@ internal fun AssistantUiState.acceptSend(action: AssistantAction, status: String
 
 /** Back, one level at a time, until the conversation and its composer are on screen again. */
 internal fun ComposeTestRule.returnToAssistantChat() {
-    repeat(6) { if (!onAssistantMain()) { onNodeWithTag("assistant-back").assertIsDisplayed().performClick(); waitForIdle() } }
+    repeat(6) { if (!onAssistantMain()) { onNodeWithTag("assistant-back").assertIsDisplayed().performClick(); settleAssistantFrames() } }
     onNodeWithTag(AssistantDraft).assertIsDisplayed()
 }
 
@@ -42,18 +43,28 @@ internal fun ComposeTestRule.selectAssistantWorkspace(threadId: String) {
 
 internal fun ComposeTestRule.scrollAssistantChatTo(tag: String): SemanticsNodeInteraction {
     onNodeWithTag("assistant-chat-list").performScrollToNode(hasTestTag(tag))
+    settleAssistantFrames()
     return onNodeWithTag(tag)
 }
 
-/** Opens a task's card in the conversation, where its summary, change and actions are. */
-internal fun ComposeTestRule.expandAssistantTask(taskId: String) {
-    scrollAssistantChatTo("assistant-chat-task:$taskId")
-    if (onAllNodesWithTag("assistant-chat-task-open:$taskId").fetchSemanticsNodes().isEmpty()) onNodeWithTag("assistant-chat-task-toggle:$taskId").performClick()
-    waitForIdle()
+/** Secondary work actions are available only after opening that work's menu. */
+internal fun ComposeTestRule.openAssistantWorkMenu(taskId: String, listTag: String = "assistant-chat-list") {
+    onNodeWithTag(listTag).performScrollToNode(hasTestTag("assistant-work-more:$taskId"))
+    settleAssistantFrames()
+    onNodeWithTag("assistant-work-more:$taskId").performClick()
+    settleAssistantFrames()
+}
+
+/** Give effects a frame between clock steps, including frozen screenshot tests. */
+internal fun ComposeTestRule.settleAssistantFrames(frames: Int = 60) {
+    if (!mainClock.autoAdvance) repeat(frames) { mainClock.advanceTimeBy(16); waitForIdle() }
+    else waitForIdle()
 }
 
 /** The light theme with glass on its solid fallback: software rendering cannot replay the backdrop graph, and pictures taken through it ghost. */
 @androidx.compose.runtime.Composable
 internal fun AssistantTestTheme(content: @androidx.compose.runtime.Composable () -> Unit) {
-    PocketTheme("light") { androidx.compose.runtime.CompositionLocalProvider(LocalPocketGlass provides false, content = content) }
+    PocketTheme("light") { androidx.compose.runtime.CompositionLocalProvider(LocalPocketGlass provides false) {
+        PocketOverlayHost(content = content)
+    } }
 }

@@ -18,6 +18,10 @@ pub struct ProjectPermissionProof {
 /// reject stale/unknown projections. Called from the serialized assistant worker.
 pub trait ProjectPermissionReader: Send + Sync {
     fn read(&self, runtime: &str, thread: &str, cwd: &Path) -> Result<ProjectPermissionProof>;
+    /// Metadata/history observation only; does not confer project permissions.
+    fn directory(&self, _request: crate::assistant::project_directory::DirectoryRequest) -> Result<Value> {
+        anyhow::bail!("Project/session directory unavailable")
+    }
 }
 impl<F> ProjectPermissionReader for F
 where

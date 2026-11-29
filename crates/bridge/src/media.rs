@@ -43,6 +43,10 @@ impl MediaOwner {
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Entry {
+    /// Inline native tool output can be read again from native history. Recovered
+    /// local/user images may be the only surviving copy and are never disposable.
+    #[serde(default)]
+    rebuildable: bool,
     owner: MediaOwner,
     mime: String,
     size: u64,
@@ -56,7 +60,22 @@ pub struct MediaStore {
     chunk: usize,
     entries: Mutex<BTreeMap<String, Entry>>,
 }
+pub struct CacheRecord {
+    pub id:String,
+    pub owner:MediaOwner,
+    pub expired:bool,
+}
 impl MediaStore {
+    /// The owner performs accounting/deletion while holding the same map lock as
+    /// projection. Only proven rebuildable tool outputs enter this inventory.
+    pub fn maintain_cache<T>(&self,visit:impl FnOnce(&Path,&[CacheRecord])->Result<(T,Vec<String>)>)->Result<T> {
+        regular_directory(&self.root)?;
+        let mut entries=self.entries.lock().map_err(|_|anyhow::anyhow!("Media store unavailable"))?;
+        let cache=entries.iter().filter(|(_,e)|e.rebuildable).map(|(id,e)|CacheRecord{id:id.clone(),owner:e.owner.clone(),expired:now().saturating_sub(e.created)>=TTL_SECONDS}).collect::<Vec<_>>();
+        let (value,removed)=visit(&self.root,&cache)?;
+        for id in removed {if entries.get(&id).is_some_and(|e|e.rebuildable) {entries.remove(&id);}}
+        Ok(value)
+    }
     pub fn new(state_dir: impl AsRef<Path>) -> Result<Self> {
         Self::with_limits(state_dir, MAX_MEDIA_BYTES, MEDIA_CHUNK_BYTES)
     }
@@ -157,7 +176,7 @@ impl MediaStore {
             remove_entry(&self.root, &id);
         }
     }
-    fn image(&self, owner: &MediaOwner, slot: usize, part: &Value) -> Value {
+    fn image(&self, owner: &MediaOwner, slot: usize, part: &Value, rebuildable: bool) -> Value {
         // A projection may cross more than one phone transport boundary. Never restore its bytes.
         if let Some(status) = part.get("status").and_then(Value::as_str)
             && part.get("mediaId").is_some()
@@ -292,6 +311,7 @@ impl MediaStore {
             let temporary = self.root.join(format!("{id}.part"));
             let blob = self.root.join(format!("{id}.blob"));
             let entry = Entry {
+                rebuildable,
                 owner: owner.clone(),
                 mime: mime.to_owned(),
                 size,
@@ -384,7 +404,7 @@ impl MediaStore {
                 "",
             )
         } else {
-            self.image(owner, content_part, part)
+            self.image(owner, content_part, part, false)
         };
         image["contentPart"] = json!(content_part);
         image
@@ -444,6 +464,7 @@ impl MediaStore {
             let temporary = self.root.join(format!("{id}.part"));
             let blob = self.root.join(format!("{id}.blob"));
             let entry = Entry {
+                rebuildable:false,
                 owner: owner.clone(),
                 mime: mime.into(),
                 size,
@@ -581,7 +602,7 @@ impl MediaStore {
                     return Value::Object(item);
                 }
                 if image_kind(kind) {
-                    return self.image(&owner, slot, value);
+                    return self.image(&owner, slot, value, true);
                 }
                 if kind == "userMessage" {
                     owner.item_id = value.get("id").and_then(Value::as_str).unwrap_or("").into();
@@ -668,7 +689,7 @@ impl MediaStore {
                             }
                         }
                     }
-                    kind if image_kind(kind) => blocks.push(self.image(owner, slot, part)),
+                    kind if image_kind(kind) => blocks.push(self.image(owner, slot, part, true)),
                     _ => {}
                 }
             }

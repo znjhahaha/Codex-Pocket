@@ -34,14 +34,15 @@ internal fun CreationHeader(title: String, icon: ImageVector, enabled: Boolean, 
 @Composable
 internal fun CreationComputer(name: String, online: Boolean, modifier: Modifier = Modifier) {
     val c = Pocket.colors
+    val connecting = LocalConnectionLoading.current
     val connectivity by animateColorAsState(if (online) c.positive else c.danger,
         PocketMotion.color<Color>().orSnap(rememberPocketMotion()), label = "project-connectivity")
     Row(modifier.fillMaxWidth().height(48.dp).clip(PocketRadii.capsule).background(c.sunken).padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         PIcon(PocketIcons.Computer, null, Modifier.size(17.dp), tint = c.inkMuted)
         PText(name.ifBlank { "当前电脑" }, Modifier.weight(1f), style = Pocket.type.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Box(Modifier.size(6.dp).background(connectivity, CircleShape))
-        PSwapText(if (online) "已连接" else "未连接", style = Pocket.type.labelSmall, color = c.inkMuted, contentAlignment = Alignment.CenterEnd)
+        if (connecting) PSpinner(Modifier.size(12.dp)) else Box(Modifier.size(6.dp).background(connectivity, CircleShape))
+        PSwapText(if (connecting) "连接中" else if (online) "已连接" else "未连接", style = Pocket.type.labelSmall, color = c.inkMuted, contentAlignment = Alignment.CenterEnd)
     }
 }
 

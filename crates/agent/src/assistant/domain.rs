@@ -35,6 +35,7 @@ pub(super) fn sync(db: &Connection, owner: &str, s: &State) -> Result<()> {
     }
     for m in &s.collaboration.conversation {
         let conversation=s.origin("message",&m.id,&main);
+        if s.deleted_conversations.contains_key(conversation) {continue;}
         put(
             db,
             owner,
@@ -51,6 +52,7 @@ pub(super) fn sync(db: &Connection, owner: &str, s: &State) -> Result<()> {
     for task in tasks {
         let task: Task = serde_json::from_str(&task)?;
         let conversation=s.origin("task",&task.id,&main);
+        if s.deleted_conversations.contains_key(conversation) {continue;}
         let operations = s
             .operations
             .values()
@@ -100,6 +102,7 @@ pub(super) fn sync(db: &Connection, owner: &str, s: &State) -> Result<()> {
     let mut open_attention = std::collections::BTreeSet::new();
     for op in s.operations.values() {
         let conversation=s.origin("operation",&op.id,&main);
+        if s.deleted_conversations.contains_key(conversation) {continue;}
         put(
             db,
             owner,

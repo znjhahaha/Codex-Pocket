@@ -6,6 +6,25 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AssistantReadClassificationTest {
+    @Test fun conversationListUsesEmptyReadParamsWhileCreateAndInterruptRequireCommandId() = runBlocking {
+        PocketClientTest.Relay().use { relay -> PocketClient(relay).use { client ->
+            client.connect(relay.config)
+            assertEquals("ok", client.request("assistant/v2/conversation/list").jsonPrimitive.content)
+            val request = relay.requests.single()
+            assertEquals("assistant/v2/conversation/list", request["method"]!!.jsonPrimitive.content)
+            assertEquals(buildJsonObject {}, request["params"])
+            for (method in listOf("assistant/v2/conversation/create", "assistant/v2/conversation/interrupt",
+                "assistant/v2/conversation/list/extra")) {
+                val failure = runCatching { client.request(method) }.exceptionOrNull()
+                assertTrue(method, failure is WireException)
+                assertEquals(method, "invalid_request", (failure as WireException).code)
+            }
+            assertEquals("Only the read may reach the wire", 1, relay.requests.size)
+            client.request("assistant/v2/conversation/create", buildJsonObject { put("runtimeId", "managed") }, commandId = "create-once")
+            assertEquals("create-once", relay.requests.last()["params"]!!.jsonObject["commandId"]!!.jsonPrimitive.content)
+        } }
+    }
+
     @Test fun artifactReadIsReadOnlyAndTakeoverRequiresDurableCommand() = runBlocking {
         PocketClientTest.Relay().use { relay -> PocketClient(relay).use { client ->
             client.connect(relay.config)

@@ -31,6 +31,123 @@ fn approval(thread: &str, id: &str) -> Value {
 }
 
 #[tokio::test]
+async fn managed_execution_history_reuses_only_its_retained_host_binding_without_claiming_ownership() {
+    let (_dir,b)=fixture().await;saved_identity(&b);
+    let mut host=peer(&b,"old-host","cli").await;
+    let store={let mut state=b.state.lock().await;let r=state.runtimes.get_mut("old-host").unwrap();
+        r.role=native::NativeRole::ManagedHost{generation:"new-generation".into(),reconciliation_required:true};
+        r.inventory_ready=true;r.capabilities.0.insert("thread/read".into(),["threadId","includeTurns"].map(str::to_owned).into_iter().collect());
+        r.capabilities.0.insert("thread/turns/list".into(),["threadId","limit","sortDirection","itemsView"].map(str::to_owned).into_iter().collect());r.store.clone()};
+    let read=b.native_history_page(&store,"execution",None,2);
+    let serve=async {
+        let r=host.recv().await;assert_eq!(r["method"],"thread/read");
+        host.reply(&r,json!({"thread":{"id":"execution","status":{"type":"notLoaded"}}})).await;
+        let r=host.recv().await;assert_eq!(r["method"],"thread/turns/list");
+        host.reply(&r,json!({"data":[{"id":"done","status":"completed","items":[]}],"nextCursor":null})).await;
+    };
+    let (result,served)=tokio::join!(read,tokio::time::timeout(Duration::from_secs(2),serve));
+    assert!(served.is_ok(),"The task's own online Host must be a read candidate after restart");
+    assert_eq!(result.unwrap().unwrap()["readSource"],"nativeHistory");
+    assert!(b.state.lock().await.runtimes["old-host"].loaded.is_empty(),"A history read is not execution ownership");
+    for thread in [COORDINATOR,"ordinary-unowned"] {
+        assert!(b.native_history_page(&store,thread,None,2).await.unwrap().is_none());
+    }
+    assert!(b.native_history_page("other-store","execution",None,2).await.unwrap().is_none());
+    host.assert_idle().await;
+}
+
+#[cfg(windows)]
+fn saved_execution_history(dir:&std::path::Path) {
+    let sessions=dir.join("sessions");std::fs::create_dir(&sessions).unwrap();
+    let path=sessions.join("execution.jsonl");
+    std::fs::write(&path,format!("{}\n",json!({"type":"session_meta","payload":{"id":"execution"}}))).unwrap();
+    let db=rusqlite::Connection::open(dir.join("state_5.sqlite")).unwrap();
+    db.execute_batch("CREATE TABLE threads(id TEXT PRIMARY KEY,source TEXT,title TEXT,preview TEXT,cwd TEXT,updated_at INTEGER,archived INTEGER,rollout_path TEXT,model TEXT,model_provider TEXT,sandbox_policy TEXT,approval_mode TEXT);").unwrap();
+    db.execute("INSERT INTO threads VALUES('execution','cli','report','',?1,1,0,?2,'gpt-6-luna','original-provider',?3,'on-request')",
+        rusqlite::params![dir.to_str().unwrap(),path.to_str().unwrap(),json!({"type":"read-only"}).to_string()]).unwrap();
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn managed_execution_cold_history_resumes_once_after_release_idle_and_exact_settings_proof() {
+    let (dir,b)=fixture().await;saved_identity(&b);saved_execution_history(dir.path());
+    let mut host=peer(&b,"old-host","cli").await;
+    let store={let mut state=b.state.lock().await;let r=state.runtimes.get_mut("old-host").unwrap();
+        r.role=native::NativeRole::ManagedHost{generation:"successor-host".into(),reconciliation_required:true};
+        r.inventory_ready=true;r.native_process=Some(NativeProcess::capture(std::process::id()).unwrap());
+        r.capabilities.0.insert("thread/read".into(),["threadId","includeTurns"].map(str::to_owned).into_iter().collect());
+        r.capabilities.0.insert("thread/resume".into(),["threadId","excludeTurns","model","modelProvider","cwd","approvalPolicy","sandbox"].map(str::to_owned).into_iter().collect());r.store.clone()};
+    let p=json!({"configStoreId":store,"threadId":"execution"});
+    let queued=b.begin_history_migration("phone",&p).await.unwrap();
+    let serve=async {
+        loaded(&mut host,&[]).await;
+        let read=host.recv().await;assert_eq!(read["method"],"thread/read");
+        host.reply(&read,json!({"thread":{"id":"execution","status":{"type":"notLoaded"}}})).await;
+        let resume=host.recv().await;assert_eq!(resume["method"],"thread/resume");
+        assert_eq!(resume["params"]["model"],"gpt-6-luna");
+        assert_eq!(resume["params"]["modelProvider"],"original-provider");
+        assert_eq!(resume["params"]["cwd"],dir.path().to_str().unwrap());
+        assert_eq!(resume["params"]["sandbox"],"read-only");
+        host.reply(&resume,json!({"thread":{"id":"execution"},"model":"gpt-6-luna","modelProvider":"original-provider",
+            "cwd":dir.path(),"approvalPolicy":"on-request","sandbox":{"type":"readOnly","networkAccess":false}})).await;
+    };
+    let (_,served)=tokio::join!(b.drive_history_migrations(),tokio::time::timeout(Duration::from_secs(4),serve));
+    assert!(served.is_ok(),"A retained execution must use its online managed host, without waiting for a separate daemon");
+    let status=b.migration_status(&p).await.unwrap();
+    assert_eq!(status["phase"],"ready","{status}");assert_eq!(status["runtimeId"],"old-host");
+    assert_eq!(status["operationId"],queued["operationId"]);
+    assert_eq!(b.access_snapshot(&json!({"runtimeId":"old-host","threadId":"execution"})).await.unwrap()["canSend"],true);
+    assert_eq!(b.begin_history_migration("phone",&p).await.unwrap(),status);
+    b.drive_history_migrations().await;
+    host.assert_idle().await;
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn managed_execution_recovery_keeps_uncertain_owners_and_changed_native_settings_blocked() {
+    for scenario in ["uncertain_owner","changed_settings"] {
+        let (dir,b)=fixture().await;saved_identity(&b);saved_execution_history(dir.path());
+        let mut host=peer(&b,"old-host","cli").await;
+        let store={let mut state=b.state.lock().await;let r=state.runtimes.get_mut("old-host").unwrap();
+            r.role=native::NativeRole::ManagedHost{generation:"successor-host".into(),reconciliation_required:true};
+            r.inventory_ready=true;r.native_process=Some(NativeProcess::capture(std::process::id()).unwrap());
+            r.capabilities.0.insert("thread/read".into(),["threadId","includeTurns"].map(str::to_owned).into_iter().collect());
+            r.capabilities.0.insert("thread/resume".into(),["threadId","excludeTurns","model","modelProvider","cwd","approvalPolicy","sandbox"].map(str::to_owned).into_iter().collect());
+            let store=r.store.clone();b.save_ownership(&mut state).unwrap();
+            if scenario=="uncertain_owner" {
+                let mut claim=state.ownership["old-host"].clone();
+                claim.advertisement.id.runtime_id="unobserved-owner".into();
+                claim.advertisement.online=false;
+                claim.advertisement.loaded_native_thread_ids.insert("execution".into());
+                state.ownership.insert("unobserved-owner".into(),claim);
+            }
+            store};
+        let p=json!({"configStoreId":store,"threadId":"execution"});
+        b.begin_history_migration("phone",&p).await.unwrap();
+        let serve=async {
+            loaded(&mut host,&[]).await;
+            if scenario=="changed_settings" {
+                let read=host.recv().await;assert_eq!(read["method"],"thread/read");
+                host.reply(&read,json!({"thread":{"id":"execution","status":{"type":"notLoaded"}}})).await;
+                let resume=host.recv().await;assert_eq!(resume["method"],"thread/resume");
+                host.reply(&resume,json!({"thread":{"id":"execution"},"model":"wrong-model","modelProvider":"original-provider",
+                    "cwd":dir.path(),"approvalPolicy":"on-request","sandbox":{"type":"readOnly","networkAccess":false}})).await;
+            }
+        };
+        let (_,served)=tokio::join!(b.drive_history_migrations(),tokio::time::timeout(Duration::from_secs(4),serve));
+        assert!(served.is_ok(),"{scenario}");
+        let status=b.migration_status(&p).await.unwrap();
+        assert_eq!(status["canSend"],false,"{scenario}: {status}");
+        assert_eq!(status["phase"],if scenario=="uncertain_owner" {"waiting_release"}else{"blocked"});
+        assert_eq!(status["reason"],if scenario=="uncertain_owner" {"owner_uncertain"}else{"unknown"});
+        assert!(b.state.lock().await.runtimes["old-host"].loaded.is_empty());
+        assert_eq!(b.begin_history_migration("phone",&p).await.unwrap(),status);
+        if scenario=="changed_settings" {b.drive_history_migrations().await;}
+        host.assert_idle().await;
+    }
+}
+
+#[tokio::test]
 async fn coordinator_visibility_directory_filters_roles_and_preserves_native_cursor() {
     let (_dir, b) = fixture().await;
     saved_identity(&b);

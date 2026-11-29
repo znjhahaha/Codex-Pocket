@@ -42,9 +42,9 @@ internal fun assistantDestination(destination: String) = when (destination) {
     "Schedules" -> "Plans"; "Results" -> "Artifacts"; "Pending" -> "Tasks"; "Chat" -> "Main"; else -> destination
 }
 internal fun assistantPageTitle(page: String) = when {
-    page == "Main" -> "口袋助理"; page == "Tasks" -> "任务"; page == "Artifacts" -> "成果"; page == "Plans" -> "计划"
-    page == "Memory" -> "记忆"; page == "Settings" -> "助理设置"; page.startsWith("Task:") -> "任务详情"; page.startsWith("Artifact:") -> "成果详情"
-    page.startsWith("Group:") -> "任务组"; page.startsWith("Result:") -> "完整结果"; else -> "计划"
+    page == "Main" -> "口袋助理"; page == "Tasks" -> "工作对话"; page == "Artifacts" -> "文件"; page == "Plans" -> "计划"
+    page == "Memory" -> "记忆"; page == "Settings" -> "助理设置"; page.startsWith("Task:") -> "工作对话"; page.startsWith("Artifact:") -> "文件"
+    page.startsWith("Group:") -> "工作分工"; page.startsWith("Result:") -> "完整结果"; page.startsWith("Delivery:") -> "文件"; else -> "计划"
 }
 
 /**
@@ -66,6 +66,16 @@ internal fun assistantPageTitle(page: String) = when {
         fun act(make: () -> AssistantAction) { runCatching(make).onSuccess { error = null; onAction(it) }.onFailure { error = it.message } }
         fun navigate(destination: String) {
             val next = assistantDestination(destination)
+            // A delegated job already has a conversation. Open it directly instead of
+            // making the reader pass through a second task dashboard.
+            if (next.startsWith("Task:")) {
+                val task = snapshot?.tasks?.firstOrNull { it.id == next.substringAfter(':') }
+                val thread = task?.let { state.jobView(it).threadId }
+                if (thread != null && !snapshot?.runtimeId.isNullOrBlank()) {
+                    onOpenThread(snapshot!!.runtimeId!!, thread)
+                    return
+                }
+            }
             if (next != page) { stack = stack + page; page = next }
         }
         fun back() {
@@ -79,7 +89,7 @@ internal fun assistantPageTitle(page: String) = when {
         val previous = stack.lastOrNull() ?: "Main".takeIf { page != "Main" }
         // A command whose outcome is unsettled is named for as long as it is, whatever a later refresh reports.
         val issue = error ?: state.readError ?: state.unconfirmedFeedback?.takeUnless { snapshot?.protocolVersion == 2 } ?: state.error?.takeUnless {
-            (it == state.unconfirmedFeedback && snapshot?.protocolVersion == 2) || (page == "Main" && snapshot?.prepared != true && it == snapshot?.preparationIssue)
+            (it == state.unconfirmedFeedback && snapshot?.protocolVersion == 2) || (page == "Main" && snapshot?.prepared != true && it in listOf(snapshot?.preparationIssue, state.preparationFailure))
         }
         val notice: @Composable () -> Unit = {
             AssistantStatusRow(issue, issue != null && issue == state.unconfirmedFeedback, state.loading) { act { AssistantActions.read(snapshot?.after ?: 0) } }
@@ -94,11 +104,12 @@ internal fun assistantPageTitle(page: String) = when {
                     else AssistantSubpage(assistantPageTitle(page), ::back, notice) {
                         when {
                             page == "Tasks" -> AssistantTasksPage(state, ::navigate, canAct, ::act)
-                            page == "Artifacts" -> AssistantResultsPage(state, ::navigate, onOpenThread)
+                            page == "Artifacts" -> AssistantDeliveryPage(null, state, canAct, ::act, ::navigate, onOpenThread)
                             page == "Plans" -> AssistantSchedules(state, workspaces, canAct, nowMs, onProjectSelected, ::navigate, ::act)
                             page == "Settings" -> AssistantSettingsPage(state, models, runtimes, canAct, ::act, connected)
                             page == "Memory" -> AssistantMemoryPage(state, canAct, ::act)
                             page.startsWith("Task:") -> AssistantWorkDetail(page.substringAfter(':'), state, canAct, ::act, ::navigate, onOpenThread)
+                            page.startsWith("Delivery:") -> AssistantDeliveryPage(page.substringAfter(':'), state, canAct, ::act, ::navigate, onOpenThread)
                             page.startsWith("ScheduleFrom:") -> {
                                 val task = snapshot?.tasks?.firstOrNull { it.id == page.substringAfter(':') }
                                 AssistantScheduleForm(snapshot?.runtimeId.orEmpty(), state, workspaces, nowMs, canAct, ::back, onProjectSelected, ::act, initialPrompt = task?.prompt.orEmpty())
@@ -201,16 +212,36 @@ private fun Modifier.assistantArrival(fresh: Boolean): Modifier {
  * it, a waiting request shown inside its task's card, and a finished execution's result inside that card too.
  */
 internal fun assistantStageRows(timeline: List<AssistantTimeline>, snapshot: AssistantSnapshot): List<AssistantTimeline> {
-    val grouped = timeline.filterIsInstance<AssistantTimeline.Group>().flatMap { it.tasks }.map { it.id }.toSet()
+    val kept = assistantWorkTasks(snapshot).map { it.id }.toSet()
+    val visible = timeline.mapNotNull { row -> when (row) {
+        is AssistantTimeline.Task -> row.takeIf { it.task.id in kept }
+        is AssistantTimeline.Group -> row.copy(tasks = row.tasks.filter { it.id in kept }).takeIf { it.tasks.isNotEmpty() }
+        else -> row
+    } }
+    val grouped = visible.filterIsInstance<AssistantTimeline.Group>().flatMap { it.tasks }.map { it.id }.toSet()
     val tasks = snapshot.tasks.map { it.id }.toSet()
-    val cards = timeline.filterIsInstance<AssistantTimeline.Task>().associateBy { it.task.id }
-    val anchors = timeline.filterIsInstance<AssistantTimeline.Message>().mapNotNull { row -> row.message.taskId?.takeIf { it in cards }?.let { it to row.key } }.toMap()
+    val cards = visible.filterIsInstance<AssistantTimeline.Task>().associateBy { it.task.id }
+    val anchors = visible.filterIsInstance<AssistantTimeline.Message>().mapNotNull { row ->
+        (row.message.taskId ?: snapshot.operations.firstOrNull { it.id == row.message.operationId }?.taskId)
+            ?.takeIf { it in cards }?.let { it to row.key }
+    }.toMap()
+    val anchoredCards = anchors.entries.groupBy({ it.value }, { cards.getValue(it.key) })
+    // Legacy completed tasks without a time or message link are history, never a permanent chat footer.
+    val historical = setOf(AssistantTaskStatus.Done, AssistantTaskStatus.Failed, AssistantTaskStatus.Paused, AssistantTaskStatus.Unknown)
+    val unplaced = visible.filter { row -> row.atMs == null && when (row) {
+        is AssistantTimeline.Task -> row.task.id !in anchors && row.task.status in historical
+        is AssistantTimeline.Group -> row.tasks.all { it.status in historical }
+        else -> false
+    } }
+    val unplacedKeys = unplaced.map { it.key }.toSet()
     val pending = snapshot.pendingOperations().map { it.id }.toSet()
     return buildList {
-        timeline.forEach { row ->
+        addAll(unplaced)
+        visible.forEach { row ->
+            if (row.key in unplacedKeys) return@forEach
             when (row) {
                 is AssistantTimeline.Task -> if (row.task.id !in anchors) add(row)
-                is AssistantTimeline.Message -> { add(row); row.message.taskId?.takeIf { anchors[it] == row.key }?.let { add(cards.getValue(it)) } }
+                is AssistantTimeline.Message -> { add(row); addAll(anchoredCards[row.key].orEmpty()) }
                 is AssistantTimeline.Question -> if (row.operation.id !in pending || row.operation.taskId !in tasks || row.operation.taskId in grouped) add(row)
                 is AssistantTimeline.Result -> if (row.operation.taskId !in tasks) add(row)
                 // Requests to recover are listed after the conversation, where they are acted on.
@@ -225,7 +256,7 @@ internal fun assistantStageRows(timeline: List<AssistantTimeline>, snapshot: Ass
 private fun AssistantReadiness(state: AssistantUiState, connected: Boolean) {
     val c = Pocket.colors
     val snapshot = state.snapshot
-    val label = if (!connected) "电脑离线" else assistantStatus(state)
+    val label = if (!connected && LocalConnectionLoading.current) "正在连接电脑" else if (!connected) "电脑离线" else assistantStatus(state)
     val color = when {
         !connected || snapshot?.paused == true -> c.inkFaint
         snapshot?.prepared == true && state.error == null && state.readError == null -> c.positive
@@ -251,6 +282,7 @@ private fun AssistantStage(state: AssistantUiState, workspaces: List<AssistantWo
     var attentionOpen by rememberSaveable { mutableStateOf(false) }
     var tools by rememberSaveable { mutableStateOf(false) }
     var history by remember { mutableStateOf(false) }
+    var creatingConversation by rememberSaveable { mutableStateOf(false) }
     var confirm by remember { mutableStateOf<AssistantJobConfirm?>(null) }
 
     val outgoing = rememberAssistantOutbox(composer, state.sendReceipts)
@@ -259,14 +291,17 @@ private fun AssistantStage(state: AssistantUiState, workspaces: List<AssistantWo
         ?.let { message.copy(id = "user:${it.messageId}") } ?: message }.distinctBy { it.id }
     val localMessages = outgoing.filter { entry -> !entry.observed && shownMessages.none { entry.matchesMessage(it.id) } }
         .map { AssistantChatMessage("user:${it.messageId}", "User", it.text, it.atMs) }
-    val timeline = remember(shownMessages, snapshot, localMessages) { assistantTimeline(state.copy(snapshot = snapshot, messages = shownMessages + localMessages)) }
+    val timeline = remember(shownMessages, snapshot, localMessages, state.streamingCoordinatorOpId, state.streamingCoordinatorText, state.streamingCoordinatorMessages) {
+        assistantTimeline(state.copy(snapshot = snapshot, messages = shownMessages + localMessages)) }
     val rows = remember(timeline, snapshot) { assistantStageRows(timeline, snapshot) }
     val recoveries = snapshot.recoveries.distinct()
     val handoffs = snapshot.operations.filter { it.handoffRecovery != null }.distinctBy { it.id }
     val lastReply = (rows.lastOrNull { it is AssistantTimeline.Message && it.message.role == "Assistant" } as? AssistantTimeline.Message)?.message
-    // The stored message replaces the live one: a reply is never on screen twice.
-    val streamOp = state.streamingCoordinatorOpId?.takeIf { state.streamingCoordinatorText.isNotBlank() && lastReply?.operationId != it }
-    val working = streamOp == null && snapshot.operations.any { it.phase == AssistantOperationPhase.Running && !it.suspended && it.role == "Coordinator" }
+    // Older computers publish one aggregate; current computers stream stable native message rows.
+    val streamOp = state.streamingCoordinatorOpId?.takeIf { state.streamingCoordinatorMessages == null && state.streamingCoordinatorText.isNotBlank() &&
+        shownMessages.none { message -> message.role == "Assistant" && message.operationId == it } }
+    val working = connected && state.readError == null && streamOp == null && state.streamCoordinatorEnd == 0L &&
+        (snapshot.operations.any { it.phase == AssistantOperationPhase.Running && !it.suspended && it.role == "Coordinator" } || state.streamingCoordinatorOpId != null)
     val arrivals = remember(composer.key) { AssistantArrivals() }
     arrivals.update(rows.map { it.key } + listOfNotNull(streamOp?.let { "stream" }, "working".takeIf { working }))
 
@@ -306,7 +341,7 @@ private fun AssistantStage(state: AssistantUiState, workspaces: List<AssistantWo
         PFrame(header = {
             Column(Modifier.assistantChromeVeil(true)) {
                 AssistantTopBar("口袋助理", onBack, status = { AssistantReadiness(state, connected) }) {
-                    PIconButton(PocketIcons.Add, "新对话", { act { assistantConversationCreate() } }, Modifier.testTag("assistant-new-conversation"),
+                    PIconButton(PocketIcons.Add, "新对话", { creatingConversation = true }, Modifier.testTag("assistant-new-conversation"),
                         enabled = connected && !(snapshot.runtimeId ?: snapshot.scopeId).isNullOrBlank() && !state.busy("assistant/v2/conversation/create"))
                     PGlassIconButton(AssistantIcons.Schedule, "计划", { navigate("Plans") }, Modifier.testTag("assistant-schedules"),
                         glyph = { PPulseGlyph(MotionGlyphs.Clock, snapshot.schedules.size, Modifier.size(20.dp)) })
@@ -322,7 +357,7 @@ private fun AssistantStage(state: AssistantUiState, workspaces: List<AssistantWo
                 val suggestions = remember(lastReply?.id, lastReply?.text) { lastReply?.let { ReplySuggestions.of(it.text) }.orEmpty() }
                 if (suggestions.isNotEmpty() && streamOp == null && !working && composer.draft.isBlank() && connected)
                     AssistantReplySuggestions(suggestions) { composer.edit(it) }
-                AssistantInputDock(composer, state.copy(snapshot = snapshot), workspaces, canAct, connected, act, { tools = !tools }, tools, Modifier.assistantChromeVeil(false), models, modelPanelVisible)
+                AssistantInputDock(composer, state.copy(snapshot = snapshot), workspaces, canAct, connected, act, { tools = !tools }, tools, Modifier, models, modelPanelVisible)
             }
         }) { padding ->
             AssistantConversation(state, snapshot, rows, recoveries, handoffs, streamOp, working, composer.key, arrivals, list, padding, canAct, connected,
@@ -343,8 +378,8 @@ private fun AssistantStage(state: AssistantUiState, workspaces: List<AssistantWo
         }
         if (menu) PMenu("更多", { menu = false }, anchor, widthDp = 216f) {
             PRow("历史对话", { menu = false; history = true; act { assistantConversationList() } }, Modifier.testTag("assistant-menu:History"), AssistantIcons.Schedule)
-            PRow("全部任务", { menu = false; navigate("Tasks") }, Modifier.testTag("assistant-menu:Tasks"), AssistantIcons.Tasks)
-            PRow("成果", { menu = false; navigate("Artifacts") }, Modifier.testTag("assistant-menu:Artifacts"), PocketIcons.Inventory2)
+            PRow("工作对话", { menu = false; navigate("Tasks") }, Modifier.testTag("assistant-menu:Tasks"), AssistantIcons.Tasks)
+            PRow("文件", { menu = false; navigate("Artifacts") }, Modifier.testTag("assistant-menu:Artifacts"), PocketIcons.Inventory2)
             PRow("记忆", { menu = false; navigate("Memory") }, Modifier.testTag("assistant-menu:Memory"), AssistantIcons.Memory)
             PRow("助理设置", { menu = false; navigate("Settings") }, Modifier.testTag("assistant-menu:Settings"), AssistantIcons.Settings)
             PDivider(Modifier.padding(vertical = 4.dp, horizontal = 10.dp))
@@ -353,13 +388,19 @@ private fun AssistantStage(state: AssistantUiState, workspaces: List<AssistantWo
         }
         if (history) PSheet("历史对话", { history = false }) {
             LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false).testTag("assistant-history")) {
-                item { PRow("新对话", { history = false; act { assistantConversationCreate() } }, Modifier.testTag("assistant-history-new"), PocketIcons.Add) }
+                item { PRow("新对话", { history = false; creatingConversation = true }, Modifier.testTag("assistant-history-new"), PocketIcons.Add) }
                 items(state.conversations, key = { it.id }) { conversation ->
                     PRow(conversation.title, { history = false; act { assistantConversationSelect(conversation.id) } },
                         Modifier.testTag("assistant-conversation:${conversation.id}"), selected = snapshot.conversationId == conversation.id)
                 }
             }
         }
+        if (creatingConversation) AssistantFolderSheet(state, "新助理对话", "新建对话",
+            connected = connected && !(snapshot.runtimeId ?: snapshot.scopeId).isNullOrBlank(),
+            busy = state.busy("assistant/v2/conversation/create"), onDismiss = { creatingConversation = false }, onConfirm = { folder ->
+                creatingConversation = false
+                act { assistantConversationCreate(folder) }
+            })
         if (attentionOpen) AssistantAttentionSheet(attention, state, canAct, act, navigate, open, { confirm = it }, links) { attentionOpen = false }
         if (tools) AssistantToolsSheet(composer, workspaces, canAct, onProjectSelected) { tools = false }
         confirm?.let { AssistantJobConfirmDialog(it, state, canAct, act) { confirm = null } }
@@ -387,6 +428,7 @@ private fun AssistantConversation(state: AssistantUiState, snapshot: AssistantSn
                 AssistantAvatar(size = 44.dp, lively = true)
                 PText("想推进哪件事？", Modifier.semantics { heading() }, style = Pocket.type.headline)
                 PText("说清目标，助理会安排任务、汇报进展，把需要你决定的事带回来。", style = Pocket.type.body, color = c.inkMuted)
+                PTextAction("设置会话资料目录", { navigate("Settings") }, Modifier.testTag("assistant-initial-folder"), tint = c.inkMuted)
             }
         }
         itemsIndexed(rows, key = { _, row -> row.key }, contentType = { _, row -> row.javaClass.simpleName }) { index, row ->
@@ -421,15 +463,11 @@ private fun AssistantConversation(state: AssistantUiState, snapshot: AssistantSn
         items(recoveries, key = { "recovery:${it.operationId}:${it.requestId}" }) { request -> AssistantCard { AssistantRecoveryCard(request, runtime, state, canAct, act) } }
         items(handoffs, key = { "handoff:${it.id}" }) { op -> AssistantCard { AssistantHandoffRecoveryCard(op, runtime, state, canAct, act) } }
         // What the assistant's own state asks for sits after the conversation, next to the composer, not above a long history.
-        if (!snapshot.prepared && !snapshot.dispatchInFlight && snapshot.preparationStatus != "idle") item("prepare") {
-            AssistantCard(Modifier.testTag("assistant-prepare-card")) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    AssistantAvatar(size = 28.dp)
-                    PText(if (connected) "准备好后，把事情交给助理" else "电脑离线，草稿会保留", Modifier.weight(1f), style = Pocket.type.titleSmall)
-                }
-                snapshot.preparationIssue?.let { PText(it, style = Pocket.type.bodySmall, color = c.inkMuted) }
+        if (state.preparationFailure != null) item("prepare") {
+            Column(Modifier.fillMaxWidth().testTag("assistant-preparation-failure"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                PText(state.preparationFailure!!, style = Pocket.type.bodySmall, color = c.danger)
                 if (snapshot.startupStages.isNotEmpty()) AssistantStartupStatus(snapshot)
-                PButton("准备助理", { act { AssistantActions.prepare() } }, Modifier.fillMaxWidth().testTag("assistant-prepare"),
+                PTextAction(snapshot.preparationRetryLabel, { act { AssistantActions.prepare() } }, Modifier.testTag("assistant-prepare"),
                     enabled = connected && "assistant/prepare" !in state.pendingActions)
             }
         }
@@ -437,11 +475,15 @@ private fun AssistantConversation(state: AssistantUiState, snapshot: AssistantSn
             val fresh = remember { arrivals.take("stream") }
             Column(Modifier.fillMaxWidth().assistantArrival(fresh).testTag("assistant-streaming"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 AssistantAuthor("助理 · 正在回复", sweep = true)
-                MarkdownText(ReplySuggestions.strip(state.streamingCoordinatorText), "assistant:$scope:stream:$streamOp")
+                AssistantReplyBubble(state.streamingCoordinatorText, "assistant:$scope:stream:$streamOp")
             }
         } else if (working) item("working") {
             val fresh = remember { arrivals.take("working") }
-            Box(Modifier.fillMaxWidth().assistantArrival(fresh).testTag("assistant-working")) { AssistantAuthor("正在处理…", sweep = true) }
+            Row(Modifier.fillMaxWidth().assistantArrival(fresh).testTag("assistant-working"),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                AssistantAvatar(size = 24.dp, lively = true)
+                PTypingBubble(Modifier.testTag("assistant-typing").semantics { contentDescription = "助理正在处理" })
+            }
         }
         item("tail") { Spacer(Modifier.height(1.dp)) }
     }
@@ -472,6 +514,12 @@ private fun AssistantAuthor(name: String, sweep: Boolean = false) {
     }
 }
 
+/** The same incoming bubble holds a live reply and its completed Markdown. */
+@Composable
+private fun AssistantReplyBubble(text: String, messageKey: String) {
+    MarkdownText(ReplySuggestions.strip(text), messageKey, assistantReferences = true)
+}
+
 @Composable
 internal fun AssistantMessageRow(message: AssistantChatMessage, scope: String, showAuthor: Boolean,
     outgoing: AssistantOutgoingMessage? = null, connected: Boolean = true, retry: (AssistantOutgoingMessage) -> Unit = {}) {
@@ -480,21 +528,23 @@ internal fun AssistantMessageRow(message: AssistantChatMessage, scope: String, s
         if (showAuthor) PText("你", Modifier.padding(end = 6.dp), style = Pocket.type.labelSmall, color = c.inkFaint)
         var failure by remember(message.id) { mutableStateOf(false) }
         Row(Modifier.padding(start = 36.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        if (outgoing?.status == "rejected") PTextAction("!", { failure = !failure }, Modifier.testTag("assistant-send-failure:${outgoing.commandId}"), tint = c.danger)
+        if (outgoing?.status == "rejected") PTextAction("!", { failure = !failure }, Modifier.testTag("assistant-send-failure:${outgoing.commandId}")
+            .semantics { contentDescription = "发送失败，查看原因与重试" }, tint = c.danger)
+        if (outgoing != null && outgoing.status !in setOf("accepted", "rejected"))
+            PDots(Modifier.padding(horizontal = 6.dp).testTag("assistant-send-waiting:${outgoing.commandId}")
+                .semantics { contentDescription = if (outgoing.status == "unknown") "正在核对发送结果" else "正在发送" }, dot = 4.dp, color = c.inkMuted)
         PSurface(Modifier.weight(1f, fill = false).testTag("assistant-message:${message.id}"), PocketRadii.card, c.fillStrong) {
             SelectionContainer { ReferenceText(message.text, emptyList(), Modifier.padding(horizontal = 14.dp, vertical = 10.dp), color = c.ink) }
         }
         }
         outgoing?.attachments?.forEach { PText(it.name, Modifier.padding(end = 8.dp), style = Pocket.type.caption, color = c.inkMuted) }
-        if (outgoing != null && outgoing.status !in setOf("accepted", "rejected"))
-            PText("等待确认", Modifier.padding(end = 8.dp).testTag("assistant-send-waiting:${outgoing.commandId}"), style = Pocket.type.caption, color = c.inkFaint)
         if (failure && outgoing?.status == "rejected") Row(Modifier.padding(start = 44.dp), verticalAlignment = Alignment.CenterVertically) {
             PText(if (!outgoing.retryAllowed) "原发送失败，旧版本未保存完整发送目标；请复制内容重新交办" else outgoing.reason ?: "这条消息未发送成功", Modifier.weight(1f), style = Pocket.type.caption, color = c.danger)
             if (outgoing.canRetry) PTextAction("重试", { failure = false; retry(outgoing) }, Modifier.testTag("assistant-send-retry:${outgoing.commandId}"), enabled = connected)
         }
     } else Column(Modifier.fillMaxWidth().testTag("assistant-message:${message.id}"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         if (showAuthor) AssistantAuthor(message.authorName?.takeIf(String::isNotBlank) ?: "助理")
-        MarkdownText(ReplySuggestions.strip(message.text), "assistant:$scope:${message.id}")
+        AssistantReplyBubble(message.text, "assistant:$scope:${message.id}")
     }
 }
 

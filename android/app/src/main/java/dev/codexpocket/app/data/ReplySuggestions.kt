@@ -1,5 +1,10 @@
 package dev.codexpocket.app.data
 
+import org.commonmark.node.BlockQuote
+import org.commonmark.node.FencedCodeBlock
+import org.commonmark.node.IndentedCodeBlock
+import org.commonmark.parser.Parser
+
 /**
  * What the assistant suggests the user might send next. It writes them itself at the very end
  * of a reply, one per `<reply_suggestion>` line; they are shown as chips apart from the reply.
@@ -14,6 +19,12 @@ object ReplySuggestions {
     private const val CLOSE = "</$TAG>"
     /** A list marker some models put before each line. */
     private val marker = Regex("""^(?:[-*•]|\d+[.)])[ \t]*""")
+    // Some real replies emit literal \n between the final structured tags. Recognize those
+    // separators in the complete suffix only; never unescape Markdown or suggestion text.
+    private const val SEPARATOR = """(?:[ \t]*(?:\r?\n|\\r\\n|\\n))+[ \t]*"""
+    private const val WHOLE = """(?:[-*•][ \t]*|\d+[.)][ \t]*)?<reply_suggestion>[^<\r\n]*</reply_suggestion>"""
+    private val completeTail = Regex("$SEPARATOR$WHOLE(?:$SEPARATOR$WHOLE)*[ \\t]*(?:$SEPARATOR)?$")
+    private val markdown = Parser.builder().build()
 
     /** The reply without its trailing suggestions, including one still being streamed. */
     fun strip(text: String): String = tailStart(text)?.let { text.substring(0, it).trimEnd() } ?: text
@@ -32,6 +43,20 @@ object ReplySuggestions {
      * `<tag>…</tag>` lines; the last line may also be an unfinished one (streaming).
      */
     private fun tailStart(text: String): Int? {
+        if (!text.contains('<')) return null
+        val start = listOfNotNull(completeTail.find(text)?.range?.first, lineTailStart(text)).minOrNull()
+            ?.takeIf { text.substring(0, it).isNotBlank() } ?: return null
+        // Use the same Markdown grammar as the renderer: this also protects unclosed fences
+        // during streaming and lazy blockquote continuation lines, without rewriting the body.
+        var node = markdown.parse(text).lastChild
+        while (node != null) {
+            if (node is BlockQuote || node is FencedCodeBlock || node is IndentedCodeBlock) return null
+            node = node.lastChild
+        }
+        return start
+    }
+
+    private fun lineTailStart(text: String): Int? {
         if (!text.contains('<')) return null
         var end = text.length
         var start: Int? = null

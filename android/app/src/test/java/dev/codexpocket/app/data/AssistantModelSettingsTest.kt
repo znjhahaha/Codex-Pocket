@@ -5,6 +5,27 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AssistantModelSettingsTest {
+    @Test fun catchphraseReadOmissionIsEmptyAndEditsUseOnlyTheOwnedPatchFields() {
+        fun read(extra: String) = AssistantSnapshot.from(pocketJson.parseToJsonElement("""{"settings":{"personality":"认真","tone":"自然","timezone":"Asia/Shanghai","notifications":{"completed":true,"failed":true,"waiting_user":true}$extra}}""").jsonObject).settings!!
+        assertEquals("", read("").catchphrase)
+        val saved = read(""","catchphrase":"交给我。"""")
+        assertEquals("交给我。", saved.catchphrase)
+        val cleared = AssistantActions.preferences("scope", saved.copy(catchphrase = ""), setOf("catchphrase")).params.obj("patch")
+        assertEquals(buildJsonObject { put("catchphrase", "") }, cleared)
+        val toneOnly = AssistantActions.preferences("scope", saved.copy(tone = "简洁"), setOf("tone")).params.obj("patch")
+        assertEquals(buildJsonObject { put("tone", "简洁") }, toneOnly)
+        assertFalse(AssistantActions.preferences("scope", saved).params.obj("patch").containsKey("catchphrase"))
+    }
+
+    @Test fun catchphraseIsOptionalButLimitedTo1024Utf8BytesWithoutNul() {
+        val base = AssistantSettings("角色", "自然")
+        for (value in listOf("", "a".repeat(1024), "好".repeat(341)))
+            AssistantActions.preferences("scope", base.copy(catchphrase = value), setOf("catchphrase"))
+        for (value in listOf("a".repeat(1025), "好".repeat(342), "hello\u0000"))
+            assertThrows(IllegalArgumentException::class.java) {
+                AssistantActions.preferences("scope", base.copy(catchphrase = value), setOf("catchphrase"))
+            }
+    }
     @Test fun settingsPagePatchNeverContainsEitherModel() {
         val settings = AssistantSettings("Helpful", "Brief", "old-work", "Asia/Shanghai", AssistantNotifications(true,true,true), "old-chief")
         val patch = AssistantActions.preferences("scope", settings).params["patch"]!!.jsonObject

@@ -13,6 +13,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.unit.dp
@@ -35,9 +36,11 @@ class AssistantModelPanelTest {
     private lateinit var activity:ActivityController<ComponentActivity>
     private var visible by mutableStateOf(true)
     private var keyboard by mutableStateOf(false)
+    private var connected by mutableStateOf(true)
     private var settings by mutableStateOf(AssistantSettings())
+    private var models by mutableStateOf(List(35) { NativeModel("m$it","model-$it","Model $it","",listOf("low","high"),"high",false,false) })
     private val actions=mutableListOf<AssistantAction>()
-    private fun content(reducedMotion: Boolean = false, chat: Boolean = false) {
+    private fun content(reducedMotion: Boolean = false, chat: Boolean = false, dock: Boolean = false) {
         compose.mainClock.autoAdvance=false
         compose.runOnUiThread {
             activity=Robolectric.buildActivity(ComponentActivity::class.java).setup()
@@ -47,10 +50,12 @@ class AssistantModelPanelTest {
                 Box(Modifier.fillMaxSize().padding(bottom=if(keyboard) 260.dp else 0.dp)) { PocketBackdrop {
                 Box(Modifier.fillMaxSize().testTag("available-viewport")) {
                     Box(Modifier.align(Alignment.BottomCenter)) {
-                        val models=List(35) { NativeModel("m$it","model-$it","Model $it","",listOf("low","high"),"high",false,false) }
                         if (chat) ModelSheet(PocketState(paired=true,online=true,models=models,modelCatalogState=ModelCatalogState.Ready),{_,_->},{})
-                        else AssistantModelControls(AssistantUiState(AssistantSnapshot(enabled=false,runtimeId="scope",scopeId="scope",preparationStatus="idle",settings=settings),computerId="pc"),
-                            models,true,visible,{actions+=it()})
+                        else {
+                            val state=AssistantUiState(AssistantSnapshot(enabled=false,runtimeId="scope",scopeId="scope",preparationStatus="idle",settings=settings),computerId="pc")
+                            if (dock) AssistantInputDock(rememberAssistantComposer(state),state,emptyList(),true,connected,{actions+=it()},{},false,models=models)
+                            else AssistantModelControls(state,models,connected,visible,{actions+=it()})
+                        }
                     }
                 }
             } } } } }
@@ -68,8 +73,9 @@ class AssistantModelPanelTest {
         }
     }
     @After fun close() {if(::activity.isInitialized) compose.runOnUiThread {activity.close()} }
+    private fun dismiss() { compose.onNode(isDialog()).performSemanticsAction(SemanticsActions.Dismiss);settle() }
 
-    @Test fun downwardHandleDragRestoresSearchAndScrollAndHidesOutsideAssistant() {
+    @Test fun standardDismissRestoresSearchAndScrollAndHidesOutsideAssistant() {
         content()
         compose.onNodeWithTag("assistant-model-open").performClick();settle()
         shot("model-panel-expanded")
@@ -77,47 +83,93 @@ class AssistantModelPanelTest {
         compose.onNodeWithTag("model-list").performScrollToIndex(15);settle()
         val before=compose.onNodeWithTag("model-row-m14").fetchSemanticsNode().boundsInRoot.top-compose.onNodeWithTag("model-list").fetchSemanticsNode().boundsInRoot.top
         compose.onNodeWithTag("assistant-model-handle").performTouchInput {swipe(center,center+Offset(0f,220f),300)};settle()
+        compose.onNodeWithTag("assistant-model-panel").assertIsDisplayed()
+        dismiss()
         compose.onNodeWithTag("assistant-model-panel").assertDoesNotExist()
-        shot("model-panel-ball")
-        compose.onNodeWithTag("assistant-model-ball").assertIsDisplayed().performClick();settle()
+        compose.onNodeWithTag("assistant-model-open").assertIsDisplayed().performClick();settle()
         compose.onNodeWithTag("model-search").assertTextEquals("model")
         assertEquals(before,compose.onNodeWithTag("model-row-m14").fetchSemanticsNode().boundsInRoot.top-compose.onNodeWithTag("model-list").fetchSemanticsNode().boundsInRoot.top,2f)
-        compose.onNodeWithTag("assistant-model-collapse").performClick();settle()
+        dismiss()
         compose.runOnIdle {visible=false};settle()
-        compose.onNodeWithTag("assistant-model-ball").assertDoesNotExist()
+        compose.onNodeWithTag("assistant-model-open").assertDoesNotExist()
     }
-    @Test fun listScrollDoesNotCollapseAndBallMovesAboveReducedImeViewport() {
+    @Test fun floatingCapsuleIsBelowComposerAndMovesAboveReducedImeViewport() {
+        settings=AssistantSettings(coordinatorModel="model-2",coordinatorEffort="high")
+        content(dock=true)
+        compose.onNodeWithTag("assistant-model-label",useUnmergedTree=true).assertTextEquals("Model 2")
+        compose.onNodeWithTag("assistant-model-open").assertContentDescriptionEquals("助理模型：Model 2，思考强度：高")
+        assertTrue(rawBounds("assistant-model-open").top>=rawBounds("assistant-composer-glass").bottom)
+        assertEquals(rawBounds("assistant-composer-glass").left,rawBounds("assistant-model-open").left,2f)
+        shot("model-floating-dock")
+        val before=rawBounds("assistant-model-open").bottom
+        compose.runOnIdle {keyboard=true};settle()
+        assertTrue(rawBounds("assistant-model-open").bottom<before)
+        assertTrue(actions.isEmpty())
+    }
+    @Test fun listScrollDoesNotDismissAndCapsuleMovesAboveReducedImeViewport() {
         content()
         compose.onNodeWithTag("assistant-model-open").performClick();settle()
         compose.onNodeWithTag("model-list").performTouchInput {swipeUp()};settle()
         compose.onNodeWithTag("assistant-model-panel").assertIsDisplayed()
         compose.onNodeWithTag("assistant-model-ball").assertDoesNotExist()
-        compose.onNodeWithTag("assistant-model-collapse").performClick();settle()
-        val before=compose.onNodeWithTag("assistant-model-ball").fetchSemanticsNode().boundsInRoot.bottom
+        dismiss()
+        val before=compose.onNodeWithTag("assistant-model-open").fetchSemanticsNode().boundsInRoot.bottom
         compose.runOnIdle {keyboard=true};settle()
-        val after=compose.onNodeWithTag("assistant-model-ball").fetchSemanticsNode().boundsInRoot.bottom
+        val after=compose.onNodeWithTag("assistant-model-open").fetchSemanticsNode().boundsInRoot.bottom
         assertTrue(after<before)
         assertTrue(actions.all {it.method=="assistant/read"})
     }
-    @Test fun reducedMotionRetainsCollapseAndRestoreControls() {
+    @Test fun reducedMotionRetainsStandardDismissAndReopen() {
         content(reducedMotion=true)
         compose.onNodeWithTag("assistant-model-open").performClick();settle()
-        compose.onNodeWithTag("assistant-model-collapse").performClick();settle()
-        compose.onNodeWithTag("assistant-model-ball").assertIsDisplayed().performClick();settle()
+        dismiss()
+        compose.onNodeWithTag("assistant-model-open").assertIsDisplayed().performClick();settle()
         compose.onNodeWithTag("model-search").assertIsDisplayed()
     }
-    @Test fun keyboardViewportKeepsRetryFullyVisibleWhileOnlyModelListShrinks() {
+    @Test fun openPanelReadsItsDirectoryAgainAfterReconnect() {
         content()
         compose.onNodeWithTag("assistant-model-open").performClick();settle()
+        assertEquals(1,actions.count {it.method=="assistant/read" && it.params.flag("models")})
+        compose.runOnIdle {connected=false};settle()
+        compose.onNodeWithTag("assistant-model-retry").assertIsNotEnabled()
+        assertEquals(1,actions.count {it.method=="assistant/read" && it.params.flag("models")})
+        compose.runOnIdle {connected=true};settle()
+        compose.onNodeWithTag("assistant-model-retry").assertIsEnabled()
+        assertEquals(2,actions.count {it.method=="assistant/read" && it.params.flag("models")})
+    }
+    @Test fun openPanelUsesUpdatedCatalogAndLabelsMissingSavedModel() {
+        val luna=NativeModel("live-luna","gpt-6-luna","gpt-6-luna","",emptyList(),"",true,false)
+        val astra=luna.copy(id="live-astra",model="gpt-6-astra",name="gpt-6-astra")
+        models=listOf(luna,astra)
+        settings=AssistantSettings(coordinatorModel="gpt-6-luna")
+        content()
+        compose.onNodeWithTag("assistant-model-open").performClick();settle()
+        compose.onNodeWithTag("assistant-model-choose").performClick();settle()
+        compose.onNodeWithTag("model-search").performTextReplacement("una");settle()
+        compose.onNodeWithTag("model-row-live-luna").assertExists()
+        compose.onNodeWithText("gpt-6-luna（已保存）").assertDoesNotExist()
+        compose.runOnIdle {models=listOf(astra)};settle()
+        compose.onNodeWithTag("model-row-live-luna").assertDoesNotExist()
+        compose.onNodeWithText("gpt-6-luna（已保存）").assertExists()
+        compose.onNodeWithTag("model-search").performTextReplacement("astra");settle()
+        compose.onNodeWithTag("model-row-live-astra").assertExists()
+        assertTrue(actions.all {it.method=="assistant/read"})
+    }
+    @Test fun keyboardViewportKeepsEffortAndRetryFullyVisibleWhileOnlyModelListShrinks() {
+        settings=AssistantSettings(coordinatorModel="model-2",coordinatorEffort="high")
+        content()
+        compose.onNodeWithTag("assistant-model-open").performClick();settle()
+        compose.onNodeWithTag("assistant-model-choose").performClick();settle()
         val originalListHeight=rawBounds("model-list").height
         val originalRetryHeight=rawBounds("assistant-model-retry").height
         compose.runOnIdle {keyboard=true};settle()
-        listOf("assistant-model-handle","model-search","assistant-model-retry").forEach(::assertFullyInsidePanel)
+        listOf("assistant-model-handle","model-search","assistant-model-retry","effort-track","assistant-effort-inherit").forEach(::assertFullyInsidePanel)
         assertEquals("Retry keeps its complete touch target",originalRetryHeight,rawBounds("assistant-model-retry").height,2f)
         assertTrue("The catalog takes the remaining height",rawBounds("model-list").height<originalListHeight)
         compose.onNodeWithTag("model-list").performScrollToIndex(30);settle()
         compose.onNodeWithTag("model-row-m29").assertIsDisplayed()
         assertFullyInsidePanel("assistant-model-retry")
+        assertFullyInsidePanel("effort-track")
         val before=actions.size
         compose.onNodeWithTag("assistant-model-retry").assertIsEnabled().performTouchInput {click(center)};settle()
         assertEquals("Visible retry remains physically clickable",before+1,actions.size)
@@ -141,15 +193,16 @@ class AssistantModelPanelTest {
         compose.onNodeWithTag("model-sheet").assertIsDisplayed()
         compose.onNodeWithTag("assistant-model-ball").assertDoesNotExist()
     }
-    @Test fun searchAreaDownwardDragCollapsesAndRestoresRoleAndQuery() {
+    @Test fun searchAreaDownwardDragKeepsPanelAndDismissRestoresRoleAndQuery() {
         content()
-        compose.onAllNodesWithText("选择模型").assertCountEquals(1)
+        compose.onNodeWithTag("assistant-model-panel").assertDoesNotExist()
         compose.onNodeWithTag("assistant-model-open").performClick();settle()
         compose.onNodeWithText("工作").performClick();settle()
         compose.onNodeWithTag("model-search").performTextInput("model-2");settle()
         compose.onNodeWithTag("model-search").performTouchInput { swipe(center, center + Offset(0f, 220f), 350) };settle()
-        compose.onNodeWithTag("assistant-model-panel").assertDoesNotExist()
-        compose.onNodeWithTag("assistant-model-ball").performClick();settle()
+        compose.onNodeWithTag("assistant-model-panel").assertIsDisplayed()
+        dismiss()
+        compose.onNodeWithTag("assistant-model-open").performClick();settle()
         compose.onNodeWithText("工作").assertIsSelected()
         compose.onNodeWithTag("model-search").assertTextEquals("model-2")
     }
@@ -158,7 +211,7 @@ class AssistantModelPanelTest {
         settings=AssistantSettings(model="model-1",coordinatorModel="model-2",effort="low",coordinatorEffort="high")
         content()
         compose.onNodeWithTag("assistant-model-open").performClick();settle()
-        compose.onNodeWithText("Model 2").assertExists()
+        compose.onNodeWithTag("assistant-model-choose").assertTextEquals("Model 2")
         compose.onNodeWithTag("assistant-effort-inherit").performClick();settle()
         assertEquals(JsonNull,actions.last().params.obj("patch")["coordinator_effort"])
         assertFalse(actions.last().params.obj("patch").containsKey("effort"))
@@ -167,15 +220,15 @@ class AssistantModelPanelTest {
         compose.onNodeWithTag("assistant-effort-inherit").performClick();settle()
         assertEquals(JsonNull,actions.last().params.obj("patch")["effort"])
         assertFalse(actions.last().params.obj("patch").containsKey("coordinator_effort"))
-        compose.onNodeWithTag("assistant-model-handle").performTouchInput {swipe(center,center+Offset(0f,220f),350)};settle()
-        compose.onNodeWithTag("assistant-model-ball").performClick();settle()
+        dismiss()
+        compose.onNodeWithTag("assistant-model-open").performClick();settle()
         compose.onNodeWithText("工作").assertIsSelected()
         compose.onNodeWithText("Model 1").assertExists()
         compose.runOnIdle {keyboard=true};settle()
         listOf("assistant-model-handle","assistant-model-choose","effort-track","assistant-effort-inherit","assistant-model-retry").forEach(::assertFullyInsidePanel)
     }
 
-    @Test fun downwardListDragCollapsesOnlyWhenGestureStartedAtTop() {
+    @Test fun downwardListDragNeverDismissesEvenAtTop() {
         content()
         compose.onNodeWithTag("assistant-model-open").performClick();settle()
         compose.onNodeWithTag("model-list").performScrollToIndex(14);settle()
@@ -183,7 +236,7 @@ class AssistantModelPanelTest {
         compose.onNodeWithTag("assistant-model-panel").assertIsDisplayed()
         compose.onNodeWithTag("model-list").performScrollToIndex(0);settle()
         compose.onNodeWithTag("model-list").performTouchInput { swipe(center, center + Offset(0f, 220f), 350) };settle()
-        compose.onNodeWithTag("assistant-model-panel").assertDoesNotExist()
-        compose.onNodeWithTag("assistant-model-ball").assertIsDisplayed()
+        compose.onNodeWithTag("assistant-model-panel").assertIsDisplayed()
+        compose.onNodeWithTag("assistant-model-ball").assertDoesNotExist()
     }
 }

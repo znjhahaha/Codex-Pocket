@@ -1,6 +1,40 @@
 use super::*;
 use crate::assistant_product::{Actor, AssistantTestIo};
 
+#[tokio::test]
+async fn job_continuation_managed_permission_readback_uses_native_settings_without_overrides() {
+    for case in ["current", "partial", "revoked"] {
+        let (dir, broker)=crate::broker::tests::fixture().await;
+        let mut peer=broker.assistant_source_test_peer("source","cli").await;
+        broker.state.lock().await.runtimes.get_mut("source").unwrap().role=
+            native::NativeRole::ManagedHost{generation:"host".into(),reconciliation_required:false};
+        let b=broker.clone();let cwd=dir.path().to_owned();
+        let read=tokio::spawn(async move {b.read_assistant_project_permissions("source","t",&cwd).await});
+        let metadata=peer.recv().await;assert_eq!(metadata["method"],"thread/read");
+        peer.reply(&metadata,json!({"thread":{"id":"t","cwd":dir.path(),"status":{"type":"idle"}}})).await;
+        let resume=peer.recv().await;
+        assert_eq!(resume["method"],"thread/resume");
+        assert_eq!(resume["params"],json!({"threadId":"t","excludeTurns":true}),"Readback must not replace the user's model or permissions");
+        let mut value=json!({"thread":{"id":"t"},"cwd":dir.path(),"sandbox":{"type":"workspaceWrite"},
+            "approvalPolicy":"on-request","approvalsReviewer":"user"});
+        if case=="partial" {value.as_object_mut().unwrap().remove("sandbox");}
+        peer.reply(&resume,value).await;
+        if case!="partial" {
+            let final_read=peer.recv().await;assert_eq!(final_read["method"],"thread/read");
+            if case=="revoked" {
+                broker.state.lock().await.runtimes.get_mut("source").unwrap().settings.event(&json!({
+                    "method":"thread/settings/updated","params":{"threadId":"t","threadSettings":{
+                    "sandboxPolicy":{"type":"readOnly"},"approvalPolicy":"on-request","approvalsReviewer":"user"}}}));
+            }
+            peer.reply(&final_read,json!({"thread":{"id":"t","cwd":dir.path()}})).await;
+        }
+        let result=read.await.unwrap();
+        if case=="partial" {assert!(result.is_err());}
+        else {assert_eq!(result.unwrap().settings["sandboxPolicy"]["type"],if case=="revoked" {"readOnly"} else {"workspaceWrite"});}
+        peer.assert_idle().await;
+    }
+}
+
 struct Fixture {
     dir: tempfile::TempDir,
     broker: Arc<Broker>,

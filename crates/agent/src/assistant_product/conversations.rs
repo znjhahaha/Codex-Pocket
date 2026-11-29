@@ -67,8 +67,8 @@ impl<R: RuntimeIo + Clone> Worker<R> {
             self.service
                 .operations()
                 .into_iter()
-                .filter(|op| op.role == Role::Execution
-                    || self.service.origin_conversation("operation", &op.id) == conversation)
+                .filter(|op| !self.service.conversation_deleted("operation",&op.id) && (op.role == Role::Execution
+                    || self.service.origin_conversation("operation", &op.id) == conversation))
                 .map(|op| {
                     let mut row = retained_operations
                         .iter()

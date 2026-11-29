@@ -101,6 +101,7 @@ internal fun AgentRosterPanel(
             .padding(horizontal = 6.dp, vertical = 4.dp).testTag("agent-roster-panel"),
             verticalArrangement = Arrangement.spacedBy(4.dp)) {
             val notice = when {
+                LocalConnectionLoading.current -> "正在连接 · 显示已知记录"
                 !online -> "离线 · 显示上次记录，连接电脑后可打开"
                 loading -> "正在读取 · 显示已知记录"
                 else -> "状态来自原生记录"
@@ -149,6 +150,7 @@ internal fun AgentRosterList(
         verticalArrangement = Arrangement.spacedBy(4.dp)) {
         item(key = "roster-notice", contentType = "notice") {
             PText(when {
+                LocalConnectionLoading.current -> "正在连接 · 显示已缓存内容"
                 !online -> "离线 · 可查看已缓存内容"
                 loading -> "正在读取 · 显示已知记录"
                 else -> "状态来自原生记录"

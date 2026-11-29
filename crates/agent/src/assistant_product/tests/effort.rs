@@ -1,5 +1,55 @@
 use super::*;
 
+#[tokio::test]
+async fn stale_coordinator_selection_rejects_before_message_acceptance_and_preserves_choice() {
+    for effort in [Value::Null, json!("high")] {
+        let mut f = Fixture::new(false).await;
+        f.io.0.lock().unwrap().models = Some(catalog());
+        f.call("assistant/settings/update", json!({"patch":{"coordinator_model":"chief","coordinator_effort":effort}}), "select", false).await.unwrap();
+        f.io.0.lock().unwrap().models = Some(json!({"data":[],"nextCursor":null}));
+        let result = f.call("assistant/send", json!({"message":"Read project status"}), "stale-selection", false).await;
+        assert!(result.as_ref().err().is_some_and(|e| e.is::<ModelSelectionUnavailable>()), "{result:?}");
+        assert_eq!(f.io.count("thread/start"), 0);
+        let snapshot = f.read().await;
+        assert!(snapshot["operations"].as_array().unwrap().is_empty());
+        assert_eq!(snapshot["settings"]["coordinator_model"], "chief");
+        f.io.0.lock().unwrap().models = Some(catalog());
+        f.call("assistant/send", json!({"message":"Read project status"}), "fresh-selection", false).await.unwrap();
+        f.call("assistant/send", json!({"message":"Read project status"}), "fresh-selection", false).await.unwrap();
+        assert_eq!(f.io.count("thread/start"), 1);
+        f.stop().await;
+    }
+}
+
+#[tokio::test]
+async fn stale_coordinator_selection_rejects_handoff_recovery_before_new_intent() {
+    let mut f = Fixture::new(false).await;
+    f.io.0.lock().unwrap().models = Some(catalog());
+    f.call("assistant/settings/update", json!({"patch":{"coordinator_model":"chief"}}), "select", false).await.unwrap();
+    f.io.0.lock().unwrap().unsupported = Some("thread/start".into());
+    let snapshot = f.send("original-handoff").await;
+    let operation = Fixture::op(&snapshot,"Coordinator");
+    f.io.0.lock().unwrap().unsupported = None;
+    f.io.0.lock().unwrap().models = Some(json!({"data":[],"nextCursor":null}));
+    let result = f.call("assistant/resume", json!({"operationId":operation["id"]}), "recover", false).await;
+    assert!(result.as_ref().err().is_some_and(|e| e.is::<ModelSelectionUnavailable>()), "{result:?}");
+    assert_eq!(f.read().await["operations"].as_array().unwrap().len(), 1);
+    assert_eq!(f.io.count("thread/start"), 0);
+    f.stop().await;
+}
+
+#[tokio::test]
+async fn configured_custom_coordinator_without_catalog_or_effort_remains_usable() {
+    let mut f = Fixture::new(false).await;
+    f.io.0.lock().unwrap().configured_model = Some("provider/custom-model".into());
+    f.io.0.lock().unwrap().models = Some(json!({"data":[],"nextCursor":null}));
+    f.call("assistant/settings/update", json!({"patch":{"coordinator_model":"provider/custom-model"}}), "select", false).await.unwrap();
+    f.send("configured-custom").await;
+    assert_eq!(f.io.count("thread/start"), 1);
+    assert_eq!(f.io.count("model/list"), 0);
+    f.stop().await;
+}
+
 fn catalog() -> Value {
     json!({"data":[
         {"id":"work","model":"work","hidden":false,"isDefault":true,"supportedReasoningEfforts":[{"reasoningEffort":"high"},{"reasoningEffort":"max"}]},

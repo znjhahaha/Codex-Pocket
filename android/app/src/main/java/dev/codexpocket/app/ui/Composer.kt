@@ -279,6 +279,8 @@ internal fun PocketComposer(text: String, model: String, detail: String, running
             editorReferences = inserted.spans
             savedStart = updated.selection.start
             savedEnd = updated.selection.end
+        } else if (candidate.group == ComposerSuggestionGroup.Stash) {
+            updateEditor(updated)
         } else {
             val action = candidate.action ?: return@select
             updateEditor(updated)

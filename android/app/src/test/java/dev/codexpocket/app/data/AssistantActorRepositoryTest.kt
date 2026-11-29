@@ -33,6 +33,7 @@ class AssistantActorRepositoryTest {
 
     @Before fun prepare()=runBlocking<Unit> {
         val app=ApplicationProvider.getApplicationContext<Application>()
+        app.getSharedPreferences("assistant-drafts-v2", 0).edit().clear().commit()
         queryExecutor=PausingExecutor()
         db=Room.inMemoryDatabaseBuilder(app,PocketDatabase::class.java).setQueryExecutor(queryExecutor).build()
         val storage=object:PairingStorage {override fun load():PairedComputer?=null;override fun save(pair:PairedComputer)=Unit;override fun forget()=Unit}
@@ -90,6 +91,34 @@ class AssistantActorRepositoryTest {
         assertEquals(0L,transport.calls.first().second.number("after"))
     }
 
+    @Test fun explicitMaterialFolderIsSavedEvenWhenAlreadyReadyWithoutSendingOrPreparingAgain()=runBlocking<Unit> {
+        repo.loadAssistant(automaticPrepare=false).join()
+        assertTrue(repo.state.value.assistant.snapshot!!.prepared)
+        transport.preparation=JsonObject(actorSnapshot()+mapOf("defaultFolder" to JsonPrimitive("D:/Pocket/materials")))
+        repo.assistantAction(AssistantActions.prepare("D:/Pocket/materials")).join()
+        assertEquals("D:/Pocket/materials",transport.calls.single {it.first=="assistant/prepare"}.second.string("folder"))
+        assertEquals("D:/Pocket/materials",repo.state.value.assistant.snapshot!!.defaultFolder)
+        repo.assistantAction(AssistantActions.prepare()).join()
+        assertEquals(1,transport.calls.count {it.first=="assistant/prepare"})
+        assertTrue(transport.calls.none {it.first=="assistant/send"})
+    }
+
+    @Test fun lostFolderSaveReplyRetainsOneCommandAndWaitsForItsReceipt()=runBlocking<Unit> {
+        transport.snapshot=JsonObject(actorSnapshot()+mapOf("defaultFolder" to JsonPrimitive("D:/Pocket/old")))
+        repo.loadAssistant(automaticPrepare=false).join()
+        transport.prepareFailure=WireException("timeout","Preparation reply lost")
+        transport.commandStatus="unknown"
+        val action=AssistantActions.prepare("D:/Pocket/new").copy(commandId="folder-save-once")
+        repo.assistantAction(action).join()
+        assertEquals("unknown",db.dao().command("folder-save-once")!!.status)
+        assertEquals("D:/Pocket/old",repo.state.value.assistant.snapshot!!.defaultFolder)
+        repo.loadAssistant(automaticPrepare=false).join()
+        repo.assistantAction(action).join()
+        assertEquals(1,transport.calls.count {it.first=="assistant/prepare"})
+        assertEquals("folder-save-once",db.dao().uncertain("pc").single {it.method=="assistant/prepare"}.id)
+        assertTrue(transport.calls.none {it.first=="assistant/send"})
+    }
+
     @Test fun disabledActorHasEmptyDirectoryUntilARealManagedRuntimeIsReturned()=runBlocking<Unit> {
         transport.snapshot=buildJsonObject {put("enabled",false);put("ready",false)}
         repo.loadAssistant(automaticPrepare=false).join()
@@ -99,6 +128,53 @@ class AssistantActorRepositoryTest {
         transport.snapshot=actorSnapshot()
         repo.loadAssistant().join()
         assertEquals(listOf("default"),repo.state.value.assistantModels.map {it.model})
+    }
+
+    @Test fun assistantCatalogDoesNotBorrowOrdinaryConversationModels()=runBlocking<Unit> {
+        val luna=NativeModel("luna","gpt-6-luna","Luna","",emptyList(),"",true,false)
+        state().update {it.copy(models=listOf(luna))}
+        transport.snapshot=JsonObject(actorSnapshot()+mapOf("scopeId" to JsonPrimitive("scope-a"),
+            "models" to buildJsonArray {add(buildJsonObject {put("id","astra");put("model","gpt-6-astra");put("displayName","Astra")})}))
+        repo.loadAssistant(buildJsonObject {put("models",true)},automaticPrepare=false).join()
+        assertEquals(listOf("gpt-6-astra"),repo.state.value.assistantModels.map {it.model})
+        assertEquals(listOf("gpt-6-luna"),repo.state.value.models.map {it.model})
+        assertEquals(listOf("assistant/read"),transport.calls.map {it.first})
+    }
+
+    @Test fun catalogOwnerChangeDropsLegacyChoicesAndReturningRuntimeLoadsAgain()=runBlocking<Unit> {
+        repo.loadAssistant().join()
+        assertEquals(listOf("default"),repo.state.value.assistantModels.map {it.model})
+        transport.snapshot=JsonObject(actorSnapshot()+mapOf("scopeId" to JsonPrimitive("scope-b")))
+        repo.loadAssistant(automaticPrepare=false).join()
+        assertEquals("scope-b",repo.state.value.assistant.snapshot!!.scopeId)
+        assertTrue("The new scope has not supplied a directory",repo.state.value.assistantModels.isEmpty())
+        assertEquals(1,transport.calls.count {it.first=="codex/request"})
+        transport.snapshot=actorSnapshot()
+        repo.loadAssistant(automaticPrepare=false).join()
+        assertEquals("Returning to a legacy runtime must fetch its catalog again",2,transport.calls.count {it.first=="codex/request"})
+        assertEquals(listOf("default"),repo.state.value.assistantModels.map {it.model})
+    }
+
+    @Test fun scopedSnapshotAndItsReturnedCatalogArePublishedTogether()=runBlocking<Unit> {
+        fun snapshot(scope:String,model:String)=JsonObject(actorSnapshot()+mapOf("scopeId" to JsonPrimitive(scope),
+            "models" to buildJsonArray {add(buildJsonObject {put("id",model);put("model",model);put("displayName",model)})}))
+        transport.snapshot=snapshot("scope-a","gpt-6-luna")
+        repo.loadAssistant(automaticPrepare=false).join()
+        val observed=mutableListOf<Pair<String?,List<String>>>()
+        val collecting=launch(Dispatchers.Unconfined) {
+            repo.state.map {it.assistant.snapshot?.scopeId to it.assistantModels.map {model->model.model}}
+                .distinctUntilChanged().collect {observed+=it}
+        }
+        try {
+            transport.snapshot=snapshot("scope-b","gpt-6-astra")
+            repo.loadAssistant(automaticPrepare=false).join()
+        } finally {collecting.cancelAndJoin()}
+        val next=observed.filter {it.first=="scope-b"}
+        assertTrue(next.isNotEmpty())
+        assertTrue("No new scope may expose the previous directory: $observed",next.all {it.second==listOf("gpt-6-astra")})
+        transport.snapshot=JsonObject(transport.snapshot-"models")
+        repo.loadAssistant(automaticPrepare=false).join()
+        assertEquals(listOf("gpt-6-astra"),repo.state.value.assistantModels.map {it.model})
     }
 
     @Test fun actorNotReadyRetainsReadableFieldsButDoesNotClaimWritableService()=runBlocking<Unit> {
@@ -113,9 +189,166 @@ class AssistantActorRepositoryTest {
 
     private fun idleSnapshot()=buildJsonObject {put("enabled",false);put("ready",false);put("runtimeId","scope");put("scopeId","scope");put("preparationStatus","idle");put("models",buildJsonArray {})}
     private fun startedSnapshot()=JsonObject(actorSnapshot()+mapOf("scopeId" to JsonPrimitive("scope"),"models" to buildJsonArray {}))
-    @Test fun viewingIdleAssistantHistoryAndModelsNeverPrepares()=runBlocking<Unit> {
+    private fun reconcilingSnapshot() = JsonObject(startedSnapshot() + mapOf(
+        "ready" to JsonPrimitive(false), "preparationStatus" to JsonPrimitive("recoverable_error"),
+        "error" to JsonPrimitive("assistant_runtime_unavailable"),
+        "startupStages" to buildJsonArray {
+            listOf("runtime", "account", "capabilities", "coordinator").forEach { id ->
+                add(buildJsonObject { put("id", id); put("status", if (id == "coordinator") "reconciling" else "ready") })
+            }
+        }))
+    private fun outbox() = AssistantOutbox(ApplicationProvider.getApplicationContext<Application>().getSharedPreferences("assistant-drafts-v2", 0))
+    private fun retainedSend(id: String): AssistantAction = boundSend(id).also { outbox().enqueue(it, "fixture-draft", "fixture-files") }
+
+    @Test fun readyEnvironmentWithRetainedRequestWaitsWithoutPrepareAndSendsOriginalIdentityAfterResolution()=runBlocking<Unit> {
+        transport.snapshot=JsonObject(startedSnapshot()+mapOf(
+            "preparationStatus" to JsonPrimitive("ready"),"error" to JsonPrimitive("retained_native_request_requires_response"),
+            "startupStages" to buildJsonArray {listOf("runtime","account","capabilities","coordinator").forEach {id ->
+                add(buildJsonObject {put("id",id);put("status",if(id=="coordinator") "blocked" else "ready")
+                    if(id=="coordinator") put("recoveryAction","inspect_runtime_host_and_retry")})
+            }},"pendingRequests" to buildJsonArray {add(buildJsonObject {
+                put("method","item/tool/call");put("operationId","original");put("requestId","n:14");put("recoveryAction","reject_original_tool_answer")
+            })}))
+        repo.loadAssistant().join()
+        assertTrue(repo.state.value.assistant.snapshot!!.prepared)
+        assertNull(repo.state.value.assistant.preparationFailure)
+        assertNull(repo.state.value.assistant.error)
+        val action=retainedSend("retained-request-wait")
+        repo.assistantAction(action).join()
+        assertEquals("waiting",outbox().all().single().status)
+        assertNull(db.dao().command("retained-request-wait"))
+        assertTrue(transport.calls.none {it.first in setOf("assistant/send","assistant/prepare")})
+        transport.snapshot=startedSnapshot()
+        repo.loadAssistant().join()
+        withTimeout(5_000) {repo.state.first {it.assistant.sendReceipts.any {r->r.commandId=="retained-request-wait" && r.status=="accepted"}}}
+        repo.assistantAction(action).join()
+        assertEquals(listOf("retained-request-wait"),transport.calls.filter {it.first=="assistant/send"}.map {it.second.string("commandId")})
+        assertEquals("retained-request-wait",outbox().all().single().commandId)
+        assertTrue(transport.calls.none {it.first=="assistant/prepare"})
+    }
+
+    @Test fun openingColdAssistantAutomaticallyPreparesOnceWithoutSending()=runBlocking<Unit> {
         transport.snapshot=idleSnapshot();transport.preparation=startedSnapshot()
         repo.loadAssistant().join()
+        repo.loadAssistant().join()
+        assertEquals(1, transport.calls.count {it.first=="assistant/prepare"})
+        assertTrue(repo.state.value.assistant.snapshot!!.prepared)
+        assertTrue(transport.calls.none {it.first=="assistant/send"})
+    }
+
+    @Test fun failedAutomaticPreparationRemainsActionableWithoutRepeatedPrepareCalls()=runBlocking<Unit> {
+        transport.snapshot=idleSnapshot()
+        repo.loadAssistant().join()
+        val failure=repo.state.value.assistant.preparationFailure
+        assertNotNull(failure)
+        repo.loadAssistant().join()
+        assertEquals(failure, repo.state.value.assistant.preparationFailure)
+        assertEquals(1, transport.calls.count {it.first=="assistant/prepare"})
+    }
+
+    @Test fun explicitLoginFailureKeepsItsActionableReasonOnTheMessage()=runBlocking<Unit> {
+        transport.snapshot=idleSnapshot();repo.loadAssistant(automaticPrepare=false).join()
+        transport.prepareFailure=WireException("assistant_needs_login", "fixture login required")
+        repo.assistantAction(retainedSend("login-failure")).join()
+        assertEquals("rejected", outbox().all().single().status)
+        assertTrue(outbox().all().single().reason!!.contains("请在电脑端登录 Codex"))
+        assertTrue(repo.state.value.assistant.preparationFailure!!.contains("请在电脑端登录 Codex"))
+        assertTrue(transport.calls.none {it.first=="assistant/send"})
+    }
+
+    @Test fun lostPrepareReplyKeepsTheMessageWaitingUntilReadEvidenceAllowsOneSend()=runBlocking<Unit> {
+        transport.snapshot=idleSnapshot();repo.loadAssistant(automaticPrepare=false).join()
+        transport.prepareFailure=WireException("timeout", "fixture lost preparation reply")
+        transport.commandStatus="unknown"
+        repo.assistantAction(retainedSend("prepare-unknown")).join()
+        assertNull(repo.state.value.assistant.preparationFailure)
+        assertEquals("waiting", outbox().all().single().status)
+        assertNull("The message has not reached the wire", db.dao().command("prepare-unknown"))
+        val preparation = db.dao().uncertain("pc").single {it.method=="assistant/prepare"}
+        assertEquals("unknown", preparation.status)
+        transport.snapshot=startedSnapshot()
+        repo.loadAssistant().join()
+        withTimeout(5_000) {repo.state.first {it.assistant.sendReceipts.any {r -> r.commandId=="prepare-unknown" && r.status=="accepted"}}}
+        assertEquals("unknown", db.dao().command(preparation.id)!!.status)
+        assertEquals("prepare-unknown", outbox().all().single().commandId)
+        assertEquals(1, transport.calls.count {it.first=="assistant/prepare"})
+        assertEquals(listOf("prepare-unknown"), transport.calls.filter {it.first=="assistant/send"}.map {it.second.string("commandId")})
+    }
+
+    @Test fun temporaryReconciliationRetainsIdentityAndDispatchesOnceAfterRecovery()=runBlocking<Unit> {
+        transport.snapshot=reconcilingSnapshot()
+        repo.loadAssistant().join()
+        val action=retainedSend("waiting-once")
+        repo.assistantAction(action).join()
+        assertEquals("waiting", outbox().all().single().status)
+        assertNull(db.dao().command("waiting-once"))
+        assertNull(repo.state.value.assistant.error)
+        assertTrue(transport.calls.none {it.first in setOf("assistant/send", "assistant/prepare")})
+        transport.snapshot=startedSnapshot()
+        repo.loadAssistant().join()
+        withTimeout(5_000) {repo.state.first {it.assistant.sendReceipts.any {r -> r.commandId=="waiting-once" && r.status=="accepted"}}}
+        repo.assistantAction(action).join()
+        assertEquals(listOf("waiting-once"), transport.calls.filter {it.first=="assistant/send"}.map {it.second.string("commandId")})
+        assertEquals("waiting-once", outbox().all().single().commandId)
+    }
+
+    @Test fun prepareReturningStartingDoesNotRejectTheMessage()=runBlocking<Unit> {
+        transport.snapshot=idleSnapshot()
+        transport.preparation=JsonObject(startedSnapshot()+mapOf("ready" to JsonPrimitive(false), "preparationStatus" to JsonPrimitive("starting")))
+        repo.loadAssistant(automaticPrepare=false).join()
+        repo.assistantAction(retainedSend("starting-once")).join()
+        assertEquals("waiting", outbox().all().single().status)
+        assertNull(db.dao().command("starting-once"))
+        assertNull(repo.state.value.assistant.error)
+        assertEquals(1, transport.calls.count {it.first=="assistant/prepare"})
+        transport.snapshot=startedSnapshot()
+        repo.loadAssistant().join()
+        withTimeout(5_000) {repo.state.first {it.assistant.sendReceipts.any {r -> r.commandId=="starting-once"}}}
+        assertEquals(1, transport.calls.count {it.first=="assistant/send"})
+    }
+
+    @Test fun waitingMainMessageRetainsIdentityWhenStartupCreatesThePublicConversation()=runBlocking<Unit> {
+        transport.snapshot=reconcilingSnapshot();repo.loadAssistant().join()
+        repo.assistantAction(retainedSend("first-main-message")).join()
+        transport.snapshot=JsonObject(startedSnapshot()+mapOf("conversationId" to JsonPrimitive("main:assistant")))
+        repo.loadAssistant().join()
+        withTimeout(5_000) {repo.state.first {it.assistant.sendReceipts.any {r -> r.commandId=="first-main-message" && r.status=="accepted"}}}
+        assertEquals("first-main-message", outbox().all().single().commandId)
+        assertNull(outbox().all().single().binding.conversationId)
+        assertEquals(1, transport.calls.count {it.first=="assistant/send"})
+    }
+
+    @Test fun waitingOutboxSurvivesReloadButUnknownSendNeverReplays()=runBlocking<Unit> {
+        transport.snapshot=reconcilingSnapshot();repo.loadAssistant().join()
+        val waiting=retainedSend("persisted-wait")
+        outbox().settle(waiting.composerBinding!!.receiptKey(waiting.commandId!!), "waiting")
+        val unknown=retainedSend("persisted-unknown")
+        outbox().settle(unknown.composerBinding!!.receiptKey(unknown.commandId!!), "unknown")
+        transport.snapshot=startedSnapshot()
+        assign("assistantComputer", null)
+        state().update {it.copy(assistant=AssistantUiState())}
+        repo.loadAssistant().join()
+        withTimeout(5_000) {repo.state.first {it.assistant.sendReceipts.any {r -> r.commandId=="persisted-wait"}}}
+        assertEquals(listOf("persisted-wait"), transport.calls.filter {it.first=="assistant/send"}.map {it.second.string("commandId")})
+        assertEquals("unknown", outbox().all().single {it.commandId=="persisted-unknown"}.status)
+    }
+
+    @Test fun waitingMessageBecomesRejectedOnlyWhenPreparationActuallyBlocks()=runBlocking<Unit> {
+        transport.snapshot=reconcilingSnapshot();repo.loadAssistant().join()
+        repo.assistantAction(retainedSend("blocked-wait")).join()
+        transport.snapshot=JsonObject(startedSnapshot()+mapOf("ready" to JsonPrimitive(false),
+            "preparationStatus" to JsonPrimitive("needs_login"), "error" to JsonPrimitive("assistant_needs_login")))
+        repo.loadAssistant().join()
+        withTimeout(5_000) {repo.state.first {it.assistant.sendReceipts.any {r -> r.commandId=="blocked-wait" && r.status=="rejected"}}}
+        val entry=outbox().all().single()
+        assertTrue(entry.canRetry)
+        assertTrue(entry.reason!!.contains("登录"))
+        assertTrue(transport.calls.none {it.first in setOf("assistant/send", "assistant/prepare")})
+    }
+
+    @Test fun viewingIdleAssistantHistoryAndModelsNeverPrepares()=runBlocking<Unit> {
+        transport.snapshot=idleSnapshot();transport.preparation=startedSnapshot()
+        repo.loadAssistant(automaticPrepare=false).join()
         repo.loadAssistant(AssistantActions.read(0,before=10).params,automaticPrepare=true).join()
         repo.loadAssistant(buildJsonObject {put("models",true)}).join()
         assertTrue(transport.calls.all {it.first=="assistant/read"})
@@ -124,7 +357,7 @@ class AssistantActorRepositoryTest {
     @Test fun concurrentFirstSendsEnsureOnceAndSendBothIndependentMessages()=runBlocking<Unit> {
         transport.snapshot=idleSnapshot();transport.preparation=startedSnapshot()
         transport.prepareStarted=CompletableDeferred();transport.prepareRelease=CompletableDeferred()
-        repo.loadAssistant().join()
+        repo.loadAssistant(automaticPrepare=false).join()
         val first=boundSend("first")
         val sending=repo.assistantAction(first)
         withTimeout(5000) {transport.prepareStarted!!.await()}
@@ -137,7 +370,7 @@ class AssistantActorRepositoryTest {
         assertEquals("accepted",db.dao().assistantSendReceipts().first().single {it.id=="first"}.status)
     }
     @Test fun startupFailureRetainsTheOriginalDraftWithoutSending()=runBlocking<Unit> {
-        transport.snapshot=idleSnapshot();repo.loadAssistant().join()
+        transport.snapshot=idleSnapshot();repo.loadAssistant(automaticPrepare=false).join()
         repo.assistantAction(boundSend("failed-start")).join()
         assertTrue(transport.calls.none {it.first=="assistant/send"})
         val receipt=db.dao().assistantSendReceipts().first().single {it.id=="failed-start"}
@@ -147,7 +380,7 @@ class AssistantActorRepositoryTest {
     @Test fun changingScopeWhileStartingCancelsSendAndKeepsDraft()=runBlocking<Unit> {
         transport.snapshot=idleSnapshot();transport.preparation=startedSnapshot()
         transport.prepareStarted=CompletableDeferred();transport.prepareRelease=CompletableDeferred()
-        repo.loadAssistant().join()
+        repo.loadAssistant(automaticPrepare=false).join()
         val sending=repo.assistantAction(boundSend("changed-scope"))
         withTimeout(5000) {transport.prepareStarted!!.await()}
         state().update {it.copy(assistant=it.assistant.copy(snapshot=it.assistant.snapshot!!.copy(scopeId="other")))}
@@ -278,6 +511,44 @@ class AssistantActorRepositoryTest {
         assertNotNull(repo.state.value.assistant.readError)
         assertFalse(repo.state.value.assistant.snapshot!!.prepared)
         assertEquals(listOf("assistant/read"),transport.calls.map {it.first})
+    }
+
+    @Test fun liveWorkerCacheWaitsWithoutReadErrorButFailuresStayVisible()=runBlocking<Unit> {
+        val busy=JsonObject(actorSnapshot()+mapOf("scopeId" to JsonPrimitive("scope"),
+            "fresh" to JsonPrimitive(false),"snapshotSource" to JsonPrimitive("retained_worker_cache"),
+            "ready" to JsonPrimitive(false),"dispatchInFlight" to JsonPrimitive(true),
+            "runtimeReady" to JsonPrimitive(true),"accountReady" to JsonPrimitive(true),
+            "preparationStatus" to JsonPrimitive("ready"),"startupStages" to buildJsonArray {
+                listOf("runtime","account","capabilities","coordinator").forEach {id->
+                    add(buildJsonObject {put("id",id);put("status",if(id=="coordinator") "reconciling" else "ready")})
+                }
+            }))
+        transport.snapshot=busy
+        repo.loadAssistant(automaticPrepare=false).join()
+        val cached=repo.state.value.assistant
+        assertNull("A successful live-worker cache read must not produce the red read-error banner",cached.readError)
+        assertNull(cached.error)
+        assertEquals(false,cached.snapshot!!.fresh)
+        assertEquals(false,cached.snapshot!!.ready)
+        assertEquals(2,cached.messages.size)
+
+        transport.readFailure=true
+        repo.loadAssistant(automaticPrepare=false).join()
+        assertNotNull("An actual request failure must remain visible, even after a valid cached response",repo.state.value.assistant.readError)
+        assertEquals(cached.snapshot,repo.state.value.assistant.snapshot)
+        transport.readFailure=false
+        repo.loadAssistant(automaticPrepare=false).join()
+        assertNull("A subsequent successful live-cache read clears the transport error",repo.state.value.assistant.readError)
+
+        transport.snapshot=JsonObject(busy+mapOf("accountReady" to JsonPrimitive(false),
+            "preparationStatus" to JsonPrimitive("needs_login"),"error" to JsonPrimitive("assistant_needs_login")))
+        repo.loadAssistant(automaticPrepare=false).join()
+        assertNotNull(repo.state.value.assistant.readError)
+        assertTrue(repo.state.value.assistant.preparationFailure!!.contains("登录"))
+        transport.snapshot=JsonObject(busy+mapOf("snapshotSource" to JsonPrimitive("retained")))
+        repo.loadAssistant(automaticPrepare=false).join()
+        assertNotNull("An unverified retained snapshot is still stale",repo.state.value.assistant.readError)
+        assertTrue("Read classification must not dispatch, prepare or replay work",transport.calls.all {it.first=="assistant/read"})
     }
 
     @Test fun directAcceptedSendPublishesTheMatchingDurableComposerReceipt()=runBlocking<Unit> {
@@ -432,9 +703,29 @@ class AssistantActorRepositoryTest {
         assertEquals("chat-a",AssistantSendReceipt.from(db.dao().command("chat-a-send")!!)!!.conversationId)
     }
 
+    @Test fun newConversationIdentityPrecedesItsReadEvenWhenTheAssistantIsPrepared()=runBlocking<Unit> {
+        repo.loadAssistant().join()
+        transport.readStarted=CompletableDeferred();transport.readRelease=CompletableDeferred()
+        val creating=repo.assistantAction(assistantConversationCreate())
+        withTimeout(5_000) {transport.readStarted!!.await()}
+        val loading=repo.state.value.assistant
+        assertEquals("chat-created", loading.selectedConversationId)
+        assertEquals("chat-created", loading.snapshot!!.conversationId)
+        assertTrue(loading.snapshot!!.prepared)
+        assertTrue("The new ID does not mean its read has completed", loading.loading)
+        assertTrue("assistant/v2/conversation/create" in loading.pendingActions)
+        assertFalse(creating.isCompleted)
+        transport.readRelease!!.complete(Unit)
+        withTimeout(5_000) {creating.join()}
+        assertFalse(repo.state.value.assistant.loading)
+        assertNull(repo.state.value.assistant.readError)
+        assertTrue(repo.state.value.assistant.pendingActions.isEmpty())
+        assertTrue(transport.calls.none {it.first=="assistant/send"})
+    }
+
     @Test fun createConversationBeforeNativeStartupSelectsBlankChatWithoutPreparing()=runBlocking<Unit> {
         transport.snapshot=JsonObject(idleSnapshot()+mapOf("runtimeId" to JsonNull))
-        repo.loadAssistant().join()
+        repo.loadAssistant(automaticPrepare=false).join()
         repo.assistantAction(assistantConversationCreate()).join()
         assertEquals("chat-created",repo.state.value.assistant.selectedConversationId)
         assertTrue(repo.state.value.assistant.messages.isEmpty())
@@ -588,6 +879,7 @@ class AssistantActorRepositoryTest {
         var preparation: JsonObject? = null
         var prepareStarted:CompletableDeferred<Unit>?=null
         var prepareRelease:CompletableDeferred<Unit>?=null
+        var prepareFailure:WireException?=null
         var olderPage: JsonElement? = null
         var readStarted:CompletableDeferred<Unit>?=null
         var readRelease:CompletableDeferred<Unit>?=null
@@ -628,6 +920,7 @@ class AssistantActorRepositoryTest {
                 }
                 "assistant/prepare"-> {
                     prepareStarted?.complete(Unit);prepareRelease?.await()
+                    prepareFailure?.let {throw it}
                     assertFalse(params.containsKey("runtimeId"))
                     preparation?.also {snapshot=it} ?: throw WireException("unsupported", "Preparation unavailable")
                 }

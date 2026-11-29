@@ -77,7 +77,7 @@ class AssistantWorkspaceTest {
         compose.onNodeWithTag("assistant-attach:main").assertExists()
         compose.onNodeWithContentDescription("关闭").performClick()
         compose.openAssistantPage("Tasks")
-        compose.onNodeWithTag("assistant-task-open:attachment-task").performClick()
+        compose.onNodeWithTag("assistant-work-open:attachment-task").performClick()
         compose.onNodeWithTag("assistant-attach:attachment-task").performScrollTo().assertExists()
     }
     @Test fun preparationFailureHasOneActionAndIndependentReadFailureStaysVisible() {
@@ -111,7 +111,7 @@ class AssistantWorkspaceTest {
     }
     @Test fun pendingRequestHasTheSameIdentityInMainAndTaskAndStopWaitsForConfirmation() {
         val task=AssistantTask("task","整理本周项目进展",AssistantTaskStatus.WaitingUser,"op",false,null)
-        val op=AssistantOperation("op","Execution","task",AssistantOperationPhase.Waiting,false,"native",AssistantQuestion("q",AssistantQuestionKind.Approval,"允许保存本次报告？"),null)
+        val op=AssistantOperation("op","Execution","task",AssistantOperationPhase.Waiting,false,null,AssistantQuestion("q",AssistantQuestionKind.Approval,"允许保存本次报告？"),null)
         val actions=mutableListOf<AssistantAction>()
         val snapshot=AssistantSnapshot(enabled=true,runtimeId="r",assistantId="a",ready=true,protocolVersion=2,acceptingMessages=true,tasks=listOf(task),operations=listOf(op))
         compose.activity.runOnUiThread {compose.activity.setContent {AssistantTestTheme {ProvideMarkdownRendering {
@@ -119,11 +119,13 @@ class AssistantWorkspaceTest {
         }}}}
         compose.onNodeWithTag("assistant-approve:op").performScrollTo().performClick()
         compose.openAssistantPage("Tasks")
-        compose.onNodeWithTag("assistant-task-open:task").performClick()
+        compose.onNodeWithTag("assistant-work-open:task").performClick()
         compose.onNodeWithTag("assistant-approve:op").performScrollTo().performClick()
         assertEquals(actions[0].commandId,actions[1].commandId)
         assertEquals("q",actions[1].params["requestId"]?.jsonPrimitive?.content)
-        compose.onNodeWithTag("assistant-task-stop:task").performScrollTo().performClick()
+        compose.onNodeWithTag("assistant-job-stop:task").assertDoesNotExist()
+        compose.openAssistantWorkMenu("task", "assistant-task-detail-page:task")
+        compose.onNodeWithTag("assistant-job-stop:task").performClick()
         assertEquals(2,actions.size)
         compose.onNodeWithText("确认停止").performClick()
         assertEquals("assistant/task/pause",actions.last().method)
@@ -147,9 +149,17 @@ class AssistantWorkspaceTest {
         compose.runOnIdle {state=state.copy(sendReceipts=listOf(AssistantSendReceipt(sent.commandId!!,"render-test","r","assistant:a","accepted")))}
         compose.onNodeWithTag("assistant-workspace-draft").assertTextContains("再加一张表",substring=true)
         saveRender("assistant-main-light.png")
-        compose.onNodeWithTag("assistant-chat-task-toggle:task").assert(hasText("新进展"))
+        compose.scrollAssistantChatTo("assistant-work-open:task").assert(hasText("新"))
         compose.openAssistantPage("Tasks")
-        compose.onNodeWithText("新进展").assertExists()
+        compose.onNodeWithTag("assistant-work-open:task").assert(hasText("新")).performClick()
+        val seen=actions.last()
+        assertEquals("assistant/v2/task/seen",seen.method)
+        assertEquals("task",seen.params.string("taskId"))
+        assertEquals(7L,seen.params["throughSequence"]?.jsonPrimitive?.long)
+        compose.runOnIdle {state=state.copy(snapshot=snapshot.copy(domain=snapshot.domain!!.copy(tasks=listOf(record.copy(unread=false)))))}
+        compose.onNodeWithTag("assistant-back").performClick()
+        compose.onNodeWithTag("assistant-work-open:task").assert(!hasText("新")).performClick()
+        assertEquals("Already-read work must not send another seen receipt",1,actions.count {it.method=="assistant/v2/task/seen"})
         saveRender("assistant-tasks-light.png")
     }
     @Test fun mainTaskCardUpdatesInPlaceAndAnswersOriginalRequest() {
@@ -166,8 +176,8 @@ class AssistantWorkspaceTest {
             AssistantScreen(state,emptyList(),emptyList(),emptyList(),{actions+=it},{_,_->},{})
         }}}
         compose.onNodeWithTag("assistant-chat-task:task").assertExists()
-        compose.expandAssistantTask("task")
-        compose.onNodeWithText("子任务 1/1 已完成").assertExists()
+        compose.scrollAssistantChatTo("assistant-work-open:child").assert(hasText("核对版本")).assert(hasText("已交付",substring=true))
+        compose.scrollAssistantChatTo("assistant-work-open:task").assert(hasText("整理发布简报"))
         compose.runOnIdle {
             val snapshot=state.snapshot!!
             state=state.copy(snapshot=snapshot.copy(tasks=listOf(task.copy(status=AssistantTaskStatus.WaitingUser),child),

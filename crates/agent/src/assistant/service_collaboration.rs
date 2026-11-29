@@ -3,6 +3,41 @@ use super::*;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
+pub(super) fn anonymous_lineage_root(task: &Task, lookup: impl Fn(&str) -> Result<Task>) -> Result<String> {
+    let mut current = task.clone();
+    let mut seen = BTreeSet::new();
+    let mut declared = Vec::new();
+    loop {
+        ensure!(
+            seen.insert(current.id.clone()),
+            "Continuation lineage contains a cycle"
+        );
+        ensure!(
+            current.directory == task.directory && current.writes == task.writes,
+            "Continuation directory or permissions changed"
+        );
+        let assignment = current.assignment.as_ref();
+        ensure!(
+            assignment.and_then(|a| a.member_id.as_ref()).is_none(),
+            "Anonymous continuation crosses a member boundary"
+        );
+        if let Some(root) = assignment.and_then(|a| a.lineage_root.clone()) {
+            declared.push(root);
+        }
+        match assignment.and_then(|a| a.continue_from_task.as_deref()) {
+            Some(parent) => current = lookup(parent)?,
+            None => {
+                ensure!(
+                    declared.iter().all(|root| root == &current.id),
+                    "Continuation root mismatch"
+                );
+                return Ok(current.id);
+            }
+        }
+    }
+}
+
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TaskAssignment {
     #[serde(default)]
@@ -333,6 +368,7 @@ impl<E: Executor> AssistantService<E> {
     pub fn import_legacy_conversation(&mut self, entries: Vec<ConversationEntry>) -> Result<()> {
         let mut changed=false;
         for entry in entries {
+            if self.conversation_deleted("message",&entry.id) {continue;}
             if !self.state.collaboration.conversation.iter().any(|old|old.id==entry.id) {
                 self.bind_conversation("message",&entry.id);
                 let origin=self.origin_conversation("message",&entry.id);
@@ -394,37 +430,7 @@ impl<E: Executor> AssistantService<E> {
         self.state.collaboration.operation_assignments.get(id)
     }
     pub(super) fn anonymous_lineage_root(&self, task: &Task) -> Result<String> {
-        let mut current = task.clone();
-        let mut seen = BTreeSet::new();
-        let mut declared = Vec::new();
-        loop {
-            ensure!(
-                seen.insert(current.id.clone()),
-                "Continuation lineage contains a cycle"
-            );
-            ensure!(
-                current.directory == task.directory && current.writes == task.writes,
-                "Continuation directory or permissions changed"
-            );
-            let assignment = current.assignment.as_ref();
-            ensure!(
-                assignment.and_then(|a| a.member_id.as_ref()).is_none(),
-                "Anonymous continuation crosses a member boundary"
-            );
-            if let Some(root) = assignment.and_then(|a| a.lineage_root.clone()) {
-                declared.push(root);
-            }
-            match assignment.and_then(|a| a.continue_from_task.as_deref()) {
-                Some(parent) => current = self.store.task(parent)?,
-                None => {
-                    ensure!(
-                        declared.iter().all(|root| root == &current.id),
-                        "Continuation root mismatch"
-                    );
-                    return Ok(current.id);
-                }
-            }
-        }
+        anonymous_lineage_root(task, |id| self.store.task(id))
     }
     fn pending_reassignment(&self, task_id: &str) -> bool {
         self.state.collaboration.deliveries.values().any(|d| {
@@ -1531,6 +1537,7 @@ impl<E: Executor> AssistantService<E> {
                 )? {
                     Ok(Some(thread))
                 } else {
+                    ensure!(self.job_root(task).is_none(), "Original job session must be verified before continuation");
                     Ok(None)
                 }
             }

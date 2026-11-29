@@ -4,6 +4,98 @@ use std::sync::atomic::AtomicI64;
 mod conversations;
 #[path = "tests/effort.rs"]
 mod effort;
+#[path = "tests/storage.rs"]
+mod storage_tests;
+
+#[tokio::test]
+async fn rc76_reply_style_and_catalog_rules_refresh_existing_native_conversation_after_reopen() {
+    let mut f=Fixture::new(false).await;
+    let first=f.call("assistant/send",json!({"message":"项目是干嘛的"}),"rc76-voice-first",false).await.unwrap();
+    let old=Fixture::mapping(&Fixture::op(&first["snapshot"],"Coordinator"));
+    {
+        let state=f.io.0.lock().unwrap();
+        let request=&state.calls.iter().find(|(_,method,_)|method=="thread/start").unwrap().2;
+        let instructions=request["baseInstructions"].as_str().unwrap();
+        assert!(instructions.contains("Default conversational style:"));
+        assert!(instructions.contains("do not require authorizedDirectories"));
+    }
+    f.io.complete(&old,"读完再介绍");f.read().await;
+    let settings=json!({"patch":{"personality":"正式的审计顾问","tone":"正式、严谨，按事项分节说明","catchphrase":"审阅后答复。"}});
+    let updated=f.call("assistant/settings/update",settings,"rc76-formal",false).await.unwrap()["snapshot"]["settings"].clone();
+    f.stop().await;f.start().await;
+    let second=f.call("assistant/send",json!({"message":"看 D:/codex2"}),"rc76-voice-second",false).await.unwrap();
+    assert_eq!(second["snapshot"]["settings"],updated);
+    let running=second["snapshot"]["operations"].as_array().unwrap().iter()
+        .find(|op|op["role"]=="Coordinator" && op["phase"]=="Running").unwrap();
+    let resumed=Fixture::mapping(running);
+    assert_eq!(resumed.thread_id,old.thread_id);
+    assert_ne!(resumed.turn_id,old.turn_id);
+    {
+        let state=f.io.0.lock().unwrap();
+        let request=&state.calls.iter().rev().find(|(_,method,_)|method=="thread/resume").unwrap().2;
+        assert_eq!(request["threadId"],old.thread_id);
+        let instructions=request["baseInstructions"].as_str().unwrap();
+        for expected in ["正式的审计顾问","正式、严谨，按事项分节说明","审阅后答复。",
+            "Use the user's chosen communication style","do not require authorizedDirectories",
+            "before summarizing","internal authorization field names"] {
+            assert!(instructions.contains(expected),"Missing resumed instruction: {expected}");
+        }
+        assert!(!instructions.contains("Default conversational style:"));
+        assert_eq!(request["sandbox"],"read-only");
+        let turn=&state.calls.iter().rev().find(|(_,method,_)|method=="turn/start").unwrap().2;
+        let text=turn["input"][0]["text"].as_str().unwrap();
+        assert!(text.contains("do not require authorizedDirectories"));
+        let handoffs:Value=serde_json::from_str(text.strip_prefix("User handoffs: ").unwrap().split('\n').next().unwrap()).unwrap();
+        assert_eq!(handoffs[0]["authorizedDirectories"],json!([]));
+    }
+    assert_eq!(f.io.count("thread/start"),1);assert_eq!(f.io.count("turn/start"),2);
+    f.stop().await;
+}
+
+#[tokio::test]
+async fn catchphrase_latest_preferences_reach_resumed_coordinator_after_reopen_and_clear() {
+    let mut f=Fixture::new(false).await;
+    let patch=json!({"patch":{"personality":"先审阅再汇报","tone":"自然口语","catchphrase":"旧口癖甲"}});
+    f.call("assistant/settings/update",patch,"voice-initial",false).await.unwrap();
+    assert_eq!(f.io.count("turn/start"),0,"Saving presentation must not call a model");
+    let s=f.send("voice-first").await;
+    let old=Fixture::mapping(&Fixture::op(&s,"Coordinator"));
+    f.io.complete(&old,"First answer");f.read().await;
+    let count=f.io.count("turn/start");
+    let updated=f.call("assistant/settings/update",json!({"patch":{"personality":"新角色乙","tone":"新语气丙","catchphrase":"新口癖丁"}}),"voice-updated",false).await.unwrap();
+    assert_eq!(updated["snapshot"]["settings"]["catchphrase"],"新口癖丁");
+    assert_eq!(f.io.count("turn/start"),count);
+    f.stop().await;f.start().await;
+    assert_eq!(f.read().await["settings"]["catchphrase"],"新口癖丁");
+    f.send("voice-second").await;
+    {
+        let state=f.io.0.lock().unwrap();
+        let req=&state.calls.iter().rev().find(|(_,method,_)|method=="thread/resume").unwrap().2;
+        assert_eq!(req["threadId"],old.thread_id);
+        let instructions=req["baseInstructions"].as_str().unwrap();
+        for expected in ["新角色乙","新语气丙","新口癖丁","occasionally","communication preferences","registered assistant tools"] {
+            assert!(instructions.contains(expected),"Missing {expected}");
+        }
+        assert!(!instructions.contains("旧口癖甲"));
+        assert_eq!(req["sandbox"],"read-only");assert_eq!(req["approvalPolicy"],"on-request");
+    }
+    let s=f.read().await;
+    let running=s["operations"].as_array().unwrap().iter().find(|op|op["role"]=="Coordinator"&&op["phase"]=="Running").unwrap();
+    f.io.complete(&Fixture::mapping(running),"Second answer");f.read().await;
+    f.call("assistant/settings/update",json!({"patch":{"catchphrase":""}}),"voice-clear",false).await.unwrap();
+    f.send("voice-third").await;
+    {
+        let state=f.io.0.lock().unwrap();
+        let req=&state.calls.iter().rev().find(|(_,method,_)|method=="thread/resume").unwrap().2;
+        let instructions=req["baseInstructions"].as_str().unwrap();
+        assert!(!instructions.contains("新口癖丁"));
+        assert!(instructions.contains("Empty catchphrase means none"));
+        assert!(instructions.contains("新角色乙")&&instructions.contains("新语气丙"));
+    }
+    assert_eq!(f.io.count("thread/start"),1);
+    assert_eq!(f.io.count("turn/start"),3);
+    f.stop().await;
+}
 
 #[tokio::test]
 async fn model_patch_keeps_other_role_null_resets_and_legacy_full_update_remains_supported() {
@@ -95,6 +187,10 @@ async fn assistant_attachment_product_acceptance_reaches_native_image_input_with
 
 #[path = "tests/response_latency.rs"]
 mod response_latency;
+#[path = "tests/public_commentary.rs"]
+mod public_commentary;
+#[path = "tests/project_directory.rs"]
+mod directory_tools;
 
 #[tokio::test]
 async fn terminal_generation_failed_proof_keeps_worker_ready_and_recovery_offers_fenced() {
@@ -108,6 +204,7 @@ async fn terminal_generation_failed_proof_keeps_worker_ready_and_recovery_offers
     f.io.0.lock().unwrap().generation=Some("cold-new-host".into());
     f.start().await;
     for _ in 0..3 {
+        f.clock.fetch_add(6000,Ordering::SeqCst);
         let snapshot=f.read().await;
         assert_eq!(snapshot["executorGenerationReady"],false);
         assert_eq!(snapshot["ready"],false);
@@ -877,7 +974,8 @@ async fn v070_stream_replay_restart_and_completion_keep_one_reply_identity() {
         json!({"itemId":"answer","delta":"result"}),
     );
     assert_eq!(f.read().await["messages"][1]["text"], "First result");
-    f.io.complete(&coordinator, "First result");
+    public_commentary::finish_items(&f.io, &coordinator,
+        json!([{"type":"agentMessage","id":"answer","text":"First result"}]));
     let finished = f.read().await;
     let replies = finished["messages"]
         .as_array()
@@ -963,6 +1061,15 @@ async fn collaboration_member_result_is_attributed_and_persists_without_lead_rew
 
 #[tokio::test]
 async fn collaboration_legacy_coordinator_gets_new_tools_without_losing_chat_history() {
+    assert_coordinator_tool_upgrade(None).await;
+}
+
+#[tokio::test]
+async fn project_directory_revision_six_gets_pagination_tools_without_losing_chat_history() {
+    assert_coordinator_tool_upgrade(Some(6)).await;
+}
+
+async fn assert_coordinator_tool_upgrade(old_revision: Option<u32>) {
     let mut f = Fixture::new(false).await;
     let snapshot = f.send("old-handoff").await;
     let old = Fixture::mapping(&Fixture::op(&snapshot, "Coordinator"));
@@ -978,7 +1085,8 @@ async fn collaboration_legacy_coordinator_gets_new_tools_without_losing_chat_his
         .unwrap();
     let mut data: Value = serde_json::from_str(&data).unwrap();
     for owner in data["threads"].as_object_mut().unwrap().values_mut() {
-        owner.as_object_mut().unwrap().remove("tool_revision");
+        if let Some(revision)=old_revision {owner["tool_revision"]=json!(revision);}
+        else {owner.as_object_mut().unwrap().remove("tool_revision");}
     }
     db.execute(
         "UPDATE assistant_executor_state SET data=?1",
@@ -1023,6 +1131,10 @@ async fn collaboration_legacy_coordinator_gets_new_tools_without_losing_chat_his
             .iter()
             .any(|tool| tool["name"] == "assistant_dispatch_session")
     );
+    for name in ["assistant_search_projects", "assistant_list_project_sessions"] {
+        let tool=latest.2["dynamicTools"].as_array().unwrap().iter().find(|tool|tool["name"]==name).unwrap();
+        assert_eq!(tool["inputSchema"]["properties"]["cursor"]["type"],"string");
+    }
     drop(io);
     f.stop().await;
 }
@@ -1341,6 +1453,9 @@ async fn dispatch_in_flight_actor_cache_reports_progress_without_ready_or_redisp
 
 #[derive(Default)]
 struct State {
+    scoped_recovery:Option<Value>,
+    scoped_recovery_unavailable:bool,
+    account_error:bool,
     models: Option<Value>,
     configured_model: Option<String>,
     request_gate: Option<(String, Arc<RequestGate>)>,
@@ -1451,7 +1566,12 @@ impl Fake {
     }
 }
 impl RuntimeIo for Fake {
+    fn directory(&mut self, request: project_directory::DirectoryRequest) -> Result<Value> {
+        let reader=self.0.lock().unwrap().permission_reader.clone().context("Fixture directory reader unavailable")?;
+        reader.directory(request)
+    }
     fn account(&mut self) -> Result<AccountReadiness> {
+        ensure!(!self.0.lock().unwrap().account_error,"Account read timed out");
         Ok(self
             .0
             .lock()
@@ -1635,6 +1755,19 @@ impl RuntimeIo for Fake {
             state:"missing".into(), response:None,
         }))
     }
+    fn historical_receipt(&mut self,id:Value,_generation:&str)->Result<RuntimeReceipt> {self.receipt(id)}
+    fn recovery(&mut self)->Result<Value> {
+        let state=self.0.lock().unwrap();
+        ensure!(!state.scoped_recovery_unavailable,"Fixture recovery snapshot temporarily unavailable");
+        state.scoped_recovery.clone().context("Fixture scoped recovery unavailable")
+    }
+    fn answer_evidence(&mut self,offset:usize,snapshot_digest:&str)->Result<pocket_runtime_ipc::client::AnswerEvidencePage> {
+        let state=self.0.lock().unwrap();
+        ensure!(state.answer_receipts.is_empty(),"This fixture has no historical answer inventory");
+        Ok(pocket_runtime_ipc::client::AnswerEvidencePage{schema:1,namespace:"answer".into(),runtime_id:"runtime".into(),
+            generation:state.generation.clone().unwrap_or_else(||"host".into()),snapshot_digest:snapshot_digest.into(),offset,
+            total:0,next_offset:None,records:vec![]})
+    }
     fn answer(&mut self, id: Value, result: Value) -> Result<()> {
         let mut s = self.0.lock().unwrap();
         ensure!(
@@ -1691,8 +1824,8 @@ impl RuntimeIo for Fake {
             online: !s.offline,
             initialized: true,
             protocol_verified: true,
-            reconciliation_required: false,
-            scoped_admission:false,
+            reconciliation_required: s.scoped_recovery.is_some(),
+            scoped_admission:s.scoped_recovery.is_some(),
         })
     }
 }
@@ -3280,7 +3413,8 @@ async fn coordinator_deltas_emit_stream_frames_while_worker_stdout_is_filtered()
         "agentsStates":{"child-1":{"status":"running","message":"AGENT-MESSAGE-TEXT"},"child-2":{"status":"pending_init"}}}}));
     tokio::time::sleep(Duration::from_millis(1100)).await;
     f.read().await;
-    f.io.complete(&cm, "已安排，稍后汇报");
+    public_commentary::finish_items(&f.io, &cm,
+        json!([{"type":"agentMessage","id":"answer","text":"已安排，稍后汇报"}]));
     f.read().await;
 
     let seen = drain(&mut frames);

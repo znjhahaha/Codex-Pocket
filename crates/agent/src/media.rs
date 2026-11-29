@@ -45,6 +45,33 @@ pub struct MediaStore {
     bindings_path: PathBuf,
 }
 impl MediaStore {
+    pub(crate) fn storage_cache(&self,clean:bool,unloaded:&std::collections::BTreeSet<(String,String,String)>)->Result<Value> {
+        use crate::assistant::conversation_storage::{self as files,Usage};
+        self.store.maintain_cache(|root,entries| {
+            let mut total=Usage::zero();let mut removed=Usage::zero();let mut removed_ids=Vec::new();let mut eligible=0;let mut reason=None;
+            for entry in entries {
+                let paths=[root.join(format!("{}.blob",entry.id)),root.join(format!("{}.json",entry.id))];
+                let size=files::usage(&paths)?;total.add(size);
+                let allowed=entry.expired || unloaded.contains(&(entry.owner.runtime_id.clone(),entry.owner.connection_id.clone(),entry.owner.thread_id.clone()));
+                if !allowed {reason=Some("cache_in_use_or_unverified");continue;}
+                eligible+=1;
+                if !clean {continue;}
+                let mut complete=true;
+                for path in &paths {
+                    if !path.try_exists()? {continue;}
+                    let size=files::file_usage(path)?;
+                    match std::fs::remove_file(path) {Ok(())=>removed.add(size),Err(_)=>{complete=false;reason=Some("cache_file_busy");break;}}
+                }
+                if complete {removed_ids.push(entry.id.clone());}
+            }
+            let result=if clean {json!({"deletedCount":removed_ids.len(),"removedFileBytes":removed.file_bytes,"freedDiskBytes":removed.disk_bytes,"skippedReason":reason})}
+                else {json!({"count":entries.len(),"fileBytes":total.file_bytes,"diskBytes":total.disk_bytes,"canClean":eligible>0,"blockedReason":reason})};
+            Ok((result,removed_ids))
+        })
+    }
+    pub(crate) fn storage_cache_owners(&self)->Result<Vec<MediaOwner>> {
+        self.store.maintain_cache(|_,entries|Ok((entries.iter().map(|e|e.owner.clone()).collect(),vec![])))
+    }
     pub fn new(state_dir: impl AsRef<Path>) -> Result<Self> {
         let bindings_path=state_dir.as_ref().join("native-media-bindings.json");
         // A damaged advisory cache cannot prevent the computer bridge from starting.
@@ -376,6 +403,25 @@ mod tests {
     use super::*;
     use serde_json::json;
     use std::{fs, io::Write};
+
+    #[test]
+    fn assistant_storage_cache_removes_only_rebuildable_unloaded_tool_media() {
+        use base64::Engine;
+        let root=tempfile::tempdir().unwrap();let store=MediaStore::new(root.path()).unwrap();
+        let data=base64::engine::general_purpose::STANDARD.encode(b"\x89PNG\r\n\x1a\ncache fixture");
+        let native=json!({"thread":{"id":"thread","turns":[{"id":"turn","items":[{"id":"tool","type":"mcpToolCall","result":{"content":[{"type":"image","mimeType":"image/png","data":data}]}},{"id":"user","type":"userMessage","content":[{"type":"image","imageUrl":format!("data:image/png;base64,{data}")}]}]}]}});
+        let projected=store.project(&native,"runtime","connection","thread");
+        let first=store.storage_cache(false,&Default::default()).unwrap();
+        assert_eq!(first["count"],1,"Only native inline tool results are rebuildable cache: {projected}");
+        assert_eq!(first["canClean"],false);
+        assert_eq!(store.storage_cache(true,&Default::default()).unwrap()["deletedCount"],0);
+        let before=fs::read_dir(root.path().join("tool-media")).unwrap().count();
+        let unloaded=[("runtime".into(),"connection".into(),"thread".into())].into_iter().collect();
+        let result=store.storage_cache(true,&unloaded).unwrap();
+        assert_eq!(result["deletedCount"],1);assert!(result["removedFileBytes"].as_u64().unwrap()>0);
+        assert_eq!(fs::read_dir(root.path().join("tool-media")).unwrap().count(),before-2);
+        assert_eq!(store.storage_cache(false,&unloaded).unwrap()["count"],0);
+    }
 
     #[test]
     fn viewed_image_uses_native_path_proof_and_survives_reconnect() {

@@ -25,8 +25,9 @@ internal fun AssistantUiState.busy(method: String, id: String? = null) =
     (method in unconfirmedActions && !(snapshot?.protocolVersion==2 && method=="assistant/respond")) || method in pendingActions || (id!=null && "$method:$id" in pendingActions)
 /** One short phrase for the readiness dot; the same wording wherever the assistant's state is named. */
 internal fun assistantStatus(state: AssistantUiState): String = when {
-    state.loading -> "正在读取状态"; state.error != null -> "暂时无法确认状态"; state.snapshot?.enabled==null -> "状态尚未读取"
-    state.snapshot.preparationStatus == "idle" -> "发送时启动"
+    state.loading -> "正在读取状态"; state.preparationFailure != null -> "助理需要处理"; state.error != null -> "暂时无法确认状态"; state.snapshot?.enabled==null -> "状态尚未读取"
+    state.snapshot.messageWaiting != null -> state.snapshot.messageWaiting!!
+    state.snapshot.preparationWaiting != null -> state.snapshot.preparationWaiting!!
     state.snapshot.preparationStatus in setOf("starting","preparing") || state.busy("assistant/prepare") -> "正在启动助理"
     state.snapshot.dispatchInFlight -> "正在处理"
     state.snapshot.enabled==false -> "尚未启用"; state.busy("assistant/prepare") || state.snapshot.ready==false -> "正在准备助理"; state.snapshot.paused==true -> "助理已暂停"

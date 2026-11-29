@@ -31,7 +31,8 @@ internal fun ProjectFilesScreen(
                 PText(listing?.path?.ifBlank { "工作区" } ?: "工作区", style = Pocket.type.bodySmall)
                 PocketTextField(query, { query = it }, placeholder = "筛选当前目录", singleLine = true)
             }
-            if (!canList) Notice("当前连接不支持浏览项目文件")
+            if (!canList && LocalConnectionLoading.current && error == null) PocketProgressStatus("正在连接电脑")
+            else if (!canList) Notice("当前连接不支持浏览项目文件")
             if (loading) PocketProgressStatus("正在读取目录", Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
             if (error != null) {
                 Notice(error)

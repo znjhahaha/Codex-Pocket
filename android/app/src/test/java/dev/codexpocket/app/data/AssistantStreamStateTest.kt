@@ -42,6 +42,31 @@ class AssistantStreamStateTest {
         assertEquals("重写后续",typed.apply(delta(4,"重写",reset=true),delta(5,"后续")).streamingCoordinatorText)
     }
 
+    @Test fun publicItemsKeepNativeIdentityAcrossPartialPollsAndDone() {
+        fun items(sequence:Long,vararg messages:Pair<String,String>)=JsonObject(delta(sequence,"")+("messages" to JsonArray(messages.map {(id,text) ->
+            buildJsonObject {put("id",id);put("text",text)} })))
+        val first=loaded.apply(items(1,"assistant-item:op-1:a" to "我先看一下"))
+        val next=first.apply(items(2,"assistant-item:op-1:a" to "我先看一下 README。","assistant-item:op-1:b" to "这是"))
+        assertEquals(listOf("assistant-item:op-1:a","assistant-item:op-1:b"),next.streamingCoordinatorMessages!!.map {it.id})
+        assertEquals(next.streamingCoordinatorMessages,next.streamReconciled("managed",next.streamRevision).streamingCoordinatorMessages)
+        val done=next.apply(done(3))
+        assertEquals(next.streamingCoordinatorMessages,done.streamReconciled("managed",next.streamRevision).streamingCoordinatorMessages)
+        assertNull(done.streamReconciled("managed",done.streamRevision).streamingCoordinatorMessages)
+        assertNull(next.withoutStream().streamingCoordinatorMessages)
+        assertNull(next.apply(delta(3,"旧版下一轮","op-2")).streamingCoordinatorMessages)
+    }
+
+    @Test fun publicItemFramesRejectInvalidIdentitiesAndBoundTotalText() {
+        fun raw(items:JsonElement)=JsonObject(delta(1,"")+("messages" to items))
+        fun item(id:String,text:String)=buildJsonObject {put("id",id);put("text",text)}
+        listOf(JsonPrimitive("x"),JsonArray(listOf(JsonPrimitive(2))),JsonArray(listOf(item("", "x"))),
+            JsonArray(listOf(item("same","a"),item("same","b"))),JsonArray(listOf(buildJsonObject {put("id","a");put("text",false)})))
+            .forEach {assertNull(AssistantStreamFrame.from(raw(it)))}
+        val bounded=AssistantStreamFrame.from(raw(JsonArray(listOf(item("a","头".repeat(AssistantStream.MAX_TEXT)),item("b","尾".repeat(100))))))!!
+        assertEquals(AssistantStream.MAX_TEXT,bounded.messages!!.sumOf {it.text.length})
+        assertEquals("尾".repeat(100),bounded.messages!!.last().text)
+    }
+
     @Test fun aDeltaForAnotherOperationStartsItsOwnText() {
         val next=loaded.apply(delta(1,"第一段"),delta(2,"第二轮","op-2"))
         assertEquals("op-2",next.streamingCoordinatorOpId)

@@ -54,7 +54,7 @@ impl ChildJob{
 /// Current-user authenticated broker control. Never dispatches a native model request.
 pub fn local_control(state:&std::path::Path,method:&str,params:serde_json::Value)->Result<serde_json::Value>{
     use std::io::Write;
-    if !["status","diagnostics","devices","routes/read","assistant/status","assistant/prepare","session/preferences/read","session/preferences/update","runtime/ensure"].contains(&method){bail!("Unsupported desktop control method")}
+    if !["status","diagnostics","devices","routes/read","assistant/status","assistant/prepare","assistant/storage/read","assistant/storage/clean","session/preferences/read","session/preferences/update","runtime/ensure"].contains(&method){bail!("Unsupported desktop control method")}
     let mut file=crate::supervisor::maintenance::open_agent_private(&state.join("control.json"))?;
     let mut endpoint=Vec::new();Read::by_ref(&mut file).take(4097).read_to_end(&mut endpoint)?;
     if endpoint.len()>4096{bail!("Control endpoint exceeds limit")}

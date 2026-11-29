@@ -6,6 +6,32 @@ import org.junit.Test
 
 /** Pure timeline projection tests: no Compose, Android runtime, clock, or transport. */
 class AssistantChatTimelineTest {
+    @Test fun partialSnapshotCannotHideNewPublicTextOrDuplicateTheFinalAggregate() {
+        val comment=AssistantChatMessage("assistant-item:c:a","Assistant","我先看",100,"c")
+        val answer=AssistantChatMessage("assistant-item:c:b","Assistant","项目用于手机遥控电脑。",200,"c")
+        val snapshot=AssistantSnapshot(operations=listOf(operation("c","Coordinator")))
+        val live=AssistantUiState(snapshot,listOf(comment),streamingCoordinatorOpId="c",streamingCoordinatorMessages=listOf(
+            AssistantLiveMessage(comment.id,"我先看一下 README。"),AssistantLiveMessage(answer.id,"项目用于手机")))
+        fun messages(state:AssistantUiState)=assistantTimeline(state).filterIsInstance<AssistantTimeline.Message>().map {it.message}
+        assertEquals(listOf(comment.id,answer.id),messages(live).map {it.id})
+        assertEquals(listOf("我先看一下 README。","项目用于手机"),messages(live).map {it.text})
+        // A newer saved row does not shrink to an older in-flight prefix.
+        assertEquals(answer.text,messages(live.copy(messages=listOf(comment,answer))).last().text)
+        val complete=live.copy(messages=listOf(comment.copy(text="我先看一下 README。"),answer),snapshot=snapshot.copy(
+            operations=listOf(operation("c","Coordinator",AssistantOperationPhase.Completed,result="我先看一下 README。\n\n${answer.text}"))))
+        assertEquals(listOf(comment.id,answer.id),messages(complete).map {it.id})
+        assertEquals(messages(complete),messages(complete.withoutStream()))
+    }
+
+    @Test fun legacyStoredPrefixAlsoKeepsGrowingWithoutAnExtraBubble() {
+        val saved=AssistantChatMessage("assistant-operation:c","Assistant","我先",100,"c")
+        val state=AssistantUiState(AssistantSnapshot(operations=listOf(operation("c","Coordinator"))),listOf(saved),
+            streamingCoordinatorOpId="c",streamingCoordinatorText="我先看看项目。")
+        val row=assistantTimeline(state).single() as AssistantTimeline.Message
+        assertEquals(saved.id,row.message.id)
+        assertEquals("我先看看项目。",row.message.text)
+    }
+
     @Test fun groupSynthesisKeepsMemberResultInDetailsButPreservesFailureAndWaitingCards() {
         val task=AssistantTask("group-task","综合核查",AssistantTaskStatus.Failed,"execution",false,"来源核查失败",AssistantAssignment("group-task","member","group"))
         val execution=AssistantOperation("execution","Execution","group-task",AssistantOperationPhase.Failed,false,"native",null,"成员失败详情")

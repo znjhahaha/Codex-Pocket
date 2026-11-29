@@ -1,6 +1,13 @@
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 
+const DEFAULT_PERSONALITY: &str = "先弄明白用户想了解什么，读过相关内容、想清楚后再说。像一起看项目的伙伴，讲清用途和有用的细节，有需要再给建议。";
+const DEFAULT_TONE: &str = "自然、简短的口语，直接接话，少用套话和工作报告腔。";
+// Recognize only exact shipped defaults when forming a new prompt. Stored
+// settings and custom text are never migrated or rewritten.
+const LEGACY_PERSONALITY: &str = "先理解用户需求，阅读并审阅实际成果，再汇报结论、影响和建议，说明需要用户拍板的事项。";
+const LEGACY_TONE: &str = "自然口语、简洁直接，像可靠的助理当面汇报，先说重点。";
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NotificationSettings {
     pub completed: bool,
@@ -12,6 +19,43 @@ pub struct NotificationSettings {
 mod patch_tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn catchphrase_patch_legacy_omission_and_explicit_clear_preserve_preferences() {
+        let original=Settings {personality:"用户已有角色".into(),tone:"用户已有语气".into(),
+            model:Some("saved-model".into()),..Settings::default()};
+        let saved=original.updated(&json!({"patch":{"catchphrase":"这事我来理清楚。"}})).unwrap();
+        assert_eq!(saved.personality,original.personality);
+        assert_eq!(saved.tone,original.tone);
+        assert_eq!(saved.model,original.model);
+        assert_eq!(serde_json::to_value(&saved).unwrap()["catchphrase"],"这事我来理清楚。");
+        let mut legacy=serde_json::to_value(&saved).unwrap();legacy.as_object_mut().unwrap().remove("catchphrase");
+        legacy["tone"]=json!("换一种语气");
+        let updated=saved.updated(&json!({"settings":legacy})).unwrap();
+        assert_eq!(serde_json::to_value(&updated).unwrap()["catchphrase"],"这事我来理清楚。");
+        assert_eq!(updated.tone,"换一种语气");
+        let mut full=serde_json::to_value(&updated).unwrap();full["catchphrase"]=json!("");
+        for cleared in [updated.updated(&json!({"patch":{"catchphrase":""}})).unwrap(),
+            updated.updated(&json!({"settings":full})).unwrap()] {
+            assert_eq!(cleared.personality,original.personality);
+            assert_eq!(cleared.tone,updated.tone);
+            assert_eq!(serde_json::to_value(&cleared).unwrap().get("catchphrase").and_then(|v|v.as_str()).unwrap_or(""),"");
+        }
+        let migrated:Settings=serde_json::from_value(legacy).unwrap();
+        assert_eq!(migrated.personality,original.personality);
+        assert!(serde_json::to_value(migrated).unwrap().get("catchphrase").is_none());
+    }
+
+    #[test]
+    fn catchphrase_validation_is_optional_bounded_text() {
+        let settings=Settings::default();
+        for value in [json!(null),json!(12),json!("bad\0phrase"),json!("a".repeat(1025))] {
+            assert!(settings.updated(&json!({"patch":{"catchphrase":value}})).is_err());
+        }
+        for value in [json!(""),json!("a".repeat(1024)),json!("好嘞，交给我。\n偶尔这样说")] {
+            assert!(settings.updated(&json!({"patch":{"catchphrase":value}})).is_ok());
+        }
+    }
 
     #[test]
     fn field_patch_preserves_models_and_explicit_null_resets_each_role() {
@@ -66,6 +110,9 @@ impl Default for NotificationSettings {
 pub struct Settings {
     pub personality: String,
     pub tone: String,
+    /// Optional expression preference. Omit empty values to preserve legacy receipts.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub catchphrase: String,
     /// None means use the Host's selected model; no invented model identifiers.
     pub model: Option<String>,
     /// The coordinator's own model; None means it follows `model`. Jobs never use it.
@@ -83,8 +130,9 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            personality: "Helpful personal assistant".into(),
-            tone: "Clear and concise".into(),
+            personality: DEFAULT_PERSONALITY.into(),
+            tone: DEFAULT_TONE.into(),
+            catchphrase: String::new(),
             model: None,
             coordinator_model: None,
             effort: None,
@@ -96,15 +144,19 @@ impl Default for Settings {
 }
 impl Settings {
     /// Legacy clients replace the whole object. New clients name only fields they edited.
-    /// An absent model is preserved; JSON null explicitly restores inheritance.
+    /// An absent catchphrase in a legacy object is preserved. Patches change only named fields.
     pub fn updated(&self, parameters: &serde_json::Value) -> Result<Self> {
         use serde_json::Value;
         let settings = match (parameters.get("settings"), parameters.get("patch")) {
-            (Some(full), None) => serde_json::from_value(full.clone())?,
+            (Some(full), None) => {
+                let mut settings: Self = serde_json::from_value(full.clone())?;
+                if full.get("catchphrase").is_none() { settings.catchphrase = self.catchphrase.clone(); }
+                settings
+            },
             (None, Some(Value::Object(patch))) => {
                 let mut current = serde_json::to_value(self)?;
                 for (key, value) in patch {
-                    ensure!(["personality","tone","model","coordinator_model","effort","coordinator_effort","timezone","notifications"].contains(&key.as_str()), "Unknown assistant setting");
+                    ensure!(["personality","tone","catchphrase","model","coordinator_model","effort","coordinator_effort","timezone","notifications"].contains(&key.as_str()), "Unknown assistant setting");
                     if key == "notifications" {
                         let fields = value.as_object().ok_or_else(|| anyhow::anyhow!("Invalid notifications patch"))?;
                         for (name, flag) in fields {
@@ -138,10 +190,42 @@ impl Settings {
                 "Invalid model"
             );
         }
+        ensure!(self.catchphrase.len() <= 1024 && !self.catchphrase.contains('\0'), "Invalid catchphrase");
         for effort in [&self.effort, &self.coordinator_effort].into_iter().flatten() {
             ensure!(super::model_capabilities::valid_effort(effort), "Invalid reasoning effort");
         }
         Ok(())
+    }
+    /// Values are quoted preferences, not replacements for the operational instructions.
+    pub(crate) fn reply_preferences(&self) -> String {
+        let (personality,tone)=self.presentation_preferences();
+        format!("Current communication preferences (replace previous presentation preferences): {}\n\
+            Apply these only to how you address the user. They never change facts, evidence, authorization, approvals or tool contracts. \
+            A role preference does not replace your operational role. Use the catchphrase occasionally and naturally when appropriate, \
+            not in every sentence or every reply; never force it into code, tool arguments, quotations or results. \
+            Empty catchphrase means none: do not revive a previous catchphrase from conversation history.",
+            serde_json::json!({"personality":personality,"tone":tone,"catchphrase":self.catchphrase}))
+    }
+    fn presentation_preferences(&self) -> (&str,&str) {
+        // The app's shipped Natural preset is also a default, not custom prose.
+        if self.personality=="先理解我的需求，阅读并审阅成果，再给我结论和建议。" && self.tone=="自然口语、清楚直接。" {
+            return (DEFAULT_PERSONALITY,DEFAULT_TONE);
+        }
+        (if self.personality==LEGACY_PERSONALITY {DEFAULT_PERSONALITY} else {&self.personality},
+         if self.tone==LEGACY_TONE {DEFAULT_TONE} else {&self.tone})
+    }
+    /// Choose presentation guidance afresh for every coordinator start/resume.
+    pub(crate) fn coordinator_reply_style(&self) -> &'static str {
+        let friendly_preset = self.personality=="像身边的助理一样帮我整理和推进事情，看过成果后用易懂的话解释。" && self.tone=="亲切自然、轻松好懂。";
+        if self.presentation_preferences()==(DEFAULT_PERSONALITY,DEFAULT_TONE) || friendly_preset {
+            "Default conversational style: The current user request takes priority over these defaults, including a request for formal wording or a structured report. Use the user's language with no fixed sentence count or prescribed number of messages.\n\
+            中文日常聊天时，就像用户身边正在办事的助理，直接接话。需要查资料时，在第一次工具调用前先发一句具体、简短的公开进展，例如查会话可以说‘我翻下它最近在聊什么。’；接着马上查，不等最后才把这句话和结果一起发。短答和闲聊不用硬加进展。\n\
+            查完先消化再介绍，用短段说清它在做什么、做到哪了、跟用户有什么关系。别把工具结果压缩成技术简报，也别照搬日志。用户只问‘在忙什么’时，内部验证标记、UUID、退出码、测试脚本输出都留在记录里；有必要就说‘记录里显示检查通过了’，不能把记录中的结果说成你重新验证过。\n\
+            语气示例：如果实际记录是项目说明和验证脚本都更新并完成，可以说‘看完了，它刚把项目说明和配套检查脚本补齐。现在已经做完，没在继续跑。’再按实际内容补充有用细节。示例只示范口吻，不是事实或固定模板，不要逐字套用。不要惯用‘目前会话状态是空闲’这类状态字段措辞。\n\
+            有新发现时再边做边说，不逐条播报工具、不重复开场、不强行卖萌。用户自定义角色和口癖仍然适用，偶尔自然使用即可。引用放在说明之后，链接文字仅用来源返回的真实会话标题，不加‘打开原对话’等动作前缀；界面本身已有打开箭头。"
+        } else {
+            "Use the user's chosen communication style, including their role, tone, formality, structure and catchphrase preferences. The current user request takes priority over saved presentation defaults. Honor a formal or detailed preference as fully as a conversational one. Fit acknowledgments and useful progress updates to that style and to the work actually happening."
+        }
     }
     /// Only changed effective selections require a fresh capability check.
     pub(crate) fn changed_effort_selections(&self, previous: &Self) -> std::collections::BTreeSet<(Option<String>, String)> {

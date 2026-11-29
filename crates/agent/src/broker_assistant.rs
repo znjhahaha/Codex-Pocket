@@ -11,6 +11,8 @@ use std::{path::Path, sync::Weak};
 
 #[path = "broker_assistant/project_read.rs"]
 mod project_read;
+#[path = "broker_assistant/storage.rs"]
+mod storage_management;
 
 #[path = "broker_assistant/command_receipts.rs"]
 mod command_receipts;
@@ -30,6 +32,21 @@ mod project_read_tests;
 
 struct BrokerPermissionReader(Weak<Broker>);
 impl ProjectPermissionReader for BrokerPermissionReader {
+    fn directory(&self, request: crate::assistant::project_directory::DirectoryRequest) -> Result<Value> {
+        let broker = self.0.upgrade().context("Source broker stopped")?;
+        let handle = broker
+            .assistant_permission_handle
+            .get()
+            .context("Source broker runtime unavailable")?;
+        // The worker only observes the shared catalog; it never acquires a
+        // conversation or enters the phone's write serializer.
+        handle.block_on(async {
+            tokio::time::timeout(Duration::from_secs(15), broker.assistant_directory(request))
+                .await
+                .context("Project/session directory read timed out")?
+        })
+    }
+
     fn read(&self, runtime: &str, thread: &str, cwd: &Path) -> Result<ProjectPermissionProof> {
         let broker = self.0.upgrade().context("Source broker stopped")?;
         let handle = broker
@@ -63,6 +80,8 @@ pub(super) struct CoordinatorVisibility {
     store: Option<String>,
     threads: BTreeSet<String>,
     runtime_ids: BTreeSet<String>,
+    execution_runtime: Option<String>,
+    execution_threads: BTreeSet<String>,
 }
 impl CoordinatorVisibility {
     pub(super) fn metadata(&self, state: &State, store: Option<&str>) -> Value {
@@ -79,6 +98,10 @@ impl CoordinatorVisibility {
     }
     pub(super) fn internal(&self, store: &str, thread: Option<&str>) -> bool {
         self.store.as_deref() == Some(store) && thread.is_some_and(|t| self.threads.contains(t))
+    }
+    pub(super) fn execution_runtime(&self, store: &str, thread: &str) -> Option<&str> {
+        (self.store.as_deref()==Some(store) && self.execution_threads.contains(thread)
+            && !self.threads.contains(thread)).then_some(self.execution_runtime.as_deref()).flatten()
     }
     pub(super) fn event_thread<'a>(event: &'a Value) -> Option<&'a str> {
         event["params"]["threadId"].as_str().or_else(|| event["params"]["thread"]["id"].as_str())
@@ -105,11 +128,13 @@ impl Broker {
         anyhow::ensure!(profile.schema == 1, "Invalid assistant identity profile");
         let identity = crate::assistant_product::coordinator_identity(&root)?;
         let mut runtime_ids = BTreeSet::from([profile.source_runtime_id.clone()]);
-        runtime_ids.extend(identity.runtime_id);
+        runtime_ids.extend(identity.runtime_id.clone());
         Ok(CoordinatorVisibility {
             store: Some(storage::config_store(&profile.config_home)?),
             threads: identity.threads,
             runtime_ids,
+            execution_runtime:identity.runtime_id,
+            execution_threads:identity.execution_threads,
         })
     }
 
@@ -220,7 +245,7 @@ impl Broker {
             cwd.is_absolute() && expected.is_dir(),
             "Source directory unavailable"
         );
-        let (rpc, generation, desktop, process, checkpoint, floor, mut caps) = {
+        let (rpc, generation, desktop, hosted, process, checkpoint, floor, mut caps) = {
             let mut state = self.state.lock().await;
             let store = state.runtimes.get(runtime).context("Source runtime offline")?.store.clone();
             self.require_assistant_project_owner(&state, runtime, thread, &store)?;
@@ -234,6 +259,7 @@ impl Broker {
                 r.rpc.clone(),
                 r.connection_id.clone(),
                 r.source == "desktop",
+                matches!(r.role, native::NativeRole::ManagedHost { .. }),
                 r.native_process
                     .clone()
                     .context("Source native process identity unavailable")?,
@@ -287,20 +313,39 @@ impl Broker {
                 actual == expected && actual.is_dir(),
                 "Source physical cwd changed"
             );
-            if pass == 0 && desktop {
-                let value = rpc
-                    .call("pocket/threadSettings", json!({"threadId":thread}))
-                    .await?;
-                anyhow::ensure!(
-                    serde_json::to_vec(&value)?.len() <= 64 * 1024
-                        && value["threadId"] == thread
-                        && value["known"] == true,
-                    "Source effective permissions unknown"
-                );
+            if pass == 0 && (desktop || hosted) {
+                let settings = if desktop {
+                    let value = rpc.call("pocket/threadSettings", json!({"threadId":thread})).await?;
+                    anyhow::ensure!(serde_json::to_vec(&value)?.len() <= 64 * 1024
+                        && value["threadId"] == thread && value["known"] == true,
+                        "Source effective permissions unknown");
+                    value["settings"].clone()
+                } else {
+                    // Native thread/read may be metadata-only. As in permission
+                    // readback, attach to an already loaded, idle, exclusive
+                    // owner without overrides; this reads settings, not a turn.
+                    anyhow::ensure!(matches!(result["thread"]["status"]["type"].as_str(),
+                        Some("idle" | "systemError")), "Job permission owner is not idle");
+                    let params = json!({"threadId":thread,"excludeTurns":true});
+                    anyhow::ensure!(caps.supports("thread/resume", &params), "Job permission readback unsupported");
+                    {
+                        let state = self.state.lock().await;
+                        let r = state.runtimes.get(runtime).filter(|r|r.connection_id == generation
+                            && r.rpc.online() && r.native_process.as_ref() == Some(&process)
+                            && r.loaded.contains(thread)).context("Job permission owner changed")?;
+                        self.require_assistant_project_owner(&state, runtime, thread, &r.store)?;
+                    }
+                    let value = rpc.call("thread/resume", params).await?;
+                    anyhow::ensure!(serde_json::to_vec(&value)?.len() <= 4 * 1024 * 1024
+                        && value["thread"]["id"] == thread
+                        && dunce::canonicalize(Path::new(field(&value, "cwd")?))? == expected,
+                        "Job permission readback identity changed");
+                    crate::settings::canonical(&value)
+                };
                 // Validate this reply alone. A partial/unknown reply cannot reuse
                 // the previous writable sandbox from the broker's UI cache.
                 let mut fresh = crate::settings::SettingsCache::default();
-                fresh.snapshot(thread, &value["settings"], 1);
+                fresh.snapshot(thread, &settings, 1);
                 anyhow::ensure!(
                     fresh.permissions_proven_since(thread, 0),
                     "Source effective permissions incomplete"
@@ -315,7 +360,7 @@ impl Broker {
                             && r.native_process.as_ref() == Some(&process)
                     })
                     .ok_or(RpcFailure::Disconnected)?;
-                r.settings.snapshot(thread, &value["settings"], checkpoint);
+                r.settings.snapshot(thread, &settings, checkpoint);
             }
         }
         anyhow::ensure!(
@@ -337,7 +382,7 @@ impl Broker {
         anyhow::ensure!(
             r.settings.permissions_proven_since(
                 thread,
-                if desktop {
+                if desktop || hosted {
                     checkpoint.saturating_sub(1)
                 } else {
                     floor
@@ -678,7 +723,10 @@ impl Broker {
         self.check_write_fence()?;
         let actor = self.assistant.try_lock().ok().and_then(|a|a.as_ref().filter(|a|a.is_alive()).cloned());
         if let Some(actor)=actor.filter(|_|!self.state_dir.join("assistant/pending-profile.json").exists()) {
-            return self.apply_pending_assistant_settings(&actor).await;
+            let result = self.apply_pending_assistant_settings(&actor).await;
+            *self.assistant_error.lock().await = result.as_ref().err().map(|error|
+                assistant_preparation_error(error, self.state_dir.join("assistant/profile.json").exists()));
+            return result;
         }
         *self.assistant_error.lock().await = Some("assistant_preparing");
         let result = async {
@@ -726,6 +774,44 @@ impl Broker {
 
     async fn ensure_assistant(&self, profile: Profile) -> Result<Actor> {
         self.assistant_runtime(profile,false).await
+    }
+
+    /// Rebuild only the Broker's read/event projection for the original Host.
+    /// The actor, native turns and durable receipts keep their existing owners.
+    pub(super) async fn restore_managed_observers(&self) -> Result<()> {
+        if !self.state.lock().await.runtimes.values().any(|runtime|
+            matches!(runtime.role, native::NativeRole::ManagedHost { .. }) && !runtime.rpc.online()) {
+            return Ok(());
+        }
+        let Some(profile)=self.saved_assistant_profile(validate_fenced_saved_profile)? else {return Ok(());};
+        let selected=SelectedProfile::new(&profile.config_home,&profile.native_binary)?;
+        let registry=Registry::existing(self.state_dir.join("managed-runtimes"))?;
+        self.restore_managed_observer_at(&registry.profile_directory(&selected)?.join("descriptor.json"),&profile.config_home).await
+    }
+
+    async fn restore_managed_observer_at(&self,path:&Path,home:&Path)->Result<()> {
+        let descriptor=pocket_runtime_ipc::load_descriptor(path,home)?;
+        let expected={
+            let state=self.state.lock().await;
+            let Some(runtime)=state.runtimes.get(&descriptor.runtime_id).filter(|r|!r.rpc.online()) else {return Ok(());};
+            let native::NativeRole::ManagedHost {generation,..}=&runtime.role else {return Ok(());};
+            anyhow::ensure!(*generation==descriptor.generation && runtime.native_process==descriptor.native_process,
+                "Managed observer identity changed; explicit runtime reconciliation required");
+            (runtime.connection_id.clone(),generation.clone(),runtime.native_process.clone())
+        };
+        // This is a new projection, not an event-cursor continuation. Registration
+        // invalidates inventory and rebuilds pending questions from replay/the
+        // authoritative pending snapshot. Unknown command receipts are retained.
+        let connected=native::host::attach(path,home,self.native_events.clone(),None).await?;
+        if connected.runtime_id!=descriptor.runtime_id || connected.native_process!=expected.2 || !matches!(&connected.role,
+            native::NativeRole::ManagedHost {generation,..} if generation==&expected.1) {
+            connected.rpc.detach_managed_host();
+            anyhow::bail!("Managed observer identity changed during attachment");
+        }
+        let unchanged=self.state.lock().await.runtimes.get(&connected.runtime_id)
+            .is_some_and(|r|r.connection_id==expected.0 && !r.rpc.online());
+        if !unchanged {connected.rpc.detach_managed_host();return Ok(());}
+        self.add_runtime(connected).await
     }
     async fn assistant_runtime(&self, profile: Profile, attach_only: bool) -> Result<Actor> {
         let executable = std::env::current_exe()?;
@@ -920,7 +1006,11 @@ impl Broker {
                 )
                 .await
                 .or_else(|error| {
-                    if p.get("conversationId").is_some() {crate::assistant_product::retained::snapshot(&self.state_dir.join("assistant"),p).map_err(|_|error)} else {Ok(actor.snapshot())}
+                    if p.get("conversationId").is_some() {
+                        crate::assistant_product::retained::snapshot(&self.state_dir.join("assistant"),p)
+                            .map(|retained| assistant_cached_conversation(retained, &actor.snapshot(), actor.is_alive()))
+                            .map_err(|_|error)
+                    } else {Ok(actor.snapshot())}
                 })?
         } else {
             crate::assistant_product::retained::snapshot(&self.state_dir.join("assistant"),p)?
@@ -942,7 +1032,7 @@ impl Broker {
             error = if result.get("accountReady").is_some() {
                 match result["error"].as_str() { Some("assistant_needs_login")=>Some("assistant_needs_login"), Some("assistant_account_unavailable")=>Some("assistant_account_unavailable"), _=>None }
             } else { self.assistant_account_status(&result).await };
-            if error.is_none() && result["ready"] != true && result["dispatchInFlight"] != true {
+            if error.is_none() && !assistant_environment_ready(&result) {
                 // A receipt reconciliation or a capability failure belongs to
                 // its own stage; do not relabel it as a failed Host startup.
                 if result["error"].is_null() { error = Some("assistant_runtime_unavailable"); }
@@ -955,16 +1045,7 @@ impl Broker {
             result["recoveryAction"] = json!(preparation_hint(error));
         }
         if selection_pending {result["ready"]=json!(false);result["acceptingMessages"]=json!(false);}
-        let status = match error {
-            Some("assistant_preparing") => "starting",
-            Some("assistant_missing_cli") => "missing_cli",
-            Some("assistant_missing_config") => "missing_config",
-            Some("assistant_needs_login") => "needs_login",
-            Some(_) => "recoverable_error",
-            None if idle || selection_pending => "idle",
-            None if result["ready"] == true || result["dispatchInFlight"] == true => "ready",
-            None => "recoverable_error",
-        };
+        let status = assistant_preparation_status(error, idle || selection_pending, &result);
         // The worker snapshot's ready/fresh remain authoritative. This describes
         // setup and auth evidence, and never infers login from a config file.
         result["preparation"] = json!({"status":status,"recoveryAction":error.map(preparation_hint),"retryable":status != "ready"});
@@ -1007,11 +1088,12 @@ impl Broker {
     }
     pub(super) fn validate_assistant(method: &str, p: &Value) -> Result<()> {
         let fields: &[&str] = match method {
-            "assistant/prepare" => &["scopeId"],
-            "assistant/enable" | "assistant/pause" => &[],
+            "assistant/prepare" => &["scopeId","folder"],
+            "assistant/enable" => &["folder"],
+            "assistant/pause" => &[],
             "assistant/resume" => &["operationId"],
             "assistant/send" | "assistant/v2/send" => &["conversationId", "message", "threadId", "sourceRuntimeId", "sourceConfigStoreId", "memberId", "taskId", "artifactId", "artifactVersion", "attachments", "scopeId"],
-            "assistant/v2/conversation/create" => &["title"],
+            "assistant/v2/conversation/create" => &["title","folder"],
             "assistant/v2/conversation/interrupt" => &["conversationId","operationId"],
             "assistant/task/pause" | "assistant/task/resume" => &["taskId"],
             "assistant/v2/task/retry" => &["taskId"],
@@ -1070,6 +1152,7 @@ impl Broker {
             ));
         }
         if let Some(conversation)=p.get("conversationId") {anyhow::ensure!(valid_assistant_id(conversation),"Invalid conversation ID");}
+        if let Some(folder)=p.get("folder") {crate::assistant::conversation_storage::validate_folder(folder.as_str().context("Invalid storage folder")?)?;}
         if method=="assistant/v2/conversation/create" {anyhow::ensure!(p.get("title").is_none_or(|v|v.as_str().is_some_and(|s|!s.trim().is_empty() && s.len()<=512 && !s.contains('\0'))),"Invalid conversation title");}
         if method=="assistant/v2/conversation/interrupt" {anyhow::ensure!(p.get("conversationId").is_some_and(valid_assistant_id) && p.get("operationId").is_some_and(valid_scope_id),"Exact coordinator scope required");}
         if let Some(inputs)=p.get("attachments") {crate::assistant::inputs::validate_uploaded(inputs)?;}
@@ -1090,6 +1173,7 @@ impl Broker {
             if let Some(scope)=p["scopeId"].as_str() {
                 anyhow::ensure!(scope == assistant_scope(self.assistant_read_profile()?.as_ref())?, "Assistant scope changed; keep the draft and select its original profile");
             }
+            self.assistant_storage_default(p)?;
             self.prepare_assistant_inner().await.map_err(|e|classify(e,Code::RuntimeUnavailable))?;
             return self.assistant_read(&json!({})).await;
         }
@@ -1159,6 +1243,7 @@ impl Broker {
                     source_runtime_id: runtime_id.into(),
                 };
             storage::private_directory(&self.state_dir.join("assistant"))?;
+            self.assistant_storage_default(p)?;
             storage::atomic_write(&self.state_dir.join("assistant/pending-profile.json"),&serde_json::to_vec(&profile)?)?;
             return self.assistant_read(&json!({})).await;
         }
@@ -1295,6 +1380,51 @@ fn account_status(value: &Value) -> Option<&'static str> {
             None
         }
         _ => Some("assistant_account_unavailable"),
+    }
+}
+
+/// Setup is separate from whether this coordinator can dispatch its next turn.
+fn assistant_environment_ready(snapshot: &Value) -> bool {
+    snapshot["ready"] == true || snapshot["dispatchInFlight"] == true
+        || (snapshot["runtimeReady"] == true && snapshot["accountReady"] == true
+            && ["runtime", "account", "capabilities"].iter().all(|id| {
+                snapshot["startupStages"].as_array().is_some_and(|stages|
+                    stages.iter().any(|stage|stage["id"]==*id && stage["status"]=="ready"))
+            }))
+}
+
+/// A busy worker can delay reads while its native request is still running.
+/// Disk supplies this conversation's history, not evidence of a stopped Host.
+fn assistant_cached_conversation(mut retained: Value, cached: &Value, alive: bool) -> Value {
+    retained["fresh"] = json!(false);
+    if !alive || !retained["runtimeId"].is_string() || retained["runtimeId"] != cached["runtimeId"] {
+        return retained;
+    }
+    for key in ["ready", "runtimeReady", "accountReady", "acceptingMessages", "dispatchInFlight",
+        "executorGenerationReady", "reconciliationRequired", "unconfirmedWrites", "protocolVersion",
+        "startupStages", "error", "updatedAtMs"] {
+        if let Some(value) = cached.get(key) { retained[key] = value.clone(); }
+    }
+    let session_created = retained["coordinatorThreadId"].is_string();
+    if let Some(stages) = retained["startupStages"].as_array_mut() {
+        for stage in stages.iter_mut().filter(|stage| stage["id"] == "coordinator") {
+            stage["sessionCreated"] = json!(session_created);
+        }
+    }
+    retained["snapshotSource"] = json!("retained_worker_cache");
+    retained
+}
+
+fn assistant_preparation_status(error: Option<&str>, idle: bool, snapshot: &Value) -> &'static str {
+    match error {
+        Some("assistant_preparing") => "starting",
+        Some("assistant_missing_cli") => "missing_cli",
+        Some("assistant_missing_config") => "missing_config",
+        Some("assistant_needs_login") => "needs_login",
+        Some(_) => "recoverable_error",
+        None if idle => "idle",
+        None if assistant_environment_ready(snapshot) => "ready",
+        None => "recoverable_error",
     }
 }
 
@@ -1684,6 +1814,75 @@ mod tests {
         assert_eq!(value["ready"], false);
     }
     #[test]
+    fn prepared_environment_stays_ready_while_coordinator_reconciles() {
+        let snapshot = json!({
+            "ready":false,"dispatchInFlight":false,"runtimeReady":true,"accountReady":true,
+            "reconciliationRequired":true,"acceptingMessages":true,"error":null,
+            "startupStages":[
+                {"id":"runtime","status":"ready"},{"id":"account","status":"ready"},
+                {"id":"capabilities","status":"ready"},{"id":"coordinator","status":"reconciling"}
+            ]
+        });
+        assert!(assistant_environment_ready(&snapshot));
+        assert_eq!(assistant_preparation_status(None, false, &snapshot), "ready");
+        assert_eq!(snapshot["ready"], false, "Coordinator dispatch readiness stays authoritative");
+        assert_eq!(assistant_preparation_status(Some("assistant_needs_login"), false, &snapshot), "needs_login");
+        assert_eq!(assistant_preparation_status(Some("assistant_runtime_start_failed"), false, &snapshot), "recoverable_error");
+        assert_eq!(assistant_preparation_status(None, true, &snapshot), "idle");
+    }
+
+    #[test]
+    fn incomplete_or_failed_environment_is_not_hidden_by_coordinator_state() {
+        for blocked in ["runtime", "account", "capabilities"] {
+            let stages = ["runtime","account","capabilities"].map(|id|json!({"id":id,"status":if id==blocked {"blocked"} else {"ready"}}));
+            let snapshot = json!({"ready":false,"runtimeReady":true,"accountReady":true,
+                "startupStages":stages});
+            assert!(!assistant_environment_ready(&snapshot), "{blocked}");
+        }
+        assert!(!assistant_environment_ready(&json!({"ready":false,"runtimeReady":true,"accountReady":true})));
+        assert!(assistant_environment_ready(&json!({"ready":true})));
+        assert!(assistant_environment_ready(&json!({"dispatchInFlight":true})));
+    }
+
+    #[test]
+    fn busy_read_keeps_requested_conversation_and_live_environment() {
+        let retained = json!({"runtimeId":"host","conversationId":"requested","ready":false,"fresh":true,
+            "runtimeReady":false,"coordinatorThreadId":"requested-thread","activeCoordinatorOperationId":"running",
+            "messages":[{"text":"requested history"}],"snapshotSource":"retained"});
+        let cached = json!({"runtimeId":"host","conversationId":"other","ready":false,"fresh":false,
+            "runtimeReady":true,"accountReady":true,"acceptingMessages":true,"dispatchInFlight":true,"error":null,
+            "messages":[{"text":"other history"}],"startupStages":[
+                {"id":"runtime","status":"ready"},{"id":"account","status":"ready"},
+                {"id":"capabilities","status":"ready"},{"id":"coordinator","status":"ready","sessionCreated":false}]});
+        let value = assistant_cached_conversation(retained, &cached, true);
+        assert_eq!(value["conversationId"], "requested");
+        assert_eq!(value["messages"][0]["text"], "requested history");
+        assert_eq!(value["activeCoordinatorOperationId"], "running");
+        assert_eq!(value["startupStages"][3]["sessionCreated"], true);
+        assert_eq!(value["fresh"], false);
+        assert_eq!(value["acceptingMessages"], true);
+        assert_eq!(assistant_preparation_status(None, false, &value), "ready");
+    }
+
+    #[test]
+    fn cached_read_does_not_hide_a_failed_or_different_worker() {
+        let retained = json!({"runtimeId":"host","runtimeReady":false,"ready":false,"fresh":true});
+        let ready = json!({"runtimeId":"host","runtimeReady":true,"ready":true});
+        for (cached, alive) in [(ready.clone(), false), (json!({"runtimeId":"other","ready":true}), true)] {
+            let value = assistant_cached_conversation(retained.clone(), &cached, alive);
+            assert!(!assistant_environment_ready(&value));
+            assert_eq!(value["fresh"], false);
+        }
+        let failed = json!({"runtimeId":"host","ready":false,"runtimeReady":true,"accountReady":false,
+            "acceptingMessages":false,"error":"assistant_needs_login","startupStages":[
+                {"id":"runtime","status":"ready"},{"id":"account","status":"blocked"}]});
+        let value = assistant_cached_conversation(retained, &failed, true);
+        assert_eq!(value["error"], "assistant_needs_login");
+        assert_eq!(value["accountReady"], false);
+        assert!(!assistant_environment_ready(&value));
+    }
+
+    #[test]
     fn job_merge_and_discard_take_exactly_one_task_and_a_runtime() {
         for method in ["assistant/v2/task/merge", "assistant/v2/task/discard_worktree"] {
             assert!(Broker::validate_assistant(method, &json!({"commandId":"c","runtimeId":"r","taskId":"t"})).is_ok(), "{method}");
@@ -1836,6 +2035,47 @@ mod tests {
 
     #[cfg(windows)]
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn managed_observer_reattaches_same_host_without_actor_restart_or_native_writes() {
+        use super::preparation_fixture::*;
+        let f=Fixture::new();
+        let root=f.dir.path().join("broker");storage::private_directory(&root).unwrap();
+        let (broker,rx)=Broker::open(Config::create("wss://example.org/pocket".into()).unwrap(),root).unwrap();
+        let events=tokio::spawn(broker.clone().receive_events(rx));
+        let runtime=f.controller.ensure(&f.profile).await.unwrap();
+        let descriptor=f.registry.profile_directory(&f.profile).unwrap().join("descriptor.json");
+        broker.add_runtime(runtime.attach(broker.native_events.clone(),None).await.unwrap()).await.unwrap();
+        let (old_connection,rpc,process)={
+            let state=broker.state.lock().await;let r=&state.runtimes[runtime.runtime_id()];
+            (r.connection_id.clone(),r.rpc.clone(),r.native_process.clone())
+        };
+        rpc.detach_managed_host();
+        tokio::time::timeout(Duration::from_secs(3),async {
+            while rpc.online(){tokio::time::sleep(Duration::from_millis(10)).await;}
+        }).await.unwrap();
+        // A changed generation must not be silently adopted.
+        broker.state.lock().await.runtimes.get_mut(runtime.runtime_id()).unwrap().role=
+            native::NativeRole::ManagedHost{generation:"different-generation".into(),reconciliation_required:true};
+        assert!(broker.restore_managed_observer_at(&descriptor,f.profile.config_home()).await.is_err());
+        broker.state.lock().await.runtimes.get_mut(runtime.runtime_id()).unwrap().role=runtime.role();
+        broker.restore_managed_observer_at(&descriptor,f.profile.config_home()).await.unwrap();
+        let restored={
+            let state=broker.state.lock().await;let r=&state.runtimes[runtime.runtime_id()];
+            assert_ne!(r.connection_id,old_connection);
+            assert_eq!(r.native_process,process);
+            assert_eq!(r.rpc.managed_host_cursor().unwrap().generation,runtime.generation());
+            assert!(!r.inventory_ready,"A new observer must rebuild inventory before claiming ready");
+            r.rpc.clone()
+        };
+        assert_eq!(restored.call("thread/loaded/list",json!({})).await.unwrap()["data"],json!([]));
+        assert!(broker.assistant.lock().await.is_none(),"Observer recovery must not create or replace an actor");
+        let methods=std::fs::read_to_string(f.profile.config_home().join("fixture-methods")).unwrap();
+        assert_eq!(methods.lines().filter(|m|*m=="initialize").count(),1);
+        assert!(!methods.lines().any(|m|matches!(m,"thread/start"|"turn/start"|"turn/steer")));
+        restored.detach_managed_host();events.abort();
+    }
+
+    #[cfg(windows)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn silent_prepare_reuses_managed_host_reports_login_and_never_starts_model_turns() {
         use super::preparation_fixture::*;
         let f = Fixture::new();
@@ -1882,6 +2122,7 @@ mod tests {
             broker.assistant.lock().await.as_ref().unwrap().snapshot()["ready"]
         );
         for _ in 0..2 {
+            *broker.assistant_error.lock().await = Some("assistant_runtime_start_failed");
             broker
                 .prepare_assistant_using(
                     || panic!("repeat preparation must restore saved authority"),
@@ -1893,6 +2134,7 @@ mod tests {
                 )
                 .await
                 .unwrap();
+            assert_eq!(*broker.assistant_error.lock().await, None, "Successful reuse clears an earlier preparation failure");
         }
         let reply = broker
             .request("phone", "assistant/prepare", json!({"commandId":"prepare"}))

@@ -20,6 +20,7 @@ mod command_receipts;
 mod artifacts;
 mod stream;
 mod conversations;
+pub(crate) mod storage;
 pub(crate) mod retained;
 pub(crate) use command_receipts::read_completed_command;
 
@@ -43,6 +44,7 @@ pub(crate) fn coordinator_threads(root: &Path) -> Result<BTreeSet<String>> {
 pub(crate) struct CoordinatorIdentity {
     pub runtime_id: Option<String>,
     pub threads: BTreeSet<String>,
+    pub execution_threads: BTreeSet<String>,
 }
 pub(crate) fn coordinator_identity(root: &Path) -> Result<CoordinatorIdentity> {
     #[derive(serde::Deserialize)]
@@ -75,14 +77,18 @@ pub(crate) fn coordinator_identity(root: &Path) -> Result<CoordinatorIdentity> {
     let Some(saved) = saved else { return Ok(CoordinatorIdentity::default()); };
     let identity: Identity = serde_json::from_str(&saved)?;
     let mut threads = BTreeSet::new();
+    let mut execution_threads = BTreeSet::new();
     for (thread, owner) in identity.threads {
         if owner.role == Role::Coordinator { threads.insert(thread); }
+        else { execution_threads.insert(thread); }
     }
-    for operation in identity.operations.into_values().filter(|o| o.role == Role::Coordinator) {
-        threads.extend(operation.thread_id);
-        threads.extend(operation.mapping.map(|m| m.thread_id));
+    for operation in identity.operations.into_values() {
+        let target=if operation.role==Role::Coordinator {&mut threads}else{&mut execution_threads};
+        target.extend(operation.thread_id);
+        target.extend(operation.mapping.map(|m| m.thread_id));
     }
-    Ok(CoordinatorIdentity { runtime_id:identity.runtime_id, threads })
+    execution_threads.retain(|thread|!threads.contains(thread));
+    Ok(CoordinatorIdentity { runtime_id:identity.runtime_id, threads, execution_threads })
 }
 
 #[derive(Clone)]
@@ -222,6 +228,10 @@ fn assistant_protocol_ready(c: &crate::capabilities::Capabilities) -> bool {
 impl RuntimeIo for HostIo {
     fn supports(&self, method: &str, parameters: &Value) -> bool {
         self.capabilities.supports(method, parameters)
+    }
+    fn directory(&mut self, request: project_directory::DirectoryRequest) -> Result<Value> {
+        request.validate()?;
+        self.project_reader.as_ref().context("Project/session directory reader unavailable")?.directory(request)
     }
     fn project_permissions(
         &mut self,
@@ -405,10 +415,17 @@ struct WorkerIo<R> {
     handoff: Option<Arc<crate::handoff::Handoff>>,
     tracking: Arc<Mutex<Tracking>>,
     ledger: Arc<Mutex<Connection>>,
+    artifact_root: PathBuf,
 }
 impl<R: RuntimeIo> RuntimeIo for WorkerIo<R> {
     fn supports(&self, method: &str, parameters: &Value) -> bool {
         self.inner.supports(method, parameters)
+    }
+    fn directory(&mut self, request: project_directory::DirectoryRequest) -> Result<Value> {
+        self.inner.directory(request)
+    }
+    fn artifact(&mut self, id: &str, version: &str, offset: u64) -> Result<Value> {
+        artifacts::review_text(&self.ledger.lock().unwrap(), &self.artifact_root, id, version, offset)
     }
     fn request(&mut self, id: Value, method: &str, p: Value) -> Result<Value> {
         // New native work is checked again at the transport boundary. A fenced
@@ -540,6 +557,7 @@ impl<R: RuntimeIo> RuntimeIo for WorkerIo<R> {
 }
 type Service<R> = AssistantService<SharedHostExecutor<WorkerIo<R>>>;
 struct Request {
+    storage: Option<storage::Context>,
     method: String,
     parameters: Value,
     id: String,
@@ -641,11 +659,18 @@ impl Actor {
                     continue;
                 }
                 // A timed-out read has already fallen back to the published cache.
+                if request.as_ref().is_some_and(|r|r.storage.is_some()) {
+                    let r=request.unwrap();
+                    let value=worker.storage_clean(&r.parameters,r.storage.as_ref().unwrap());
+                    if let Ok(snapshot)=worker.snapshot(None) {*out.lock().unwrap()=snapshot;}
+                    let _=r.reply.send(value);
+                    continue;
+                }
+                // A timed-out read has already fallen back to the published cache.
                 // Mutations must still finish even if their caller stopped waiting.
                 if request.as_ref().is_some_and(|r| is_read(&r.method) && r.reply.is_closed()) { continue; }
                 // Observe buffered native results before recording a newer
                 // user message. Explicit requests wake this loop immediately.
-                if request.as_ref().is_some_and(|r| is_read(&r.method)) { worker.account_checked_at = i64::MIN; }
                 // Between requests the fast beat only reads events and passes them on; status
                 // reads, dispatch and the published snapshot keep their half-second cadence.
                 if request.is_none() && published.elapsed()<Duration::from_millis(450) {
@@ -776,6 +801,13 @@ impl Actor {
     ) -> Result<Value> {
         self.request_authorized(method, parameters, id, directory, None).await
     }
+    pub(crate) async fn clean_storage(&self,parameters:Value,context:storage::Context)->Result<Value> {
+        ensure!(self.is_alive(),"Assistant worker unavailable");
+        let (reply,response)=oneshot::channel();
+        self.sender.try_send(Request{method:"assistant/storage/clean".into(),id:text(&parameters,"commandId")?.into(),parameters,
+            directory:None,caller:None,storage:Some(context),reply}).map_err(|_|anyhow::anyhow!("Assistant queue busy"))?;
+        tokio::time::timeout(Duration::from_secs(10),response).await.context("Storage cleanup pending; retry the same command ID")??
+    }
     pub(crate) async fn request_from_device(
         &self, method: &str, parameters: Value, id: String,
         directory: Option<PathBuf>, caller: String,
@@ -794,6 +826,7 @@ impl Actor {
         let (reply, response) = oneshot::channel();
         self.sender
             .try_send(Request {
+                storage:None,
                 method: method.into(),
                 parameters,
                 id,
@@ -843,11 +876,13 @@ struct Worker<R: RuntimeIo + Clone> {
     runtime_id: String,
     generation: String,
     error: Option<&'static str>,
+    generation_checked_at: i64,
     runtime_ready: bool,
     startup_runtime_ready: bool,
     capabilities_ready: bool,
     account: AccountReadiness,
     account_checked_at: i64,
+    account_observation_failed: bool,
     revision: u64,
     stream: stream::Stream,
     stream_clock: std::time::Instant,
@@ -881,6 +916,7 @@ fn messages_db(path: &Path) -> Result<Connection> {
     db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
 CREATE TABLE IF NOT EXISTS messages(id TEXT PRIMARY KEY,text TEXT NOT NULL,at_ms INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS product_timeline(sequence INTEGER PRIMARY KEY AUTOINCREMENT,id TEXT UNIQUE NOT NULL,role TEXT NOT NULL,text TEXT NOT NULL,at_ms INTEGER NOT NULL,operation_id TEXT,source_sequence INTEGER);
+CREATE TABLE IF NOT EXISTS product_public_operations(operation_id TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS product_conversation_origins(id TEXT PRIMARY KEY,conversation_id TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS product_meta(key TEXT PRIMARY KEY,value INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS product_projects(thread_id TEXT NOT NULL,root TEXT NOT NULL,writable INTEGER NOT NULL,PRIMARY KEY(thread_id,root));
@@ -967,6 +1003,7 @@ impl<R: RuntimeIo + Clone> Worker<R> {
             handoff: handoff.clone(),
             tracking,
             ledger: Arc::new(Mutex::new(ledger)),
+            artifact_root: root.join("artifacts"),
         };
         let mut projects = {
             let mut stmt = messages.prepare(
@@ -1066,11 +1103,13 @@ impl<R: RuntimeIo + Clone> Worker<R> {
             runtime_id,
             generation,
             error: if terminal_proof_failed || !executor_generation_ready {Some("terminal_generation_requires_reconciliation")}else{None},
+            generation_checked_at: (clock)(),
             runtime_ready: health.online && health.initialized && health.protocol_verified,
             startup_runtime_ready: health.online && health.initialized,
             capabilities_ready: health.protocol_verified,
             account,
             account_checked_at: (clock)(),
+            account_observation_failed:false,
             revision: 0,
             stream: stream::Stream::new(frames),
             stream_clock: std::time::Instant::now(),
@@ -1160,20 +1199,36 @@ impl<R: RuntimeIo + Clone> Worker<R> {
             }
         }
     }
+    fn retain_public_stream(&mut self, stream: &StreamObservation) -> Result<()> {
+        let tx = self.messages.transaction()?;
+        tx.execute("INSERT OR IGNORE INTO product_public_operations(operation_id) VALUES(?1)", [&stream.operation_id])?;
+        if !stream.messages.is_empty() {
+            // Replace an old in-progress aggregate only when native identities exist.
+            tx.execute("DELETE FROM product_timeline WHERE operation_id=?1 AND (id=?2 OR id LIKE 'assistant:%')",
+                params![stream.operation_id, format!("assistant-operation:{}", stream.operation_id)])?;
+        }
+        for message in &stream.messages {
+            tx.execute("INSERT INTO product_timeline(id,role,text,at_ms,operation_id) VALUES(?1,'Assistant',?2,?3,?4) ON CONFLICT(id) DO UPDATE SET text=excluded.text WHERE product_timeline.text<>excluded.text",
+                params![message.id, message.text, (self.clock)(), stream.operation_id])?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
     fn sync_timeline(&mut self) -> Result<()> {
         // The executor durably saves text together with its replay cursor. If
         // the worker crashed before projection, reconstruct without native RPC.
-        for stream in self.executor.streaming_text()? {
+        let streams = self.executor.retained_streams()?;
+        for stream in &streams {
             if self.service.operations().iter().any(|o| {
                 o.id == stream.operation_id
-                    && matches!(
-                        o.phase,
-                        OperationPhase::Unknown | OperationPhase::Running | OperationPhase::Waiting
-                    )
+                    && !o.suspended
+                    && !self.service.conversation_deleted("operation", &o.id)
                     && (o.role == Role::Coordinator || self.service.direct_result(o))
             }) {
-                self.messages.execute("INSERT INTO product_timeline(id,role,text,at_ms,operation_id) VALUES(?1,'Assistant',?2,?3,?4) ON CONFLICT(id) DO UPDATE SET text=excluded.text",
-                    params![format!("assistant-operation:{}",stream.operation_id),stream.text,(self.clock)(),stream.operation_id])?;
+                self.retain_public_stream(stream)?;
+                if self.service.operations().iter().any(|o| o.id == stream.operation_id && o.role == Role::Coordinator) {
+                    self.stream.messages(stream);
+                }
             }
         }
         let mut after = self
@@ -1200,6 +1255,15 @@ impl<R: RuntimeIo + Clone> Worker<R> {
                         })
                     })
                 {
+                    let native_items: bool = tx.query_row(
+                        "SELECT EXISTS(SELECT 1 FROM product_public_operations WHERE operation_id=?1)",
+                        [event.operation_id.as_deref().unwrap()], |r| r.get(0))?;
+                    if native_items {
+                        tx.execute("UPDATE product_timeline SET source_sequence=?2 WHERE operation_id=?1 AND id LIKE 'assistant-item:%'",
+                            params![event.operation_id, event.sequence])?;
+                        after = event.sequence;
+                        continue;
+                    }
                     let stream_id = format!(
                         "assistant-operation:{}",
                         event.operation_id.as_deref().unwrap()
@@ -1224,6 +1288,8 @@ impl<R: RuntimeIo + Clone> Worker<R> {
             tx.commit()?;
         }
         conversations::sync_origins(&self.service,&self.messages)?;
+        // Timeline commit comes first: a crash on either side is an idempotent replay.
+        self.executor.acknowledge_streams(&streams.iter().map(|s| s.operation_id.clone()).collect::<Vec<_>>())?;
         Ok(())
     }
     fn authorize(
@@ -1323,6 +1389,20 @@ impl<R: RuntimeIo + Clone> Worker<R> {
     fn project_directory(&self, task_id: &str, directory: PathBuf) -> PathBuf {
         self.service.task_source_directory(task_id).unwrap_or(directory)
     }
+    fn authorize_job_continuation(&mut self,task_id:&str)->Result<()> {
+        let (thread,source,directory,writes)=self.service.job_continuation(task_id)?
+            .context("No verified original job session")?;
+        // A persisted revocation remains binding even if the execution session
+        // has broader settings. An unavailable old source is not a revocation.
+        let source_authorized=physical(&source).is_ok_and(|source|source==self.workspace ||
+            self.projects.iter().any(|p|physical(&p.root).is_ok_and(|root|root==p.root)
+                && within(&source,&p.root) && (!writes || p.writable)));
+        self.executor.authorize_job_continuation(&thread,&directory,writes,source_authorized)
+    }
+    fn has_job_continuation(&self,task_id:&str)->bool {
+        self.service.job_continuation(task_id).ok().flatten().is_some_and(|(thread,_,directory,writes)|
+            self.executor.has_job_continuation(&thread,&directory,writes).unwrap_or(false))
+    }
     fn revalidate_pending_projects(&mut self) -> Result<()> {
         let mut pending = self
             .service
@@ -1348,7 +1428,13 @@ impl<R: RuntimeIo + Clone> Worker<R> {
                     None => d.directory,
                 }),
         );
-        self.revalidate_project_paths(&pending)
+        self.revalidate_project_paths(&pending)?;
+        let mut tasks=self.service.tasks()?.into_iter().filter(|t|t.status==TaskStatus::Queued)
+            .map(|t|t.id).collect::<BTreeSet<_>>();
+        tasks.extend(self.service.deliveries().into_iter().filter(|d|d.status=="queued")
+            .filter_map(|d|d.task_id));
+        for task in tasks {let _=self.authorize_job_continuation(&task);}
+        Ok(())
     }
     fn revalidate_project_paths(&mut self, pending: &[PathBuf]) -> Result<()> {
         for project in &mut self.projects {
@@ -1398,7 +1484,7 @@ impl<R: RuntimeIo + Clone> Worker<R> {
                 p.verified
                     && (!task.writes || p.writable)
                     && physical(&directory).is_ok_and(|d| within(&d, &p.root))
-            }) {
+            }) && !self.has_job_continuation(&task.id) {
                 self.service.apply(
                     &format!("product-project-check:{}", task.id),
                     Command::PauseTask { task_id: task.id },
@@ -1457,7 +1543,7 @@ impl<R: RuntimeIo + Clone> Worker<R> {
         let at = (self.clock)();
         match r.method.as_str() {
             "assistant/v2/conversation/create" => {
-                let conversation=self.service.create_conversation(&r.id,p["title"].as_str(),at)?;
+                let conversation=self.service.create_conversation_in_folder(&r.id,p["title"].as_str(),p["folder"].as_str(),at)?;
                 return Ok(json!({"accepted":true,"commandId":r.id,"conversation":conversation}));
             }
             "assistant/v2/conversation/interrupt" => {
@@ -1475,10 +1561,10 @@ impl<R: RuntimeIo + Clone> Worker<R> {
                 } else {None};
                 let submitted=expanded.as_deref().unwrap_or(message);
                 ensure!(submitted.len()<=65536,"Result context and follow-up exceed input limit");
-                self.account = self
-                    .probe
-                    .account()
-                    .unwrap_or(AccountReadiness::Unavailable);
+                // A failed read rejects this submission without replacing the
+                // last same-Host account evidence with an invented auth failure.
+                self.account = self.probe.account()?;
+                self.account_observation_failed=false;
                 self.account_checked_at = at;
                 ensure!(
                     self.account == AccountReadiness::Ready,
@@ -1515,6 +1601,7 @@ impl<R: RuntimeIo + Clone> Worker<R> {
                         at,
                     ))?;
                 } else {
+                    self.validate_coordinator_selection()?;
                     self.service.in_conversation(&conversation,|service|service.submit_with_inputs(
                         &r.id,
                         message,
@@ -1554,6 +1641,7 @@ impl<R: RuntimeIo + Clone> Worker<R> {
                 if let Some(operation)=p["operationId"].as_str() {
                     let selected=self.service.coordinator_handoff_recovery_directories(operation)?;
                     self.revalidate_project_paths(&selected)?;
+                    self.validate_coordinator_selection()?;
                     self.service.resume_coordinator_handoff(&r.id,operation,at)?;
                 } else {self.service.release_takeover(&r.id,at)?;}
             }
@@ -1586,6 +1674,11 @@ impl<R: RuntimeIo + Clone> Worker<R> {
             }
             "assistant/task/resume" | "assistant/v2/task/retry" => {
                 let task_id = text(p, "taskId")?;
+                let command=if r.method=="assistant/v2/task/retry" {Command::RetryTask {task_id:task_id.into()}}
+                    else {Command::ResumeTask {task_id:task_id.into()}};
+                if self.service.command_receipt(&r.id,&command)?.is_some() {
+                    return Ok(Value::Null);
+                }
                 let task = self
                     .service
                     .tasks()?
@@ -1596,11 +1689,12 @@ impl<R: RuntimeIo + Clone> Worker<R> {
                 // before a native project policy change. A job on its own branch
                 // answers for the project it was copied from.
                 let project = self.service.task_source_directory(task_id)?;
-                self.reauthorize_project(&project, task.writes, "Reauthorize project before resuming task")?;
+                if self.reauthorize_project(&project, task.writes, "Reauthorize project before resuming task").is_err() {
+                    self.authorize_job_continuation(task_id)?;
+                }
                 self.service.apply(
                     &r.id,
-                    if r.method=="assistant/v2/task/retry" {Command::RetryTask {task_id:task_id.into()}}
-                    else {Command::ResumeTask {task_id:task_id.into()}},
+                    command,
                     at,
                 )?;
             }
@@ -1778,7 +1872,9 @@ impl<R: RuntimeIo + Clone> Worker<R> {
     }
     fn observe_runtime(&mut self) {
         self.observe_health();
+        self.reconcile_generation();
         self.observe_events();
+        self.flush_stream_before_work();
         self.reconcile_only();
         if self.executor.reconcile_answer_receipts().is_err() {
             self.error = Some("native_tool_answer_requires_reconciliation");
@@ -1791,11 +1887,51 @@ impl<R: RuntimeIo + Clone> Worker<R> {
             self.error = Some("timeline_unavailable");
         }
     }
+    /// Startup recovery can race native notifications or a bounded IPC read.
+    /// Recheck original evidence after it settles; never repeat a native write.
+    fn reconcile_generation(&mut self) {
+        if !self.runtime_ready || self.executor.current_generation_ready(&self.generation).unwrap_or(false) {
+            return;
+        }
+        let at=(self.clock)();
+        if at.saturating_sub(self.generation_checked_at)<5000 {return;}
+        self.generation_checked_at=at;
+        let result=(||->Result<()> {
+            let scoped=self.executor.adopt_scoped_generation()?;
+            let answers_confirmed={let tracking=self.probe.tracking.lock().unwrap();
+                !tracking.old_answers && tracking.uncertain_answers.is_empty()};
+            if !scoped && self.recovered_permits.is_empty() && answers_confirmed {
+                self.executor.reconcile_terminal_generation(&self.service.operations())?;
+            }
+            if self.executor.current_generation_ready(&self.generation)? {
+                self.service.release_ended_resources(&self.executor.released_generations()?)?;
+            }
+            Ok(())
+        })();
+        if result.is_err() {self.error=Some("terminal_generation_requires_reconciliation");}
+    }
     fn validate_selected_models(&mut self, settings: &Settings) -> Result<()> {
         self.validate_selected_efforts(settings)?;
         let previous=self.service.settings();
         let requested=[(&settings.model,&previous.model),(&settings.coordinator_model,&previous.coordinator_model)]
             .into_iter().filter(|(new,old)|new!=old).filter_map(|(new,_)|new.clone()).collect::<BTreeSet<_>>();
+        self.validate_models(requested)
+    }
+    /// Revalidate retained choices before accepting a new handoff. A provider's
+    /// current configured model remains authoritative even outside model/list.
+    /// Never replace the user's explicit choice with a catalog default.
+    fn validate_coordinator_selection(&mut self) -> Result<()> {
+        let settings = self.service.settings().for_role(Role::Coordinator, None);
+        if let Some(effort) = &settings.effort {
+            crate::assistant::model_capabilities::verify_native_effort(settings.model.as_deref(), effort,
+                |method, params| self.probe.request(read_id(), method, params))
+                .map_err(|_| ModelSelectionUnavailable)?;
+            Ok(())
+        } else {
+            self.validate_models(settings.model.into_iter().collect())
+        }
+    }
+    fn validate_models(&mut self, requested: BTreeSet<String>) -> Result<()> {
         if requested.is_empty() { return Ok(()); }
         let mut missing=requested;
         if let Ok(config)=self.probe.request(read_id(),"config/read",json!({"includeLayers":false})) {
@@ -1847,10 +1983,10 @@ impl<R: RuntimeIo + Clone> Worker<R> {
         }
         let at = (self.clock)();
         if self.startup_runtime_ready && at.saturating_sub(self.account_checked_at) >= 5000 {
-            self.account = self
-                .probe
-                .account()
-                .unwrap_or(AccountReadiness::Unavailable);
+            match self.probe.account() {
+                Ok(account)=>{self.account=account;self.account_observation_failed=false;}
+                Err(_)=>{self.account_observation_failed=true;}
+            }
             self.account_checked_at = at;
         }
     }
@@ -1859,18 +1995,19 @@ impl<R: RuntimeIo + Clone> Worker<R> {
             Ok(projection) => {
                 let operations = self.service.operations();
                 for stage in projection.stages {
+                    if self.service.conversation_deleted("operation",&stage.operation_id) {continue;}
                     self.stream.stage(stage);
                 }
                 for stream in projection.streams {
+                    if self.service.conversation_deleted("operation",&stream.operation_id) {continue;}
                     let Some(owner) = operations.iter().find(|o| o.id == stream.operation_id) else { continue };
                     // Only the coordinator's own words are streamed to the phone.
-                    if owner.role == Role::Coordinator {
-                        self.stream.text(&stream.operation_id, stream.text.clone());
-                    }
+                    if owner.suspended || !owner.phase.live() { continue; }
                     if owner.role == Role::Coordinator || self.service.direct_result(owner) {
-                        if self.messages.execute("INSERT INTO product_timeline(id,role,text,at_ms,operation_id) VALUES(?1,'Assistant',?2,?3,?4) ON CONFLICT(id) DO UPDATE SET text=excluded.text",
-                            params![format!("assistant-operation:{}",stream.operation_id),stream.text,(self.clock)(),stream.operation_id]).is_err() {
+                        if self.retain_public_stream(&stream).is_err() {
                             self.error = Some("timeline_unavailable");
+                        } else if owner.role == Role::Coordinator {
+                            self.stream.messages(&stream);
                         }
                     }
                 }
@@ -1945,6 +2082,12 @@ impl<R: RuntimeIo + Clone> Worker<R> {
             })
     }
     fn flush_stream(&mut self) {
+        self.flush_stream_with_force(false);
+    }
+    fn flush_stream_before_work(&mut self) {
+        self.flush_stream_with_force(true);
+    }
+    fn flush_stream_with_force(&mut self, force: bool) {
         let views = self
             .service
             .operations()
@@ -1977,14 +2120,18 @@ impl<R: RuntimeIo + Clone> Worker<R> {
             })
             .collect::<Vec<_>>();
         let now = self.stream_clock.elapsed().as_millis() as i64;
-        self.stream.flush(&self.runtime_id, &self.generation, &views, now);
+        if force { self.stream.flush_before_work(&self.runtime_id, &self.generation, &views, now); }
+        else { self.stream.flush(&self.runtime_id, &self.generation, &views, now); }
     }
     fn dispatch_pending(&mut self) {
+        self.flush_stream_before_work();
         if self.allowed() && self.runtime_ready {
             for (id, tool) in self.deferred.clone() {
                 if self.service.operations().iter().any(|o| o.id == tool.operation_id
                     && matches!(o.phase, OperationPhase::Completed | OperationPhase::Failed | OperationPhase::Paused)) {
-                    self.error = Some("retained_native_request_requires_response");
+                    // Keep the original request for explicit recovery in its
+                    // conversation. A terminal tool is not a preparation failure
+                    // and must not block unrelated input or hide Host errors.
                     continue;
                 }
                 if self.service.operations().iter().any(|o| {
@@ -2007,6 +2154,10 @@ impl<R: RuntimeIo + Clone> Worker<R> {
                             }) = &call
                             {
                                 self.revalidate_project_paths(std::slice::from_ref(directory))
+                            } else if let ToolCall::ProjectRead(read) = &call {
+                                self.revalidate_project_paths(&[read.directory().to_path_buf()])
+                            } else if matches!(&call, ToolCall::Artifacts(_)) {
+                                self.capture_artifacts()
                             } else {
                                 Ok(())
                             };
@@ -2122,7 +2273,8 @@ impl<R: RuntimeIo + Clone> Worker<R> {
         artifacts::project(&self.messages,&mut value)?;
         self.service.record_artifact_versions(value["artifacts"].as_array().map(Vec::as_slice).unwrap_or(&[]))?;
         value["domain"]=self.service.domain_snapshot("local")?;
-        value["fresh"] = json!(true);
+        value["fresh"] = json!(!self.account_observation_failed);
+        value["accountFresh"] = json!(!self.account_observation_failed);
         value["snapshotSource"] = json!("worker_read");
         value["updatedAtMs"] = json!((self.clock)());
         value["revision"] = json!(self.revision);
@@ -2140,6 +2292,7 @@ impl<R: RuntimeIo + Clone> Worker<R> {
         value["accountReady"] = json!(self.account == AccountReadiness::Ready);
         value["acceptingMessages"]=json!(self.allowed() && self.account==AccountReadiness::Ready);
         value["protocolVersion"]=json!(2);
+        value["defaultFolder"]=json!(crate::assistant::conversation_storage::default_folder(self.workspace.parent().context("Assistant root missing")?)?);
         if value["ready"]==true && value["error"]=="service_reconciliation_required" {value["error"]=Value::Null;}
         if self.startup_runtime_ready && self.account.error().is_some() {
             value["error"] = json!(self.account.error());
@@ -2292,7 +2445,7 @@ fn attribute_messages<R: RuntimeIo>(
     service: &AssistantService<SharedHostExecutor<R>>,
     chat: &mut [Value],
 ) -> Result<()> {
-    let operations = service.operations();
+    let operations = service.operations().into_iter().filter(|o|!service.conversation_deleted("operation",&o.id)).collect::<Vec<_>>();
     let members = service.members();
     for message in chat {
         let operation = message["operationId"]
@@ -2356,7 +2509,7 @@ fn snapshot_value<R: RuntimeIo>(
     runtime: &str,
     error: Option<&str>,
 ) -> Result<Value> {
-    let operations = service.operations();
+    let operations = service.operations().into_iter().filter(|o|!service.conversation_deleted("operation",&o.id)).collect::<Vec<_>>();
     let mut chat = if messages
         .prepare("SELECT id FROM product_timeline LIMIT 1")
         .is_ok()

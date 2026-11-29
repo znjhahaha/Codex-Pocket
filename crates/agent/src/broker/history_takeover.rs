@@ -127,9 +127,16 @@ impl Broker {
     pub(super) async fn drive_history_migrations(&self) {
         // Only a recovery that is ready to resume needs the CLI daemon. One
         // waiting for an external owner asks again after that owner releases.
-        let starting=self.access.lock().await.migrations.values()
+        let pending=self.access.lock().await.migrations.values()
             .filter(|m|m.pending()&&m.phase!="attaching"&&matches!(m.reason.as_deref(),None|Some("native_start_unconfirmed")))
-            .map(|m|m.store.clone()).collect::<BTreeSet<_>>();
+            .cloned().collect::<Vec<_>>();
+        let starting={
+            let visibility=self.coordinator_visibility().ok();
+            let state=self.state.lock().await;
+            pending.iter().filter(|m|visibility.as_ref()
+                .and_then(|v|managed_execution_candidate(&state,v,&m.store,&m.thread)).is_none())
+                .map(|m|m.store.clone()).collect::<BTreeSet<_>>()
+        };
         for store in starting {self.prepare_cli_runtime(&store).await;}
         // A wake usually arrives while the queuing write is still returning.
         let Ok(_write)=tokio::time::timeout(Duration::from_millis(500),self.writes.lock()).await else{return};
@@ -229,7 +236,8 @@ impl Broker {
         let store=op.store.as_str();let thread=op.thread.as_str();
         ensure!(crate::settings::valid_thread(thread),"Invalid native thread identity");
         let home=self.history_homes().await.remove(store).context("Unknown history profile")?;
-        if self.coordinator_visibility()?.internal(store,Some(thread)){bail!("Private assistant thread")}
+        let visibility=self.coordinator_visibility()?;
+        if visibility.internal(store,Some(thread)){bail!("Private assistant thread")}
         match self.external_release(&home,thread).await {
             Release::Confirmed => {},
             // Waiting cannot help: without its rollout no runtime can resume it.
@@ -241,7 +249,9 @@ impl Broker {
             Ok(params)=>params,
             Err(_)=>return Ok(json!({"phase":"blocked","reason":"saved_settings_unavailable","canSend":false})),
         };
-        let existing={let s=self.state.lock().await;s.runtimes.iter().find(|(_,r)|r.store==store&&r.rpc.online()&&r.source=="cli"&&!r.role.assistant_private()).map(|(id,_)|id.clone())};
+        let existing={let s=self.state.lock().await;
+            managed_execution_candidate(&s,&visibility,store,thread).or_else(||
+                s.runtimes.iter().find(|(_,r)|r.store==store&&r.rpc.online()&&r.source=="cli"&&!r.role.assistant_private()).map(|(id,_)|id.clone()))};
         let hosted=crate::managed_runtime::packaged();
         let runtime=if let Some(id)=existing{id}else if hosted{
             match self.ensure_device_runtime().await {
@@ -291,6 +301,17 @@ impl Broker {
         self.access.lock().await.select_cli(store,thread,&self.state_dir).map_err(|e|classify(e,Code::Unknown))?;
         Ok(json!({"phase":"ready","runtimeId":runtime,"canSend":true}))
     }
+}
+
+/// A retained task binding chooses where to ask for an explicit history resume;
+/// it is not a loaded-owner claim. The existing release, inventory, idle and
+/// saved-settings checks must still pass before any resume can be dispatched.
+fn managed_execution_candidate(state:&State, visibility:&super::broker_assistant::CoordinatorVisibility,
+    store:&str, thread:&str)->Option<String> {
+    let id=visibility.execution_runtime(store,thread)?;
+    state.runtimes.get(id).filter(|runtime|runtime.store==store && runtime.rpc.online()
+        && runtime.inventory_ready && !runtime.capabilities.0.is_empty()
+        && matches!(runtime.role,native::NativeRole::ManagedHost{..})).map(|_|id.to_owned())
 }
 
 fn unregistered_identities(known: &[NativeProcess], observed: &[NativeProcess],

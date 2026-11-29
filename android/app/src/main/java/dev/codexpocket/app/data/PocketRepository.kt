@@ -62,6 +62,8 @@ data class PocketState(
     val sendBusy: Boolean = false, val submittingApprovalKeys: Set<String> = emptySet(),
     val nativeQueue: List<JsonObject> = emptyList(), val queueSupported: Boolean? = null,
     val connectionPhase: String = "offline", val connectionDetail: String = "",
+    val connectionLoading: Boolean = false, val connectionGraceExpired: Boolean = false,
+    val connectionReadFailures: Set<String> = emptySet(),
     val activeRouteKind: String? = null, val routePhase: String = "offline", val routeFallback: String? = null,
     val relayVersion: RelayVersion? = null, val upstreamVersions: JsonObject? = null,
     val versionsObservedAt: Long = 0, val p2pEnabled: Boolean = true, val publicStunEnabled: Boolean = true,
@@ -135,6 +137,7 @@ class PocketRepository(
     private val internalDirectory = InternalThreadDirectory(preferences)
     private val _state = MutableStateFlow(PocketState(theme = preferences.getString("theme", "system") ?: "system", glassEffects = preferences.getBoolean("glassEffects", true)))
     val state: StateFlow<PocketState> = _state.asStateFlow()
+    val connectionGrace: StateFlow<ConnectionGraceWindow> = connectionGraceWindows(_state, scope)
     val alerts = MutableSharedFlow<String>(extraBufferCapacity = 16)
     val conversationAlerts = MutableSharedFlow<ConversationAlert>(extraBufferCapacity = 32)
     val threadLinkOpened = MutableSharedFlow<ThreadKey>(extraBufferCapacity = 1)
@@ -163,6 +166,10 @@ class PocketRepository(
     private var assistantComputer: String? = null
     private var assistantModelRuntime: String? = null
     private val assistantSendGate = kotlinx.coroutines.sync.Mutex()
+    private val assistantPrepareGate = Mutex()
+    private data class AssistantPreparationKey(val computer: String, val scope: String?, val transport: PocketConnection, val link: Long)
+    private var assistantPreparationKey: AssistantPreparationKey? = null
+    private var assistantPreparationJob: Job? = null
     private val assistantProjectGate = Any()
     private var assistantProjectTicket = 0L
     private val assistantReconcileGate = Any()
@@ -271,13 +278,34 @@ class PocketRepository(
             } catch(cancelled: CancellationException) {synchronized(assistantReconcileGate) {assistantReconciling=false};throw cancelled}
         }
     }
-    fun loadAssistant(params: JsonObject = buildJsonObject {put("after",0);put("limit",50)}, automaticPrepare: Boolean = false, explicitRead: Boolean = false): Job = scope.launch {
+    /** Cold start only; repeated reads share one attempt per connection and assistant profile. */
+    private fun automaticallyPrepareAssistant(): Job? = synchronized(assistantReconcileGate) {
+        val snapshot = _state.value.assistant.snapshot ?: return@synchronized null
+        val computer = pair?.computerId ?: return@synchronized null
+        val transport = client ?: return@synchronized null
+        if (!_state.value.online || !snapshot.needsAutomaticPreparation) return@synchronized null
+        val key = AssistantPreparationKey(computer, snapshot.scopeId, transport, connectionGeneration.get())
+        if (assistantPreparationKey == key) return@synchronized assistantPreparationJob
+        assistantPreparationKey = key
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            if (client === transport && pair?.computerId == computer && connectionGeneration.get() == key.link &&
+                _state.value.assistant.snapshot?.scopeId == key.scope) {
+                assistantAction(AssistantActions.prepare().copy(params = buildJsonObject { key.scope?.let { put("scopeId", it) } })).join()
+            }
+        }
+        assistantPreparationJob = job
+        job.start()
+        job
+    }
+    fun loadAssistant(params: JsonObject = buildJsonObject {put("after",0);put("limit",50)}, automaticPrepare: Boolean = true, explicitRead: Boolean = false): Job = scope.launch {
         val requestedComputer=pair?.computerId
         val requestedTransport=client
         if(explicitRead || params.containsKey("before") || params.containsKey("taskId")) assistantRead.lock()
         else if (!assistantRead.tryLock()) return@launch
         val computer = pair?.computerId
         val transport = client
+        val link = connectionGeneration.get()
+        var prepareOnRead = false
         try {
             if(requestedComputer!=computer || requestedTransport!==transport) return@launch
             if (assistantComputer != computer) {
@@ -305,16 +333,28 @@ class PocketRepository(
             computer?.let {acceptInternalThreads(raw,it,_state.value.runtimes)}
             val parsed = AssistantSnapshot.from(raw)
             val snapshot = if(params.number("after") > 0 || params.containsKey("before")) parsed.copy(events=(_state.value.assistant.snapshot?.events.orEmpty()+parsed.events).distinctBy {it.id}) else parsed
+            prepareOnRead = automaticPrepare && params.keys.none { it in setOf("before", "taskId", "models") } && snapshot.needsAutomaticPreparation
             val page = raw["conversationPage"] as? JsonObject
             val messages = (page?.array("messages") ?: raw.array("messages")).mapNotNull {item ->
                 AssistantChatMessage.from(item.asObject())?.let {message ->
                     if(message.authorName == null && message.memberId != null) message.copy(authorName=snapshot.members.firstOrNull {it.id == message.memberId}?.name) else message
                 }
             }
+            val catalogOwner = snapshot.scopeId ?: snapshot.runtimeId
+            val returnedModels = (raw["models"] as? JsonArray)?.map { NativeModel.from(it.asObject()) }
+            // RC63 supplies this history while the matching live worker is busy. Keep fresh=false,
+            // but do not turn a successful cache read into a transport/preparation failure.
+            val liveWorkerCache = raw.string("snapshotSource") == "retained_worker_cache" &&
+                raw.flag("runtimeReady") && raw.flag("accountReady") && snapshot.prepReady && snapshot.preparationFailure == null &&
+                snapshot.startupStages.none { it.status == "blocked" } && listOf("runtime", "account", "capabilities").all { id ->
+                    snapshot.startupStages.any { it.id == id && it.status == "ready" }
+                }
+            if (assistantModelRuntime != catalogOwner) assistantModelRuntime = null
             synchronized(assistantProjectGate) {
             if(_state.value.assistant.snapshot?.runtimeId != snapshot.runtimeId) invalidateAssistantProject()
             _state.update { current ->
                 val previous=current.assistant
+                val sameCatalogOwner = (previous.snapshot?.scopeId ?: previous.snapshot?.runtimeId) == catalogOwner
                 val sameConversation=if(snapshot.conversationId!=null) snapshot.conversationId==previous.snapshot?.conversationId
                     else if(snapshot.assistantId!=null) snapshot.assistantId==previous.snapshot?.assistantId && snapshot.runtimeId==previous.snapshot?.runtimeId
                     else snapshot.coordinatorThreadId!=null && previous.snapshot?.coordinatorThreadId==snapshot.coordinatorThreadId
@@ -325,19 +365,25 @@ class PocketRepository(
                     messages = if(older || params.containsKey("taskId") || sameConversation) (messages + previous.messages).distinctBy {it.id} else messages,
                     nextBefore = if(!older && sameConversation && previous.historyPaged) previous.nextBefore else cursor,
                     historyPaged = older || (sameConversation && previous.historyPaged), loading = false,
-                    error = previous.unconfirmedFeedback ?: snapshot.preparationIssue,
-                    readError = if(snapshot.fresh == false) "助理状态暂未更新，显示上次读取结果" else null)
-                    .streamReconciled(previous.snapshot?.runtimeId, if(older || params.containsKey("taskId")) null else if(snapshot.fresh == false) -1 else streamMark))
+                    error = previous.unconfirmedFeedback ?: snapshot.preparationIssue ?: previous.preparationError?.takeUnless { snapshot.prepared },
+                    preparationError = previous.preparationError?.takeUnless { snapshot.prepared },
+                    modelError = when {
+                        returnedModels != null -> raw.string("modelError").ifBlank { null }
+                        !sameCatalogOwner -> null
+                        else -> previous.modelError
+                    },
+                    readError = if(snapshot.fresh == false && !liveWorkerCache) "助理状态暂未更新，显示上次读取结果" else null)
+                    .streamReconciled(previous.snapshot?.runtimeId, if(older || params.containsKey("taskId")) null else if(snapshot.fresh == false) -1 else streamMark),
+                    // Publish the snapshot and its directory together; another scope's cached choices are never offered.
+                    assistantModels = returnedModels ?: current.assistantModels.takeIf { sameCatalogOwner }.orEmpty())
             }
             }
             val outbox = AssistantOutbox(context.getSharedPreferences("assistant-drafts-v2", 0))
             _state.value.assistant.sendReceipts.forEach(outbox::receipt)
             reconcileAssistantOutbox()
             val runtime = snapshot.runtimeId
-            if (raw["models"] is JsonArray) {
-                assistantModelRuntime = snapshot.scopeId ?: runtime
-                _state.update { it.copy(assistantModels = raw.array("models").map { model -> NativeModel.from(model.asObject()) },
-                    assistant = it.assistant.copy(modelError = raw.string("modelError").ifBlank { null })) }
+            if (returnedModels != null) {
+                assistantModelRuntime = catalogOwner
             } else if (snapshot.scopeId == null && snapshot.prepared && runtime != null && runtime != assistantModelRuntime) {
                 try {
                 val found = linkedMapOf<String, NativeModel>(); var cursor: JsonElement? = null
@@ -353,16 +399,34 @@ class PocketRepository(
                     assistantModelRuntime = runtime; _state.update { it.copy(assistantModels = found.values.toList(),assistant=it.assistant.copy(modelError=null)) }
                 }
                 } catch(cancelled: CancellationException) {throw cancelled}
-                catch(_: Exception) {if(client === transport && pair?.computerId == computer) _state.update {it.copy(assistant=it.assistant.copy(modelError="模型列表暂未更新，可重试读取"))}}
+                catch(e: Exception) {if(client === transport && pair?.computerId == computer) _state.update {it.copy(assistant=it.assistant.copy(modelError=safeError(e)))}}
             }
         } catch (cancelled: CancellationException) { throw cancelled }
-        catch (_: Exception) { if (client === transport && pair?.computerId == computer) _state.update { it.copy(assistant = it.assistant.copy(loading = false, readError = "助理状态暂未更新，已保留上次读取结果")) } }
+        catch (e: Exception) { if (client === transport && pair?.computerId == computer) _state.update { it.copy(assistant = it.assistant.copy(loading = false, readError = safeError(e))) } }
         finally { assistantRead.unlock() }
+        if (prepareOnRead && client === transport && pair?.computerId == computer && connectionGeneration.get() == link)
+            automaticallyPrepareAssistant()?.join()
     }
     private class AssistantSendScope(val pair: PairedComputer, val transport: PocketConnection, val current: () -> Boolean) {
         fun requireCurrent() {
             if (!current()) throw WireException("stale_composer", "发送连接已变更，请核对原草稿")
         }
+    }
+    /** Classify a lost preparation reply before mutate records an irreversible terminal receipt. */
+    private suspend fun prepareAssistant(params: JsonObject, id: String, captured: AssistantSendScope): JsonElement {
+        val transport = object : PocketConnection by captured.transport {
+            override suspend fun request(method: String, params: JsonObject, commandId: String?, timeoutMillis: Long): JsonElement {
+                try {
+                    return captured.transport.request(method, params, commandId, timeoutMillis)
+                } catch (error: WireException) {
+                    if (error.code in setOf("timeout", "request_timeout", "unknown", "not_found", "disconnected", "network_changed", "internal_error"))
+                        throw UnknownOutcomeException(id)
+                    throw error
+                }
+            }
+        }
+        return mutate("assistant/prepare", params, commandId = id,
+            assistantSendScope = AssistantSendScope(captured.pair, transport, captured.current))
     }
     fun assistantAction(action: AssistantAction): Job {
         if (action.method == "assistant/conversation/select") return selectAssistantConversation(action.params.string("conversationId"))
@@ -382,10 +446,13 @@ class PocketRepository(
             (if (sendBinding.conversationId != null && action.params.string("conversationId") == sendBinding.conversationId)
                 (_state.value.assistant.snapshot?.scopeId ?: _state.value.assistant.snapshot?.runtimeId) == sendBinding.runtimeId
             else _state.value.assistant.snapshot?.composerBinding(actionComputer)==sendBinding ||
-                (sendBinding.conversationId == null && actionSnapshot?.conversationId == null &&
+                (sendBinding.conversationId == null &&
                     _state.value.assistant.snapshot?.conversationId?.startsWith("main:") == true &&
                     _state.value.assistant.snapshot?.scopeId == sendBinding.runtimeId))
         val sendScope=if(sendId!=null && actionPair!=null && actionTransport!=null) AssistantSendScope(actionPair,actionTransport,::currentSend) else null
+        val prepareId = if (action.method == "assistant/prepare") action.commandId ?: UUID.randomUUID().toString() else null
+        val prepareScope = if (prepareId != null && actionPair != null && actionTransport != null)
+            AssistantSendScope(actionPair, actionTransport) { currentAction() && _state.value.assistant.snapshot?.scopeId == actionSnapshot?.scopeId } else null
         val sendDraft=sendBinding?.draft(action.params.string("message"))?.let {raw->
             JsonObject(pocketJson.parseToJsonElement(raw).jsonObject+mapOf("attachments" to JsonArray(action.attachments.map {it.json()}))).toString()
         }.orEmpty()
@@ -413,7 +480,12 @@ class PocketRepository(
         if (sendId == null && _state.value.assistant.pendingActions.contains(action.method)) return@launch
         val ownsSend = sendId != null
         if (ownsSend) assistantSendGate.lock()
+        val ownsPreparation = action.method == "assistant/prepare"
+        if (ownsPreparation) assistantPrepareGate.lock()
         try {
+        // Preparing an already-ready host may explicitly change the default material folder.
+        // Automatic preparation still omits folder and keeps its existing one-attempt behavior.
+        if (ownsPreparation && (!currentAction() || (_state.value.assistant.snapshot?.prepared == true && !action.params.containsKey("folder")))) return@launch
         val retainedCommands=actionPair?.let {dao.uncertain(it.computerId)}.orEmpty()
         if(sendId!=null && !currentSend()) {rejectSendDraft();return@launch}
         val independentSend=action.method=="assistant/send"
@@ -423,30 +495,41 @@ class PocketRepository(
             rejectSendDraft()
             _state.update { it.copy(assistant = it.assistant.withCommandFeedback(retainedCommands)) }; checkCommands(); return@launch
         }
-        _state.update { it.copy(assistant = it.assistant.copy(pendingActions = it.assistant.pendingActions + action.method, error = null)) }
+        _state.update { it.copy(assistant = it.assistant.copy(pendingActions = it.assistant.pendingActions + action.method,
+            error = if (sendId != null) it.assistant.error else null,
+            preparationError = if (ownsPreparation) null else it.assistant.preparationError)) }
         var sending=false
         try {
             var actionParams = action.params
+            if (sendId != null) {
+                outbox.retain(action.copy(commandId = sendId, composerBinding = sendBinding))
+                // Terminal and uncertain commands remain on their original receipt path,
+                // even if the service now happens to be starting again.
+                if (dao.command(sendId) != null) {
+                    sendAssistantMessage(action, actionParams, sendId, sendDraft, sendScope!!, outbox)
+                    return@launch
+                }
+            }
             if (sendId != null && _state.value.assistant.snapshot?.prepared != true) {
                 sendScope!!.requireCurrent()
-                val retainedPrepare = dao.uncertain(actionComputer).any { it.method == "assistant/prepare" && CommandPolicy.blocksNewSend(it.status) }
-                if (retainedPrepare) throw WireException("unknown_prepare", "上次启动结果尚未确认，请先核对；草稿已保留")
-                _state.update { it.copy(assistant = it.assistant.copy(pendingActions = it.assistant.pendingActions + "assistant/prepare")) }
-                try {
-                    mutate("assistant/prepare", buildJsonObject {
-                        _state.value.assistant.snapshot?.scopeId?.let { put("scopeId", it) }
-                    }, assistantSendScope = sendScope)
-                    sendScope.requireCurrent()
-                    loadAssistant(automaticPrepare = false, explicitRead = true).join()
-                    sendScope.requireCurrent()
-                    if (_state.value.assistant.snapshot?.prepared != true)
-                        throw WireException("assistant_not_ready", _state.value.assistant.snapshot?.preparationIssue ?: "助理启动未完成，草稿已保留")
-                } finally {
-                    if(currentAction()) _state.update { it.copy(assistant = it.assistant.copy(pendingActions = it.assistant.pendingActions - "assistant/prepare")) }
+                _state.value.assistant.preparationFailure?.let { throw WireException("assistant_not_ready", it) }
+                automaticallyPrepareAssistant()?.join()
+                sendScope.requireCurrent()
+                val preparedState = _state.value.assistant
+                preparedState.preparationFailure?.let { throw WireException("assistant_not_ready", it) }
+                if (preparedState.snapshot?.prepared != true) {
+                    outbox.settle(sendBinding!!.receiptKey(sendId), "waiting", preparedState.snapshot?.preparationWaiting)
+                    reconcileAssistantOutbox()
+                    return@launch
                 }
             }
             if (sendId != null) {
                 sendScope!!.requireCurrent()
+                _state.value.assistant.snapshot?.messageWaiting?.let { waiting ->
+                    outbox.settle(sendBinding!!.receiptKey(sendId), "waiting", waiting)
+                    reconcileAssistantOutbox()
+                    return@launch
+                }
                 val runtime = (if (actionSnapshot?.prepared == true) actionSnapshot.runtimeId else _state.value.assistant.snapshot?.runtimeId)
                     ?: throw WireException("assistant_not_ready", "运行入口尚未就绪")
                 actionParams = JsonObject(actionParams + ("runtimeId" to JsonPrimitive(runtime)))
@@ -460,7 +543,9 @@ class PocketRepository(
             } else actionParams
             sending=true
             if (sendId != null) sendAssistantMessage(action, params, sendId, sendDraft, sendScope!!, outbox)
+            else if (prepareId != null) prepareAssistant(params, prepareId, requireNotNull(prepareScope))
             else mutate(action.method, params,draft=sendDraft,commandId=action.commandId)
+            prepareScope?.requireCurrent()
             if(currentAction()) {
                 if (action.method == "assistant/enable") {
                     context.getSharedPreferences("assistant-drafts-v2", 0).edit().remove("selected-conversation:$actionComputer").apply()
@@ -470,13 +555,23 @@ class PocketRepository(
             }
         } catch (cancelled: CancellationException) { if(!sending) withContext(NonCancellable) {rejectSendDraft()};throw cancelled }
         catch (error: Exception) {
-            if(!sending) rejectSendDraft(safeError(error))
+            if(!sending) rejectSendDraft(if (error is WireException && error.code == "assistant_not_ready") error.message ?: safeError(error) else safeError(error))
             val commands=actionPair?.let {dao.uncertain(it.computerId)}.orEmpty()
-            val shown = if (action.method == "assistant/settings/update") assistantSettingsError(error) else safeError(error)
-            if(currentAction() && sendId == null) _state.update { it.copy(assistant = it.assistant.copy(error = shown).withCommandFeedback(commands)) }
+            val shown = when {
+                action.method == "assistant/settings/update" -> assistantSettingsError(error)
+                ownsPreparation && error is WireException && error.code.startsWith("assistant_") ->
+                    AssistantSnapshot(errorCode = error.code).preparationFailure ?: safeError(error)
+                else -> safeError(error)
+            }
+            if(currentAction() && sendId == null && (prepareId == null || _state.value.assistant.snapshot?.scopeId == actionSnapshot?.scopeId)) _state.update { it.copy(assistant = it.assistant.copy(error = shown,
+                preparationError = if (ownsPreparation && commands.none { command -> command.method == "assistant/prepare" && CommandPolicy.blocksNewSend(command.status) }) shown
+                    else it.assistant.preparationError).withCommandFeedback(commands)) }
         }
         finally { if(currentAction()) _state.update { it.copy(assistant = it.assistant.copy(pendingActions = it.assistant.pendingActions - action.method)) } }
-        } finally { if (ownsSend) assistantSendGate.unlock() }
+        } finally {
+            if (ownsPreparation) assistantPrepareGate.unlock()
+            if (ownsSend) assistantSendGate.unlock()
+        }
         }
     }
     /** Called under assistantSendGate. Each command identity has one terminal result. */
@@ -523,7 +618,7 @@ class PocketRepository(
     }
 
     private var assistantOutboxJob: Job? = null
-    /** Receipt reads only; this worker never resends an uncertain message. */
+    /** Resume only local, never-dispatched waiting entries; uncertain writes only read receipts. */
     private fun reconcileAssistantOutbox() = synchronized(assistantReconcileGate) {
         if (assistantOutboxJob?.isActive == true) return@synchronized
         val computer = pair?.computerId ?: return@synchronized
@@ -532,13 +627,27 @@ class PocketRepository(
             val outbox = AssistantOutbox(context.getSharedPreferences("assistant-drafts-v2", 0))
             while (isActive && client === transport && pair?.computerId == computer) {
                 delay(2_000)
-                val uncertain = dao.uncertain(computer).any { it.method == "assistant/send" }
+                val uncertain = dao.uncertain(computer).any { it.method in setOf("assistant/send", "assistant/prepare") }
                 if (uncertain) runCatching { checkCommands().join() }
                 dao.assistantSendReceipts().first().filter { it.computerId == computer }.mapNotNull(AssistantSendReceipt::from).forEach(outbox::receipt)
+                if (outbox.all().any { it.binding.computerId == computer && it.status == "waiting" }) {
+                    loadAssistant(automaticPrepare = true, explicitRead = true).join()
+                    val state = _state.value.assistant
+                    val snapshot = state.snapshot
+                    if (client === transport && pair?.computerId == computer && _state.value.online && state.readError == null &&
+                        snapshot != null && snapshot.fresh != false && snapshot.paused != true &&
+                        ((snapshot.prepared && snapshot.messageWaiting == null) || state.preparationFailure != null)) {
+                        outbox.all().filter { it.status == "waiting" && it.binding.computerId == computer &&
+                            it.binding.runtimeId == (snapshot.scopeId ?: snapshot.runtimeId) &&
+                            (it.binding.conversationId != null || snapshot.conversationId == null || snapshot.conversationId.startsWith("main:")) }.forEach {
+                            assistantAction(it.action(retry = it.previousCommandIds.isNotEmpty())).join()
+                        }
+                    }
+                }
                 // A crash before command admission leaves a retained message but no wire write.
                 if (!assistantSendGate.isLocked) outbox.all().filter { it.binding.computerId == computer && it.status == "submitted" && System.currentTimeMillis() - it.atMs > 8_000 }
                     .forEach { if (dao.command(it.commandId) == null) outbox.settle(it.key, "rejected", "消息已保存，但尚未发出") }
-                if (!dao.uncertain(computer).any { it.method == "assistant/send" } && outbox.all().none { it.binding.computerId == computer && it.status == "submitted" }) break
+                if (!dao.uncertain(computer).any { it.method == "assistant/send" } && outbox.all().none { it.binding.computerId == computer && it.status in setOf("submitted", "waiting") }) break
             }
         }
     }
@@ -562,7 +671,8 @@ class PocketRepository(
         val params = JsonObject(action.params + buildJsonObject {
             (_state.value.assistant.snapshot?.runtimeId ?: _state.value.assistant.snapshot?.scopeId)?.let { put("runtimeId", it) }; put("commandId", id)
         })
-        _state.update { it.copy(assistant = it.assistant.copy(pendingActions = it.assistant.pendingActions + action.method)) }
+        _state.update { it.copy(assistant = it.assistant.copy(pendingActions = it.assistant.pendingActions + action.method,
+            error = if (action.method.endsWith("/list")) it.assistant.error else null)) }
         try {
             val result = if (action.method.endsWith("/list")) transport.request(action.method, action.params).asObject()
                 else requestAssistantConversation(action.method, params, id, requireNotNull(computer), transport)
@@ -609,7 +719,9 @@ class PocketRepository(
         fun current() = client === transport && connectionGeneration.get() == link && pair?.computerId == computer &&
             _state.value.assistant.snapshot?.artifacts?.any { it.id == artifact.id && it.version == artifact.version && it.sha256 == artifact.sha256 } == true
         return downloadAssistantArtifact(File(context.cacheDir, "capture/assistant"), computer, artifact, ::current) { offset ->
-            transport.request("assistant/artifact/read", buildJsonObject { put("artifactId", artifact.id); put("offset", offset) }).asObject()
+            connectionRead("artifact:${artifact.id}") {
+                transport.request("assistant/artifact/read", buildJsonObject { put("artifactId", artifact.id); put("offset", offset) }).asObject()
+            }
         }
     }
 
@@ -694,9 +806,10 @@ class PocketRepository(
                     title = proof.string("agentNickname").ifBlank { proof.string("name").ifBlank { chat.title } })
                 dao.putChat(verified)
                 if (!current()) return@launch
-                select(verified).join()
-                if (_state.value.selected?.key == verified.key && computer == pair?.computerId && connection == connectionGeneration.get())
-                    threadLinkOpened.emit(verified.key)
+                select(verified, onSelected = {
+                    if (_state.value.selected?.key == verified.key && computer == pair?.computerId && connection == connectionGeneration.get())
+                        threadLinkOpened.tryEmit(verified.key)
+                }).join()
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { reject("此会话暂不可读取，请确认当前电脑的原运行入口和配置档案后重试") }
         }
@@ -765,7 +878,8 @@ class PocketRepository(
                 if (client === transport && pair?.computerId == selected && revision == usageRevision.get())
                     _state.update { it.copy(usage = it.usage.copy(refreshing = false,
                         phase = if (!it.online) UsagePhase.Offline else if ((error as? WireException)?.code == "unsupported") UsagePhase.UnsupportedHelper else UsagePhase.Failed,
-                        cached = cached != null, canPageRequests = it.online && canPage)) }
+                        cached = cached != null, failureCode = if (connectionFailure(error)) "connection_unavailable" else (error as? WireException)?.code,
+                        canPageRequests = it.online && canPage)) }
             }
         }.also { usageJob = it }
     }
@@ -807,7 +921,7 @@ class PocketRepository(
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (error: Exception) {
                 if (current()) _state.update { it.copy(usage = it.usage.copy(requestLoading = false,
-                    requestError = if (!it.online) "电脑已离线" else "请求明细读取失败，请重试。")) }
+                    requestError = safeError(error))) }
             }
         }.also { usageRequestJob = it }
     }
@@ -959,7 +1073,7 @@ class PocketRepository(
                 } catch (_: TimeoutCancellationException) {
                     _state.update { it.copy(directoryError = "会话列表更新超时，已保留缓存，可重试") }
                 } catch (cancelled: CancellationException) { throw cancelled }
-                catch (_: Exception) { _state.update { it.copy(directoryError = "会话列表暂未更新，已保留缓存，可重试") } }
+                catch (e: Exception) { _state.update { it.copy(directoryError = safeError(e)) } }
             }
         }
         scope.launch {
@@ -1215,7 +1329,7 @@ class PocketRepository(
                         requireCurrent()
                         val restoredSelection = _state.value.selected
                         val restoredSelectionGeneration = selectionGeneration.get()
-                        _state.update { it.copy(online = true, mediaConnectionEpoch = generation, connection = "Connected", connectionPhase = "ready", connectionDetail = "", lastSyncAt = System.currentTimeMillis(), error = null, pairingPhase = if (it.pairingPhase == PairingPhase.Synchronizing) PairingPhase.Paired else it.pairingPhase) }
+                        _state.update { it.afterConnectionRecovery().copy(online = true, mediaConnectionEpoch = generation, connection = "Connected", connectionPhase = "ready", connectionDetail = "", lastSyncAt = System.currentTimeMillis(), error = null, pairingPhase = if (it.pairingPhase == PairingPhase.Synchronizing) PairingPhase.Paired else it.pairingPhase) }
                         updateRouteEvidence(transport)
                         inspectConnection()
                         stage = "connected"
@@ -1499,6 +1613,20 @@ class PocketRepository(
     }
 
     private suspend fun request(method: String, params: JsonObject = buildJsonObject {}) = (client ?: throw WireException("offline", "Offline")).request(method, params)
+
+    /** Local media views report transport failure to the same owner clock as the rest of the app. */
+    private suspend fun <T> connectionRead(key: String, block: suspend () -> T): T {
+        val computer = _state.value.computerId
+        val epoch = _state.value.mediaConnectionEpoch
+        fun record(failed: Boolean) = _state.update { state ->
+            if (state.computerId != computer || state.mediaConnectionEpoch != epoch) state
+            else state.copy(connectionReadFailures = if (failed) state.connectionReadFailures + key else state.connectionReadFailures - key)
+        }
+        try { return block().also { record(false) } }
+        catch (failure: TimeoutCancellationException) { record(true); throw failure }
+        catch (cancelled: CancellationException) { throw cancelled }
+        catch (failure: Exception) { record(connectionFailure(failure)); throw failure }
+    }
     private suspend fun native(runtime: String, method: String, params: JsonObject, mutation: Boolean = false, chat: ThreadKey? = null, draft: String = "", commandId: String? = null,
         sendScope: AssistantSendScope? = null): JsonElement {
         sendScope?.requireCurrent()
@@ -1694,8 +1822,8 @@ class PocketRepository(
             } catch (_: TimeoutCancellationException) {
                 if (connectionGeneration.get() == link && directoryQuery == query) _state.update { it.copy(directoryError = "会话列表更新超时，已保留缓存，可重试") }
             } catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) {
-                if (connectionGeneration.get() == link && directoryQuery == query) _state.update { it.copy(directoryError = "会话列表暂未更新，已保留缓存，可重试") }
+            catch (e: Exception) {
+                if (connectionGeneration.get() == link && directoryQuery == query) _state.update { it.copy(directoryError = safeError(e)) }
             }
         }
         directoryJobs[key] = job
@@ -1705,9 +1833,9 @@ class PocketRepository(
     private suspend fun <T> directoryScope(block: suspend () -> T): T {
         synchronized(directoryGate) {
             directoryActions++
-            _state.update { it.copy(directoryLoading = it.chats.none { chat -> chat.key.computerId == it.computerId }, directoryRefreshing = true, directoryError = null) }
+            _state.update { it.copy(directoryLoading = it.chats.none { chat -> chat.key.computerId == it.computerId }, directoryRefreshing = true) }
         }
-        try { return withTimeout(directoryTimeoutMillis) { block() } }
+        try { return withTimeout(directoryTimeoutMillis) { block() }.also { _state.update { it.copy(directoryError = null) } } }
         finally { synchronized(directoryGate) {
             directoryActions--
             _state.update { it.copy(directoryLoading = directoryActions > 0 && it.chats.none { chat -> chat.key.computerId == it.computerId }, directoryRefreshing = directoryActions > 0) }
@@ -1789,7 +1917,7 @@ class PocketRepository(
         return response
     }
 
-    fun select(chat: ChatEntity, forceRefresh: Boolean = false): Job {
+    fun select(chat: ChatEntity, forceRefresh: Boolean = false, onSelected: (() -> Unit)? = null): Job {
         val outgoing = _state.value
         outgoing.selected?.let { previous -> ConversationWindow.from(outgoing)?.let { conversationWindows[previous.key] = it } }
         val generation = selectionGeneration.incrementAndGet()
@@ -1831,6 +1959,7 @@ class PocketRepository(
             planFeedback = readPlanFeedback(chat),
             advanced = AdvancedConversationState(asyncQuestions = pendingAsyncQuestions(chat.key, timeline), usage = cachedContext.usage)) }
         if (generation != selectionGeneration.get()) return@action
+        onSelected?.invoke()
         restoreSelectedSettings(chat)
         markRead(chat)
         if (_state.value.online) scope.launch { runCatching { sendPresence() } }
@@ -2219,7 +2348,7 @@ class PocketRepository(
         }
         publish {
             val saved = providerCatalog?.saved?.takeIf(List<NativeModel>::isNotEmpty) ?: it.models
-            it.copy(models = saved, modelCatalogState = if (saved.isEmpty()) ModelCatalogState.Loading else ModelCatalogState.Ready, modelCatalogError = null)
+            it.copy(models = saved, modelCatalogState = if (saved.isEmpty()) ModelCatalogState.Loading else ModelCatalogState.Ready)
         }
         try {
             val found = linkedMapOf<String, NativeModel>()
@@ -2253,7 +2382,7 @@ class PocketRepository(
                         else -> ModelCatalogState.Failed
                     },
                     disabledMethods = if (unsupported && it.online) it.disabledMethods + "$runtime:model/list" else it.disabledMethods,
-                    modelCatalogError = if (unsupported || unavailable || !it.online) null else "模型列表未能更新，请重试。已选择的模型保持不变。")
+                    modelCatalogError = if (unsupported) null else safeError(error))
             }
         }
         if (!current()) return
@@ -2936,7 +3065,7 @@ class PocketRepository(
                 }
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (failure: Exception) { _state.update { if (current()) it.copy(agentReader = it.agentReader?.copy(loading = false,
-                error = "子会话读取失败，可重新加载（${(failure as? WireException)?.code ?: "read_failed"}）")) else it } }
+                error = safeError(failure))) else it } }
             finally { eventLock.withLock { if (historyCaptures[key] === capture) historyCaptures.remove(key) } }
         }
     }
@@ -2966,7 +3095,7 @@ class PocketRepository(
                 }
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (failure: Exception) { _state.update { if (current()) it.copy(contextSnapshot = it.contextSnapshot.copy(loading = false,
-                status = if ((failure as? WireException)?.code in setOf("unsupported", "method_not_found", "-32601")) "unsupported" else "failed", error = "上下文读取未完成")) else it } }
+                status = if ((failure as? WireException)?.code in setOf("unsupported", "method_not_found", "-32601")) "unsupported" else "failed", error = safeError(failure))) else it } }
             finally { _state.update { if (current()) it.copy(contextSnapshot = it.contextSnapshot.copy(loading = false)) else it } }
         }
     }
@@ -3007,11 +3136,11 @@ class PocketRepository(
                             metadataCache.savePermissions(chat, permissions)
                             _state.update { if (current()) it.copy(permissions = permissions) else it }
                         }
-                    } catch (_: TimeoutCancellationException) {
-                        _state.update { if (current()) it.copy(permissions = it.permissions.copy(loading = false, status = "failed", error = "权限读取超过 15 秒，可重试；已确认可发送的会话仍可继续")) else it }
+                    } catch (failure: TimeoutCancellationException) {
+                        _state.update { if (current()) it.copy(permissions = it.permissions.copy(loading = false, status = "failed", error = safeError(failure))) else it }
                     } catch (cancelled: CancellationException) { throw cancelled }
                     catch (failure: Exception) { _state.update { if (current()) it.copy(permissions = it.permissions.copy(loading = false,
-                        status = if ((failure as? WireException)?.code in setOf("unsupported", "method_not_found", "-32601")) "unsupported" else "failed", error = "无法读取会话权限")) else it } }
+                        status = if ((failure as? WireException)?.code in setOf("unsupported", "method_not_found", "-32601")) "unsupported" else "failed", error = safeError(failure))) else it } }
                 }
                 permissionFlight = identity to read
                 read.invokeOnCompletion { synchronized(permissionGate) { if (permissionFlight?.second === read) permissionFlight = null } }
@@ -3194,7 +3323,7 @@ class PocketRepository(
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (error: Exception) {
                 updateData { it.copy(phase = if (_state.value.online) ExtensionPhase.Failed else ExtensionPhase.Offline,
-                    refreshing = false, error = "扩展读取失败，可刷新重试") }
+                    refreshing = false, error = safeError(error)) }
             } finally {
                 synchronized(extensionGate) { if (extensionReadTickets[key] == generation) { extensionFlights.remove(key); extensionReadTickets.remove(key) } }
             }
@@ -3709,6 +3838,67 @@ class PocketRepository(
         }
         persistDraft(key)
     }
+    /** Holds a note's text and pictures for the next conversation created, the same way a share is held. */
+    fun stageNewChatDraft(text: String, images: List<File>) {
+        val added = images.take(4).mapNotNull { source ->
+            val bytes = runCatching { source.readBytes() }.getOrNull()?.takeIf { it.size <= 8 * 1024 * 1024 } ?: return@mapNotNull null
+            val mime = stashImageMime(bytes) ?: return@mapNotNull null
+            val id = UUID.randomUUID().toString()
+            File(files, id).writeBytes(bytes)
+            LocalAttachment(id, source.name, mime)
+        }
+        preferences.edit().putString("sharedText", text.take(1_000_000)).apply()
+        _state.update { it.copy(sharedAttachments = (it.sharedAttachments + added).take(4)) }
+    }
+    /** Withdraws a staged note when no conversation was created for it. */
+    fun clearStagedNewChatDraft() {
+        preferences.edit().remove("sharedText").apply()
+        val dropped = _state.value.sharedAttachments
+        _state.update { it.copy(sharedAttachments = emptyList()) }
+        dropped.forEach { runCatching { attachmentFile(it).delete() } }
+    }
+
+    private val _stashSent = MutableSharedFlow<StashSent>(extraBufferCapacity = 32)
+    /** Messages accepted by Codex that name a note with `[Stash #N]`. */
+    val stashSent: SharedFlow<StashSent> = _stashSent
+
+    val stashAiAvailable get() = _state.value.online && "stash/ai" in _state.value.capabilities
+
+    /** Runs one note request on the computer's Codex. Pictures go up through the ordinary attachment upload. */
+    suspend fun stashAi(action: String, text: String, images: List<File>, model: String?): String {
+        val s = _state.value
+        val transport = client
+        if (!s.online || transport == null) throw StashAiOffline()
+        if ("stash/ai" !in s.capabilities) throw WireException("unsupported", "电脑端版本还不支持灵感的 AI 整理，请先更新电脑端")
+        val ids = images.mapNotNull { image ->
+            val bytes = image.readBytes()
+            val mime = stashImageMime(bytes) ?: return@mapNotNull null
+            mutate("attachment/upload", buildJsonObject { put("name", image.name); put("mime", mime); put("base64", Base64.encodeToString(bytes, Base64.NO_WRAP)) })
+                .asObject().string("attachmentId").takeIf(String::isNotBlank)
+        }
+        val runtime = s.stashRuntime()
+        val reply = try {
+            transport.request("stash/ai", buildJsonObject {
+                put("action", action); put("text", text)
+                if (ids.isNotEmpty()) put("images", JsonArray(ids.map(::JsonPrimitive)))
+                model?.let { put("model", it) }
+                runtime?.let { put("runtimeId", it.id) }
+            }, timeoutMillis = 180_000).asObject()
+        } catch (e: WireException) {
+            if (e.code == "offline" || !_state.value.online) throw StashAiOffline()
+            throw e
+        }
+        return reply.string("text")
+    }
+
+    /** The computer's models, for the Stash model choice. Empty when no runtime can list them. */
+    suspend fun stashModels(): List<NativeModel> {
+        val s = _state.value
+        val runtime = s.stashRuntime("model/list") ?: return emptyList()
+        val response = native(runtime.id, "model/list", buildJsonObject { put("limit", 100) }).asObject()
+        return response.array("data").map { it.asObject() }.filterNot { it.flag("hidden") }.map(NativeModel::from)
+    }
+
     fun receiveSharedText(text: String) {
         if (_state.value.selected != null) editDraft(listOf(_state.value.draft?.text.orEmpty(), text).filter(String::isNotBlank).joinToString("\n\n"))
         else preferences.edit().putString("sharedText", text.take(1_000_000)).apply()
@@ -4024,6 +4214,7 @@ class PocketRepository(
             }
         }, true, chat.key, message.draftReceipt(), commandId = message.commandId, sendScope = sendScope).asObject()
         changeOutgoing(message) { it.copy(phase = if (method == "thread/queue/add") "queued" else "accepted") }
+        if (StashText.markerPattern.containsMatchIn(text)) _stashSent.tryEmit(StashSent(currentChat, text))
         clearAcceptedDraft(chat.key, text, attachments, message.draftRevision)
         if (method == "thread/queue/add") scope.launch { runCatching { loadQueue(chat, selectionGeneration.get()) } }
         val turnId = result.obj("turn").string("id").ifBlank { result.string("turnId") }.ifBlank { if (steer) running.orEmpty() else "" }
@@ -4971,7 +5162,7 @@ class PocketRepository(
                     if (current(_state.value) && value.string("status") !in setOf("unavailable", "unsupported"))
                         readSource = _state.value.quota.selectedSourceId
                 } catch (cancelled: CancellationException) { throw cancelled }
-                catch (failure: Exception) { publish { it.withFailure(quotaFailureStatus((failure as? WireException)?.code)) } }
+                catch (failure: Exception) { publish { it.withFailure(if (connectionFailure(failure)) "connection_unavailable" else quotaFailureStatus((failure as? WireException)?.code)) } }
                 finally {
                     publish { it.copy(loading = false) }
                     synchronized(quotaGenerationGate) { if (quotaSourcesFlight?.first == ticket) quotaSourcesFlight = null }
@@ -5033,7 +5224,7 @@ class PocketRepository(
                     publish { q -> q.withResult(result).copy(readTimings = q.readTimings +
                         (sourceId to (q.readTimings[sourceId] ?: timing).withRetry(result.number("retryAfterSeconds"), refresh, System.currentTimeMillis()))) }
                 } catch (cancelled: CancellationException) { throw cancelled }
-                catch (failure: Exception) { publish { it.withFailure(quotaFailureStatus((failure as? WireException)?.code)) } }
+                catch (failure: Exception) { publish { it.withFailure(if (connectionFailure(failure)) "connection_unavailable" else quotaFailureStatus((failure as? WireException)?.code)) } }
                 finally {
                     publish { it.copy(loading = false) }
                     synchronized(quotaGenerationGate) { if (quotaReadFlight?.first == ticket) quotaReadFlight = null }
@@ -5365,15 +5556,16 @@ class PocketRepository(
             throw PocketOperationException(PocketFailure.MediaOwner)
         val runtime = snapshot.runtimes.firstOrNull { it.id == media.runtimeId }
         val persistedMedia = media.runtimeId == "history:${chat.key.configStoreId}" && "threads/history/read" in snapshot.capabilities
-        if (!snapshot.online || (!persistedMedia && (runtime == null || !snapshot.supports("thread/media/read", runtime))))
+        if (!snapshot.online) throw WireException("offline", "电脑已离线")
+        if (!persistedMedia && (runtime == null || !snapshot.supports("thread/media/read", runtime)))
             throw WireException("unsupported", "图片暂不可读取，请确认连接并更新电脑助手")
         fun current() = client === transport && connectionGeneration.get() == link && selectionGeneration.get() == selection &&
             _state.value.computerId == chat.key.computerId &&
             (!isChild || (agentReadGeneration.get() == readerGeneration && _state.value.agentReader?.child?.key == chat.key))
-        val result = transport.request("thread/media/read", buildJsonObject {
+        val result = connectionRead("media:${media.cacheKey}") { transport.request("thread/media/read", buildJsonObject {
             put("runtimeId", media.runtimeId); put("threadId", media.threadId); put("turnId", media.turnId)
             put("itemId", media.itemId); put("mediaId", media.mediaId); put("offset", offset); put("maxBytes", maxBytes)
-        }).asObject()
+        }).asObject() }
         if (!current()) throw CancellationException("Media view changed")
         return ToolMediaChunk.from(result)
     }
@@ -5509,9 +5701,9 @@ class PocketRepository(
                         var offset = 0L
                         while (true) {
                             requireCurrent()
-                            val chunk = transport.request("workspace/image", buildJsonObject {
+                            val chunk = connectionRead("image:$name") { transport.request("workspace/image", buildJsonObject {
                                 put("runtimeId", chat.runtimeId); put("threadId", chat.key.nativeId); put("path", path); put("offset", offset)
-                            }).asObject()
+                            }).asObject() }
                             requireCurrent()
                             val bytes = android.util.Base64.decode(chunk.string("data"), android.util.Base64.DEFAULT)
                             require(bytes.isNotEmpty() || chunk.flag("eof"))
@@ -5658,8 +5850,10 @@ class PocketRepository(
             "offline", "disconnected" -> context.getString(R.string.offline_error)
             "routes_unavailable" -> "暂时无法连接电脑：请检查同一 Wi-Fi、电脑连接状态或已配置的公网路线"
             "network_changed" -> "网络已变化，正在重新选择连接路线"
+            "timeout", "io", "connection_closed", "sync_timeout" -> context.getString(R.string.offline_error)
             "identity_mismatch", "protocol_mismatch" -> "电脑身份或协议不匹配，请核对当前电脑的配对信息"
             "revoked", "device_revoked", "unauthorized", "authentication_failed" -> context.getString(R.string.revoked_error)
+            "permission_denied", "forbidden", "access_denied", "directory_authorization" -> "访问被拒绝，请在电脑端核对目录与会话权限后重试"
             "unsupported", "unsupported_method", "method_not_found", "-32601" -> context.getString(R.string.unsupported_error)
             "invalid_request", "invalid_params" -> "请求参数不符合接口要求，请更新手机版和电脑助手后重试"
             "rejected" -> "电脑未接受此操作，请检查目录是否存在及当前会话状态"
@@ -5667,7 +5861,7 @@ class PocketRepository(
             else -> context.getString(R.string.secure_request_error)
         }
         is IllegalArgumentException -> context.getString(R.string.invalid_input_error)
-        else -> context.getString(R.string.action_error)
+        else -> context.getString(if (connectionFailure(e)) R.string.offline_error else R.string.action_error)
     }
 }
 

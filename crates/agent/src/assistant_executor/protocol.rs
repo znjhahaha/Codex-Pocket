@@ -38,22 +38,21 @@ pub(super) fn turn_params(
     };
     json!({"threadId":thread,"model":model,"effort":req.settings.effort,"cwd":directory,"input":crate::assistant::inputs::native_input(&req.prompt,&req.inputs),"approvalPolicy":"on-request","approvalsReviewer":"user","sandboxPolicy":sandbox,"runtimeWorkspaceRoots":[directory],"clientUserMessageId":req.operation_id})
 }
-/// The coordinator only routes; whatever the request says, it never gets a writable sandbox.
+/// The coordinator reads and delegates; it never gets a writable sandbox.
 pub(super) fn sandbox_writes(req: &StartRequest) -> bool {
     req.writes && req.role == Role::Execution
 }
 fn function_tool((name, description, properties, required): (&str, &str, Value, Vec<&str>)) -> Value {
     json!({"type":"function","name":name,"description":description,"inputSchema":{"type":"object","properties":properties,"required":required,"additionalProperties":false}})
 }
-/// Tool revision 5: a thin coordinator. It hands work to ordinary native sessions and
-/// steers them; members, groups and reassignment are no longer offered to new threads.
+/// Tool revision 9 adds bounded project reads within the selected handoff.
 pub fn super_pa_tools() -> Vec<Value> {
     let id = json!({"type":"string","minLength":1,"maxLength":256});
     let text = json!({"type":"string","minLength":1,"maxLength":65536});
     let specs = [
         (
             "assistant_dispatch_session",
-            "Hand a new piece of work to its own native session and return at once with its task_id; never wait or poll for it. The prompt must stand alone: goal, scope, known facts, constraints and completion criteria. directory must be one of the handoff's authorizedDirectories or inside one. Set use_worktree only when the user asked for or against an isolated branch.",
+            "Delegate work needing writes, command execution, isolation, a long multi-step investigation or continued background execution to its own native session and return at once with its task_id; never wait or poll for it. The prompt must stand alone: goal, scope, known facts, constraints and completion criteria. directory must be one of the handoff's authorizedDirectories or inside one; personalWorkspace is also allowed for explicitly requested standalone work such as a new report, never as a substitute for a named project. Do simple project lookup, file reading, status explanation and short text organization directly with the read tools and reply in this conversation; do not dispatch a task for these. A denied read is not a reason to delegate around permissions. Set use_worktree only when the user asked for or against an isolated branch.",
             json!({"title":{"type":"string","minLength":1,"maxLength":120},"prompt":text,"directory":{"type":"string","minLength":1,"maxLength":32768},"writes":{"type":"boolean"},"use_worktree":{"type":"boolean"},"model":id}),
             vec!["title", "prompt", "directory", "writes"],
         ),
@@ -87,6 +86,9 @@ pub fn super_pa_tools() -> Vec<Value> {
         .map(function_tool)
         .chain(collaboration_tools().into_iter().filter(|tool| tool["name"] == "assistant_read_main"))
         .chain(housekeeping_tools())
+        .chain(crate::assistant::project_directory::tools())
+        .chain(crate::assistant::project_read_tools())
+        .chain(crate::assistant::artifact_review_tools())
         .collect()
 }
 pub fn dynamic_tools() -> Vec<Value> {
@@ -219,6 +221,27 @@ fn collaboration_tools() -> Vec<Value> {
     specs.into_iter().map(|(name,description,properties,required)|json!({"type":"function","name":name,"description":description,"inputSchema":{"type":"object","properties":properties,"required":required,"additionalProperties":false}})).collect()
 }
 pub(super) fn decode_tool(name: &str, args: &Value) -> Result<ToolCall> {
+    if matches!(name, "assistant_list_project_files" | "assistant_read_project_file") {
+        let mut value = args.clone();
+        let object = value.as_object_mut().context("Tool arguments must be object")?;
+        ensure!(!object.contains_key("action"), "Unexpected action override");
+        object.insert("action".into(), json!(name.trim_start_matches("assistant_")));
+        let call: crate::assistant::ProjectReadTool = serde_json::from_value(value)?;
+        call.validate()?;
+        return Ok(ToolCall::ProjectRead(call));
+    }
+    if matches!(name, "assistant_list_artifacts" | "assistant_read_artifact") {
+        let mut value = args.clone();
+        let object = value.as_object_mut().context("Tool arguments must be object")?;
+        ensure!(!object.contains_key("action"), "Unexpected action override");
+        object.insert("action".into(), json!(name.trim_start_matches("assistant_")));
+        let call: ArtifactTool = serde_json::from_value(value)?;
+        call.validate()?;
+        return Ok(ToolCall::Artifacts(call));
+    }
+    if matches!(name, "assistant_search_projects" | "assistant_list_project_sessions" | "assistant_read_session") {
+        return Ok(ToolCall::Directory(crate::assistant::project_directory::decode(name, args)?));
+    }
     if housekeeping_tools().iter().any(|tool| tool["name"] == name) {
         let mut value = args.clone();
         let object = value.as_object_mut().context("Tool arguments must be object")?;

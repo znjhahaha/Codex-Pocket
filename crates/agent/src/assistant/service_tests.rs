@@ -1,5 +1,199 @@
 use super::*;
 
+#[test]
+fn coordinator_project_read_requires_both_handoff_and_current_read_grant() {
+    let mut f=Fixture::new();
+    let project=canonical_directory(&f.root.path().join("work")).unwrap();
+    let other=f.root.path().join("other");std::fs::create_dir(&other).unwrap();
+    std::fs::write(project.join("README.md"),"selected").unwrap();
+    std::fs::write(other.join("README.md"),"other").unwrap();
+    let scope=f.submit().mapping.unwrap();
+    let read=|directory:PathBuf|ToolCall::ProjectRead(ProjectReadTool::ReadProjectFile {directory,path:"README.md".into(),offset:0});
+    assert!(f.service.tool(scope.clone(),"no-grant",read(project.clone()),1).is_err());
+    f.service.executor.project_grants=vec![(project.clone(),false),(canonical_directory(&other).unwrap(),false)];
+    assert!(f.service.tool(scope.clone(),"other-grant",read(other),2).unwrap_err().to_string().contains("handoff"));
+    assert_eq!(f.service.tool(scope.clone(),"selected",read(project.clone()),3).unwrap()["text"],"selected");
+    f.service.pause("stop",4).unwrap();
+    assert!(f.service.tool(scope,"after-stop",read(project),5).is_err());
+    assert!(f.service.tasks().unwrap().is_empty());
+    assert_eq!(f.service.executor.requests.len(),1);
+}
+
+#[test]
+fn assistant_storage_new_conversation_has_owned_materials_without_changing_project() {
+    let mut f=Fixture::new();
+    let conversation=f.service.create_conversation("storage-new",Some("存储测试"),1).unwrap();
+    let value=serde_json::to_value(&conversation).unwrap();
+    assert!(value["folder"].as_str().is_some(),"New conversations need a real Pocket materials folder");
+    let path=std::path::PathBuf::from(value["storagePath"].as_str().unwrap());
+    assert!(path.join("conversation.json").is_file());
+    assert!(f.service.tasks().unwrap().is_empty());
+    assert!(f.service.executor.requests.is_empty());
+    assert_eq!(f.service.create_conversation("storage-new",Some("存储测试"),2).unwrap(),conversation);
+}
+
+#[test]
+fn assistant_storage_folder_defaults_override_and_legacy_dedup_keep_task_cwd() {
+    let mut f=Fixture::new();let default=f.root.path().join("资料");let chosen=f.root.path().join("另一个文件夹");
+    crate::assistant::conversation_storage::set_default_folder(f.root.path(),default.to_str().unwrap()).unwrap();
+    let a=f.service.create_conversation("default",None,1).unwrap();
+    let b=f.service.create_conversation_in_folder("chosen",None,Some(chosen.to_str().unwrap()),2).unwrap();
+    assert_eq!(a.folder,Some(default));assert_eq!(b.folder,Some(chosen));
+    assert!(f.service.create_conversation_in_folder("chosen",None,Some(f.root.path().to_str().unwrap()),2).is_err());
+    let project=dunce::canonicalize(f.root.path().join("work")).unwrap();
+    let receipt=f.service.in_conversation(&b.id,|s|s.apply("task-cwd",Command::CreateTask{prompt:"Read project".into(),directory:project.clone(),writes:false,not_before_ms:1},3)).unwrap();
+    let CommandResult::Task(task)=receipt.result else{panic!()};assert_eq!(task.directory,project);
+    let main=f.service.default_conversation_id();
+    assert!(f.service.state.conversations[&main].storage_path.is_some());
+    assert!(f.service.executor.requests.is_empty());
+}
+
+#[test]
+fn assistant_storage_blocks_only_selected_pending_work_and_does_not_resurrect_deleted_text() {
+    let mut f=Fixture::new();let a=f.service.create_conversation("a",None,1).unwrap();let b=f.service.create_conversation("b",None,1).unwrap();
+    f.service.in_conversation(&a.id,|s|s.submit("queued","pending text",vec![],2)).unwrap();
+    f.service.in_conversation(&b.id,|s|s.submit("finished","delete this text",vec![],2)).unwrap();
+    let first=f.service.storage_delete("blocked",&[a.id.clone()]).unwrap();assert_eq!(first["skipped"][0]["reason"],"queued_input");
+    f.service.state.conversation_coordinators.get_mut(&b.id).unwrap().inbox.clear();
+    let result=f.service.storage_delete("delete-b",&[b.id.clone()]).unwrap();assert_eq!(result["deletedConversationIds"],serde_json::json!([b.id]));
+    assert_eq!(f.service.storage_delete("delete-b",&[b.id.clone()]).unwrap(),result);
+    assert!(f.service.storage_delete("delete-b",&[a.id.clone()]).is_err());
+    f.service.import_legacy_conversation(vec![ConversationEntry{id:"user:finished".into(),role:"User".into(),text:"delete this text".into(),at_ms:2,member_id:None,task_id:None,group_id:None,source_thread_id:None}]).unwrap();
+    assert!(!serde_json::to_string(&f.service.state).unwrap().contains("delete this text"));
+    assert_eq!(f.service.state.conversation_coordinators[&a.id].inbox.len(),1);
+    assert!(!f.service.domain_snapshot("test").unwrap().to_string().contains("delete this text"));
+    assert!(f.service.storage_inventory().unwrap()["conversations"].as_array().unwrap().iter().any(|c|c["id"]==a.id&&c["canDelete"]==false));
+}
+
+#[test]
+fn assistant_storage_legacy_main_deletion_replaces_default_without_replaying_commands() {
+    let mut f=Fixture::new();let old=f.service.default_conversation_id();
+    f.service.submit("old-input","legacy text",vec![],1).unwrap();f.service.state.coordinator.inbox.clear();
+    let result=f.service.storage_delete("clean-main",&[old.clone()]).unwrap();assert_eq!(result["deletedConversationIds"],serde_json::json!([old]));
+    let new=f.service.default_conversation_id();assert_ne!(old,new);
+    assert_eq!(f.service.selected_conversation_id(),new);
+    f.service.submit("old-input","legacy text",vec![],3).unwrap();assert!(f.service.state.coordinator.inbox.is_empty());
+    let f=reopen_fixture(f);assert_eq!(f.service.default_conversation_id(),new);assert!(!f.service.state.conversations.contains_key(&old));
+}
+
+#[test]
+fn assistant_storage_unknown_and_held_questions_remain_scoped_deletion_blockers() {
+    let mut f=Fixture::new();let a=f.service.create_conversation("a",None,0).unwrap();let b=f.service.create_conversation("b",None,0).unwrap();
+    f.service.in_conversation(&a.id,|s|s.submit("pending","Check",vec![],1)).unwrap();f.service.tick(2).unwrap();
+    let op=f.op(Role::Coordinator);f.service.state.operations.get_mut(&op.id).unwrap().phase=OperationPhase::Unknown;
+    let result=f.service.storage_delete("clean",&[a.id.clone(),b.id.clone()]).unwrap();
+    assert_eq!(result["deletedConversationIds"],serde_json::json!([b.id]));assert_eq!(result["skipped"][0]["reason"],"pending_confirmation");
+    assert_eq!(f.service.state.operations[&op.id].phase,OperationPhase::Unknown);
+}
+
+#[test]
+fn unselected_handoff_keeps_personal_workspace_separate_and_command_replay_unchanged() {
+    let mut f=Fixture::new();
+    let workspace=f.root.path().join("workspace");
+    std::fs::create_dir(&workspace).unwrap();
+    let workspace=canonical_directory(&workspace).unwrap();
+    f.service.submit("legacy","查看项目",vec![workspace.clone()],0).unwrap();
+    f.service.tick(1).unwrap();
+    let original=f.op(Role::Coordinator);
+    f.observe(&original,ExecutionStatus::Completed(original.mapping.clone().unwrap(),"done".into()),"done",2);
+    f.service.submit("legacy","查看项目",vec![workspace.clone()],3).unwrap();
+    assert!(f.service.submit("legacy","changed text",vec![workspace.clone()],3).is_err());
+    f.service.submit("new","写一份通用报告",vec![workspace.clone()],3).unwrap();
+    f.service.tick(4).unwrap();
+    let request=f.service.executor.requests.last().unwrap();
+    let handoffs:serde_json::Value=serde_json::from_str(request.prompt.strip_prefix("User handoffs: ").unwrap().split('\n').next().unwrap()).unwrap();
+    assert_eq!(handoffs[0]["authorizedDirectories"],serde_json::json!([]));
+    let op=f.service.operations().into_iter().find(|o|o.id==request.operation_id).unwrap();
+    assert_eq!(handoffs[0]["personalWorkspace"],serde_json::json!(workspace));
+    assert_eq!(op.authorized_directories,vec![workspace.clone()]);
+    assert_eq!(f.service.executor.requests.len(),2);
+    let result=f.service.tool(op.mapping.unwrap(),"general-report",ToolCall::DispatchSession {
+        title:"Report".into(),prompt:"Write the requested report".into(),directory:workspace,writes:true,use_worktree:Some(false),model:None,
+    },5).unwrap();
+    assert_eq!(result["status"],"queued");
+}
+
+#[test]
+fn project_directory_tools_answer_in_place_without_creating_or_authorizing_jobs() {
+    use super::super::project_directory::DirectoryRequest;
+    let mut f=Fixture::new();
+    f.service.submit("query","帮我看看codex2项目",vec![],0).unwrap();
+    f.service.tick(1).unwrap();
+    let coordinator=f.op(Role::Coordinator);
+    let scope=coordinator.mapping.unwrap();
+    let request=DirectoryRequest::SearchProjects {query:"codex2".into(),limit:10,cursor:None};
+    let reply=f.service.tool(scope.clone(),"lookup",ToolCall::Directory(request.clone()),2).unwrap();
+    assert_eq!(reply["projects"][0]["directory"],"D:/codex2");
+    assert_eq!(f.service.tool(scope.clone(),"lookup",ToolCall::Directory(request),3).unwrap(),reply);
+    assert_eq!(f.service.executor.directory_queries,1);
+    assert_eq!(f.service.executor.requests.len(),1);
+    assert!(f.service.tasks().unwrap().is_empty());
+    assert!(f.service.jobs().unwrap().is_empty());
+    assert!(f.service.operations()[0].authorized_directories.is_empty());
+    assert!(f.service.tool(scope,"invalid",ToolCall::Directory(DirectoryRequest::SearchProjects {query:"x".into(),limit:31,cursor:None}),4).is_err());
+}
+
+#[test]
+fn project_directory_rc76_handoff_separates_catalog_selection_from_file_access() {
+    let mut f=Fixture::new();
+    for (n,message) in [(0,"帮我看看codex2项目"),(1,"看 D:/codex2")] {
+        f.service.submit(&format!("catalog-{n}"),message,vec![],n*4).unwrap();
+        f.service.tick(n*4+1).unwrap();
+        let request=f.service.executor.requests.last().unwrap();
+        assert_eq!(coordinator_handoffs(request)[0]["authorizedDirectories"],serde_json::json!([]));
+        for text in [&request.instructions,&request.prompt] {
+            assert!(text.contains("do not require authorizedDirectories"),"Catalog reads must explicitly be independent of file grants: {text}");
+            assert!(text.contains("explicit directory"),"A typed path must resolve a catalog candidate without a UI attachment");
+            assert!(text.contains("file") && text.contains("permission"),"File permission boundary must remain explicit");
+        }
+        assert!(request.instructions.contains("before summarizing"));
+        assert!(request.instructions.contains("internal authorization field names"));
+        let op=f.op(Role::Coordinator);
+        finish(&mut f,&op,n*4+2);
+    }
+    assert_eq!(f.service.executor.requests.len(),2);
+    assert!(f.service.tasks().unwrap().is_empty());
+}
+
+#[test]
+fn rc76_reply_style_selects_defaults_and_preserves_custom_or_formal_settings() {
+    let legacy=Settings {
+        personality:"先理解用户需求，阅读并审阅实际成果，再汇报结论、影响和建议，说明需要用户拍板的事项。".into(),
+        tone:"自然口语、简洁直接，像可靠的助理当面汇报，先说重点。".into(),..Settings::default()};
+    for (settings, conversational) in [
+        (Settings::default(),true),
+        (legacy,true),
+        (Settings {personality:"先理解我的需求，阅读并审阅成果，再给我结论和建议。".into(),tone:"自然口语、清楚直接。".into(),..Settings::default()},true),
+        (Settings {personality:"像身边的助理一样帮我整理和推进事情，看过成果后用易懂的话解释。".into(),tone:"亲切自然、轻松好懂。".into(),..Settings::default()},true),
+        (Settings {catchphrase:"好，我看看。".into(),..Settings::default()},true),
+        (Settings {personality:"正式的审计顾问".into(),..Settings::default()},false),
+        (Settings {tone:"正式、严谨，按事项分节说明".into(),..Settings::default()},false),
+    ] {
+        let mut f=Fixture::new();
+        f.service.update_settings("voice",settings.clone(),0).unwrap();
+        let op=f.submit();
+        let request=f.service.executor.requests.last().unwrap();
+        assert_eq!(request.instructions.contains("Default conversational style:"),conversational);
+        assert_eq!(request.instructions.contains("Use the user's chosen communication style"),!conversational);
+        assert!(request.instructions.contains("current user request takes priority"));
+        assert!(request.instructions.contains("real progress"));
+        assert!(request.instructions.contains("never split a sentence"));
+        assert!(request.instructions.contains("identity or ownership"));
+        assert!(!request.instructions.contains("then reply in a sentence or two"));
+        if conversational {
+            assert!(!request.instructions.contains("像可靠的助理当面汇报"));
+            assert!(request.instructions.contains("no fixed sentence count"));
+        } else {
+            assert!(request.instructions.contains(&settings.personality));
+            assert!(request.instructions.contains(&settings.tone));
+        }
+        assert_eq!(f.service.settings(),&settings,"Prompt selection must not rewrite stored settings");
+        finish(&mut f,&op,2);
+        let f=reopen_fixture(f);
+        assert_eq!(f.service.settings(),&settings);
+    }
+}
+
 fn reopen_fixture(f: Fixture) -> Fixture {
     let Fixture { root, service } = f;
     let native = service.executor.clone();
@@ -1877,6 +2071,9 @@ fn collaboration_idle_ticks_do_not_rewrite_durable_conversation() {
 
 #[derive(Clone, Default)]
 struct Fake {
+    thread_names: Vec<(String, String)>,
+    fail_thread_name: bool,
+    directory_queries: usize,
     project_grants: Vec<(PathBuf, bool)>,
     append_outcome: Option<AppendOutcome>,
     appends: Vec<(String, NativeMapping, String)>,
@@ -1887,11 +2084,15 @@ struct Fake {
     interrupts: Vec<NativeMapping>,
     queries: usize,
     lose_start: bool,
+    start_failure: Option<StartFailure>,
     lose_response: bool,
     lose_tool_response: bool,
 }
 impl Fake {
     fn launch(&mut self, req: StartRequest) -> Result<NativeMapping> {
+        if let Some(reason)=self.start_failure {
+            return Err(anyhow::anyhow!("upstream private credential=must-not-be-persisted").context(reason));
+        }
         let index = self.requests.len() + 1;
         let mapping = NativeMapping {
             host_generation: req.host_generation.clone(),
@@ -1910,6 +2111,16 @@ impl Fake {
     }
 }
 impl Executor for Fake {
+    fn name_thread_if_unnamed(&mut self, thread: &str, name: &str) -> Result<()> {
+        self.thread_names.push((thread.into(), name.into()));
+        ensure!(!self.fail_thread_name, "Naming temporarily unavailable");
+        Ok(())
+    }
+    fn directory(&mut self, request: super::super::project_directory::DirectoryRequest) -> Result<serde_json::Value> {
+        request.validate()?;
+        self.directory_queries+=1;
+        Ok(serde_json::json!({"projects":[{"directory":"D:/codex2","configStoreId":"profile"}],"readOnly":true}))
+    }
     fn validate_directory(&mut self, directory: &Path, writes: bool) -> Result<()> {
         let actual = canonical_directory(directory)?;
         ensure!(self.project_grants.iter().any(|(root, writable)| actual == *root && (!writes || *writable)), "Fake project grant missing");
@@ -2093,6 +2304,22 @@ fn coordinator_handoffs(request: &StartRequest) -> serde_json::Value {
     serde_json::from_str(line.strip_prefix("User handoffs: ").unwrap()).unwrap()
 }
 
+#[test]
+fn assistant_preflight_service_retains_safe_reason_without_native_error_text_or_dispatch_claim() {
+    let mut f=Fixture::new();
+    f.service.executor.start_failure=Some(StartFailure::ThreadNotIdle);
+    f.service.submit("review-diagnostic","Review original report",vec![],1).unwrap();
+    f.service.tick(2).unwrap();
+    let op=f.op(Role::Coordinator);
+    assert!(op.mapping.is_none());
+    let event=f.service.state.events.iter().find(|e|e.id==format!("ambiguous:{}",op.id)).unwrap();
+    assert_eq!(event.kind,"unknown");
+    assert_eq!(event.detail,"Native start requires reconciliation (ThreadNotIdle)");
+    assert!(!serde_json::to_string(&f.service.state).unwrap().contains("must-not-be-persisted"));
+    let reopened=reopen_fixture(f);
+    assert!(reopened.service.state.events.iter().any(|e|e.detail.ends_with("(ThreadNotIdle)")));
+}
+
 fn paused_unmapped_handoff(f: &mut Fixture, id: &str, roots: Vec<PathBuf>) -> Operation {
     f.service.submit(id, "Recover this exact original message", roots, 1).unwrap();
     f.service.executor.lose_start = true;
@@ -2129,6 +2356,26 @@ fn handoff_recovery_reuses_original_message_once_and_retains_original_operation(
     assert_eq!(handoffs[0]["authorizedDirectories"], serde_json::json!([root]));
     f.service.tick(8).unwrap();
     assert_eq!(f.service.executor.requests.len(), 2);
+}
+
+#[test]
+fn handoff_recovery_keeps_personal_workspace_without_relabeling_it_as_a_project() {
+    let mut f=Fixture::new();
+    std::fs::create_dir(f.root.path().join("workspace")).unwrap();
+    let workspace=canonical_directory(&f.root.path().join("workspace")).unwrap();
+    f.service.executor.project_grants.push((workspace.clone(),true));
+    let original=paused_unmapped_handoff(&mut f,"personal-handoff",vec![workspace.clone()]);
+    assert_eq!(f.service.coordinator_handoff_recovery_directories(&original.id).unwrap(),vec![workspace.clone()]);
+    f.service.resume_coordinator_handoff("personal-recovery",&original.id,4).unwrap();
+    f.service.resume_coordinator_handoff("personal-recovery",&original.id,4).unwrap();
+    f.service.tick(5).unwrap();
+    let handoffs=coordinator_handoffs(f.service.executor.requests.last().unwrap());
+    assert_eq!(handoffs[0]["authorizedDirectories"],serde_json::json!([]));
+    assert_eq!(handoffs[0]["personalWorkspace"],serde_json::json!(workspace));
+    assert_eq!(f.op(Role::Coordinator).authorized_directories,vec![workspace]);
+    assert_eq!(f.service.executor.requests.len(),2);
+    let foreign=serde_json::json!({"authorizedDirectories":[],"personalWorkspace":f.root.path().join("work")});
+    assert!(f.service.handoff_directories(&foreign).is_err());
 }
 
 #[test]
@@ -3324,6 +3571,7 @@ fn settings_and_explicit_memory_crud_survive_reopen_without_text_copies() {
     let settings = Settings {
         personality: "Patient".into(),
         tone: "Warm".into(),
+        catchphrase: "交给我。".into(),
         model: Some("host-known-model".into()),
         coordinator_model: None,
         effort: Some("high".into()),

@@ -2,15 +2,20 @@ package dev.codexpocket.app.data
 
 import kotlinx.serialization.json.*
 
-data class AssistantConversation(val id: String, val title: String, val createdAtMs: Long, val updatedAtMs: Long) {
+data class AssistantConversation(val id: String, val title: String, val createdAtMs: Long, val updatedAtMs: Long,
+    val folder: String? = null, val storagePath: String? = null, val legacy: Boolean = storagePath == null) {
     companion object {
         fun from(value: JsonObject): AssistantConversation? = value.string("id").takeIf(String::isNotBlank)?.let {
-            AssistantConversation(it, value.string("title").ifBlank { "新对话" }, value.number("createdAtMs"), value.number("updatedAtMs"))
+            AssistantConversation(it, value.string("title").ifBlank { "新对话" }, value.number("createdAtMs"), value.number("updatedAtMs"),
+                value.string("folder").takeIf(String::isNotBlank), value.string("storagePath").takeIf(String::isNotBlank),
+                value.flag("legacy", value.string("storagePath").isBlank()))
         }
     }
 }
 
-fun assistantConversationCreate() = AssistantAction("assistant/v2/conversation/create", buildJsonObject {})
+fun assistantConversationCreate(folder: String? = null) = AssistantAction("assistant/v2/conversation/create", buildJsonObject {
+    assistantStorageFolder(folder)?.let { put("folder", it) }
+})
 fun assistantConversationList() = AssistantAction("assistant/v2/conversation/list", buildJsonObject {})
 fun assistantConversationSelect(id: String) = AssistantAction("assistant/conversation/select", buildJsonObject { put("conversationId", id) })
 fun assistantConversationInterrupt(id: String, operationId: String): AssistantAction {

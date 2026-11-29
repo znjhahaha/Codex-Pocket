@@ -64,23 +64,21 @@ class AssistantScreenTest {
         assertTrue(bitmap.width > 0 && bitmap.height > 0)
     }
 
-    @Test fun legacyPreparationRetainsDraftAndOnlyBlocksSendingWhilePending() {
+    @Test fun legacyPreparationRetainsDraftAndKeepsSendingAvailableWhilePending() {
         val actions = mutableListOf<AssistantAction>()
         var state by mutableStateOf(AssistantUiState(AssistantSnapshot(enabled=false)))
         content({state},actions)
-        assertTrue("Opening an unprepared assistant must not prepare it", actions.isEmpty())
+        assertTrue("The repository owns automatic preparation", actions.isEmpty())
         compose.onNodeWithTag(AssistantDraft).performTextInput("保留草稿")
         compose.onNodeWithTag(AssistantSend).assertIsEnabled()
-        compose.onNodeWithTag("assistant-prepare").performClick()
-        assertEquals("assistant/prepare",actions.single().method)
-        assertTrue(actions.single().params.isEmpty())
+        compose.onNodeWithTag("assistant-prepare").assertDoesNotExist()
         compose.runOnIdle { state = state.copy(pendingActions=setOf("assistant/prepare")) }
         compose.onNodeWithTag(AssistantDraft).assertTextEquals("保留草稿")
-        compose.onNodeWithTag(AssistantSend).assertIsNotEnabled()
+        compose.onNodeWithTag(AssistantSend).assertIsEnabled()
         compose.runOnIdle { state = state.copy(pendingActions=emptySet()) }
         compose.onNodeWithTag(AssistantSend).assertIsEnabled()
         compose.onNodeWithTag(AssistantDraft).assertTextEquals("保留草稿")
-        assertEquals("No send is dispatched by preparation or its completion", 1, actions.size)
+        assertEquals("No send is dispatched by preparation or its completion", 0, actions.size)
         compose.onNodeWithText("服务已就绪").assertDoesNotExist()
         screenshot("disabled-prepare")
     }
@@ -95,12 +93,13 @@ class AssistantScreenTest {
         compose.onNodeWithText("请整理这个项目的待办").assertExists()
         scroll("assistant-message:a").assertExists()
         screenshot("chat-overview")
-        // The execution's result sits inside its task's card; the full text and the original thread are one page further.
-        compose.expandAssistantTask("t")
-        scroll("assistant-result:execution").assertIsDisplayed()
-        scroll("assistant-result-detail:execution").performClick()
-        scroll("assistant-thread:execution").performClick()
+        // Reading completed work opens its native conversation in one tap.
+        compose.scrollAssistantChatTo("assistant-work-open:t").performClick()
         assertEquals(listOf("r" to "native-task"),opens)
+        compose.onNodeWithTag("assistant-task-detail-page:t").assertDoesNotExist()
+        compose.onNodeWithTag("assistant-result:execution").assertDoesNotExist()
+        compose.onNodeWithTag(AssistantDraft).assertIsDisplayed()
+        assertTrue(actions.isEmpty())
         screenshot("chat-result")
     }
 
@@ -257,31 +256,31 @@ class AssistantScreenTest {
         val actions=mutableListOf<AssistantAction>()
         content({AssistantUiState(snapshot().copy(tasks=tasks,operations=listOf(op)))},actions)
         scroll("assistant-deny:paused-input").assertIsNotEnabled()
-        // Stopping is offered on the card of a task that can still be stopped, and waits for the confirmation.
-        compose.expandAssistantTask("queued")
-        scroll("assistant-job-stop:queued").performClick()
+        compose.onNodeWithTag("assistant-job-stop:queued").assertDoesNotExist()
+        compose.openAssistantWorkMenu("queued")
+        compose.onNodeWithTag("assistant-job-stop:queued").performClick()
         assertTrue(actions.isEmpty())
         compose.onNodeWithText("确认停止").performClick()
         assertEquals("assistant/task/pause",actions.last().method)
         assertEquals("queued",actions.last().params.string("taskId"))
-        compose.expandAssistantTask("paused")
+        compose.openAssistantWorkMenu("paused")
         compose.onNodeWithTag("assistant-job-stop:paused").assertDoesNotExist()
-        scroll("assistant-chat-task-open:paused").performClick()
-        compose.onAllNodes(SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsActions.ScrollToIndex)).onFirst().performScrollToNode(hasText("继续任务"))
-        compose.onNodeWithText("继续任务").performClick()
+        compose.onNodeWithText("继续",substring=false).performClick()
         assertEquals("assistant/task/resume",actions.last().method)
         assertEquals("paused",actions.last().params.string("taskId"))
-        compose.returnToAssistantChat()
-        // A task whose execution is being reconciled says so, and cannot be resumed until it is settled.
-        scroll("assistant-chat-task-toggle:uncertain").assert(hasText("待核对"))
-        compose.expandAssistantTask("uncertain")
-        scroll("assistant-chat-task-open:uncertain").performClick()
-        compose.onNodeWithText("继续任务").assertDoesNotExist()
-        compose.returnToAssistantChat()
-        compose.expandAssistantTask("failed")
-        scroll("assistant-chat-task-open:failed").performClick()
-        compose.onNodeWithText("继续任务").assertDoesNotExist()
-        assertEquals(2,actions.size)
+        // Reconciliation hides resume, even when the cached task says Paused.
+        scroll("assistant-work-open:uncertain").assert(hasText("待核对",substring=true))
+        compose.openAssistantWorkMenu("uncertain")
+        compose.onNodeWithText("继续",substring=false).assertDoesNotExist()
+        compose.onNodeWithText("重试",substring=false).assertDoesNotExist()
+        compose.onNodeWithTag("assistant-work-brief:uncertain").performClick()
+        compose.onNodeWithContentDescription("关闭").performClick()
+        compose.openAssistantWorkMenu("failed")
+        compose.onNodeWithText("继续",substring=false).assertDoesNotExist()
+        compose.onNodeWithText("重试",substring=false).assertIsEnabled().performClick()
+        assertEquals("assistant/v2/task/retry",actions.last().method)
+        assertEquals("failed",actions.last().params.string("taskId"))
+        assertEquals(3,actions.size)
     }
 
     @Test fun emptyInitialDirectoryAllowsExplicitHostDefaultAndEnable() {

@@ -48,15 +48,14 @@ val LocalAssistantArtifacts=staticCompositionLocalOf<AssistantArtifactSource?> {
             else->"文件内容尚未核验，可在原对话查看引用"
         },style=Pocket.type.bodySmall,color=if(artifact.availability in setOf("missing","unavailable")) c.warning else c.inkMuted)
         FlowRow(horizontalArrangement=Arrangement.spacedBy(4.dp)) {
-            AssistantCardAction("查看成果",{navigate("Artifact:${artifact.id}")},Modifier.testTag("assistant-artifact-open:${artifact.id}"))
-            artifact.taskId?.let {task -> AssistantCardAction("来源任务",{navigate("Task:$task")})}
+            AssistantCardAction("打开",{navigate("Artifact:${artifact.id}")},Modifier.testTag("assistant-artifact-open:${artifact.id}"))
         }
     }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable internal fun AssistantArtifactDetails(artifact:AssistantArtifact,state:AssistantUiState,canAct:Boolean,
-    act:(()->AssistantAction)->Unit,navigate:(String)->Unit,open:(String,String)->Unit) {
+    act:(()->AssistantAction)->Unit,navigate:(String)->Unit,open:(String,String)->Unit, embedded:Boolean = false) {
     val snapshot=state.snapshot ?: return
     val context=LocalContext.current
     val source=LocalAssistantArtifacts.current
@@ -64,18 +63,22 @@ val LocalAssistantArtifacts=staticCompositionLocalOf<AssistantArtifactSource?> {
     var loading by remember(artifact.id,source?.ownerKey) {mutableStateOf(false)}
     var downloaded by remember(artifact.id,source?.ownerKey) {mutableStateOf<File?>(null)}
     var feedback by rememberSaveable(artifact.id,source?.ownerKey) {mutableStateOf<String?>(null)}
+    var followup by rememberSaveable(artifact.id, artifact.version, source?.ownerKey) { mutableStateOf(false) }
+    var menu by remember { mutableStateOf(false) }
+    val anchor = rememberPAnchor()
+    var connectionFailed by remember(artifact.id,source?.ownerKey) {mutableStateOf(false)}
     val currentSource=rememberUpdatedState(source)
     val mayDownload=artifact.kind=="file" && artifact.availability=="available" && source!=null
     fun download(done:(File)->Unit) {
         val selected=source ?: return
         scope.launch {
-            loading=true;feedback=null
+            loading=true;feedback=null;connectionFailed=false
             try {
                 val file=downloaded ?: selected.file(artifact)
                 if(currentSource.value?.ownerKey!=selected.ownerKey) return@launch
                 downloaded=file;done(file)
             } catch(e:CancellationException) {throw e}
-            catch(_:Exception) {feedback="下载失败，已保留电脑上的成果快照，可重试。"}
+            catch(failure:Exception) {connectionFailed=connectionFailure(failure);feedback="下载失败，已保留电脑上的成果快照，可重试。"}
             finally {loading=false}
         }
     }
@@ -100,39 +103,54 @@ val LocalAssistantArtifacts=staticCompositionLocalOf<AssistantArtifactSource?> {
     }
     Column(Modifier.fillMaxWidth().testTag("assistant-artifact-preview:${artifact.id}"),verticalArrangement=Arrangement.spacedBy(12.dp)) {
         val c=Pocket.colors
-        Column(verticalArrangement=Arrangement.spacedBy(4.dp)) {
-            SelectionContainer {PText(artifact.name,style=Pocket.type.titleLarge)}
-            PText("版本 · ${artifact.version.take(12)}",style=Pocket.type.caption,color=c.inkMuted)
+        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+            PText(artifact.name,Modifier.weight(1f),style=Pocket.type.titleLarge,maxLines=2,overflow=TextOverflow.Ellipsis)
+            PIconButton(PocketIcons.MoreHoriz,"文件选项",{menu=true},Modifier.pocketAnchor(anchor).testTag("assistant-artifact-more"))
         }
-        if(artifact.canExportText) AssistantCard {MarkdownText(artifact.content.orEmpty(),"assistant:artifact:${artifact.id}")}
+        if(artifact.canExportText) {
+            if (embedded) MarkdownText(artifact.content.orEmpty(),"assistant:artifact:${artifact.id}")
+            else AssistantCard {MarkdownText(artifact.content.orEmpty(),"assistant:artifact:${artifact.id}")}
+        }
         else SelectionContainer {PText(artifact.uri ?: "此成果暂不可预览",style=Pocket.type.body,color=if(artifact.uri==null) c.inkMuted else c.ink)}
         if(artifact.kind=="file" && artifact.availability!="available") PText("这是原任务给出的文件引用，尚未获取内容。保存和分享文件需先通过电脑文件权限核验。",style=Pocket.type.bodySmall,color=c.inkMuted)
         if(loading) PLinearProgress(null)
-        if(artifact.kind=="file" && artifact.availability=="available" && source==null) PText("电脑已保存文件快照，当前客户端尚未接通下载。",style=Pocket.type.bodySmall,color=c.inkMuted)
-        if(mayDownload) FlowRow(horizontalArrangement=Arrangement.spacedBy(4.dp)) {
+        if(artifact.kind=="file" && artifact.availability=="available" && source==null) {
+            if (LocalConnectionLoading.current) PocketProgressStatus("正在连接电脑")
+            else PText("电脑已保存文件快照，当前客户端尚未接通下载。",style=Pocket.type.bodySmall,color=c.inkMuted)
+        }
+        if(mayDownload) {
             AssistantCardAction("预览",{download {file ->
                 runCatching {context.startActivity(Intent.createChooser(Intent(Intent.ACTION_VIEW).apply {setDataAndType(fileUri(file),artifact.mimeType);addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)},"预览成果"))}.onFailure {feedback="未找到可预览此类型的应用，可保存后打开。"}
             }},Modifier.testTag("assistant-file-preview"),enabled=!loading)
-            AssistantCardAction("保存",{download {saveFile.launch(artifact.name.substringAfterLast('/').substringAfterLast('\\').ifBlank {"成果"})}},Modifier.testTag("assistant-file-save"),enabled=!loading)
-            AssistantCardAction("分享",{download {file ->
-                runCatching {context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {type=artifact.mimeType;putExtra(Intent.EXTRA_STREAM,fileUri(file));addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)},"分享成果"))}.onFailure {feedback="无法打开分享"}
-            }},Modifier.testTag("assistant-file-share"),enabled=!loading)
         }
-        FlowRow(horizontalArrangement=Arrangement.spacedBy(4.dp)) {
-            if(artifact.canExportText) AssistantCardAction("保存",{save.launch("成果-${artifact.version.take(8)}.md")},Modifier.testTag("assistant-artifact-save"))
-            if(artifact.canExportText || artifact.safeWebUri!=null) AssistantCardAction("分享",{
+        artifact.safeWebUri?.let {url -> AssistantCardAction("打开链接",{runCatching {context.startActivity(Intent(Intent.ACTION_VIEW,android.net.Uri.parse(url)))}.onFailure {feedback="没有可打开此链接的应用"}})}
+        if(menu) PMenu("文件选项",{menu=false},anchor) {
+            if(mayDownload) {
+                PRow("保存",{menu=false;download {saveFile.launch(artifact.name.substringAfterLast('/').substringAfterLast('\\').ifBlank {"成果"})}},Modifier.testTag("assistant-file-save"),enabled=!loading)
+                PRow("分享",{menu=false;download {file ->
+                    runCatching {context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {type=artifact.mimeType;putExtra(Intent.EXTRA_STREAM,fileUri(file));addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)},"分享成果"))}.onFailure {feedback="无法打开分享"}
+                }},Modifier.testTag("assistant-file-share"),enabled=!loading)
+            }
+            if(artifact.canExportText) PRow("保存",{menu=false;save.launch("成果-${artifact.version.take(8)}.md")},Modifier.testTag("assistant-artifact-save"))
+            if(artifact.canExportText || artifact.safeWebUri!=null) PRow("分享",{
+                menu=false
                 feedback=runCatching {
                     val intent=Intent(Intent.ACTION_SEND).apply {type="text/plain";putExtra(Intent.EXTRA_TEXT,artifact.content ?: artifact.safeWebUri);putExtra(Intent.EXTRA_TITLE,artifact.name)}
                     context.startActivity(Intent.createChooser(intent,"分享成果"));null
                 }.getOrElse {"暂时无法打开分享"}
             },Modifier.testTag("assistant-artifact-share"))
-            artifact.safeWebUri?.let {url -> AssistantCardAction("打开链接",{runCatching {context.startActivity(Intent(Intent.ACTION_VIEW,android.net.Uri.parse(url)))}.onFailure {feedback="没有可打开此链接的应用"}})}
-            artifact.threadId?.let {thread -> AssistantCardAction("原对话",{open(snapshot.runtimeId.orEmpty(),thread)})}
-            artifact.taskId?.let {id -> AssistantCardAction("返回来源任务",{navigate("Task:$id")},Modifier.testTag("assistant-artifact-source-task"))}
+            val thread=artifact.threadId ?: artifact.taskId?.let {snapshot.job(it)?.threadId}
+            if(thread!=null) PRow("工作对话",{menu=false;open(snapshot.runtimeId.orEmpty(),thread)},Modifier.testTag("assistant-artifact-source-task"))
+            else artifact.taskId?.let {id -> PRow("工作对话",{menu=false;navigate("Task:$id")},Modifier.testTag("assistant-artifact-source-task"))}
+            if(artifact.taskId!=null) PRow("基于这个版本继续",{menu=false;followup=true},Modifier.testTag("assistant-artifact-followup:${artifact.id}"))
+            PText("版本 ${artifact.version.take(12)}",Modifier.padding(12.dp),style=Pocket.type.caption,color=c.inkMuted)
         }
-        feedback?.let {PText(it,style=Pocket.type.bodySmall,color=c.inkMuted)}
+        feedback?.let { if(connectionFailed && LocalConnectionLoading.current) PocketProgressStatus("正在连接电脑")
+            else PText(it,style=Pocket.type.bodySmall,color=c.inkMuted) }
         artifact.taskId?.let {id ->
-            snapshot.tasks.firstOrNull {it.id==id}?.let {task -> AssistantTaskFollowup(task,state,canAct && artifact.availability in setOf("available","external"),act,"基于成果「${artifact.name}」（版本 ${artifact.version}）继续。",artifact)}
+            snapshot.tasks.firstOrNull {it.id==id}?.let {task ->
+                if (followup) AssistantTaskFollowup(task,state,canAct && artifact.availability in setOf("available","external"),act,"基于成果「${artifact.name}」（版本 ${artifact.version}）继续。",artifact)
+            }
         }
     }
 }

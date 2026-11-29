@@ -290,7 +290,7 @@ class PocketClient internal constructor(private val connector: TransportConnecto
     private companion object {
         /** An actively streaming reply may take this many quiet windows in total. */
         const val QUIET_TIMEOUT_CAP = 6L
-        val ASSISTANT_READS = setOf("assistant/read", "assistant/project/read", "assistant/artifact/read")
+        val ASSISTANT_READS = setOf("assistant/read", "assistant/project/read", "assistant/artifact/read", "assistant/v2/conversation/list")
         val MUTATIONS = setOf("approvals/respond", "attachment/upload", "devices/revoke", "push/register", "push/unregister", "extensions/update", "thread/edit/revert",
               "session/preferences/update", "runtime/ensure", "thread/access/update", "thread/access/cancel", "thread/permissions/update", "threads/takeover")
         val NATIVE_READS = setOf("thread/read", "thread/list", "thread/loaded/list", "thread/turns/list", "thread/queue/list", "thread/items/list", "thread/goal/get", "project/list", "project/read", "model/list", "collaborationMode/list", "skills/list", "plugin/list")

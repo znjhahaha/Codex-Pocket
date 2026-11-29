@@ -53,7 +53,7 @@ class PocketTutorialTest {
         assertEquals("One scene to a chapter", TourScene.entries.toSet(), PocketTourChapters.map { it.scene }.toSet())
         assertEquals(PocketTourChapters.size, PocketTourChapters.map { it.scene }.distinct().size)
         val all = PocketTourChapters.joinToString(" ") { it.title + it.body + it.points.joinToString { point -> point.text } }
-        for (topic in listOf("配对", "执行位置", "SSH", "会话", "模型", "权限", "停止", "待处理", "计划", "通知", "铅笔", "助理", "记忆", "用量", "设置"))
+        for (topic in listOf("配对", "执行位置", "SSH", "会话", "模型", "权限", "停止", "待处理", "灵感", "计划", "通知", "铅笔", "助理", "记忆", "用量", "设置"))
             assertTrue("The tutorial says nothing about $topic", topic in all)
         PocketTourChapters.forEach { assertEquals("${it.title}: three points each", 3, it.points.size) }
     }

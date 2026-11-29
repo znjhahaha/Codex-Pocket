@@ -76,6 +76,120 @@ fn worktree_id(journal: &str) -> Result<String> {
     Ok(fingerprint(&journal)?.chars().take(32).collect())
 }
 
+// Projection over saved records only: no Store, Executor, native calls or Git reads.
+impl State {
+    fn job_root(&self, task: &Task, tasks: &[Task]) -> Option<String> {
+        if self.jobs.contains_key(&task.id) { return Some(task.id.clone()); }
+        collaboration::anonymous_lineage_root(task, |id| {
+            tasks.iter().find(|task| task.id == id).cloned().context("Continuation task not found")
+        }).ok().filter(|root| self.jobs.contains_key(root))
+    }
+    fn job_tasks<'a>(&self, root: &str, tasks: &'a [Task]) -> Vec<&'a Task> {
+        tasks
+            .iter()
+            .filter(|task| self.job_root(task, tasks).as_deref() == Some(root))
+            .collect()
+    }
+    fn job_head(&self, root: &str, tasks: &[Task]) -> Option<Task> {
+        self.job_tasks(root, tasks).last().map(|task| (*task).clone())
+    }
+    fn job_status(&self, head: &Task) -> String {
+        let operations = self
+            .operations
+            .values()
+            .filter(|o| o.task_id.as_deref() == Some(&head.id));
+        let (mut stopping, mut unknown) = (false, head.reconciliation_required);
+        for o in operations {
+            stopping |= o.suspended
+                && o.phase.live()
+                && !self.released_generations.contains(&o.expected_generation);
+            unknown |= o.phase == OperationPhase::Unknown;
+        }
+        if stopping {
+            "stop_requested".into()
+        } else if unknown {
+            "needs_verification".into()
+        } else {
+            serde_json::to_value(head.status)
+                .ok()
+                .and_then(|v| v.as_str().map(str::to_owned))
+                .unwrap_or_default()
+        }
+    }
+    fn job_settled(&self, root: &str, tasks: &[Task]) -> bool {
+        let members = self.job_tasks(root, tasks);
+        let ids: Vec<&str> = members.iter().map(|task| task.id.as_str()).collect();
+        let owns = |id: Option<&str>| id.is_some_and(|id| ids.contains(&id));
+        members.iter().all(|task| {
+            task.active_run_id.is_none()
+                && !task.reconciliation_required
+                && (terminal(task.status) || task.status == TaskStatus::Paused)
+        }) && !self.operations.values().any(|o| {
+            owns(o.task_id.as_deref())
+                && o.phase.live()
+                && !self.released_generations.contains(&o.expected_generation)
+        }) && !self.collaboration.deliveries.values().any(|d| {
+            owns(d.task_id.as_deref())
+                && !d.cancelled
+                && matches!(d.status.as_str(), "queued" | "sending" | "unknown")
+        })
+    }
+    fn job_thread(&self, root: &str, tasks: &[Task]) -> Option<String> {
+        let members: Vec<&str> = self
+            .job_tasks(root, tasks)
+            .iter()
+            .map(|task| task.id.as_str())
+            .collect();
+        self
+            .operations
+            .values()
+            .filter(|o| o.task_id.as_deref().is_some_and(|id| members.contains(&id)))
+            .filter_map(|o| o.mapping.as_ref().map(|m| m.thread_id.clone()))
+            .last()
+    }
+    fn job_view(&self, root: &str, tasks: &[Task]) -> Result<Value> {
+        let job = self.jobs.get(root).context("Job not found")?;
+        let head = self.job_head(root, tasks).context("Job has no task")?;
+        let changed = job.diff_stats.is_some_and(|stats| stats.files > 0);
+        Ok(json!({
+            "taskId": root,
+            "title": job.title,
+            "directory": job.source_directory.as_ref().unwrap_or(&head.directory),
+            "writes": head.writes,
+            "status": self.job_status(&head),
+            "activeTaskId": head.id,
+            "threadId": self.job_thread(root, tasks),
+            "model": job.model,
+            "workspaceMode": job.mode(),
+            "modeReason": job.mode_reason,
+            "branch": job.worktree.as_ref().map(|tree| &tree.branch),
+            "diffStats": job.diff_stats,
+            "readyToMerge": job.worktree.is_some() && job.merged_at_ms.is_none()
+                && job.discarded_at_ms.is_none() && changed && self.job_settled(root, tasks),
+            "lastMerge": job.last_merge,
+            "mergedAtMs": job.merged_at_ms,
+            "discardedAtMs": job.discarded_at_ms,
+            "createdAtMs": job.created_at_ms,
+            "detail": head.detail.as_deref().map(|d| collaboration::clip_bytes(d, 1000)),
+        }))
+    }
+    fn job_views(&self, tasks: &[Task]) -> Result<Vec<Value>> {
+        tasks.iter().filter(|task| self.jobs.contains_key(&task.id))
+            .map(|task| self.job_view(&task.id, tasks)).collect()
+    }
+}
+
+/// Read the same public job fields from the existing service schema, without
+/// opening a Service or migrating its state. Pre-job schemas have no job cards.
+pub(crate) fn retained_job_views(value: &Value) -> Result<Vec<Value>> {
+    if value.get("jobs").is_none() || value["jobs"].as_object().is_some_and(|jobs| jobs.is_empty()) {
+        return Ok(Vec::new());
+    }
+    let state: State = serde_json::from_value(value.clone())?;
+    let tasks: Vec<Task> = serde_json::from_value(value["tasks"].clone())?;
+    state.job_views(&tasks)
+}
+
 impl<E: Executor> AssistantService<E> {
     /// The job a task belongs to: its own id for a dispatched job, the root for a follow-up.
     pub(super) fn job_root(&self, task: &Task) -> Option<String> {
@@ -98,15 +212,33 @@ impl<E: Executor> AssistantService<E> {
         self.job_of_operation(op)
             .and_then(|root| self.state.jobs.get(&root)?.model.clone())
     }
-    fn job_tasks<'a>(&self, root: &str, tasks: &'a [Task]) -> Vec<&'a Task> {
-        tasks
-            .iter()
-            .filter(|task| self.job_root(task).as_deref() == Some(root))
-            .collect()
+    /// Backfill retained jobs and name new ones from their existing short title.
+    /// A continuation keeps its original job title; no prompt or preview becomes a name.
+    pub(super) fn name_one_job_thread(&mut self, now: i64) {
+        let mut candidates = self.state.operations.values().filter_map(|op| {
+            if op.role != Role::Execution || self.conversation_deleted("operation", &op.id) { return None; }
+            let thread = &op.mapping.as_ref()?.thread_id;
+            if self.named_job_threads.contains(thread) || self.job_name_retry_at.get(thread).is_some_and(|at| now < *at) { return None; }
+            let root = self.job_of_operation(op)?;
+            let job = self.state.jobs.get(&root)?;
+            let name = job.title.split_whitespace().collect::<Vec<_>>().join(" ");
+            if name.is_empty() { return None; }
+            Some((job.created_at_ms, root, thread.clone(), name))
+        }).collect::<Vec<_>>();
+        candidates.sort();
+        let Some((_, _, thread, name)) = candidates.into_iter().next() else { return };
+        // The executor preserves any native name and journals the metadata effect.
+        // A naming error cannot change a job's phase or replay its start request.
+        if self.executor.name_thread_if_unnamed(&thread, &name).is_ok() {
+            self.named_job_threads.insert(thread.clone());
+            self.job_name_retry_at.remove(&thread);
+        } else {
+            self.job_name_retry_at.insert(thread, now.saturating_add(30_000));
+        }
     }
     /// The newest task of a job: the one a correction or a stop has to reach.
     fn job_head(&self, root: &str, tasks: &[Task]) -> Option<Task> {
-        self.job_tasks(root, tasks).last().map(|task| (*task).clone())
+        self.state.job_head(root, tasks)
     }
     fn resolve_job(&self, task_id: &str) -> Result<(String, Task)> {
         let named = self.store.task(task_id).context("Job not found")?;
@@ -135,96 +267,38 @@ impl<E: Executor> AssistantService<E> {
             .and_then(|root| self.state.jobs.get(&root)?.source_directory.clone())
             .unwrap_or(task.directory))
     }
-    fn job_status(&self, head: &Task) -> String {
-        let operations = self
-            .state
-            .operations
-            .values()
-            .filter(|o| o.task_id.as_deref() == Some(&head.id));
-        let (mut stopping, mut unknown) = (false, head.reconciliation_required);
-        for o in operations {
-            stopping |= o.suspended
-                && o.phase.live()
-                && !self.state.released_generations.contains(&o.expected_generation);
-            unknown |= o.phase == OperationPhase::Unknown;
+    /// Exact retained job scope for an explicit continuation, never a project grant.
+    pub fn job_continuation(&self, task_id:&str)->Result<Option<(String,PathBuf,PathBuf,bool)>> {
+        let task=self.store.task(task_id)?;
+        let Some(root)=self.job_root(&task) else {return Ok(None)};
+        self.ensure_job_workspace(&task)?;
+        let tasks=self.store.tasks()?;
+        let members=self.state.job_tasks(&root,&tasks);
+        ensure!(members.iter().all(|t|t.directory==task.directory && t.writes==task.writes),"Job continuation scope changed");
+        let ids=members.iter().map(|t|t.id.as_str()).collect::<std::collections::BTreeSet<_>>();
+        let mut threads=std::collections::BTreeSet::new();
+        for op in self.state.operations.values().filter(|o|o.task_id.as_deref().is_some_and(|id|ids.contains(id))) {
+            if let Some(mapping)=&op.mapping {
+                ensure!(op.role==Role::Execution && matches!(op.phase,OperationPhase::Completed|OperationPhase::Failed)
+                    && op.question.is_none() && op.held_inputs.iter().all(|q|q.resolution==HeldInputResolution::Resolved),
+                    "Job continuation still has active or unresolved work");
+                threads.insert(mapping.thread_id.clone());
+            }
         }
-        if stopping {
-            "stop_requested".into()
-        } else if unknown {
-            "needs_verification".into()
-        } else {
-            serde_json::to_value(head.status)
-                .ok()
-                .and_then(|v| v.as_str().map(str::to_owned))
-                .unwrap_or_default()
-        }
+        ensure!(threads.len()<=1,"Job has ambiguous native continuation identity");
+        Ok(threads.into_iter().next().map(|thread|(thread,
+            self.state.jobs[&root].source_directory.clone().unwrap_or(task.directory.clone()),task.directory,task.writes)))
     }
     /// Every task of the job has a known, final outcome and nothing is on its way to it.
     fn job_settled(&self, root: &str, tasks: &[Task]) -> bool {
-        let members = self.job_tasks(root, tasks);
-        let ids: Vec<&str> = members.iter().map(|task| task.id.as_str()).collect();
-        let owns = |id: Option<&str>| id.is_some_and(|id| ids.contains(&id));
-        members.iter().all(|task| {
-            task.active_run_id.is_none()
-                && !task.reconciliation_required
-                && (terminal(task.status) || task.status == TaskStatus::Paused)
-        }) && !self.state.operations.values().any(|o| {
-            owns(o.task_id.as_deref())
-                && o.phase.live()
-                && !self.state.released_generations.contains(&o.expected_generation)
-        }) && !self.state.collaboration.deliveries.values().any(|d| {
-            owns(d.task_id.as_deref())
-                && !d.cancelled
-                && matches!(d.status.as_str(), "queued" | "sending" | "unknown")
-        })
-    }
-    fn job_thread(&self, root: &str, tasks: &[Task]) -> Option<String> {
-        let members: Vec<&str> = self
-            .job_tasks(root, tasks)
-            .iter()
-            .map(|task| task.id.as_str())
-            .collect();
-        self.state
-            .operations
-            .values()
-            .filter(|o| o.task_id.as_deref().is_some_and(|id| members.contains(&id)))
-            .filter_map(|o| o.mapping.as_ref().map(|m| m.thread_id.clone()))
-            .last()
+        self.state.job_settled(root, tasks)
     }
     fn job_view(&self, root: &str, tasks: &[Task]) -> Result<Value> {
-        let job = self.state.jobs.get(root).context("Job not found")?;
-        let head = self.job_head(root, tasks).context("Job has no task")?;
-        let changed = job.diff_stats.is_some_and(|stats| stats.files > 0);
-        Ok(json!({
-            "taskId": root,
-            "title": job.title,
-            "directory": job.source_directory.as_ref().unwrap_or(&head.directory),
-            "writes": head.writes,
-            "status": self.job_status(&head),
-            "activeTaskId": head.id,
-            "threadId": self.job_thread(root, tasks),
-            "model": job.model,
-            "workspaceMode": job.mode(),
-            "modeReason": job.mode_reason,
-            "branch": job.worktree.as_ref().map(|tree| &tree.branch),
-            "diffStats": job.diff_stats,
-            "readyToMerge": job.worktree.is_some() && job.merged_at_ms.is_none()
-                && job.discarded_at_ms.is_none() && changed && self.job_settled(root, tasks),
-            "lastMerge": job.last_merge,
-            "mergedAtMs": job.merged_at_ms,
-            "discardedAtMs": job.discarded_at_ms,
-            "createdAtMs": job.created_at_ms,
-            "detail": head.detail.as_deref().map(|d| collaboration::clip_bytes(d, 1000)),
-        }))
+        self.state.job_view(root, tasks)
     }
     /// Every job, oldest first, for the phone's task list and cards.
     pub fn jobs(&self) -> Result<Vec<Value>> {
-        let tasks = self.store.tasks()?;
-        tasks
-            .iter()
-            .filter(|task| self.state.jobs.contains_key(&task.id))
-            .map(|task| self.job_view(&task.id, &tasks))
-            .collect()
+        self.state.job_views(&self.store.tasks()?)
     }
     /// Active jobs first, then the most recently settled ones.
     fn recent_jobs(&self, limit: usize, settled: usize) -> Result<Vec<Value>> {
@@ -418,8 +492,7 @@ impl<E: Executor> AssistantService<E> {
         Ok(json!(self.recent_jobs(limit, limit)?))
     }
 
-    /// What the coordinator learns when a job's native turn ends: a bounded summary, never
-    /// the transcript, command output or a long stack trace.
+    /// A bounded notice locates the full retained outputs; it is not a review.
     pub(super) fn job_settlement(&mut self, op: &Operation, kind: &str, result: &str) -> Result<Option<String>> {
         let Some(root) = self.job_of_operation(op) else {
             return Ok(None);
@@ -443,6 +516,10 @@ impl<E: Executor> AssistantService<E> {
             json!({
                 "kind": "job_settled",
                 "taskId": root,
+                "operationId": op.id,
+                "resultArtifactId": format!("result:{}",op.id),
+                "resultArtifactVersion": op.id,
+                "reviewRequired": true,
                 "threadId": op.mapping.as_ref().map(|m| &m.thread_id),
                 "title": title,
                 "status": status,

@@ -31,7 +31,7 @@ enum class AssistantOperationPhase { Unknown, Running, Waiting, Paused, Complete
 enum class AssistantQuestionKind { Input, Approval, Unknown }
 data class AssistantNotifications(val completed: Boolean = true, val failed: Boolean = true, val waitingUser: Boolean = true)
 data class AssistantSettings(val personality: String = "", val tone: String = "", val model: String? = null, val timezone: String = "Asia/Shanghai", val notifications: AssistantNotifications = AssistantNotifications(),
-    val coordinatorModel: String? = null, val effort: String? = null, val coordinatorEffort: String? = null)
+    val coordinatorModel: String? = null, val effort: String? = null, val coordinatorEffort: String? = null, val catchphrase: String = "")
 data class AssistantTask(val id: String, val prompt: String, val status: AssistantTaskStatus, val activeRunId: String?, val reconciliationRequired: Boolean, val detail: String?, val assignment: AssistantAssignment? = null, val conversationId: String? = null)
 data class AssistantQuestion(val requestId: String, val kind: AssistantQuestionKind, val text: String)
 data class AssistantOperation(val id: String, val role: String, val taskId: String?, val phase: AssistantOperationPhase, val suspended: Boolean, val threadId: String?, val question: AssistantQuestion?, val result: String?, val heldInputs:List<AssistantHeldInput> = emptyList(),
@@ -78,27 +78,58 @@ data class AssistantSnapshot(val enabled: Boolean? = null, val runtimeId: String
     val memoryUsage:Map<String,List<String>> = emptyMap(), val memoryDisabledTasks:List<String> = emptyList(),
     val protocolVersion:Int = 1,val acceptingMessages:Boolean? = null,val domain:AssistantDomain? = null,
     val jobs:List<AssistantJob> = emptyList(), val scopeId: String? = null, val selectedRuntimeId: String? = null,
-    val conversationId: String? = null, val activeCoordinatorOperationId: String? = null) {
-    val prepReady get() = preparationStatus in setOf(null,"ready") && errorCode.isNullOrBlank()
-    val prepared get() = if(protocolVersion>=2) enabled==true && ready==true && acceptingMessages==true else enabled==true && ready==true && prepReady && recoveries.isEmpty() && (startupStages.isEmpty() ||
-        listOf("runtime","account","capabilities","coordinator").all {id -> startupStages.firstOrNull {it.id==id}?.status in setOf("ready","paused")})
-    val preparationIssue: String? get() = when {
-        preparationStatus == "idle" && errorCode.isNullOrBlank() -> null
-        protocolVersion>=2 && prepared -> null
-        dispatchInFlight && errorCode.isNullOrBlank() -> null
-        recoveries.isNotEmpty() -> "请先结束待恢复的原操作，再继续与助理对话"
+    val conversationId: String? = null, val activeCoordinatorOperationId: String? = null,
+    val defaultFolder: String? = null) {
+    private val environmentStagesReady get() = listOf("runtime", "account", "capabilities").all { id ->
+        startupStages.any { it.id == id && it.status == "ready" }
+    }
+    private val retainedRequestNeedsResponse get() = errorCode == "retained_native_request_requires_response"
+    // RC65 can report a blocked coordinator while its CLI, account and capabilities are all ready.
+    // A known original-request recovery is not an installation or environment failure.
+    private val recoveryOnlyBlock get() = ready == true && preparationStatus == "ready" && environmentStagesReady &&
+        retainedRequestNeedsResponse
+    val prepReady get() = preparationStatus in setOf(null,"ready") && (errorCode.isNullOrBlank() || recoveryOnlyBlock)
+    private val coordinatorReconciling get() = startupStages.any { it.id == "coordinator" && it.status == "reconciling" }
+    // RC58 labelled worker reconciliation as a Host failure. Only the complete,
+    // positive environment evidence permits interpreting that specific error as waiting.
+    private val legacyReconciliation get() = coordinatorReconciling && listOf("runtime", "account", "capabilities").all { id ->
+        startupStages.any { it.id == id && it.status == "ready" }
+    }
+    val preparationFailure: String? get() = when {
         errorCode=="assistant_missing_cli" || preparationStatus=="missing_cli" -> "电脑端尚未找到 Codex CLI，请安装或定位 CLI 后重试"
         errorCode=="assistant_missing_config" || preparationStatus in setOf("config","missing_config") -> "电脑端 Codex 配置尚未就绪，请修复配置后重试"
         errorCode=="assistant_needs_login" || preparationStatus=="needs_login" -> "请在电脑端登录 Codex 后重试"
+        errorCode=="assistant_account_unavailable" -> "请在电脑端检查当前账号或自定义提供商配置后重试"
         errorCode=="assistant_model_unavailable" -> "所选模型暂未确认可用，已保留选择；请更换模型或选择跟随默认后重试"
         errorCode=="assistant_restore_failed" -> "助理恢复未完成，请重试准备"
         errorCode=="assistant_unavailable_on_device" -> "助理暂不支持在此手机上运行，请切换到电脑或 SSH 主机后使用"
-        errorCode=="assistant_preparing" || preparationStatus in setOf("preparing","starting") -> "助理正在准备，草稿会保留"
+        recoveryOnlyBlock -> null
+        startupStages.any { it.status == "blocked" } -> startupStages.first { it.status == "blocked" }.let {
+            it.recoveryText ?: "${it.label}尚未就绪，请在电脑端检查后重试"
+        }
+        legacyReconciliation && errorCode in setOf(null, "", "service_reconciliation_required", "assistant_runtime_unavailable") -> null
+        errorCode in setOf("assistant_preparing", "service_reconciliation_required") -> null
         !errorCode.isNullOrBlank() || preparationStatus=="recoverable_error" -> "助理准备遇到问题，请检查电脑端后重试"
-        !prepReady -> "助理准备状态尚未确认，请重试"
-        ready==false -> "助理正在准备，可保留草稿并重试"
         else -> null
     }
+    /** Environment readiness only; message admission and original-turn recovery have their own gate. */
+    val prepared get() = preparationFailure == null && enabled==true && ready==true && prepReady &&
+        (protocolVersion>=2 || startupStages.isEmpty() ||
+            listOf("runtime","account","capabilities").all {id -> startupStages.firstOrNull {it.id==id}?.status in setOf("ready","paused")})
+    val preparationIssue: String? get() = preparationFailure
+    val messageWaiting: String? get() = when {
+        retainedRequestNeedsResponse || (protocolVersion < 2 && recoveries.isNotEmpty()) -> "请先结束待恢复的原操作，再继续与助理对话"
+        prepared && protocolVersion >= 2 && !canStartIndependentMessage() -> "正在等待电脑确认消息接收状态"
+        prepared && protocolVersion < 2 && coordinatorReconciling -> "正在核对运行状态"
+        else -> null
+    }
+    val preparationWaiting: String? get() = when {
+        prepared || preparationFailure != null -> null
+        coordinatorReconciling || errorCode == "service_reconciliation_required" || recoveries.isNotEmpty() -> "正在核对运行状态"
+        else -> "正在启动助理"
+    }
+    val needsAutomaticPreparation get() = !prepared && preparationFailure == null && fresh != false && !dispatchInFlight &&
+        paused != true && (preparationStatus == "idle" || (preparationStatus == null && enabled == false))
     val preparationRetryLabel get() = when(preparationStatus) {
         "needs_login" -> "登录后重试"; "missing_cli" -> "安装后重试"; "config", "missing_config" -> "修复后重试"; else -> "重试准备"
     }
@@ -121,6 +152,7 @@ data class AssistantSnapshot(val enabled: Boolean? = null, val runtimeId: String
     companion object {
         fun from(o: JsonObject): AssistantSnapshot = AssistantSnapshot(
             scopeId=o.assistantText("scopeId"), conversationId=o.assistantText("conversationId"), activeCoordinatorOperationId=o.assistantText("activeCoordinatorOperationId"),
+            defaultFolder=o.assistantText("defaultFolder"),
             selectedRuntimeId=o.assistantText("selectedRuntimeId"),
             protocolVersion=(o.assistantLong("protocolVersion") ?: 1).toInt(),
             acceptingMessages=o.assistantBoolean("acceptingMessages"),
@@ -150,7 +182,7 @@ data class AssistantSnapshot(val enabled: Boolean? = null, val runtimeId: String
             settings = (o["settings"] as? JsonObject)?.let { s ->
                 val n = s["notifications"] as? JsonObject
                 if (s.assistantText("personality") == null || s.assistantText("tone") == null || s.assistantText("timezone") == null || n == null || listOf("completed", "failed", "waiting_user").any { n.assistantBoolean(it) == null }) null
-                else AssistantSettings(s.assistantText("personality")!!, s.assistantText("tone")!!, s.assistantText("model"), s.assistantText("timezone")!!, AssistantNotifications(n.flag("completed"), n.flag("failed"), n.flag("waiting_user")), s.assistantText("coordinator_model"), s.assistantText("effort"), s.assistantText("coordinator_effort"))
+                else AssistantSettings(s.assistantText("personality")!!, s.assistantText("tone")!!, s.assistantText("model"), s.assistantText("timezone")!!, AssistantNotifications(n.flag("completed"), n.flag("failed"), n.flag("waiting_user")), s.assistantText("coordinator_model"), s.assistantText("effort"), s.assistantText("coordinator_effort"), s.assistantText("catchphrase").orEmpty())
             },
             tasks = o.assistantObjects("tasks").mapNotNull { t -> t.assistantText("id")?.let { id ->
                 AssistantTask(id, t.assistantText("prompt").orEmpty(), when (t.assistantText("status")) {
@@ -186,7 +218,10 @@ data class AssistantUiState(val snapshot: AssistantSnapshot? = null, val message
     val liveJobStages: Map<String, AssistantLiveJobStage> = emptyMap(), val lastStreamEpoch: String? = null, val lastStreamSequence: Long = 0,
     /** Stream bookkeeping, not for display: a local frame counter and the revisions at which held entries ended. */
     val streamRevision: Long = 0, val streamCoordinatorEnd: Long = 0, val streamJobEnds: Map<String, Long> = emptyMap(),
-    val selectedConversationId: String? = null, val conversations: List<AssistantConversation> = emptyList())
+    val selectedConversationId: String? = null, val conversations: List<AssistantConversation> = emptyList(),
+    val preparationError: String? = null, val streamingCoordinatorMessages: List<AssistantLiveMessage>? = null) {
+    val preparationFailure get() = snapshot?.preparationFailure ?: preparationError?.takeUnless { snapshot?.prepared == true }
+}
 data class AssistantScheduleDraft(val prompt: String = "", val kind: String = "Once", val date: String = "", val time: String = "09:00", val weekday: Int = 0, val intervalMinutes: String = "60", val timezone: String = "Asia/Shanghai", val writes: Boolean = false)
 object AssistantActions {
     private fun payload(method: String, runtime: String, fields: JsonObjectBuilder.() -> Unit = {}): AssistantAction {
@@ -197,8 +232,8 @@ object AssistantActions {
         require(after >= 0 && (before == null || before >= 0) && (limit == null || limit in 1..100))
         return AssistantAction("assistant/read",buildJsonObject {put("after",after);before?.let {put("before",it)};limit?.let {put("limit",it)};taskId?.let {bounded(it,256,"缺少任务标识");put("taskId",it)}})
     }
-    fun prepare() = AssistantAction("assistant/prepare", buildJsonObject {})
-    fun enable(runtime: String) = payload("assistant/enable",runtime)
+    fun prepare(folder: String? = null) = AssistantAction("assistant/prepare", buildJsonObject { assistantStorageFolder(folder)?.let { put("folder", it) } })
+    fun enable(runtime: String, folder: String? = null) = payload("assistant/enable",runtime) { assistantStorageFolder(folder)?.let { put("folder", it) } }
     fun pause(runtime: String) = payload("assistant/pause",runtime)
     fun resume(runtime: String) = payload("assistant/resume",runtime)
     fun resumeHandoff(runtime: String, operation: String): AssistantAction {
@@ -240,12 +275,14 @@ object AssistantActions {
     /** `stored` is what the computer last reported: a coordinator model it already holds may be sent back unchanged even when the catalogue no longer lists it. */
     fun settings(runtime: String, settings: AssistantSettings, models: List<NativeModel>, stored: AssistantSettings? = null): AssistantAction {
         bounded(settings.personality,8192,"人格描述不能为空，最多 8KiB");bounded(settings.tone,2048,"语气不能为空，最多 2KiB")
+        validateCatchphrase(settings.catchphrase)
         bounded(settings.timezone,256,"请输入有效时区");require(runCatching {ZoneId.of(settings.timezone)}.isSuccess) {"时区名称无效"}
         require(settings.model == null || models.any {it.model == settings.model}) {"当前模型未在电脑传入目录中确认"}
         require(settings.coordinatorModel == null || settings.coordinatorModel == stored?.coordinatorModel || models.any {it.model == settings.coordinatorModel}) {"助理自身模型未在电脑传入目录中确认"}
         return payload("assistant/settings/update",runtime) {put("settings",buildJsonObject {
             put("personality",settings.personality);put("tone",settings.tone);put("model",settings.model?.let(::JsonPrimitive) ?: JsonNull);put("timezone",settings.timezone)
             settings.coordinatorModel?.let {put("coordinator_model",it)}
+            settings.catchphrase.takeIf(String::isNotEmpty)?.let { put("catchphrase", it) }
             put("notifications",buildJsonObject {put("completed",settings.notifications.completed);put("failed",settings.notifications.failed);put("waiting_user",settings.notifications.waitingUser)})
         })}
     }
@@ -262,14 +299,23 @@ object AssistantActions {
         }) }
     }
     /** A settings page owns preferences only. Its stale draft cannot overwrite model selection. */
-    fun preferences(runtime: String, settings: AssistantSettings): AssistantAction {
-        bounded(settings.personality,8192,"人格描述不能为空，最多 8KiB")
-        bounded(settings.tone,2048,"语气不能为空，最多 2KiB")
-        require(runCatching {ZoneId.of(settings.timezone)}.isSuccess) {"时区名称无效"}
+    fun preferences(runtime: String, settings: AssistantSettings,
+        fields: Set<String> = setOf("personality", "tone", "timezone", "notifications")): AssistantAction {
+        require(fields.all { it in setOf("personality", "tone", "catchphrase", "timezone", "notifications") })
+        if ("personality" in fields) bounded(settings.personality,8192,"角色定位不能为空，最多 8KiB")
+        if ("tone" in fields) bounded(settings.tone,2048,"说话风格不能为空，最多 2KiB")
+        if ("catchphrase" in fields) validateCatchphrase(settings.catchphrase)
+        if ("timezone" in fields) require(runCatching {ZoneId.of(settings.timezone)}.isSuccess) {"时区名称无效"}
         return payload("assistant/settings/update",runtime) {put("patch",buildJsonObject {
-            put("personality",settings.personality); put("tone",settings.tone); put("timezone",settings.timezone)
-            put("notifications",buildJsonObject {put("completed",settings.notifications.completed);put("failed",settings.notifications.failed);put("waiting_user",settings.notifications.waitingUser)})
+            if ("personality" in fields) put("personality",settings.personality)
+            if ("tone" in fields) put("tone",settings.tone)
+            if ("catchphrase" in fields) put("catchphrase",settings.catchphrase)
+            if ("timezone" in fields) put("timezone",settings.timezone)
+            if ("notifications" in fields) put("notifications",buildJsonObject {put("completed",settings.notifications.completed);put("failed",settings.notifications.failed);put("waiting_user",settings.notifications.waitingUser)})
         })}
+    }
+    private fun validateCatchphrase(value: String) {
+        require('\u0000' !in value && value.toByteArray(Charsets.UTF_8).size <= 1024) {"口癖最多 1024 UTF-8 字节，不能包含空字符"}
     }
     fun memoryAdd(runtime: String, text: String): AssistantAction { bounded(text,16384,"记忆不能为空，最多 16KiB");return payload("assistant/memory/add",runtime) {put("text",text)} }
     fun memoryEdit(runtime: String, id: String, text: String): AssistantAction {bounded(id,256,"缺少记忆标识");bounded(text,16384,"记忆不能为空，最多 16KiB");return payload("assistant/memory/update",runtime) {put("memoryId",id);put("text",text)} }

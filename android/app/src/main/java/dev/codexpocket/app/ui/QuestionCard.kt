@@ -259,7 +259,7 @@ internal fun QuestionStatus(phase: QuestionPhase, enabled: Boolean = true) {
         QuestionPhase.Confirmed -> "原生已确认答案"
         QuestionPhase.AnsweredElsewhere -> "已在其他端回答"
         QuestionPhase.Cancelled -> "问题已取消"
-        QuestionPhase.Offline -> "离线 · 重新连接后提交"
+        QuestionPhase.Offline -> if (LocalConnectionLoading.current) "正在连接电脑 · 回答已保留" else "离线 · 重新连接后提交"
         QuestionPhase.Stale -> "待重新同步 · 确认问题仍有效后提交"
         QuestionPhase.Unsupported -> "此问题包含敏感字段，当前异步协议会保存为聊天消息，请在电脑端处理"
     }, Modifier.testTag("question-status").semantics { liveRegion = LiveRegionMode.Polite },

@@ -9,6 +9,29 @@ pub(super) fn initialize(db:&Connection)->Result<()> {
     Ok(())
 }
 
+/// Same retained snapshot and scope checked at capture, addressed only by its
+/// immutable ID/version. The service has already checked conversation ownership.
+pub(super) fn review_text(db:&Connection, root:&Path, id:&str, version:&str, offset:u64)->Result<Value> {
+    let raw:String=db.query_row("SELECT data FROM product_artifacts WHERE id=?1",[id],|r|r.get(0))
+        .optional()?.context("Artifact has no retained snapshot")?;
+    let saved:Value=serde_json::from_str(&raw)?;
+    ensure!(saved["id"]==id && saved["version"]==version,"Artifact version mismatch");
+    ensure!(saved["availability"]=="available","Artifact snapshot unavailable; content has not been read");
+    ensure!(!matches!(saved["mimeType"].as_str(),Some("image/png"|"image/jpeg"|"image/webp"|"application/pdf"|
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document"|
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"|
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation")),
+        "Artifact requires an accessible text rendition from the original task; content has not been read");
+    let hash=text(&saved,"sha256")?;
+    ensure!(hash.len()==64 && hash.bytes().all(|c|c.is_ascii_hexdigit()),"Invalid retained artifact hash");
+    let bytes=crate::storage::read_physical(&root.join(hash),MAX_FILE)?;
+    ensure!(saved["sizeBytes"].as_u64()==Some(bytes.len() as u64) && format!("{:x}",Sha256::digest(&bytes))==hash,
+        "Artifact content changed");
+    let body=std::str::from_utf8(&bytes).context("Artifact is not UTF-8 text; content has not been read")?;
+    ensure!(!body.contains('\0'),"Artifact contains binary data; content has not been read");
+    crate::assistant::artifact_text_page(&saved,body,offset)
+}
+
 pub(super) fn source_path(uri:&str)->Option<PathBuf> {
     let raw=uri.strip_prefix("sandbox:").unwrap_or(uri);
     if raw.contains('\0') || raw.starts_with("\\\\") || raw.starts_with("//") {return None;}

@@ -9,6 +9,10 @@ pub struct Conversation {
     pub title: String,
     pub created_at_ms: i64,
     pub updated_at_ms: i64,
+    #[serde(default)]
+    pub folder: Option<PathBuf>,
+    #[serde(default)]
+    pub storage_path: Option<PathBuf>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -28,7 +32,7 @@ impl State {
             .unwrap_or(main)
     }
     pub(super) fn migrate_conversations(&mut self, owner: &str) {
-        let id = format!("main:{owner}");
+        let id = self.default_conversation.clone().unwrap_or_else(||format!("main:{owner}"));
         let created = self
             .collaboration
             .conversation
@@ -52,6 +56,8 @@ impl State {
                 title: "口袋助理".into(),
                 created_at_ms: created,
                 updated_at_ms: updated,
+                folder: None,
+                storage_path: None,
             });
     }
 }
@@ -66,6 +72,11 @@ pub fn create_retained_conversation(
     title: Option<&str>,
     now: i64,
 ) -> Result<Conversation> {
+    create_retained_conversation_in_folder(path,computer,profile,command,title,None,now)
+}
+pub fn create_retained_conversation_in_folder(
+    path:&Path,computer:&str,profile:&str,command:&str,title:Option<&str>,folder:Option<&str>,now:i64,
+)->Result<Conversation> {
     text(computer, 256)?;
     text(profile, 256)?;
     text(command, 512)?;
@@ -92,14 +103,16 @@ pub fn create_retained_conversation(
             |r| r.get(0),
         )
         .optional()?;
+    let fresh=saved.is_none();
     let mut state: State = saved
         .map(|s| serde_json::from_str(&s))
         .transpose()?
         .unwrap_or_default();
     state.migrate_conversations(&store.assistant_id);
+    if fresh {storage_management::initialize_materials(&parent,&mut state)?;}
     let title = title.unwrap_or("新对话").trim();
     text(title, 512)?;
-    let hash = fingerprint(&("conversation/create", title))?;
+    let hash = creation_fingerprint(title,folder)?;
     if let Some(entry) = state.journal.get(command) {
         ensure!(
             entry.fingerprint == hash,
@@ -107,11 +120,14 @@ pub fn create_retained_conversation(
         );
         return Ok(serde_json::from_value(entry.result.clone())?);
     }
+    let id=format!("chat:{}", uuid::Uuid::new_v4());
+    let (folder,storage_path)=super::super::conversation_storage::create(&parent,&id,folder)?;
     let conversation = Conversation {
-        id: format!("chat:{}", uuid::Uuid::new_v4()),
+        id,
         title: title.into(),
         created_at_ms: now,
         updated_at_ms: now,
+        folder:Some(folder),storage_path:Some(storage_path),
     };
     state
         .conversations
@@ -126,13 +142,19 @@ pub fn create_retained_conversation(
             result: serde_json::to_value(&conversation)?,
         },
     );
+    storage_management::sync_conversation(&parent,&state,&conversation)?;
     save_state(&store.db, &store.assistant_id, &state)?;
     Ok(conversation)
 }
 
+fn creation_fingerprint(title:&str,folder:Option<&str>)->Result<String> {
+    // Omitted-folder requests retain their historical command identity.
+    match folder {Some(folder)=>fingerprint(&("conversation/create",title,folder)),None=>fingerprint(&("conversation/create",title))}
+}
+
 impl<E: Executor> AssistantService<E> {
     pub fn default_conversation_id(&self) -> String {
-        format!("main:{}", self.assistant_id())
+        self.state.default_conversation.clone().unwrap_or_else(||format!("main:{}",self.assistant_id()))
     }
     pub fn selected_conversation_id(&self) -> &str {
         &self.current_conversation
@@ -242,7 +264,7 @@ impl<E: Executor> AssistantService<E> {
             }
         }
         self.state
-            .origin(kind, id, &self.default_conversation_id())
+            .origin(kind, id, &format!("main:{}",self.assistant_id()))
             .to_owned()
     }
     pub(super) fn in_current_conversation(&self, kind: &str, id: &str) -> bool {
@@ -284,20 +306,26 @@ impl<E: Executor> AssistantService<E> {
         title: Option<&str>,
         now: i64,
     ) -> Result<Conversation> {
+        self.create_conversation_in_folder(command,title,None,now)
+    }
+    pub fn create_conversation_in_folder(&mut self,command:&str,title:Option<&str>,folder:Option<&str>,now:i64)->Result<Conversation> {
         text(command, 512)?;
         clock(now)?;
         let title = title.unwrap_or("新对话").trim();
         text(title, 512)?;
-        let hash = fingerprint(&("conversation/create", title))?;
+        let hash = creation_fingerprint(title,folder)?;
         if let Some(result) = self.replay(command, &hash)? {
             return Ok(serde_json::from_value(result)?);
         }
         let previous = self.state.clone();
+        let id=format!("chat:{}", uuid::Uuid::new_v4());
+        let (folder,storage_path)=super::super::conversation_storage::create(&self.state_dir,&id,folder)?;
         let conversation = Conversation {
-            id: format!("chat:{}", uuid::Uuid::new_v4()),
+            id,
             title: title.into(),
             created_at_ms: now,
             updated_at_ms: now,
+            folder:Some(folder),storage_path:Some(storage_path),
         };
         self.state
             .conversations
@@ -306,6 +334,9 @@ impl<E: Executor> AssistantService<E> {
             .conversation_coordinators
             .insert(conversation.id.clone(), CoordinatorState::default());
         self.record(command, hash, serde_json::to_value(&conversation)?);
+        if let Err(error)=storage_management::sync_conversation(&self.state_dir,&self.state,&conversation) {
+            self.state=previous;return Err(error);
+        }
         if let Err(error) = self.save() {
             self.state = previous;
             return Err(error);

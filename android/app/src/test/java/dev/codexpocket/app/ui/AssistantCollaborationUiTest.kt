@@ -48,7 +48,7 @@ class AssistantCollaborationUiTest {
         var renderOptics by mutableStateOf(true)
         content(theme={theme},glass=true,renderGlass={renderOptics}) {AssistantUiState(snapshot.copy(groups=listOf(AssistantGroup("g","调整助理界面",listOf("task"),true,true,"running")),events=listOf(AssistantEvent(1,"render-group","op","started","",3,taskId="task",groupId="g"))),messages=listOf(
             AssistantChatMessage("render-user","User","请帮我核查这些资料",1),
-            AssistantChatMessage("render-assistant","Assistant","我会核对来源并整理结论。展开任务可以查看负责成员和详细进展。",2)) + List(8) {i ->
+            AssistantChatMessage("render-assistant","Assistant","我会核对来源并整理结论。点开工作对话可以查看详细进展。",2)) + List(8) {i ->
                 AssistantChatMessage("render-scroll-$i","Assistant","记录 ${i+1}：核对引用与项目要求，保留完整对话，整理下一步工作。",1000+i.toLong())})}
         fun capture(name: String) {
             val output=java.io.File("build/reports/assistant")
@@ -87,30 +87,32 @@ class AssistantCollaborationUiTest {
                 swipe(androidx.compose.ui.geometry.Offset(centerX,height*.55f),androidx.compose.ui.geometry.Offset(centerX,height*.45f),durationMillis=600)
             }
             capture("$mode-collapsed")
-            // The group opens to its tasks' own cards; a card opens to its summary and actions; the task's page is one step further.
             compose.scrollAssistantChatTo("assistant-group:g")
             compose.onNodeWithTag("assistant-chat-task:task").assertDoesNotExist()
             compose.onNodeWithTag("assistant-group-expand:g").performClick()
-            compose.expandAssistantTask("task")
+            compose.scrollAssistantChatTo("assistant-work-open:task").assertIsDisplayed()
+            compose.onNodeWithTag("assistant-group-detail:g").assertDoesNotExist()
             capture("$mode-expanded")
-            compose.scrollAssistantChatTo("assistant-chat-task-open:task").performClick()
-            compose.onNodeWithTag("assistant-task-detail-page:task").assertIsDisplayed()
-            compose.onNodeWithText("完成标准").assertExists()
+            compose.openAssistantWorkMenu("task")
+            compose.onNodeWithTag("assistant-work-brief:task").performClick()
             compose.onNodeWithText("引用可验证").assertExists()
-            capture("$mode-detail")
+            capture("$mode-work-brief")
+            compose.onNodeWithContentDescription("关闭").performClick()
+            compose.scrollAssistantChatTo("assistant-work-open:task").performClick()
+            assertEquals("managed" to "native",opens.last())
+            compose.onNodeWithTag("assistant-task-detail-page:task").assertDoesNotExist()
+            compose.openAssistantPage("Memory")
             compose.returnToAssistantChat()
             compose.onNodeWithTag(AssistantDraft).assertIsDisplayed()
-            compose.onNodeWithTag("assistant-task-detail-page:task").assertDoesNotExist()
-            // Both disclosures are as they were left; closing the group puts the task's card away again.
-            compose.scrollAssistantChatTo("assistant-chat-task-open:task").assertExists()
+            compose.scrollAssistantChatTo("assistant-work-open:task").assertExists()
             compose.scrollAssistantChatTo("assistant-group-expand:g").performClick()
             compose.onNodeWithTag("assistant-chat-task:task").assertDoesNotExist()
         }
         assertTrue(actions.isEmpty())
-        assertTrue(opens.isEmpty())
+        assertEquals(listOf("managed" to "native","managed" to "native"),opens)
     }
 
-    @Test fun preparationErrorGatesSendAndExpandedQueuedTaskShowsEntirePromptBeforeThreadExists() {
+    @Test fun preparationErrorGatesSendAndWorkBriefKeepsEntirePromptBeforeThreadExists() {
         val prompt="核查资料并逐条说明引用来源。".repeat(10)+"最后必须保留这段完整说明。"
         var state by mutableStateOf(AssistantUiState(snapshot.copy(preparationStatus="needs_login",errorCode="assistant_needs_login",
             tasks=listOf(snapshot.tasks.single().copy(prompt=prompt,status=AssistantTaskStatus.Queued,activeRunId=null)),operations=emptyList())))
@@ -119,14 +121,23 @@ class AssistantCollaborationUiTest {
         compose.onNodeWithTag(AssistantSend).assertIsNotEnabled()
         compose.scrollAssistantChatTo("assistant-prepare")
         compose.onAllNodesWithText("请在电脑端登录 Codex 后重试").onFirst().assertExists()
-        // Opened, the card gives the whole prompt, with nothing cut, before any native thread exists.
-        compose.expandAssistantTask("task")
+        compose.scrollAssistantChatTo("assistant-work-open:task")
         val title=compose.onNodeWithTag("assistant-chat-task-title:task",useUnmergedTree=true).assertTextEquals(prompt)
-        val layouts=mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
-        title.performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult) {assertTrue(it(layouts))}
-        assertFalse(layouts.single().hasVisualOverflow)
-        compose.onNodeWithTag("assistant-job-thread:task").assertDoesNotExist()
-        compose.scrollAssistantChatTo("assistant-chat-task-open:task").performClick()
+        val compact=mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+        title.performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult) {assertTrue(it(compact))}
+        assertEquals(1,compact.single().lineCount)
+        assertTrue("The compact title must not grow to the full prompt",compact.single().isLineEllipsized(0))
+        compose.openAssistantWorkMenu("task")
+        compose.onNodeWithTag("assistant-work-brief:task").performClick()
+        val complete=mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+        compose.onAllNodesWithText(prompt,useUnmergedTree=true).onLast()
+            .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult) {assertTrue(it(complete))}
+        assertFalse(complete.single().hasVisualOverflow)
+        assertTrue(complete.single().lineCount>1)
+        compose.onNodeWithContentDescription("关闭").performClick()
+        compose.scrollAssistantChatTo("assistant-work-open:task").performClick()
+        compose.onNodeWithTag("assistant-task-detail-page:task").assertIsDisplayed()
+        compose.onNodeWithTag("assistant-task-section:Overview").assertDoesNotExist()
         compose.onNodeWithTag(AssistantDraft).assertDoesNotExist()
         compose.returnToAssistantChat()
         compose.runOnIdle {state=state.copy(snapshot=state.snapshot!!.copy(preparationStatus="ready",errorCode=null))}
@@ -135,26 +146,26 @@ class AssistantCollaborationUiTest {
         assertTrue(actions.isEmpty())
     }
 
-    @Test fun glassFallbackKeepsChromeComposerAndDisclosureUsableWithoutMotion() {
+    @Test fun glassFallbackKeepsChromeComposerAndDirectWorkEntryUsableWithoutMotion() {
         content(glass=true,preferences=PocketGlassPreferences(highContrast=true,batterySaver=true,animatorsEnabled=false)) {AssistantUiState(snapshot)}
         compose.onNodeWithTag("assistant-header-glass").assertIsDisplayed()
         compose.onNodeWithTag("assistant-composer-glass").assertIsDisplayed()
-        compose.onNodeWithTag("assistant-chat-task-toggle:task").performClick()
-        compose.onNodeWithTag("assistant-chat-task-open:task").assertIsDisplayed()
+        compose.scrollAssistantChatTo("assistant-work-open:task").assertIsDisplayed().performClick()
+        assertEquals(listOf("managed" to "native"),opens)
         compose.onNodeWithTag(AssistantDraft).performTextInput("回退仍可输入")
         compose.onNodeWithTag(AssistantSend).assertIsEnabled()
         assertTrue(actions.isEmpty())
     }
 
-    @Test fun taskCardDisclosesProgressivelyOpensItsNativeThreadAndSurvivesNavigation() {
+    @Test fun workEntryOpensItsNativeThreadOnceAndSurvivesNavigation() {
         content {AssistantUiState(snapshot)}
-        compose.onNodeWithTag("assistant-job-thread:task").assertDoesNotExist()
-        compose.expandAssistantTask("task")
-        compose.onNodeWithTag("assistant-job-thread:task").performScrollTo().performClick()
+        compose.onNodeWithTag("assistant-job-stop:task").assertDoesNotExist()
+        compose.scrollAssistantChatTo("assistant-work-open:task").performClick()
         assertEquals(listOf("managed" to "native"),opens)
+        compose.onNodeWithTag("assistant-task-detail-page:task").assertDoesNotExist()
         compose.openAssistantPage("Memory")
         compose.onNodeWithTag("assistant-back").performClick()
-        compose.scrollAssistantChatTo("assistant-job-thread:task").assertExists()
+        compose.scrollAssistantChatTo("assistant-work-open:task").assertExists()
         assertTrue(actions.isEmpty())
     }
 
@@ -168,7 +179,8 @@ class AssistantCollaborationUiTest {
         compose.onAllNodesWithTag("assistant-question:op").assertCountEquals(1)
         compose.onNodeWithTag("assistant-group-expand:g").performClick()
         compose.onNodeWithTag("assistant-chat-task:task").assertExists()
-        compose.onNodeWithTag("assistant-group-detail:g").assertExists()
+        compose.onNodeWithTag("assistant-group-detail:g").assertDoesNotExist()
+        compose.onAllNodesWithTag("assistant-question:op").assertCountEquals(1)
         compose.onNodeWithTag("assistant-group-expand:g").performClick()
         compose.onNodeWithTag("assistant-chat-task:task").assertDoesNotExist()
         compose.scrollAssistantChatTo("assistant-question:op").assertExists()
@@ -191,13 +203,12 @@ class AssistantCollaborationUiTest {
         compose.onNodeWithText("已送达 · 补充要求").assertDoesNotExist()
     }
 
-    @Test fun draftSurvivesAutomaticRuntimePreparationAndRetryHasNoRuntimeParameter() {
+    @Test fun draftSurvivesAutomaticRuntimePreparationWithoutASeparatePrepareAction() {
         var state by mutableStateOf(AssistantUiState(AssistantSnapshot(enabled=false)))
         content {state}
         compose.onNodeWithTag(AssistantDraft).performTextInput("准备后继续")
-        compose.onNodeWithTag("assistant-prepare").performClick()
-        assertEquals("assistant/prepare",actions.single().method)
-        assertTrue(actions.single().params.isEmpty())
+        compose.onNodeWithTag("assistant-prepare").assertDoesNotExist()
+        assertTrue(actions.isEmpty())
         compose.runOnIdle {state=AssistantUiState(snapshot)}
         compose.onNodeWithTag(AssistantDraft).assertTextEquals("准备后继续")
         compose.onNodeWithTag(AssistantSend).assertIsEnabled()
@@ -224,15 +235,14 @@ class AssistantCollaborationUiTest {
         compose.onNodeWithTag("question-submit").assertDoesNotExist()
     }
 
-    @Test fun reassignmentKeepsOldExecutionResultAuthorInsteadOfCurrentResponsibleMember() {
+    @Test fun retainedExecutionResultKeepsAuthorAfterReassignmentAndTaskRemoval() {
         val completed=snapshot.operations.single().copy(phase=AssistantOperationPhase.Completed,result="已完成来源核查")
         val old=snapshot.members.single()
         val newer=old.copy(id="new",name="新负责成员")
-        content {AssistantUiState(snapshot.copy(members=listOf(old,newer),operations=listOf(completed),
+        content {AssistantUiState(snapshot.copy(tasks=emptyList(),members=listOf(old,newer),operations=listOf(completed),
             assignments=listOf(AssistantAssignment("task","new")),
             events=listOf(AssistantEvent(1,"historic","op","completed","",1,taskId="task",memberId="member"))))}
-        // The result is inside its task's card, attributed to whoever produced it.
-        compose.expandAssistantTask("task")
+        // An orphaned retained result still names the member recorded on its original event.
         compose.scrollAssistantChatTo("assistant-result:op").assert(hasAnyDescendant(hasText("研究员")))
         compose.onNodeWithText("新负责成员").assertDoesNotExist()
         assertTrue(actions.isEmpty())

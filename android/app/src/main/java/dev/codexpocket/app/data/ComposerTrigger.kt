@@ -98,7 +98,7 @@ internal enum class ComposerAction(val command: String, val title: String, val d
 }
 
 internal enum class ComposerSuggestionGroup(val label: String) {
-    Commands("命令"), Skills("技能"), Files("文件"), Plugins("插件"),
+    Commands("命令"), Skills("技能"), Files("文件"), Plugins("插件"), Stash("灵感"),
 }
 
 /** [trigger] identifies the returned data, not just its query string. Parent owns runtime/generation guards. */
@@ -110,6 +110,8 @@ internal data class ComposerSuggestionsState(
     val error: String? = null,
     val unsupported: Set<String> = emptySet(),
     val actions: Set<ComposerAction> = emptySet(),
+    /** The phone's own notes. They are matched here, not on the computer, which cannot read them. */
+    val stash: List<StashNote> = emptyList(),
 )
 
 internal data class ComposerSuggestion(
@@ -147,6 +149,13 @@ internal fun composerSuggestionGroups(trigger: ComposerTrigger, state: ComposerS
             listOf(it.command, it.title, it.aliases).any { text -> text.contains(query, ignoreCase = true) } }
             .forEach { candidates += ComposerSuggestion("command:${it.command}", ComposerSuggestionGroup.Commands,
                 "/${it.command}", "${it.title} · ${it.detail}", action = it) }
+    }
+    if (trigger.kind == ComposerTriggerKind.Reference) {
+        state.stash.filter { note -> note.status != StashStatus.Done && (query.isBlank() || note.id.toString() == query.removePrefix("#") ||
+            note.displayTitle.contains(query, ignoreCase = true) || note.body.contains(query, ignoreCase = true)) }
+            .sortedByDescending { it.updated }.take(6)
+            .forEach { note -> candidates += ComposerSuggestion("stash:${note.id}", ComposerSuggestionGroup.Stash, "#${note.id} ${note.displayTitle}",
+                "${note.status.label} · 内容会随消息一起发出", token = StashText.reference(note).trimEnd()) }
     }
     if (state.trigger == trigger && !state.loading && state.error == null) {
         state.data.forEach { value ->

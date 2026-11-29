@@ -47,7 +47,13 @@ import dev.codexpocket.app.R
 import kotlinx.coroutines.launch
 
 @Composable
-fun PocketRoot(s: PocketState, repo: PocketRepository) { CompositionLocalProvider(LocalPocketGlass provides s.glassEffects,
+fun PocketRoot(s: PocketState, repo: PocketRepository) {
+    val grace by repo.connectionGrace.collectAsState()
+    ConnectionPresentation(s, grace) { shown -> PocketRootContent(shown, repo) }
+}
+
+@Composable
+private fun PocketRootContent(s: PocketState, repo: PocketRepository) { CompositionLocalProvider(LocalPocketGlass provides s.glassEffects,
     LocalAssistantArtifacts provides remember(repo, s.computerId, s.mediaConnectionEpoch, s.online) {
         if (!s.online) null else object : AssistantArtifactSource {
             override val ownerKey = "${s.computerId}:${s.mediaConnectionEpoch}"
@@ -123,6 +129,21 @@ private fun PocketContent(s: PocketState, repo: PocketRepository) {
         }
     }
     var createOrigin by remember { mutableStateOf<ThreadKey?>(null) }
+    val stash = LocalStash.current
+    var stashOpen by remember { mutableStateOf<StashNote?>(null) }
+    var stashStaged by remember { mutableStateOf(false) }
+    var attentionOpen by rememberSaveable { mutableStateOf(false) }
+    val stashScope = rememberCoroutineScope()
+    val stashNotes = stash?.store?.notes?.collectAsState()?.value.orEmpty()
+    val stashTags = remember(stashNotes) { stashChatTags(stashNotes) }
+    if (stash != null) LaunchedEffect(stash) {
+        stash.openRequests.collect { id ->
+            if (id == null) return@collect
+            stash.openRequests.value = null
+            stash.store.reload()
+            stash.store.note(id)?.let { note -> assistantOpen = false; settings = false; home = true; tab = HomeTab.Stash; stashOpen = note }
+        }
+    }
     LaunchedEffect(home) { if (home) { repo.clearSourcePreview(); repo.closeAgentReader() } }
     val backToParent: () -> Unit = { repo.clearSourcePreview(); repo.closeAgentReader(); if(assistantReturn) {assistantOpen=true;assistantReturn=false} else home=true }
     // The page opens once the conversation asked for is the one selected, so it never shows the last one read on its
@@ -235,7 +256,8 @@ private fun PocketContent(s: PocketState, repo: PocketRepository) {
             PocketPage.Home -> Box(Modifier.fillMaxSize()) { PocketHomeFrame(s, tab,
                 questionAttentionCount(s),
                 homeScrolled && tab == HomeTab.Chats, hostSheet, { hostSheet = true }, { newChat = true },
-                { openSettings(); if (s.online) repo.devices() }, { tab = it; if (it == HomeTab.Devices && s.online) repo.devices() }, onAssistant = { assistantOpen=true }) {
+                { openSettings(); if (s.online) repo.devices() }, { tab = it; if (it == HomeTab.Devices && s.online) repo.devices() }, onAssistant = { assistantOpen=true },
+                onNewNote = { if (stash != null) stashScope.launch { stashOpen = stash.store.draft() } }) {
                 val insets = LocalHomeContentPadding.current
                 val hasNotice = s.error != null
                 Box(Modifier.fillMaxSize()) {
@@ -252,8 +274,11 @@ private fun PocketContent(s: PocketState, repo: PocketRepository) {
                         }, label = "home-section") { shownTab ->
                             homeHolder.SaveableStateProvider(shownTab.name) {
                                 when (shownTab) {
-                                    HomeTab.Chats -> ChatsHome(s, openChat, { newChat = true }, { q, a, m -> repo.refresh(q, a, m) }, { repo.pin(it) }, { repo.archive(it) }, runtimeFilter, onScrollState = { homeScrolled = it }, onAttention = { tab = HomeTab.Attention }, onEnsureDirectory = { q, a -> repo.ensureDirectory(q, a) })
-                                    HomeTab.Attention -> AttentionHome(s, repo, openChat)
+                                    HomeTab.Chats -> CompositionLocalProvider(LocalStashChatTags provides stashTags) { ChatsHome(s, openChat, { newChat = true }, { q, a, m -> repo.refresh(q, a, m) }, { repo.pin(it) }, { repo.archive(it) }, runtimeFilter, onScrollState = { homeScrolled = it }, onAttention = { attentionOpen = true }, onEnsureDirectory = { q, a -> repo.ensureDirectory(q, a) }) }
+                                    HomeTab.Stash -> if (stash != null) CompositionLocalProvider(LocalStashChatTags provides stashTags) {
+                                        StashHome(stash, s, onOpen = { id -> stash.store.note(id)?.let { stashOpen = it } },
+                                            onNew = { stashScope.launch { stashOpen = stash.store.draft() } })
+                                    }
                                     HomeTab.Devices -> SettingsScreen(s, repo, { repo.preparePairing(); repairPairing = true }, Modifier.padding(LocalHomeContentPadding.current), management = true, usageState = s.usage, onUsageRefresh = { repo.loadUsage(refresh = true) }, onUsageFilter = { repo.loadUsage(it) })
                                 }
                             }
@@ -339,9 +364,25 @@ private fun PocketContent(s: PocketState, repo: PocketRepository) {
                 onOpen = onOpen, onDraftComment = draftComment, canRead = canRead)
         }
     }
-    if (newChat) NewChatDialog(s, { newChat = false }) { mode, cwd, runtimeId, createDirectory -> createOrigin = s.selected?.key; repo.create(mode, cwd, runtimeId, linkProject = true, createDirectory = createDirectory) }
+    // Approvals and questions gathered from every conversation; reached from the top of the conversation list.
+    LaunchedEffect(page) { if (page != PocketPage.Home) attentionOpen = false }
+    if (attentionOpen && page == PocketPage.Home) PocketScreen(stringResource(R.string.v02_attention), { attentionOpen = false }) {
+        AttentionHome(s, repo) { chat -> attentionOpen = false; openChat(chat) }
+    }
+    if (stash != null) stashOpen?.let { opened ->
+        PocketPageOverlay("灵感 #${opened.id}", { stashOpen = null }) {
+            key(opened.id) { StashEditor(stash, s, opened, onBack = { stashOpen = null }, onOpenNote = { id -> stash.store.note(id)?.let { stashOpen = it } },
+                onOpenChat = { encoded -> s.chats.firstOrNull { it.key.encoded == encoded }?.let { chat -> stashOpen = null; openChat(chat) } },
+                onImplement = { note, worktree ->
+                    repo.stageNewChatDraft(StashText.handoff(note, worktree), StashText.imagePaths(note.body).mapNotNull(stash.store::asset))
+                    stashStaged = true; stashOpen = null; newChat = true
+                },
+                loadModels = { repo.stashModels() }, aiAvailable = s.online && "stash/ai" in s.capabilities) }
+        }
+    }
+    if (newChat) NewChatDialog(s, { newChat = false; if (stashStaged) { stashStaged = false; repo.clearStagedNewChatDraft() } }) { mode, cwd, runtimeId, createDirectory -> createOrigin = s.selected?.key; repo.create(mode, cwd, runtimeId, linkProject = true, createDirectory = createDirectory) }
     LaunchedEffect(s.selected?.key, s.actionStatus["create"]?.loading) {
-        if (newChat && s.actionStatus["create"]?.loading != true && s.selected != null && s.selected.key != createOrigin) { newChat = false; home = false }
+        if (newChat && s.actionStatus["create"]?.loading != true && s.selected != null && s.selected.key != createOrigin) { newChat = false; stashStaged = false; home = false }
     }
     if (modelSheet && s.paired && s.selected != null) {
         LaunchedEffect(s.selected?.key) { repo.refreshModels() }
@@ -374,7 +415,10 @@ private fun PocketContent(s: PocketState, repo: PocketRepository) {
     if (referenceSheet) ReferenceSheet(s, repo) { referenceSheet = false }
     }
     if (conversationMenu) ConversationPanel(s, repo, conversationMenuAnchor, { conversationMenu = false },
-        onFiles = if (canListFiles) ({ projectFiles = true; repo.browseProjectFiles() }) else null, initialEditor = conversationInitialEditor)
+        onFiles = if (canListFiles) ({ projectFiles = true; repo.browseProjectFiles() }) else null, initialEditor = conversationInitialEditor,
+        onStash = if (stash == null) null else ({ s.selected?.let { chat -> stashScope.launch {
+            stashOpen = stash.store.draft(project = chat.cwd.takeIf(String::isNotBlank), sourceChat = chat.key.encoded, sourceTitle = chat.title.ifBlank { null })
+        } } }))
     if (confirmCompact) PocketDialog({ confirmCompact = false }, title = { PText("压缩上下文") },
         text = { PText("压缩当前会话后继续工作。已有草稿会保留。") },
         confirmButton = { PocketButton("压缩", { confirmCompact = false; repo.compact() }, enabled = canMutate(s, "thread/compact/start")) },
@@ -414,7 +458,7 @@ internal fun ConversationHeader(s: PocketState, onBack: () -> Unit, onHost: () -
         PocketGlassSurface(onClick = onHost, shape = PocketOval, modifier = Modifier.weight(1f), dense = true) {
             Column(Modifier.heightIn(min = 48.dp).padding(horizontal = 13.dp, vertical = 7.dp), verticalArrangement = Arrangement.Center) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    PText(s.selected?.title ?: "Codex", modifier = Modifier.weight(1f).testTag("conversation-title"), style = Pocket.type.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    PText(s.selected?.title?.ifBlank { "未命名对话" } ?: "Codex", modifier = Modifier.weight(1f).testTag("conversation-title"), style = Pocket.type.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     if (compact && syncLabel != null) ConversationSyncStatus(syncLabel, compact = true)
                 }
                 AnimatedVisibility(!compact) {

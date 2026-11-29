@@ -69,6 +69,6 @@ internal object PocketPreviewStates {
         Spacer(Modifier.height(24.dp))
         ApprovalCard(request, true) { _, _ -> }
         Spacer(Modifier.weight(1f))
-        PocketHomeNavigation(HomeTab.Attention, 1) {}
+        PocketHomeNavigation(HomeTab.Chats, 1) {}
     } } }
 }

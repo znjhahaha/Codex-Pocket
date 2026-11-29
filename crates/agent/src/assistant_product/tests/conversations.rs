@@ -1,5 +1,37 @@
 use super::*;
 
+#[tokio::test]
+async fn retained_jobs_match_worker_view_for_running_and_completed_delegation() {
+    let mut f = Fixture::new(false).await;
+    let first = f.send("delegate").await;
+    let coordinator = Fixture::mapping(&Fixture::op(&first, "Coordinator"));
+    f.io.tool(json!(301), &coordinator, "delegate", "assistant_dispatch_session",
+        json!({"title":"Project report", "prompt":"Read the selected project", "directory":f.project.path(),
+            "writes":false, "model":"m", "use_worktree":false}));
+    let running = f.read().await;
+    assert_eq!(running["jobs"].as_array().unwrap().len(), 1);
+    assert_eq!(running["jobs"][0]["status"], "running");
+    let job = running["jobs"][0]["taskId"].as_str().unwrap();
+    let execution = running["operations"].as_array().unwrap().iter().find(|op|op["task_id"]==job).unwrap();
+    let scope = Fixture::mapping(execution);
+    for snapshot in [&running] {
+        let calls = f.io.0.lock().unwrap().calls.len();
+        let saved = retained::snapshot(&f.root.path().join("assistant"), &json!({"conversationId":snapshot["conversationId"]})).unwrap();
+        assert_eq!(saved["jobs"], snapshot["jobs"], "Retained reads must use the complete public job view");
+        assert_eq!(f.io.0.lock().unwrap().calls.len(), calls);
+    }
+    f.io.complete(&scope, "Report written and verification passed");
+    let completed = f.read().await;
+    assert_eq!(completed["jobs"][0]["status"], "done");
+    f.stop().await;
+    let calls = f.io.0.lock().unwrap().calls.len();
+    let saved = retained::snapshot(&f.root.path().join("assistant"), &json!({"conversationId":completed["conversationId"]})).unwrap();
+    assert_eq!(saved["jobs"], completed["jobs"]);
+    assert_eq!(saved["jobs"][0]["taskId"], job);
+    assert_eq!(saved["jobs"][0]["threadId"], scope.thread_id);
+    assert_eq!(f.io.0.lock().unwrap().calls.len(), calls, "An offline retained read must not create a Host or dispatch");
+}
+
 #[test]
 fn conversation_origin_backfill_rolls_back_a_failed_batch() {
     let root = tempfile::tempdir().unwrap();

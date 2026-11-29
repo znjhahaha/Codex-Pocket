@@ -46,6 +46,9 @@ impl<R: RuntimeIo> SharedHostExecutor<R> {
         Ok(self.lock()?.operation_records())
     }
     pub fn streaming_text(&self) -> Result<Vec<StreamObservation>> { Ok(self.lock()?.streaming_text()) }
+    pub fn retained_streams(&self) -> Result<Vec<StreamObservation>> { Ok(self.lock()?.retained_streams()) }
+    pub fn acknowledge_streams(&self, operations: &[String]) -> Result<()> { self.lock()?.acknowledge_streams(operations) }
+    pub(crate) fn forget_conversation_text(&self,operations:&std::collections::BTreeSet<String>)->Result<()> {self.lock()?.forget_conversation_text(operations)}
     pub fn cursor(&self) -> Result<u64> { Ok(self.lock()?.cursor()) }
     pub fn reconcile_terminal_generation(&self,operations:&[crate::assistant::Operation])->Result<bool> {
         self.lock()?.reconcile_terminal_generation(operations)
@@ -67,8 +70,17 @@ impl<R: RuntimeIo> SharedHostExecutor<R> {
     pub fn replace_directory_grants(&self, grants: Vec<DirectoryGrant>) -> Result<()> {
         self.lock()?.replace_directory_grants(grants)
     }
+    pub(crate) fn authorize_job_continuation(&self,thread:&str,directory:&Path,writes:bool,source_authorized:bool)->Result<()> {
+        self.lock()?.authorize_job_continuation(thread,directory,writes,source_authorized)
+    }
+    pub(crate) fn has_job_continuation(&self,thread:&str,directory:&Path,writes:bool)->Result<bool> {
+        Ok(self.lock()?.continuations.get(thread).and_then(Option::as_ref).is_some_and(|(root,allowed)|root==directory && *allowed==writes))
+    }
 }
 impl<R: RuntimeIo> Executor for SharedHostExecutor<R> {
+    fn name_thread_if_unnamed(&mut self, thread: &str, name: &str) -> Result<()> {
+        self.lock()?.name_thread_if_unnamed(thread, name)
+    }
     fn append_inputs(&mut self,id:&str,mapping:&NativeMapping,message:&str,inputs:&[AssistantInput])->Result<AppendOutcome> {
         self.lock()?.append_inputs(id,mapping,message,inputs)
     }
@@ -115,6 +127,12 @@ impl<R: RuntimeIo> Executor for SharedHostExecutor<R> {
     }
     fn read(&mut self, r: ReadRequest) -> Result<Vec<SessionView>> {
         self.lock()?.read(r)
+    }
+    fn directory(&mut self, request: project_directory::DirectoryRequest) -> Result<Value> {
+        self.lock()?.directory(request)
+    }
+    fn artifact(&mut self, id: &str, version: &str, offset: u64) -> Result<Value> {
+        self.lock()?.artifact(id, version, offset)
     }
     fn status(&mut self, r: StatusRequest) -> Result<ExecutionStatus> {
         self.lock()?.status(r)

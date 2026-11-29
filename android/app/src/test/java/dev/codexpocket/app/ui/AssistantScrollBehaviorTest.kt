@@ -127,8 +127,8 @@ class AssistantScrollBehaviorTest {
     @Test fun initialTailClearsPreparationDockAtLargeText() {
         val state = initialState(untimedTask = true).let { it.copy(snapshot = it.snapshot!!.copy(ready = false)) }
         content(fontScale = 1.4f) { state }
-        // What preparation asks for comes after the conversation: both it and the latest task are in view.
-        assertTailAboveDock("assistant-prepare")
+        compose.onNodeWithTag("assistant-prepare").assertDoesNotExist()
+        assertTailAboveDock("assistant-chat-task:untimed-tail")
         compose.onNodeWithTag("assistant-chat-task:untimed-tail").assertIsDisplayed()
     }
 
@@ -251,7 +251,7 @@ class AssistantScrollBehaviorTest {
     }
 
     @Test @Config(qualifiers = "w320dp-h710dp-xxhdpi")
-    fun largeTextPreparationLeavesRoomToReadAndExposesAllStages() {
+    fun largeTextReconciliationLeavesRoomToReadWithoutPreparationCard() {
         val state=initialState().let {it.copy(snapshot=it.snapshot!!.copy(ready=false,
             errorCode="service_reconciliation_required",preparationStatus="recoverable_error",
             startupStages=listOf(AssistantStartupStage("runtime","ready"),AssistantStartupStage("account","ready"),
@@ -260,12 +260,9 @@ class AssistantScrollBehaviorTest {
         val screen=compose.onNodeWithTag("assistant-workspace").fetchSemanticsNode().boundsInRoot
         val clear=compose.onNodeWithTag("assistant-chat-viewport").fetchSemanticsNode().boundsInRoot
         assertTrue("Preparation must leave a readable transcript viewport at large text", clear.height >= screen.height*.22f)
-        // The stages are part of the conversation's last card, read by scrolling, not a separate sheet.
-        listOf("runtime","account","capabilities","coordinator").forEach {id ->
-            compose.onNodeWithTag("assistant-chat-list").performScrollToNode(hasTestTag("assistant-stage:$id"))
-            compose.onNodeWithTag("assistant-stage:$id").assertIsDisplayed()
-        }
-        compose.onNodeWithTag("assistant-stage-recovery").assertTextContains("正在读取电脑端回执核对结果",substring=true)
+        compose.onNodeWithTag("assistant-prepare-card").assertDoesNotExist()
+        compose.onNodeWithTag("assistant-prepare").assertDoesNotExist()
+        compose.onNodeWithTag("assistant-send-status").assertTextEquals("正在核对运行状态")
         compose.onNodeWithTag(AssistantDraft).assertIsDisplayed()
         assertTrue(actions.isEmpty())
     }

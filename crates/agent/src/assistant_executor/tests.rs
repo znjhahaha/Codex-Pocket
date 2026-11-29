@@ -22,6 +22,10 @@ use serde_json::json;
 mod terminal_generation;
 #[path = "tests/effort.rs"]
 mod effort;
+#[path = "tests/public_messages.rs"]
+mod public_messages;
+#[path = "tests/naming.rs"]
+mod naming;
 #[derive(Clone)]
 struct Fake {
     generation: String,
@@ -36,6 +40,13 @@ struct Fake {
     configured_model: Option<String>,
     replay_batches: std::collections::VecDeque<RuntimeEvents>,
     turns: BTreeMap<String, Vec<Value>>,
+    thread_status: Option<Value>,
+    thread_names: BTreeMap<String, Value>,
+    thread_read: Option<Value>,
+    reject_name: bool,
+    historical_receipt_queries: Vec<(Value, String)>,
+    generation_after_thread_read: Option<String>,
+    execution_permissions: Option<ProjectPermissionProof>,
     batch: Vec<Value>,
     online: bool,
     reconciliation_required:bool,
@@ -62,6 +73,13 @@ impl Default for Fake {
             configured_model: None,
             replay_batches: Default::default(),
             turns: BTreeMap::new(),
+            thread_status: None,
+            thread_names: BTreeMap::new(),
+            thread_read: None,
+            reject_name: false,
+            historical_receipt_queries: vec![],
+            generation_after_thread_read: None,
+            execution_permissions: None,
             batch: vec![],
             online: true,
             reconciliation_required:false,scoped_admission:false,refuse_admission:false,
@@ -74,8 +92,12 @@ impl Default for Fake {
     }
 }
 impl RuntimeIo for Fake {
+    fn project_permissions(&mut self,_runtime:&str,_thread:&str,_cwd:&Path)->Result<ProjectPermissionProof> {
+        self.execution_permissions.clone().context("Fixture execution owner unavailable")
+    }
     fn supports(&self, method: &str, _: &Value) -> bool {
-        method == "turn/steer" && self.unsupported_method.as_deref() != Some(method)
+        matches!(method, "turn/steer" | "thread/read" | "thread/name/set")
+            && self.unsupported_method.as_deref() != Some(method)
     }
     fn request(&mut self, id: Value, method: &str, params: Value) -> Result<Value> {
         if self.refuse_admission && matches!(method,"thread/start"|"turn/start") {
@@ -94,6 +116,13 @@ impl RuntimeIo for Fake {
             .into());
         }
         self.calls.push((id.clone(), method.into(), params.clone()));
+        if method == "thread/name/set" && self.reject_name {
+            self.receipts.insert(native_key(&id)?, RuntimeReceipt {
+                generation: self.generation.clone(), state: "completed".into(),
+                response: Some(json!({"id":id,"error":{"code":-1}})),
+            });
+            anyhow::bail!("Native rejected name");
+        }
         let n = self.calls.len();
         let response = match method {
             "config/read" => json!({"config":{"model":self.configured_model}}),
@@ -109,7 +138,13 @@ impl RuntimeIo for Fake {
                     .turns
                     .get(params["threadId"].as_str().unwrap())
                     .is_some_and(|turns| turns.iter().any(|t| t["status"] == "inProgress"));
-                json!({"thread":{"id":params["threadId"],"preview":"thread","status":{"type":if active {"active"}else{"idle"},"activeFlags":[]}}})
+                self.thread_read.clone().unwrap_or_else(|| json!({"thread":{"id":params["threadId"],
+                    "name":self.thread_names.get(params["threadId"].as_str().unwrap()).cloned().unwrap_or(Value::Null),
+                    "preview":"thread","status":self.thread_status.clone().unwrap_or_else(||json!({"type":if active {"active"}else{"idle"},"activeFlags":[]}))}}))
+            }
+            "thread/name/set" => {
+                self.thread_names.insert(params["threadId"].as_str().unwrap().into(), params["name"].clone());
+                json!({})
             }
             "turn/start" => {
                 let turn =
@@ -141,6 +176,11 @@ impl RuntimeIo for Fake {
             self.lose_method = None;
             anyhow::bail!("Lost receipt");
         }
+        if method == "thread/read" {
+            if let Some(generation) = self.generation_after_thread_read.take() {
+                self.generation = generation;
+            }
+        }
         Ok(response)
     }
     fn receipt(&mut self, id: Value) -> Result<RuntimeReceipt> {
@@ -166,7 +206,8 @@ impl RuntimeIo for Fake {
         }
         Ok(())
     }
-    fn historical_receipt(&mut self, id: Value, _: &str) -> Result<RuntimeReceipt> {
+    fn historical_receipt(&mut self, id: Value, generation: &str) -> Result<RuntimeReceipt> {
+        self.historical_receipt_queries.push((id.clone(), generation.into()));
         self.receipt(id)
     }
     fn recovery(&mut self) -> Result<Value> {
@@ -738,6 +779,32 @@ fn v070_explicit_existing_provider_model_uses_authoritative_config() {
             .iter()
             .all(|(_, m, _)| m != "model/list")
     );
+}
+
+#[test]
+fn assistant_catalog_luna_selection_keeps_native_provider_and_disables_fallback() {
+    for effort in [None, Some("high")] {
+        let mut f = Fixture::new();
+        f.executor.runtime.configured_model = Some("provider/default".into());
+        f.executor.runtime.models = json!({"data":[{"id":"gpt-6-luna","model":"gpt-6-luna","hidden":false,
+            "supportedReasoningEfforts":[{"reasoningEffort":"high"}]}],"nextCursor":null});
+        let mut req = f.req("explicit-luna", Role::Coordinator);
+        req.settings.model = Some("gpt-6-luna".into());
+        req.settings.effort = effort.map(str::to_owned);
+        f.executor.start(req).unwrap();
+        let mut starts = 0;
+        for (_, method, params) in &f.executor.runtime.calls {
+            if matches!(method.as_str(), "thread/start" | "turn/start") {
+                starts += 1;
+                assert_eq!(params["model"], "gpt-6-luna");
+                assert!(params.get("modelProvider").is_none());
+                assert!(params.get("config").is_none());
+                if method == "thread/start" { assert_eq!(params["allowProviderModelFallback"], false); }
+                else { assert_eq!(params["effort"], json!(effort)); }
+            }
+        }
+        assert_eq!(starts, 2);
+    }
 }
 
 #[test]
@@ -1585,6 +1652,108 @@ fn resume_requires_owned_idle_thread_and_keeps_native_identity() {
     let mut unowned = f.req("unowned", Role::Coordinator);
     unowned.thread_id = Some("desktop-thread".into());
     assert!(f.executor.resume(unowned).is_err());
+}
+
+#[test]
+fn assistant_preflight_resumes_failed_turn_with_native_system_error_status_once() {
+    let mut f=Fixture::new();
+    let original=f.start("failed-review",Role::Coordinator);
+    f.executor.runtime.turns.get_mut(&original.thread_id).unwrap()[0]["status"]=json!("failed");
+    f.executor.runtime.thread_status=Some(json!({"type":"systemError"}));
+    let mut request=f.req("explicit-review-recovery",Role::Coordinator);
+    request.thread_id=Some(original.thread_id.clone());
+    let resumed=f.executor.resume(request.clone()).expect("A failed native turn is stopped, and systemError must allow explicit continuation");
+    assert_eq!(resumed.thread_id,original.thread_id);
+    assert_ne!(resumed.turn_id,original.turn_id);
+    assert_eq!(f.executor.resume(request).unwrap(),resumed);
+    assert_eq!(f.executor.runtime.calls.iter().filter(|(_,m,_)|m=="thread/resume").count(),1);
+    assert_eq!(f.executor.runtime.calls.iter().filter(|(_,m,_)|m=="turn/start").count(),2);
+}
+
+#[test]
+fn job_continuation_cross_generation_requires_exact_current_permissions_and_never_grants_new_tasks() {
+    let mut f=Fixture::new();let original=f.start("original-job",Role::Execution);
+    f.executor.runtime.turns.get_mut(&original.thread_id).unwrap()[0]["status"]=json!("completed");
+    let directory=canonical(f.root.path()).unwrap();
+    f.executor.state.generation="host-2".into();f.executor.runtime.generation="host-2".into();
+    f.executor.replace_directory_grants(vec![]).unwrap();
+    f.executor.runtime.execution_permissions=Some(ProjectPermissionProof{runtime_id:"runtime-1".into(),generation:"new-owner-process".into(),
+        thread_id:original.thread_id.clone(),cwd:directory.clone(),revision:"fresh".into(),
+        settings:json!({"sandboxPolicy":{"type":"workspaceWrite"},"activePermissionProfile":null})});
+    f.executor.authorize_job_continuation(&original.thread_id,&directory,true,true).unwrap();
+    assert!(f.executor.can_resume(&original.thread_id,Role::Execution,Some(&directory),true).unwrap());
+    let mut unrelated=f.req("unrelated",Role::Execution);unrelated.host_generation="host-2".into();
+    assert!(f.executor.start(unrelated).is_err());
+    let mut req=f.req("continued-job",Role::Execution);req.host_generation="host-2".into();req.thread_id=Some(original.thread_id.clone());
+    let continued=f.executor.resume(req.clone()).unwrap();
+    assert_eq!(continued.thread_id,original.thread_id);assert_eq!(continued.host_generation,"host-2");
+    assert_eq!(f.executor.state.operations["original-job"].mapping.as_ref().unwrap(),&original);
+    assert_eq!(f.executor.resume(req).unwrap(),continued);
+    assert_eq!(f.executor.runtime.calls.iter().filter(|(_,m,_)|m=="thread/resume").count(),1);
+    assert!(f.executor.policy.grants.is_empty());
+}
+
+#[test]
+fn job_continuation_rechecks_scope_and_revocation_before_dispatch() {
+    for defect in ["missing","readonly","foreign","cwd","pending","expanded","source_revoked"] {
+        let mut f=Fixture::new();let original=f.start("original-job",Role::Execution);
+        f.executor.runtime.turns.get_mut(&original.thread_id).unwrap()[0]["status"]=json!("completed");
+        let directory=canonical(f.root.path()).unwrap();f.executor.replace_directory_grants(vec![]).unwrap();
+        f.executor.runtime.execution_permissions=Some(ProjectPermissionProof{runtime_id:"runtime-1".into(),generation:"owner".into(),
+            thread_id:original.thread_id.clone(),cwd:directory.clone(),revision:"fresh".into(),
+            settings:json!({"sandboxPolicy":{"type":"workspaceWrite"},"activePermissionProfile":null})});
+        f.executor.authorize_job_continuation(&original.thread_id,&directory,true,true).unwrap();
+        let other=tempfile::tempdir().unwrap();
+        match defect {
+            "missing"=>f.executor.runtime.execution_permissions=None,
+            "readonly"=>f.executor.runtime.execution_permissions.as_mut().unwrap().settings=json!({"sandboxPolicy":{"type":"readOnly"}}),
+            "foreign"=>f.executor.runtime.execution_permissions.as_mut().unwrap().runtime_id="foreign".into(),
+            "cwd"=>f.executor.runtime.execution_permissions.as_mut().unwrap().cwd=other.path().into(),
+            "pending"=>{f.executor.pending.insert("q".into(),PendingRequest{operation_id:"original-job".into(),mapping:original.clone(),native_id:json!(1),handle:"q".into(),method:"item/tool/requestUserInput".into(),params:json!({}),call_id:None});},
+            "source_revoked"=>{
+                f.executor.replace_directory_grants(vec![DirectoryGrant{root:directory.clone(),writable:true}]).unwrap();
+                assert!(f.executor.authorize_job_continuation(&original.thread_id,&directory,true,false).is_err());
+            },
+            _=>{},
+        }
+        let mut req=f.req("continuation",Role::Execution);req.thread_id=Some(original.thread_id.clone());
+        if defect=="expanded" {req.directory=Some(other.path().into());}
+        assert!(f.executor.resume(req).is_err(),"{defect}");
+        assert!(!f.executor.runtime.calls.iter().any(|(_,m,_)|m=="thread/resume"),"{defect}");
+    }
+}
+
+#[test]
+fn assistant_preflight_keeps_active_unknown_and_pending_threads_fenced_with_durable_reason() {
+    for (case,reason) in [("active",StartFailure::ThreadNotIdle),("legacy",StartFailure::ThreadNotIdle),
+        ("active_turn",StartFailure::TurnNotTerminal),("pending",StartFailure::PendingThreadInput)] {
+        let mut f=Fixture::new();
+        let original=f.start("old-review",Role::Coordinator);
+        f.executor.runtime.turns.get_mut(&original.thread_id).unwrap()[0]["status"]=json!("failed");
+        f.executor.runtime.thread_status=Some(match case {
+            "active"=>json!({"type":"active"}),"legacy"=>json!("systemError"),_=>json!({"type":"systemError"})});
+        if case=="active_turn" {f.executor.runtime.turns.get_mut(&original.thread_id).unwrap().push(json!({"id":"other","status":"inProgress","items":[]}));}
+        if case=="pending" {f.executor.pending.insert("request".into(),PendingRequest{
+            operation_id:"old-review".into(),mapping:original.clone(),native_id:json!(1),handle:"request".into(),
+            method:"item/tool/requestUserInput".into(),params:json!({}),call_id:None});}
+        let mut request=f.req("explicit-recovery",Role::Coordinator);request.thread_id=Some(original.thread_id.clone());
+        let error=f.executor.resume(request.clone()).unwrap_err();
+        assert_eq!(error.downcast_ref::<StartFailure>(),Some(&reason),"{case}: {error:#}");
+        let record=f.executor.state.operations["explicit-recovery"].clone();
+        assert_eq!(record.last_error,Some(reason));
+        assert!(record.rejected && !record.thread_submitted && !record.turn_submitted && record.mapping.is_none());
+        let saved:String=f.executor.db.query_row("SELECT data FROM assistant_executor_state WHERE singleton=1",[],|r|r.get(0)).unwrap();
+        let durable:Durable=serde_json::from_str(&saved).unwrap();
+        assert_eq!(durable.operations["explicit-recovery"].last_error,Some(reason));
+        let before=f.executor.runtime.calls.len();
+        assert!(f.executor.resume(request).is_err());
+        assert_eq!(f.executor.runtime.calls.len(),before,"Original IDs cannot replay after diagnosis");
+        assert_eq!(f.executor.state.operations["explicit-recovery"].last_error,Some(reason));
+        assert_eq!(f.executor.runtime.calls.iter().filter(|(_,m,_)|m=="thread/resume").count(),0);
+        assert_eq!(f.executor.runtime.calls.iter().filter(|(_,m,_)|m=="turn/start").count(),1);
+        let mut legacy=serde_json::to_value(&record).unwrap();legacy.as_object_mut().unwrap().remove("last_error");
+        assert_eq!(serde_json::from_value::<OperationRecord>(legacy).unwrap().last_error,None);
+    }
 }
 
 #[test]
@@ -2450,6 +2619,13 @@ fn new_coordinator_threads_get_only_the_thin_tool_set() {
         "assistant_steer_session",
         "assistant_control_session",
         "assistant_list_jobs",
+        "assistant_search_projects",
+        "assistant_list_project_sessions",
+        "assistant_read_session",
+        "assistant_list_project_files",
+        "assistant_read_project_file",
+        "assistant_list_artifacts",
+        "assistant_read_artifact",
         "assistant_request_input",
         "assistant_read_main",
         "assistant_memory_read",
@@ -2462,7 +2638,7 @@ fn new_coordinator_threads_get_only_the_thin_tool_set() {
     ] {
         assert!(names.contains(&expected), "{expected} missing");
     }
-    assert_eq!(names.len(), 13, "{names:?}");
+    assert_eq!(names.len(), 20, "{names:?}");
     for tool in protocol::super_pa_tools() {
         let input = &tool["inputSchema"];
         assert_eq!(input["additionalProperties"], false);
@@ -2470,7 +2646,63 @@ fn new_coordinator_threads_get_only_the_thin_tool_set() {
     }
     let s = schema("v2/ThreadStartParams");
     assert!(conforms(&thread, &s, &s), "thin tools must be valid native thread parameters");
-    assert_eq!(TOOL_REVISION, 5);
+    assert_eq!(TOOL_REVISION, 9);
+}
+
+#[test]
+fn project_directory_tools_decode_strictly_and_existing_coordinators_upgrade() {
+    use crate::assistant::project_directory::DirectoryRequest;
+    assert_eq!(protocol::decode_tool("assistant_search_projects",&json!({"query":"code2","limit":10})).unwrap(),
+        ToolCall::Directory(DirectoryRequest::SearchProjects {query:"code2".into(),limit:10,cursor:None}));
+    assert_eq!(protocol::decode_tool("assistant_list_project_sessions",&json!({"config_store_id":"home","directory":"D:/work","limit":5})).unwrap(),
+        ToolCall::Directory(DirectoryRequest::ListProjectSessions {config_store_id:"home".into(),directory:"D:/work".into(),limit:5,cursor:None}));
+    assert_eq!(protocol::decode_tool("assistant_read_session",&json!({"config_store_id":"home","thread_id":"t","limit":5})).unwrap(),
+        ToolCall::Directory(DirectoryRequest::ReadSession {config_store_id:"home".into(),thread_id:"t".into(),limit:5}));
+    for args in [json!({"query":"code2","limit":0}),json!({"query":"code2","limit":1,"writes":true}),json!({"query":"code2","limit":1,"rpc":"thread/start"})] {
+        assert!(protocol::decode_tool("assistant_search_projects",&args).is_err());
+    }
+    let mut f=Fixture::new();
+    let mapping=f.executor.start(f.req("lead",Role::Coordinator)).unwrap();
+    assert!(!f.executor.needs_tool_upgrade(&mapping.thread_id).unwrap());
+    f.executor.state.threads.get_mut(&mapping.thread_id).unwrap().tool_revision=6;
+    assert!(f.executor.needs_tool_upgrade(&mapping.thread_id).unwrap());
+    let request=protocol::thread_params(&f.req("job",Role::Execution),f.root.path(),None,false);
+    assert!(request["dynamicTools"].as_array().unwrap().iter().all(|tool|tool["name"]=="assistant_read_main"));
+}
+
+#[test]
+fn coordinator_project_read_schema_rejects_write_or_action_injection_and_upgrades_v8() {
+    let mut f=Fixture::new();
+    let args=json!({"directory":f.root.path(),"path":"README.md"});
+    assert!(matches!(protocol::decode_tool("assistant_read_project_file",&args).unwrap(),ToolCall::ProjectRead(_)));
+    for (field,value) in [("writes",json!(true)),("rpc",json!("thread/start")),("action",json!("list_project_files")),("offset",json!(-1))] {
+        let mut bad=args.clone();bad[field]=value;
+        assert!(protocol::decode_tool("assistant_read_project_file",&bad).is_err(),"{bad}");
+    }
+    let m=f.start("v8-coordinator",Role::Coordinator);
+    f.executor.state.threads.get_mut(&m.thread_id).unwrap().tool_revision=8;
+    assert!(f.executor.needs_tool_upgrade(&m.thread_id).unwrap());
+}
+
+#[test]
+fn artifact_review_tools_decode_strictly_and_revision_seven_coordinators_upgrade() {
+    use crate::assistant::ArtifactTool;
+    assert_eq!(protocol::decode_tool("assistant_list_artifacts", &json!({"task_id":"task"})).unwrap(),
+        ToolCall::Artifacts(ArtifactTool::ListArtifacts {task_id:"task".into(),after:None,limit:10}));
+    assert_eq!(protocol::decode_tool("assistant_read_artifact", &json!({"artifact_id":"result:op","version":"op"})).unwrap(),
+        ToolCall::Artifacts(ArtifactTool::ReadArtifact {artifact_id:"result:op".into(),version:"op".into(),offset:0}));
+    for args in [json!({"artifact_id":"a"}), json!({"artifact_id":"a","version":"v","offset":-1}),
+        json!({"artifact_id":"a","version":"v","offset":25165825}),
+        json!({"artifact_id":"a","version":"v","path":"D:/secret"}),
+        json!({"artifact_id":"a","version":"v","action":"list_artifacts"})] {
+        assert!(protocol::decode_tool("assistant_read_artifact", &args).is_err(),"{args}");
+    }
+    let mut f=Fixture::new();
+    let mapping=f.executor.start(f.req("lead",Role::Coordinator)).unwrap();
+    f.executor.state.threads.get_mut(&mapping.thread_id).unwrap().tool_revision=7;
+    assert!(f.executor.needs_tool_upgrade(&mapping.thread_id).unwrap());
+    let execution=protocol::thread_params(&f.req("job",Role::Execution),f.root.path(),None,false);
+    assert!(execution["dynamicTools"].as_array().unwrap().iter().all(|tool|tool["name"]=="assistant_read_main"));
 }
 
 #[test]

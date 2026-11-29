@@ -84,10 +84,19 @@ class AssistantOutbox(private val preferences: SharedPreferences) {
             "消息未能保存，请重试"
         }
     }
+    /** Non-composer callers use the same durable outbox without touching the current draft. */
+    fun retain(action: AssistantAction) = synchronized(gate) {
+        val entry = AssistantOutgoingMessage(requireNotNull(action.commandId), requireNotNull(action.composerBinding),
+            action.params, action.attachments, System.currentTimeMillis())
+        val entries = all()
+        if (entries.none { it.key == entry.key }) save(entries + entry)
+    }
     fun settle(key: String, status: String, reason: String? = null) = synchronized(gate) {
         val entries = all()
         val previous = entries.firstOrNull { it.key == key } ?: return@synchronized
-        if (previous.status == "accepted" || status !in setOf("accepted", "rejected", "unknown", "submitted", "not_found")) return@synchronized
+        if (previous.status == "accepted" || status !in setOf("accepted", "rejected", "unknown", "submitted", "waiting", "not_found")) return@synchronized
+        // Waiting is local, before any wire send. An uncertain write must stay on the receipt path.
+        if (status == "waiting" && previous.status !in setOf("submitted", "waiting")) return@synchronized
         val next = previous.copy(status = if (status == "not_found") "unknown" else status, reason = reason)
         if (previous != next) save(entries.map { if (it.key == key) next else it })
     }

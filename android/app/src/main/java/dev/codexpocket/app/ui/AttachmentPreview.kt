@@ -108,7 +108,7 @@ internal fun AttachmentStrip(attachments: List<LocalAttachment>, fileFor: (Local
 }
 
 @Composable
-private fun LocalImage(file: File, name: String, maxSide: Int, modifier: Modifier = Modifier) {
+internal fun LocalImage(file: File, name: String, maxSide: Int, modifier: Modifier = Modifier) {
     var failed by remember(file.path, maxSide) { mutableStateOf(false) }
     val bitmap by produceState<ImageBitmap?>(null, file.path, maxSide) {
         failed = false
@@ -134,7 +134,7 @@ private fun LocalImage(file: File, name: String, maxSide: Int, modifier: Modifie
 }
 
 @Composable
-private fun ImagePreview(file: File, name: String, onDismiss: () -> Unit) {
+internal fun ImagePreview(file: File, name: String, onDismiss: () -> Unit) {
     val context = LocalContext.current
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         PScaffold(modifier = Modifier.fillMaxSize(), topBar = {

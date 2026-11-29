@@ -16,9 +16,11 @@ class AssistantRecoveryTest {
             put("pendingRequests",buildJsonArray {add(pending());add(pending());add(pending("unknown"));add(pending(method="requestApproval"));add(pending(id=""));add(pending(id="x".repeat(257)))})
         })
         assertEquals(listOf(AssistantRecoveryRequest("original","n:1")),snapshot.recoveries)
-        assertFalse(snapshot.prepared)
-        assertNotNull(snapshot.preparationIssue)
+        assertTrue("A retained request is separate from environment preparation",snapshot.prepared)
+        assertNull(snapshot.preparationIssue)
+        assertNotNull(snapshot.messageWaiting)
         assertTrue(snapshot.copy(recoveries=emptyList()).prepared)
+        assertNull(snapshot.copy(recoveries=emptyList()).messageWaiting)
     }
     @Test fun recoveryAppearsBesideTheKnownCoordinatorWithoutChangingTerminalPhase() {
         val op=AssistantOperation("original","Coordinator",null,AssistantOperationPhase.Completed,false,"thread",null,"result")

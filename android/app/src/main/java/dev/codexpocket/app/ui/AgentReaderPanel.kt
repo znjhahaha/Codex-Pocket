@@ -231,7 +231,7 @@ private fun AgentReaderTranscript(state: AgentReaderState, online: Boolean, memo
             val updated = remember(state.updatedAt) { state.updatedAt.takeIf { it > 0 }?.let {
                 DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(it))
             } }
-            PText(if (!online) "离线 · 缓存内容" else if (state.loading) "正在读取"
+            PText(if (state.loading) "正在读取" else if (!online) "离线 · 缓存内容"
                 else if ((live != null && turn != null && liveOnline) || thinkingWithoutTurn) "实时更新" else "原生会话记录",
                 style = Pocket.type.caption, color = Pocket.colors.inkMuted)
             if (updated != null) PText("更新于 $updated", Modifier.weight(1f),

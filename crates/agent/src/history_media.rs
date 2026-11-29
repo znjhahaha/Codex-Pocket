@@ -363,14 +363,19 @@ impl NativeHistory {
         let mut records = 0;
         let mut active_turn = String::new();
         let mut found = BTreeMap::new();
-        // No line or record buffer: skip strings/objects using IgnoredAny. Only short IDs are retained.
+        let mut previous_user: Option<(u64, u64, String)> = None;
+        let mut record_bytes = Vec::new();
+        let mut completed_mappings = HashSet::new();
+        // A reusable bounded slice avoids a virtual Read call for every byte of a
+        // large history. Oversized records retain the streaming parser and its limits.
         while reader.skip_whitespace()? {
             if records >= self.record_limit {
                 bail!("History record limit");
             }
             let start = reader.position;
-            let record = parse(&mut reader, &budget, Node::Record)?;
+            let record = parse_index_record(&mut reader, &budget, &mut record_bytes)?;
             let end = reader.position;
+            let preceding_user = previous_user.take();
             if records == 0 {
                 if record["type"] != "session_meta"
                     || record["payload"]["id"] != owner.thread_id
@@ -391,6 +396,34 @@ impl NativeHistory {
                     .filter(|s| valid_id(s))
                     .ok_or_else(|| anyhow::anyhow!("History turn unavailable"))?
                     .into();
+            }
+            // New native versions give the UI UserMessage its own ID. Its immediately
+            // preceding response item contains the embedded images with a different ID.
+            // Bind them only through the completed native item, exact turn and image slots.
+            let payload = &record["payload"];
+            if record["type"] == "event_msg" && payload["type"] == "item_completed" && payload["item"]["type"] == "UserMessage"
+                && let Some(id) = payload["item"]["id"].as_str()
+                && let Some(target) = self.targets.iter().find(|t| t.owner.item_id == id)
+                && (!found.contains_key(id) || completed_mappings.contains(id))
+            {
+                let parts = payload["item"]["content"].as_array();
+                let image_count = parts.map(|p| p.iter().filter(|p| matches!(p["type"].as_str(), Some("local_image" | "localImage" | "image" | "input_image"))).count());
+                let slots_match = self.targets.iter().filter(|t| t.owner.item_id == id).all(|t| {
+                    let part = parts.and_then(|p| p.get(t.slot));
+                    image_count == Some(t.image_count) && t.local_path.as_ref().is_some_and(|path| {
+                        part.is_some_and(|p| matches!(p["type"].as_str(), Some("local_image" | "localImage"))
+                            && p["path"].as_str().is_some_and(|p| Path::new(p) == path))
+                    })
+                });
+                let (start, end, turn) = preceding_user.ok_or_else(|| anyhow::anyhow!("Missing adjacent native user record"))?;
+                if found.get(id).is_some_and(|entry: &IndexedItem| entry.start != start || entry.end != end) || payload["thread_id"] != owner.thread_id
+                    || payload["turn_id"] != target.owner.turn_id || active_turn != target.owner.turn_id
+                    || turn != target.owner.turn_id || payload["item"]["type"] != "UserMessage" || !slots_match
+                {
+                    bail!("Completed native user identity mismatch");
+                }
+                found.insert(id.into(), IndexedItem { start, end, images: None });
+                completed_mappings.insert(id.to_owned());
             }
             if let Some(target) = record["payload"]["id"]
                 .as_str()
@@ -418,6 +451,13 @@ impl NativeHistory {
                         images: None,
                     },
                 );
+            }
+            if record["type"] == "response_item" && payload["type"] == "message" && payload["role"] == "user"
+                && payload["id"].as_str().is_some_and(valid_id)
+                && payload["internal_chat_message_metadata_passthrough"]["turn_id"] == active_turn
+                && payload.get("turn_id").is_none_or(|id| id == &json!(active_turn))
+            {
+                previous_user = Some((start, end, active_turn.clone()));
             }
             records += 1;
         }
@@ -690,6 +730,9 @@ enum Node {
     QuestionRecord,
     QuestionPayload,
     Metadata,
+    CompletedItem,
+    CompletedContent,
+    CompletedPart,
 }
 struct Skeleton {
     node: Node,
@@ -703,10 +746,31 @@ fn parse(reader: &mut BoundedReader, budget: &Rc<Cell<usize>>, node: Node) -> Re
     }
     .deserialize(&mut deserializer)?)
 }
+fn parse_index_record(reader: &mut BoundedReader, budget: &Rc<Cell<usize>>, bytes: &mut Vec<u8>) -> Result<Value> {
+    const FAST_RECORD_BYTES: u64 = 8 * 1024 * 1024;
+    let start = reader.position;
+    let end = reader.end;
+    bytes.clear();
+    let count = reader.inner.by_ref().take((end - start).min(FAST_RECORD_BYTES + 1)).read_until(b'\n', bytes)?;
+    if count as u64 <= FAST_RECORD_BYTES {
+        let mut parser = serde_json::Deserializer::from_slice(bytes);
+        match (Skeleton { node: Node::Record, budget: budget.clone() }).deserialize(&mut parser) {
+            Ok(record) if parser.end().is_ok() => {
+                reader.position += count as u64;
+                return Ok(record);
+            }
+            Err(error) if !error.is_eof() => return Err(error.into()),
+            _ => {},
+        }
+    }
+    // Also preserve support for multiple whitespace-separated records on one line.
+    reader.seek_to(start, end)?;
+    parse(reader, budget, Node::Record)
+}
 impl<'de> DeserializeSeed<'de> for Skeleton {
     type Value = Value;
     fn deserialize<D: de::Deserializer<'de>>(self, d: D) -> std::result::Result<Value, D::Error> {
-        if matches!(self.node, Node::Content | Node::SelectContent(..)) {
+        if matches!(self.node, Node::Content | Node::CompletedContent | Node::SelectContent(..)) {
             d.deserialize_seq(self)
         } else {
             d.deserialize_map(self)
@@ -791,6 +855,8 @@ impl<'de> Visitor<'de> for Skeleton {
             }
             let child = match (self.node, key.as_str()) {
                 (Node::Record, "payload") => Some(Node::Payload),
+                (Node::Payload, "item") => Some(Node::CompletedItem),
+                (Node::CompletedItem, "content") => Some(Node::CompletedContent),
                 (Node::RecordContent, "payload") => Some(Node::PayloadContent),
                 (Node::RecordSelect(index, limit), "payload") => {
                     Some(Node::PayloadSelect(index, limit))
@@ -814,8 +880,10 @@ impl<'de> Visitor<'de> for Skeleton {
                 | Node::Part => key == "type",
                 Node::Payload | Node::QuestionPayload => matches!(
                     key.as_str(),
-                    "id" | "session_id" | "type" | "role" | "turn_id" | "call_id" | "name"
+                    "id" | "session_id" | "type" | "role" | "turn_id" | "thread_id" | "call_id" | "name"
                 ),
+                Node::CompletedItem => matches!(key.as_str(), "id" | "type"),
+                Node::CompletedPart => matches!(key.as_str(), "type" | "path"),
                 Node::Metadata => key == "turn_id",
                 _ => false,
             };
@@ -879,7 +947,7 @@ impl<'de> Visitor<'de> for Skeleton {
                 }
                 _ => {
                     let Some(value) = seq.next_element_seed(Skeleton {
-                        node: Node::Part,
+                        node: if matches!(self.node, Node::CompletedContent) { Node::CompletedPart } else { Node::Part },
                         budget: self.budget.clone(),
                     })?
                     else {
@@ -945,6 +1013,132 @@ mod tests {
             serde_json::to_writer(&mut file, record).unwrap();
             file.write_all(b"\n").unwrap();
         }
+    }
+    #[test]
+    #[ignore = "Explicit read-only rollout probe; provide POCKET_MEDIA_ROLLOUT and POCKET_MEDIA_ITEM"]
+    fn real_completed_user_media_probe() {
+        use base64::Engine;
+        let path = PathBuf::from(std::env::var("POCKET_MEDIA_ROLLOUT").unwrap());
+        let item_id = std::env::var("POCKET_MEDIA_ITEM").unwrap();
+        let mut selected = None;
+        for line in BufReader::new(File::open(&path).unwrap()).lines() {
+            let line = line.unwrap();
+            if !line.contains(&item_id) { continue; }
+            let record: Value = serde_json::from_str(&line).unwrap();
+            let p = &record["payload"];
+            if record["type"] == "event_msg" && p["type"] == "item_completed" && p["item"]["id"] == item_id {
+                selected = Some(p.clone());
+                break;
+            }
+        }
+        let event = selected.expect("Native completion event missing");
+        let mut item = event["item"].clone();
+        item["type"] = json!("userMessage");
+        for part in item["content"].as_array_mut().unwrap() {
+            if part["type"] == "local_image" { part["type"] = json!("localImage"); }
+        }
+        let native = json!({"id":event["thread_id"],"path":path,"turns":[{"id":event["turn_id"],"items":[item]}]});
+        let proof = NativeHistory::from_native_thread(&native, "probe", "probe").unwrap();
+        let started = std::time::Instant::now();
+        let state = tempfile::tempdir().unwrap();
+        let store = super::super::MediaStore::new(state.path()).unwrap();
+        let projected = store.project_with_history(&json!({"thread":native}), "probe", "probe", event["thread_id"].as_str().unwrap(), &proof);
+        let owner = MediaOwner { runtime_id:"probe".into(), connection_id:"probe".into(), thread_id:event["thread_id"].as_str().unwrap().into(),
+            turn_id:event["turn_id"].as_str().unwrap().into(), item_id };
+        let parts = projected["thread"]["turns"][0]["items"][0]["content"].as_array().unwrap();
+        let mut count = 0;
+        for (slot, part) in parts.iter().enumerate().filter(|(_, p)| p["type"] == "image") {
+            let read_started = std::time::Instant::now();
+            let mut bytes = Vec::new();
+            let mut chunks = 0;
+            loop {
+                let chunk = store.read(&owner, part["mediaId"].as_str().unwrap(), bytes.len() as u64, 192 * 1024).unwrap();
+                assert_eq!(chunk["status"], "ready", "slot {slot}");
+                bytes.extend(base64::engine::general_purpose::STANDARD.decode(chunk["data"].as_str().unwrap()).unwrap());
+                chunks += 1;
+                if chunk["eof"] == true { break; }
+            }
+            assert!(!bytes.is_empty());
+            eprintln!("media slot={slot} bytes={} chunks={chunks} elapsedMs={} sameAsSource={}", bytes.len(), read_started.elapsed().as_millis(),
+                fs::read(native["turns"][0]["items"][0]["content"][slot]["path"].as_str().unwrap()).is_ok_and(|source| source == bytes));
+            count += 1;
+        }
+        assert!(count > 0);
+        eprintln!("recovered={count} totalMs={}", started.elapsed().as_millis());
+    }
+    #[test]
+    fn completed_native_user_item_recovers_embedded_images_with_distinct_response_id() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("native.jsonl");
+        let mut data = records();
+        data[3]["payload"]["id"] = json!("msg_distinct");
+        data[3]["payload"]["internal_chat_message_metadata_passthrough"] = json!({"turn_id":"turn"});
+        data.push(json!({"type":"event_msg","payload":{"type":"item_completed","thread_id":"thread","turn_id":"turn",
+            "item":{"type":"UserMessage","id":"user","content":[{"type":"text","text":"before"},
+                {"type":"local_image","path":"C:/missing/one.png"},{"type":"text","text":"between"},
+                {"type":"local_image","path":"C:/missing/two.png"}]}}}));
+        write(&path, &data);
+        let proof = NativeHistory::from_native_thread(&native(&path), "runtime", "connection").unwrap();
+        assert_eq!(proof.recover(&owner(), 1).unwrap(), image());
+        assert_eq!(proof.recover(&owner(), 3).unwrap(), second_image());
+        for mode in 0..7 {
+            let mut invalid = data.clone();
+            match mode {
+                0 => invalid[4]["payload"]["thread_id"] = json!("foreign"),
+                1 => invalid[4]["payload"]["turn_id"] = json!("foreign"),
+                2 => invalid[4]["payload"]["item"]["content"][1]["path"] = json!("C:/other.png"),
+                3 => invalid[3]["payload"]["internal_chat_message_metadata_passthrough"]["turn_id"] = json!("foreign"),
+                4 => { invalid.insert(4, json!({"type":"event_msg","payload":{"type":"other"}})); },
+                5 => { invalid.push(invalid[4].clone()); },
+                _ => invalid[3]["payload"]["role"] = json!("developer"),
+            }
+            write(&path, &invalid);
+            let proof = NativeHistory::from_native_thread(&native(&path), "runtime", "connection").unwrap();
+            assert!(proof.recover(&owner(), 1).is_err(), "accepted unrelated completed item: {mode}");
+        }
+    }
+    #[test]
+    fn exact_legacy_identity_does_not_require_completed_event_mapping() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("native.jsonl");
+        let mut data = records();
+        data.push(json!({"type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","id":"user","content":[]}}}));
+        write(&path, &data);
+        let proof = NativeHistory::from_native_thread(&native(&path), "runtime", "connection").unwrap();
+        assert_eq!(proof.recover(&owner(), 1).unwrap(), image());
+    }
+    #[test]
+    fn slice_probe_preserves_stream_budget_on_eof_and_multiple_record_fallback() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("native.jsonl");
+        let value = json!({"type":"turn_context","payload":{"turn_id":"turn"}});
+        for text in [format!("{value} {value}\n"), format!("{}\n", serde_json::to_string_pretty(&value).unwrap())] {
+            fs::write(&path, &text).unwrap();
+            let mut results = Vec::new();
+            for fast in [false, true] {
+                let budget = Rc::new(Cell::new(text.len()));
+                let mut reader = BoundedReader { inner: BufReader::new(File::open(&path).unwrap()),
+                    position: 0, end: text.len() as u64, budget: budget.clone() };
+                let parsed = if fast { parse_index_record(&mut reader, &budget, &mut Vec::new()) }
+                    else { parse(&mut reader, &budget, Node::Record) }.unwrap();
+                results.push((parsed, reader.position, budget.get()));
+            }
+            assert_eq!(results[0], results[1], "slice probe charged the stream budget twice");
+        }
+    }
+    #[test]
+    fn bounded_index_parser_preserves_large_and_multiline_history_records() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("native.jsonl");
+        let mut data = records();
+        data[2]["payload"]["content"][0]["image_url"] = json!("x".repeat(8 * 1024 * 1024 + 1));
+        write(&path, &data);
+        let proof = NativeHistory::from_native_thread(&native(&path), "runtime", "connection").unwrap();
+        assert_eq!(proof.recover(&owner(), 1).unwrap(), image());
+        let mut file = File::create(&path).unwrap();
+        for record in records() { writeln!(file, "{}", serde_json::to_string_pretty(&record).unwrap()).unwrap(); }
+        let proof = NativeHistory::from_native_thread(&native(&path), "runtime", "connection").unwrap();
+        assert_eq!(proof.recover(&owner(), 1).unwrap(), image());
     }
     #[test]
     fn recovers_exact_user_image_ordinal_despite_history_text_markers() {

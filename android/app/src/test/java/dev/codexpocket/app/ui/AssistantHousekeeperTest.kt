@@ -43,21 +43,18 @@ class AssistantHousekeeperTest {
             compose.returnToAssistantChat()
         }
     }
-    @Test fun stepDisclosureOpensSeparateDetailAndRetainsDraftOnReturn() {
-        content {AssistantUiState(snapshot)}
+    @Test fun workWithoutNativeThreadUsesSmallFallbackAndRetainsDraftOnReturn() {
+        content {AssistantUiState(snapshot.copy(operations=emptyList()))}
         compose.onNodeWithTag(AssistantDraft).performTextInput("Keep this draft")
-        compose.scrollAssistantChatTo("assistant-chat-task:task")
-        // Collapsed, the card names the task and its stage; the actions come with the disclosure.
-        compose.onNodeWithTag("assistant-chat-task-open:task").assertDoesNotExist()
-        compose.onNodeWithText("Evidence and results").assertDoesNotExist()
-        compose.onNodeWithTag("assistant-chat-task-toggle:task").performClick()
-        compose.onNodeWithText("Evidence and results").assertExists()
-        compose.onNodeWithTag("assistant-chat-task-open:task").performScrollTo().performClick()
+        compose.scrollAssistantChatTo("assistant-work-open:task").assertIsDisplayed().performClick()
         compose.onNodeWithTag("assistant-task-detail-page:task").assertIsDisplayed()
         compose.onNodeWithTag(AssistantDraft).assertDoesNotExist()
+        compose.onNodeWithTag("assistant-task-section:Process").assertDoesNotExist()
+        compose.onNodeWithText("Evidence and results").assertDoesNotExist()
+        compose.onNodeWithTag("assistant-task-draft:task").performScrollTo().assertIsDisplayed()
         compose.returnToAssistantChat()
         compose.onNodeWithTag(AssistantDraft).assertTextEquals("Keep this draft")
-        compose.onNodeWithTag("assistant-chat-task-open:task").assertExists()
+        compose.onNodeWithTag("assistant-work-open:task").assertExists()
     }
     @Test fun loginStageHasConcreteRecoveryAndKeepsDraftUntilReady() {
         var state by mutableStateOf(AssistantUiState(snapshot.copy(ready=false,errorCode="assistant_needs_login",preparationStatus="needs_login",

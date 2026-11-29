@@ -63,7 +63,8 @@ class AssistantStageTest {
 
     @Test fun singleStageHasNoBottomNavAndSubpagesReturnPreservingDraft() {
         val history = List(30) { AssistantChatMessage("h$it", "User", "记录 $it\n第二行\n第三行", fx.At + it) }
-        content { fx.running().let { it.copy(messages = history + it.messages) } }
+        content { fx.running().let { it.copy(messages = history + it.messages,
+            snapshot = it.snapshot!!.copy(jobs = emptyList(), operations = emptyList()), liveJobStages = emptyMap()) } }
         listOf("Main", "Tasks", "Artifacts", "Plans").forEach { compose.onNodeWithTag("assistant-nav:$it").assertDoesNotExist() }
         compose.onNodeWithTag(AssistantDraft).performTextInput("保留这个目标")
         compose.onNodeWithTag("assistant-chat-list").performScrollToIndex(10)
@@ -81,8 +82,8 @@ class AssistantStageTest {
         }
         // System Back leaves one level at a time: task detail, task list, the stage, then the assistant.
         compose.openAssistantPage("Tasks")
-        compose.onNodeWithTag("assistant-tasks-list").performScrollToNode(hasTestTag("assistant-task-open:login"))
-        compose.onNodeWithTag("assistant-task-open:login").performClick()
+        compose.onNodeWithTag("assistant-tasks-list").performScrollToNode(hasTestTag("assistant-work-open:login"))
+        compose.onNodeWithTag("assistant-work-open:login").performClick()
         compose.onNodeWithTag("assistant-task-detail-page:login").assertExists()
         back(); compose.onNodeWithTag("assistant-tasks-list").assertExists()
         back(); compose.onNodeWithTag(AssistantDraft).assertTextContains("保留这个目标")
@@ -135,30 +136,37 @@ class AssistantStageTest {
         compose.onNodeWithTag("assistant-attention-slot").assertHeightIsEqualTo(0.dp)
     }
 
-    @Test fun inlineJobCardEvolvesInPlaceAndOpensNativeThread() {
+    @Test fun workReferenceEvolvesInPlaceAndOpensNativeThreadWithoutADetailPage() {
         var state by mutableStateOf(fx.running())
         content { state }
         compose.onAllNodesWithTag("assistant-chat-task:login").assertCountEquals(1)
-        val header = compose.onNodeWithTag("assistant-chat-task-toggle:login")
-        header.assert(hasText("执行中")).assert(hasText("修复登录超时")).assert(hasText("pocket-shop")).assert(hasText("2 子代理")).assert(hasText("正在跑回归测试"))
+        val work = compose.onNodeWithTag("assistant-work-open:login")
+        work.assert(hasText("执行中", substring = true)).assert(hasText("修复登录超时")).assert(hasText("pocket-shop", substring = true))
+        compose.onNodeWithTag("assistant-job-stop:login").assertDoesNotExist()
+        work.performClick()
+        assertEquals(listOf("r" to "native-login"), opens)
+        assertEquals(listOf("assistant/v2/task/seen"), actions.map { it.method })
+        compose.onNodeWithTag("assistant-task-detail-page:login").assertDoesNotExist()
+        compose.onNodeWithTag(AssistantDraft).assertIsDisplayed()
 
-        // A frame for a job the snapshot no longer shows as moving is ignored: the snapshot's wording stands.
+        // Stale live frames cannot replace the authoritative completed status.
         compose.runOnIdle { state = fx.delivered().copy(liveJobStages = fx.running().liveJobStages) }
         compose.onAllNodesWithTag("assistant-chat-task:login").assertCountEquals(1)
-        header.assert(hasText("已交付")).assert(!hasText("正在跑回归测试")).assert(!hasText("2 子代理"))
+        work.assert(hasText("已交付", substring = true)).assert(hasText("待合入", substring = true))
+            .assert(!hasText("正在跑回归测试", substring = true))
+        compose.onNodeWithTag("assistant-result:run-login").assertDoesNotExist()
+        compose.openAssistantWorkMenu("login")
+        compose.onNodeWithTag("assistant-work-brief:login").performClick()
         compose.onNodeWithTag("assistant-job-diff:login").assertTextEquals("+42/-11 · 2 文件")
-        compose.onNodeWithText("assistant/login-timeout").assertExists()
-        compose.onNodeWithTag("assistant-result:run-login").assertExists()
-        assertTrue(opens.isEmpty())
-        compose.onNodeWithTag("assistant-job-thread:login").performScrollTo().performClick()
-        assertEquals(listOf("r" to "native-login"), opens)
+        compose.onNodeWithContentDescription("关闭").performClick()
+        work.performClick()
+        assertEquals(listOf("r" to "native-login", "r" to "native-login"), opens)
+        assertEquals("Already read work sends no new seen action", 1, actions.size)
 
-        // An execution whose outcome is not established is shown as such, never as finished or failed.
-        compose.runOnIdle { state = fx.delivered().let { it.copy(snapshot = it.snapshot!!.copy(tasks = listOf(fx.running.copy(status = AssistantTaskStatus.Failed,
-            reconciliationRequired = true)))) } }
+        compose.runOnIdle { state = fx.delivered().let { it.copy(snapshot = it.snapshot!!.copy(tasks = listOf(fx.running.copy(
+            status = AssistantTaskStatus.Failed, reconciliationRequired = true)))) } }
         compose.onAllNodesWithTag("assistant-chat-task:login").assertCountEquals(1)
-        header.assert(hasText("待核对")).assert(!hasText("已交付")).assert(!hasText("未完成"))
-        assertTrue(actions.isEmpty())
+        work.assert(hasText("待核对", substring = true)).assert(!hasText("已交付", substring = true)).assert(!hasText("未完成", substring = true))
     }
 
     @Test fun atMentionBindsTargetTaskIdAndRespectsReceiptClearing() {
@@ -203,17 +211,21 @@ class AssistantStageTest {
         assertEquals(4, actions.size)
     }
 
-    @Test fun mergeAndDiscardRequireConfirmationAndUseCommandIds() {
+    @Test fun mergeAndDiscardRequireMenuConfirmationAndUseCommandIds() {
         var state by mutableStateOf(fx.delivered())
         content { state }
         val merge = compose.onNodeWithTag("assistant-job-merge:login")
-        merge.performScrollTo().performClick()
-        assertTrue("A tap alone sends nothing", actions.isEmpty())
+        val discard = compose.onNodeWithTag("assistant-job-discard:login")
+        merge.assertDoesNotExist(); discard.assertDoesNotExist()
+        compose.openAssistantWorkMenu("login")
+        merge.assertIsDisplayed().performClick()
+        assertTrue("A menu choice alone sends nothing", actions.isEmpty())
         compose.onNodeWithText("取消").performClick()
         assertTrue(actions.isEmpty())
+        merge.assertDoesNotExist()
+        compose.openAssistantWorkMenu("login")
         merge.performClick()
         compose.onNodeWithText("确认合入").performClick()
-        // One ordinary action; the repository gives each attempt its own command id on this path.
         assertEquals(listOf("assistant/v2/task/merge"), actions.map { it.method })
         assertEquals("login", actions.single().params.string("taskId"))
         assertEquals("r", actions.single().params.string("runtimeId"))
@@ -221,16 +233,18 @@ class AssistantStageTest {
         assertEquals(PocketHaptic.Confirm, haptics.last())
         compose.onNodeWithText("确认合入").assertDoesNotExist()
         compose.runOnIdle { state = state.copy(pendingActions = setOf("assistant/v2/task/merge")) }
+        compose.openAssistantWorkMenu("login")
         merge.assertIsNotEnabled().performTouchInput { click() }
         compose.onNodeWithText("确认合入").assertDoesNotExist()
         assertEquals(1, actions.size)
 
-        // The outcome arrives with the reload, in plain words; a refused merge can be tried again or dropped.
         compose.runOnIdle { state = fx.delivered(AssistantJobMerge("main_dirty", fx.At)) }
-        compose.onNodeWithTag("assistant-job-merge-outcome:login").assertTextContains("项目里有尚未提交的改动", substring = true)
         merge.assertIsEnabled()
-        val discard = compose.onNodeWithTag("assistant-job-discard:login")
-        discard.performScrollTo().performClick()
+        compose.onNodeWithTag("assistant-work-brief:login").performClick()
+        compose.onNodeWithTag("assistant-job-merge-outcome:login").assertTextContains("项目里有尚未提交的改动", substring = true)
+        compose.onNodeWithContentDescription("关闭").performClick()
+        compose.openAssistantWorkMenu("login")
+        discard.assertIsDisplayed().performClick()
         assertEquals(1, actions.size)
         compose.onNodeWithText("确认丢弃").performClick()
         assertEquals("assistant/v2/task/discard_worktree", actions.last().method)
@@ -238,23 +252,29 @@ class AssistantStageTest {
         assertNull(actions.last().commandId)
         assertEquals(PocketHaptic.Reject, haptics.last())
         compose.runOnIdle { state = state.copy(pendingActions = setOf("assistant/v2/task/discard_worktree")) }
+        compose.openAssistantWorkMenu("login")
         discard.assertIsNotEnabled().performTouchInput { click() }
+        compose.onNodeWithText("确认丢弃").assertDoesNotExist()
         assertEquals(2, actions.size)
         compose.runOnIdle { state = fx.delivered(AssistantJobMerge("conflict", fx.At, files = listOf("src/login.kt")), ready = false) }
+        merge.assertDoesNotExist()
+        compose.onNodeWithTag("assistant-work-brief:login").performClick()
         compose.onNodeWithTag("assistant-job-merge-outcome:login").assertTextContains("src/login.kt", substring = true)
-        compose.onNodeWithTag("assistant-job-merge:login").assertDoesNotExist()
         assertTrue(opens.isEmpty())
     }
 
     @Test fun streamingBubbleShowsLiveTextOnceAndYieldsToStoredMessage() {
+        compose.mainClock.autoAdvance = false
         val live = "找到了：两个用例共用同一个临时目录。"
         var state by mutableStateOf(fx.streaming().copy(streamingCoordinatorOpId = null, streamingCoordinatorText = ""))
         content { state }
+        compose.settleAssistantFrames()
         // The coordinator is working and has said nothing yet: a thinking hint at the tail.
         compose.onNodeWithTag("assistant-working").assertIsDisplayed()
         compose.onNodeWithTag("assistant-streaming").assertDoesNotExist()
 
         compose.runOnIdle { state = state.copy(streamingCoordinatorOpId = "c2", streamingCoordinatorText = live) }
+        compose.settleAssistantFrames()
         compose.onNodeWithTag("assistant-streaming").assertIsDisplayed()
         compose.onNodeWithTag("assistant-working").assertDoesNotExist()
         compose.waitUntil(5_000) { rendered(live) == 1 }
@@ -263,15 +283,45 @@ class AssistantStageTest {
 
         // The stored message arrives while the frames are still held: only the message is shown.
         compose.runOnIdle { state = state.copy(messages = state.messages + AssistantChatMessage("a3", "Assistant", live, fx.At + 4_000, "c2")) }
+        compose.settleAssistantFrames()
         compose.onNodeWithTag("assistant-streaming").assertDoesNotExist()
         compose.onNodeWithTag("assistant-message:a3").assertIsDisplayed()
         compose.waitUntil(5_000) { rendered(live) == 1 }
         // Then the data layer drops what it held and the turn ends: still one, and no hint.
         compose.runOnIdle { state = state.copy(streamingCoordinatorOpId = null, streamingCoordinatorText = "", snapshot = state.snapshot!!.copy(
             operations = state.snapshot!!.operations.map { if (it.id == "c2") it.copy(phase = AssistantOperationPhase.Completed) else it })) }
+        compose.settleAssistantFrames()
         compose.onNodeWithTag("assistant-working").assertDoesNotExist()
         compose.onNodeWithTag("assistant-streaming").assertDoesNotExist()
         assertEquals(1, rendered(live))
+        assertTrue(actions.isEmpty())
+    }
+
+    @Test fun publicCommentaryAndAnswerHaveSeparateBubblesWhileThreeDotsWait() {
+        compose.mainClock.autoAdvance = false
+        val comment = AssistantLiveMessage("assistant-item:c2:comment", "我先读一下项目说明。")
+        val answer = AssistantLiveMessage("assistant-item:c2:answer", "手机负责交互，电脑负责运行工具。")
+        var state by mutableStateOf(fx.streaming().copy(streamingCoordinatorOpId = null, streamingCoordinatorText = ""))
+        content { state }; compose.settleAssistantFrames()
+        compose.onNodeWithTag("assistant-typing").assertIsDisplayed()
+        compose.onNodeWithText("正在处理…").assertDoesNotExist()
+        compose.onNodeWithText("正在恢复").assertDoesNotExist()
+        compose.runOnIdle { state = state.copy(streamingCoordinatorOpId = "c2", streamingCoordinatorMessages = listOf(comment)) }
+        compose.settleAssistantFrames()
+        compose.onNodeWithTag("assistant-message:${comment.id}").assertIsDisplayed()
+        compose.onNodeWithTag("assistant-typing").assertIsDisplayed()
+        assertEquals(1, rendered(comment.text))
+        compose.runOnIdle { state = state.copy(messages = state.messages + AssistantChatMessage(comment.id,"Assistant","我先读",fx.At+3_000,"c2"),
+            streamingCoordinatorMessages = listOf(comment,answer)) }
+        compose.settleAssistantFrames()
+        compose.onNodeWithTag("assistant-message:${answer.id}").assertIsDisplayed()
+        assertEquals(1, rendered(comment.text)); assertEquals(1, rendered(answer.text))
+        compose.runOnIdle { state = state.copy(messages = state.messages.filterNot {it.operationId=="c2"} + listOf(comment,answer).mapIndexed { index,item ->
+            AssistantChatMessage(item.id,"Assistant",item.text,fx.At+3_000+index,"c2") },
+            snapshot=state.snapshot!!.copy(operations=state.snapshot!!.operations.map {if(it.id=="c2") it.copy(phase=AssistantOperationPhase.Completed) else it})).withoutStream() }
+        compose.settleAssistantFrames()
+        compose.onNodeWithTag("assistant-typing").assertDoesNotExist()
+        assertEquals(1, rendered(comment.text)); assertEquals(1, rendered(answer.text))
         assertTrue(actions.isEmpty())
     }
 

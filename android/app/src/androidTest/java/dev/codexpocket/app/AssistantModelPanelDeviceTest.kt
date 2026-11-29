@@ -30,6 +30,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
@@ -194,23 +195,23 @@ class AssistantModelPanelDeviceTest {
         ActivityScenario.launch<ComponentActivity>(Intent(instrumentation.targetContext, MainActivity::class.java), options).use { scenario ->
             mountOnDefaultDisplay(scenario)
             try {
-                checkStage("light_collapse_restore") { collapseAndRestore() }
+                checkStage("light_dismiss_restore") { dismissAndRestore() }
                 checkStage("content_and_list_swipes") { contentAndListSwipes() }
-                checkStage("hidden_on_child_page") { childPageHidesBall() }
+                checkStage("hidden_on_child_page") { childPageHidesModelEntry() }
                 checkStage("dark_rendering") {
                     compose.runOnIdle { theme = "dark" }; settle()
-                    node(BALL).assertIsDisplayed()
-                    capture("04-dark-ball")
-                    node(BALL).performClick(); settle()
+                    node(ENTRY).assertIsDisplayed()
+                    capture("04-dark-capsule")
+                    node(ENTRY).performClick(); settle()
                     node("model-search").assertTextEquals("model")
                     capture("05-dark-panel")
-                    node("assistant-model-collapse").performClick(); settle()
+                    dismissPanel()
                 }
                 checkStage("real_keyboard_avoidance") { keyboardAvoidance() }
                 checkStage("hidden_after_leaving_assistant") {
                     node("assistant-back").performClick(); settle()
                     node("fixture-conversations").assertIsDisplayed()
-                    node(BALL).assertDoesNotExist()
+                    node(ENTRY).assertDoesNotExist()
                     node(PANEL).assertDoesNotExist()
                 }
             } catch (failure: Throwable) {
@@ -305,7 +306,11 @@ class AssistantModelPanelDeviceTest {
         node("assistant-prepare").assertDoesNotExist()
     }
 
-    private fun collapseAndRestore() {
+    private fun dismissPanel() {
+        compose.onNode(isDialog()).performSemanticsAction(SemanticsActions.Dismiss);settle()
+    }
+
+    private fun dismissAndRestore() {
         node("assistant-model-open").assertIsDisplayed().performClick(); settle()
         node(PANEL).assertIsDisplayed()
         node("assistant-model-choose").performClick(); settle()
@@ -324,68 +329,70 @@ class AssistantModelPanelDeviceTest {
             swipe(center, center + Offset(0f, travel), 350)
         }
         settle()
+        node(PANEL).assertIsDisplayed()
+        dismissPanel()
         node(PANEL).assertDoesNotExist()
-        assertBallGeometry()
-        capture("02-light-ball")
-        node(BALL).performClick(); settle()
+        assertCapsuleGeometry()
+        capture("02-light-capsule")
+        node(ENTRY).performClick(); settle()
         node("model-search").assertTextEquals("model")
         assertEquals("Restoring the panel retains its scroll offset", offset, rowOffset(), 3f)
         compose.onNodeWithText("工作").performClick(); settle()
         node("model-search").assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("")))
         node("model-search").performTextInput("Model 2"); settle(); hideKeyboard()
-        node("assistant-model-collapse").performClick(); settle()
-        node(BALL).performClick(); settle()
+        dismissPanel()
+        node(ENTRY).performClick(); settle()
         node("model-search").assertTextEquals("Model 2")
         compose.onNodeWithText("助理").performClick(); settle()
         node("model-search").assertTextEquals("model")
         assertEquals("Each role retains its own scroll offset", offset, rowOffset(), 3f)
-        node("assistant-model-collapse").performClick(); settle()
+        dismissPanel()
         assertReadOnlyActions()
     }
 
     private fun contentAndListSwipes() {
         val travel = compose.runOnIdle { 80f * activity.resources.displayMetrics.density }
-        node(BALL).performClick();settle()
+        node(ENTRY).performClick();settle()
         node("model-search").performTouchInput { swipe(center, center + Offset(0f, travel), 350) };settle()
-        node(PANEL).assertDoesNotExist()
-        node(BALL).performClick();settle()
+        node(PANEL).assertIsDisplayed()
         node("model-search").assertTextEquals("model")
         node("model-list").performScrollToIndex(14);settle()
         node("model-list").performTouchInput { swipeDown() };settle()
         node(PANEL).assertIsDisplayed()
         node("model-list").performScrollToIndex(0);settle()
         node("model-list").performTouchInput { swipe(center, center + Offset(0f, travel), 350) };settle()
-        node(PANEL).assertDoesNotExist()
-        node(BALL).assertIsDisplayed()
+        node(PANEL).assertIsDisplayed()
+        dismissPanel()
+        node(ENTRY).assertIsDisplayed()
         assertReadOnlyActions()
     }
 
-    private fun childPageHidesBall() {
+    private fun childPageHidesModelEntry() {
         node("assistant-title-menu").performClick(); settle()
         node("assistant-menu:Memory").performClick(); settle()
-        node(BALL).assertDoesNotExist()
+        node(ENTRY).assertDoesNotExist()
         node(PANEL).assertDoesNotExist()
         compose.onNodeWithText("记忆").assertIsDisplayed()
         capture("03-light-away")
         node("assistant-back").performClick(); settle()
-        node(BALL).assertIsDisplayed()
+        node(ENTRY).assertIsDisplayed()
     }
 
     private fun keyboardAvoidance() {
-        val before = bounds(BALL).bottom
+        val before = bounds(ENTRY).bottom
         node(INPUT).performTextInput("仅保留测试草稿"); settle()
         showKeyboard(INPUT)
         compose.waitUntil(5_000) {
             settle(1)
             val top = keyboardTop()
-            listOf(BALL, INPUT, SEND).all { bounds(it).bottom <= top + 2f }
+            listOf(ENTRY, INPUT, SEND).all { bounds(it).bottom <= top + 2f }
         }
         node(INPUT).assertTextEquals("仅保留测试草稿")
-        assertTrue("Ball must rise with the real IME", bounds(BALL).bottom < before - 2f)
-        assertBallGeometry()
-        recordKeyboard("ball", listOf(BALL, INPUT, SEND))
-        capture("06-dark-keyboard-ball")
-        node(BALL).performClick(); settle()
+        assertTrue("Capsule must rise with the real IME", bounds(ENTRY).bottom < before - 2f)
+        assertCapsuleGeometry()
+        recordKeyboard("capsule", listOf(ENTRY, INPUT, SEND))
+        capture("06-dark-keyboard-capsule")
+        node(ENTRY).performClick(); settle()
         showKeyboard("model-search")
         compose.waitUntil(5_000) {
             settle(1)
@@ -393,7 +400,7 @@ class AssistantModelPanelDeviceTest {
         }
         node("model-search").assertTextEquals("model")
         node(PANEL).assertIsDisplayed()
-        listOf("assistant-model-handle", "model-search", RETRY).forEach(::assertFullyInsidePanel)
+        listOf("assistant-model-handle", "model-search", RETRY, "effort-track").forEach(::assertFullyInsidePanel)
         assertEquals("IME must not shrink the retry touch target", retryHeightBeforeIme, bounds(RETRY).height, 2f)
         recordKeyboard("panel", listOf(PANEL, "model-search", RETRY))
         capture("07-dark-keyboard-panel")
@@ -402,7 +409,7 @@ class AssistantModelPanelDeviceTest {
         assertEquals("Retry must be physically clickable with the IME open", beforeRetry + 1, actions.size)
         assertEquals("assistant/read", actions.last().method)
         hideKeyboard()
-        node("assistant-model-collapse").performClick(); settle()
+        dismissPanel()
         node(INPUT).assertTextEquals("仅保留测试草稿")
         assertReadOnlyActions()
     }
@@ -465,12 +472,12 @@ class AssistantModelPanelDeviceTest {
         }
     }
 
-    private fun assertBallGeometry() {
-        node(BALL).assertIsDisplayed()
-        val ball = bounds(BALL)
+    private fun assertCapsuleGeometry() {
+        node(ENTRY).assertIsDisplayed()
+        val capsule = bounds(ENTRY)
         val dock = bounds("assistant-bottom-dock")
-        assertTrue("Ball is right-aligned inside the dock", ball.center.x > dock.center.x && ball.right <= dock.right + 2f)
-        assertTrue("Ball stays above the composer", ball.bottom <= bounds(INPUT).top + 2f)
+        assertTrue("Capsule stays inside the dock", capsule.left >= dock.left - 2f && capsule.right <= dock.right + 2f)
+        assertTrue("Capsule is below the composer", capsule.top >= bounds("assistant-composer-glass").bottom - 2f)
     }
 
     private fun assertFullyInsidePanel(tag: String) {
@@ -552,6 +559,7 @@ class AssistantModelPanelDeviceTest {
         const val RUNTIME = "fixture-desktop"
         const val PANEL = "assistant-model-panel"
         const val BALL = "assistant-model-ball"
+        const val ENTRY = "assistant-model-open"
         const val RETRY = "assistant-model-retry"
         const val INPUT = "assistant-workspace-draft"
         const val SEND = "assistant-workspace-send"
@@ -560,6 +568,6 @@ class AssistantModelPanelDeviceTest {
                 preparationStatus = "idle", settings = AssistantSettings(coordinatorModel = "model-14")),
             computerId = "model-panel-device-fixture",
         )
-        val MODELS = List(35) { i -> NativeModel("m$i", "model-$i", "Model $i", "", emptyList(), "", false, false) }
+        val MODELS = List(35) { i -> NativeModel("m$i", "model-$i", "Model $i", "", listOf("low", "high"), "high", false, false) }
     }
 }

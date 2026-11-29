@@ -40,6 +40,7 @@ mod session_access;
 mod history;
 mod history_native;
 mod history_takeover;
+mod stash_ai;
 mod desktop_control;
 mod history_settings;
 #[cfg(test)]
@@ -2290,6 +2291,7 @@ impl Broker {
                 "assistant/v2/conversation/list",
                 "assistant/v2/conversation/interrupt",
                 "assistant/project/read",
+                stash_ai::CAPABILITY,
                 "push/status",
                 "push/register",
                 "push/unregister",
@@ -2612,6 +2614,10 @@ impl Broker {
                         errors.insert(("cli".into(), "unavailable".into()));
                     }
                 }
+            }
+            if !matches!(tokio::time::timeout(Duration::from_secs(5),self.restore_managed_observers())
+                .await, Ok(Ok(()))) {
+                errors.insert(("assistant".into(), "observer_unavailable".into()));
             }
             self.restore_desktop_followers().await;
             self.refresh_desktop_capabilities().await;
@@ -3340,8 +3346,12 @@ impl Broker {
                         if method == "thread/started"
                             && let Some(id) = value["params"]["thread"]["id"].as_str()
                         {
-                            r.loaded.insert(id.to_owned());
-                            r.inventory_revision = uuid::Uuid::new_v4();
+                            // thread/start's reply may already have registered
+                            // this owner. Its later notification must not fence
+                            // an inventory read for the new thread's name.
+                            if r.loaded.insert(id.to_owned()) {
+                                r.inventory_revision = uuid::Uuid::new_v4();
+                            }
                         }
                         if matches!(method.as_str(), "thread/closed" | "thread/unloaded")
                             && let Some(id) = value["params"]["threadId"].as_str()
@@ -3390,6 +3400,7 @@ impl Broker {
                 return Ok(json!({"data":value["conversations"],"conversationId":value["conversationId"]}));
             }
             "assistant/project/read" => return self.assistant_project_read(device, &p).await,
+            stash_ai::CAPABILITY => return self.stash_ai(device, &p).await,
             "routes/list" => return Ok(crate::config::routes::snapshot(&self.config,&self.state_dir)),
             "session/preferences/read" => {
                 session_access::validate(method, &p)?;

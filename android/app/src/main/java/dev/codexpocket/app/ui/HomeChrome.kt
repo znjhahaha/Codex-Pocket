@@ -26,6 +26,9 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.platform.LocalDensity
+import kotlin.math.roundToInt
 import dev.codexpocket.app.R
 import dev.codexpocket.app.data.*
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
@@ -56,13 +59,16 @@ internal object HomeGlyphs {
         if (lens > 0f) scale(.4f + .6f * lens, 10f, 10f) { circle(10f, 10f, 6.5f, lens) }
         if (cross > 0f) line(17.5f, 6.5f, 17.5f - 11f * cross, 6.5f + 11f * cross, cross)
     }
-    fun tab(tab: HomeTab): MotionGlyph = when (tab) { HomeTab.Chats -> Chat; HomeTab.Attention -> MotionGlyphs.Bell; HomeTab.Devices -> Devices }
+    /** The bulb switches on: it gathers itself, lights up as the rays burst out one after another, and goes out at rest. */
+    val Stash = IconGlyphs.Bulb
+    fun tab(tab: HomeTab): MotionGlyph = when (tab) { HomeTab.Chats -> Chat; HomeTab.Stash -> Stash; HomeTab.Devices -> Devices }
 }
 
 /** Only the content is sampled: the floating controls never capture themselves. */
 @Composable
 internal fun PocketHomeFrame(s: PocketState, tab: HomeTab, attention: Int, compact: Boolean, hostExpanded: Boolean,
-    onHost: () -> Unit, onNew: () -> Unit, onSettings: () -> Unit, onTab: (HomeTab) -> Unit, onAssistant: (() -> Unit)? = null, content: @Composable () -> Unit) {
+    onHost: () -> Unit, onNew: () -> Unit, onSettings: () -> Unit, onTab: (HomeTab) -> Unit, onAssistant: (() -> Unit)? = null,
+    onNewNote: () -> Unit = {}, content: @Composable () -> Unit) {
     val background = Pocket.colors.bg
     val backdrop = rememberLayerBackdrop { drawRect(background); drawContent() }
     val search = remember { HomeSearchCoordinator() }
@@ -71,7 +77,7 @@ internal fun PocketHomeFrame(s: PocketState, tab: HomeTab, attention: Int, compa
         val loose = constraints.copy(minHeight = 0)
         val header = subcompose(HomeFrameSlot.Header) {
             CompositionLocalProvider(LocalPocketBackdrop provides backdrop, LocalPocketClearGlass provides true) {
-                HomeHeader(s, tab, compact, hostExpanded, onHost, onNew, onSettings)
+                HomeHeader(s, tab, compact, hostExpanded, onHost, onNew, onSettings, onNewNote)
             }
         }.map { it.measure(loose) }
         val dock = subcompose(HomeFrameSlot.Dock) {
@@ -97,7 +103,8 @@ internal fun PocketHomeFrame(s: PocketState, tab: HomeTab, attention: Int, compa
 }
 
 @Composable
-internal fun HomeHeader(s: PocketState, tab: HomeTab, compact: Boolean, hostExpanded: Boolean, onHost: () -> Unit, onNew: () -> Unit, onSettings: () -> Unit) {
+internal fun HomeHeader(s: PocketState, tab: HomeTab, compact: Boolean, hostExpanded: Boolean, onHost: () -> Unit, onNew: () -> Unit, onSettings: () -> Unit,
+    onNewNote: () -> Unit = {}) {
     val padding by animateDpAsState(if (compact) 4.dp else 8.dp, tween(pocketMotionMillis(220)), label = "home-header-density")
     val motion = rememberPocketMotion()
     val arrow by animateFloatAsState(if (hostExpanded) 180f else 0f, PocketMotion.glyph<Float>().orSnap(motion), label = "host-chevron")
@@ -106,13 +113,15 @@ internal fun HomeHeader(s: PocketState, tab: HomeTab, compact: Boolean, hostExpa
     val restoring = s.restoringConnection
     val connection = if (restoring) "正在恢复连接" else context.stateLabel(if (s.online) "online" else "offline")
     Column(Modifier.fillMaxWidth().statusBarsPadding().padding(start = 20.dp, end = 20.dp, top = padding, bottom = 4.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        // Notes live on the phone: their page names no computer and creates no conversation.
+        if (tab == HomeTab.Stash) StashHeader(onNewNote)
+        else Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             PocketGlassSurface(onClick = onHost, shape = PocketOval, modifier = Modifier.weight(1f).testTag("home-host")
                 .semantics { contentDescription = "选择电脑：${s.computerName}，$connection"; stateDescription = if (hostExpanded) "已展开" else "已收起" }) {
                 // One line: title, then the computer in gray with its connection dot. Less stacked text than before.
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 16.dp, end = 12.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    PocketDestinationTitle(when(tab) { HomeTab.Chats -> "Codex"; HomeTab.Attention -> "待处理"; HomeTab.Devices -> "管理" },
+                    PocketDestinationTitle(when(tab) { HomeTab.Chats -> "Codex"; HomeTab.Stash -> "灵感"; HomeTab.Devices -> "管理" },
                         Modifier.semantics { heading() })
                     Box(Modifier.width(26.dp).height(18.dp), contentAlignment = Alignment.Center) {
                         if (restoring) ActivityMotionIcon(ActivityMotion.Connection,true,Modifier.size(17.dp).testTag("home-reconnecting").semantics { contentDescription = "正在恢复连接" })
@@ -146,7 +155,9 @@ internal fun PocketHomeNavigation(tab: HomeTab, attention: Int, onNew: (() -> Un
     // Dense: list text scrolls right under the dock and showed through its rounded end as a gray patch.
     PocketGlassSurface(modifier = Modifier.weight(1f).testTag("home-navigation"), shape = PocketOval, dense = true) {
         BoxWithConstraints(Modifier.fillMaxWidth().padding(6.dp)) {
-            val itemWidth = maxWidth / 3
+            // Whole pixels per tab, so the pill and the tab under it share every edge.
+            val cell = constraints.maxWidth / HomeTab.entries.size
+            val itemWidth = with(LocalDensity.current) { cell.toDp() }
             // The kit's sliding selection: the quick edge leads and the slow one follows, so the pill stretches as it
             // travels. A finger can pick the pill up anywhere on the bar and carry it to another tab.
             val tabs = HomeTab.entries
@@ -156,7 +167,7 @@ internal fun PocketHomeNavigation(tab: HomeTab, attention: Int, onNew: (() -> Un
                 val left = slide.start.value.coerceIn(0f, tabs.size.toFloat())
                 val right = slide.end.value.coerceIn(left, tabs.size.toFloat())
                 // Carried, the pill lifts a little off the bar.
-                Box(Modifier.offset(x = itemWidth * left).width(itemWidth * (right - left)).fillMaxHeight()
+                Box(Modifier.offset { IntOffset((cell * left).roundToInt(), 0) }.width(itemWidth * (right - left)).fillMaxHeight()
                     .graphicsLayer { val lifted = 1f + .05f * slide.lift.value; scaleX = lifted; scaleY = lifted }.clip(PocketOval)
                     // Opaque: a translucent pill let the refracted list text read as a gray smudge at its end.
                     .background(Pocket.colors.accentSoft.copy(alpha = .65f).compositeOver(Pocket.colors.surface)).testTag("home-tab-selection"))
@@ -173,16 +184,18 @@ internal fun PocketHomeNavigation(tab: HomeTab, attention: Int, onNew: (() -> Un
                     val offset by animateDpAsState(if (shown) (-1).dp else 0.dp, tween(pocketMotionMillis(220)), label = "nav-icon-lift")
                     val tint by animateColorAsState(if (shown) Pocket.colors.onAccentSoft else Pocket.colors.inkMuted,
                         tween(pocketMotionMillis(180)), label = "nav-icon-tint")
-                    val label = when(item) { HomeTab.Chats -> "会话"; HomeTab.Attention -> "待处理"; HomeTab.Devices -> "管理" }
+                    val label = when(item) { HomeTab.Chats -> "会话"; HomeTab.Stash -> "灵感"; HomeTab.Devices -> "管理" }
                     val play = rememberGlyphPulse(shown)
-                    Column(Modifier.weight(1f).fillMaxHeight().heightIn(min = 58.dp).clip(PocketOval)
+                    // Approvals and questions belong to conversations, so their mark sits on the conversations tab.
+                    val marked = item == HomeTab.Chats && attention > 0
+                    Column(Modifier.width(itemWidth).fillMaxHeight().heightIn(min = 58.dp).clip(PocketOval)
                         .selectable(selected, interactionSource = interaction, indication = null, role = Role.Tab, onClick = { onSelect(item) })
-                        .semantics { if (item == HomeTab.Attention && attention > 0) stateDescription = "$attention 项待处理" }
+                        .semantics { if (marked) stateDescription = "$attention 项待处理" }
                         .testTag("home-tab-${item.name.lowercase()}"), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                         Box(Modifier.offset(y = offset).graphicsLayer { scaleX = scale; scaleY = scale }) {
                             // Only the tab being entered plays; the one left behind returns to rest at once.
                             MotionIcon(HomeGlyphs.tab(item), { if (shown) play.value else 1f }, Modifier.size(21.dp), tint)
-                            if (item == HomeTab.Attention && attention > 0) Box(Modifier.align(Alignment.TopEnd).offset(x = 2.dp, y = (-1).dp).size(6.dp).background(Pocket.colors.accent, CircleShape))
+                            if (marked) Box(Modifier.align(Alignment.TopEnd).offset(x = 2.dp, y = (-1).dp).size(6.dp).background(Pocket.colors.accent, CircleShape))
                         }
                         Spacer(Modifier.height(2.dp))
                         PocketTabLabel(label, shown, color = tint)

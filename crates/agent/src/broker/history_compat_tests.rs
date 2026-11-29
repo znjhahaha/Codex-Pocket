@@ -2,6 +2,40 @@ use super::*;
 use super::tests::{fixture, peer, loaded, finish};
 
 #[tokio::test]
+async fn empty_creation_name_survives_duplicate_started_notification_during_inventory() {
+    let (_dir,b)=fixture().await;
+    let mut native=peer(&b,"a","desktop").await;
+    let create=tokio::spawn({let b=b.clone();async move {
+        b.request("phone","codex/request",json!({"runtimeId":"a","commandId":"create-empty","method":"thread/start","params":{}})).await
+    }});
+    loaded(&mut native,&[]).await;
+    let start=native.recv().await;
+    native.reply(&start,json!({"thread":{"id":"new-empty","turns":[]}})).await;
+    finish(create).await.unwrap();
+    let mut rename=tokio::spawn({let b=b.clone();async move {
+        b.request("phone","codex/request",json!({"runtimeId":"a","commandId":"name-empty","method":"thread/name/set","params":{"threadId":"new-empty","name":"New conversation"}})).await
+    }});
+    let inventory=native.recv().await;
+    assert_eq!(inventory["method"],"thread/loaded/list");
+    let mut events=b.subscribe();
+    native.send(json!({"method":"thread/started","params":{"thread":{"id":"new-empty"}}})).await;
+    events.recv().await.unwrap();
+    native.reply(&inventory,json!({"data":["new-empty"],"nextCursor":null})).await;
+    // A duplicate notification changes no ownership; it must not reject the
+    // following metadata-only command before it reaches the native runtime.
+    tokio::select! {
+        result=&mut rename => { panic!("Name was rejected before native dispatch: {:?}",result.unwrap()); }
+        request=native.recv()=>{
+            assert_eq!(request["method"],"thread/name/set");
+            native.reply(&request,json!({})).await;
+        }
+    }
+    finish(rename).await.unwrap();
+    b.request("phone","codex/request",json!({"runtimeId":"a","commandId":"name-empty","method":"thread/name/set","params":{"threadId":"new-empty","name":"New conversation"}})).await.unwrap();
+    native.assert_idle().await;
+}
+
+#[tokio::test]
 async fn phone_creation_pins_supported_legacy_history_without_changing_old_runtime() {
     for supports_history_mode in [false, true] {
         let (_dir, b) = fixture().await;

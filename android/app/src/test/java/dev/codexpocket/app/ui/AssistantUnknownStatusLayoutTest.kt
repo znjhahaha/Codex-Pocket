@@ -41,8 +41,8 @@ class AssistantUnknownStatusLayoutTest {
         }}}
         compose.waitForIdle()
     }
-    /** The unsettled command is named once, in full, across the row's width; preparation keeps its single action. */
-    private fun assertCompactStatus(maxLines:Int) {
+    /** The unsettled command is named once, in full; only an independent failure offers preparation. */
+    private fun assertCompactStatus(maxLines:Int, preparationFailure:Boolean = false) {
         val status=compose.onNodeWithTag("assistant-workspace-issue").assertIsDisplayed().assertTextEquals("原操作结果尚未确认，正在核对；不会重复提交")
         val layouts=mutableListOf<TextLayoutResult>()
         status.performSemanticsAction(SemanticsActions.GetTextLayoutResult) {assertTrue(it(layouts))}
@@ -52,8 +52,9 @@ class AssistantUnknownStatusLayoutTest {
         val width=compose.onNodeWithTag("assistant-workspace").fetchSemanticsNode().boundsInRoot.width
         assertTrue("Status must retain the row's width",status.fetchSemanticsNode().boundsInRoot.width>=width*(if(maxLines>1) 0.78f else 0.55f))
         compose.onAllNodesWithTag("assistant-workspace-error").assertCountEquals(1)
-        compose.onAllNodesWithText("准备助理").assertCountEquals(1)
-        compose.onNodeWithTag("assistant-prepare").assertExists()
+        compose.onAllNodesWithText("准备助理").assertCountEquals(0)
+        if (preparationFailure) compose.onNodeWithTag("assistant-prepare").assertExists()
+        else compose.onNodeWithTag("assistant-prepare").assertDoesNotExist()
         compose.onNodeWithTag(AssistantSend).assertIsNotEnabled()
         assertTrue(actions.isEmpty())
     }
@@ -92,15 +93,15 @@ class AssistantUnknownStatusLayoutTest {
         var state by mutableStateOf(unknown())
         content({state},fontScale=2f,theme="dark")
         compose.runOnIdle {state=state.copy(snapshot=snapshot.copy(errorCode="assistant_account_unavailable"),error=snapshot.preparationIssue)}
-        assertCompactStatus(3)
+        assertCompactStatus(3, preparationFailure = true)
         assertRecoveryStillFenced()
     }
-    @Test fun independentErrorRetainsExistingPreparationAction() {
+    @Test fun independentReadErrorDoesNotOfferPreparationForAnUnsettledOriginal() {
         content({AssistantUiState(snapshot,error="电脑连接错误")})
         compose.onNodeWithTag("assistant-workspace-issue").assertTextEquals("电脑连接错误")
         compose.onNodeWithText("原操作结果尚未确认，正在核对；不会重复提交").assertDoesNotExist()
-        compose.onAllNodesWithText("准备助理").assertCountEquals(1)
-        compose.onNodeWithTag("assistant-prepare").assertExists()
+        compose.onAllNodesWithText("准备助理").assertCountEquals(0)
+        compose.onNodeWithTag("assistant-prepare").assertDoesNotExist()
         assertTrue(actions.isEmpty())
     }
 }

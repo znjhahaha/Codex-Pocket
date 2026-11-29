@@ -81,6 +81,7 @@ internal val LocalToolMediaImages = staticCompositionLocalOf<ToolMediaImageSourc
 internal val LocalImageConnection = staticCompositionLocalOf { 0L to false }
 private val LocalGalleryToolRefs = staticCompositionLocalOf<Map<String, ToolMediaRef>> { emptyMap() }
 private val imageDecodeSlots = Semaphore(2)
+private val galleryImageBytes = GalleryImageBytes()
 
 internal class ToolMediaLoadException(val status: ToolMediaStatus) : Exception()
 
@@ -165,10 +166,13 @@ private fun rememberGalleryBitmap(path: String, maxSide: Int): ImageLoad {
             return ImageLoad.MediaUnavailable(status)
         }
         value = try {
-            val bitmap = withContext(Dispatchers.IO) { imageDecodeSlots.withPermit {
+            val bitmap = withContext(Dispatchers.IO) {
+                val started = System.nanoTime()
                 val input = if (media != null) {
                     if (!media.readable) throw ToolMediaLoadException(if (media.status == ToolMediaStatus.Ready) ToolMediaStatus.Failed else media.status)
-                    val bytes = readToolImage(media, toolSource ?: throw ToolMediaLoadException(ToolMediaStatus.Failed))
+                    val bytes = galleryImageBytes.get("$identity:${connection.first}") {
+                        readToolImage(media, toolSource ?: throw ToolMediaLoadException(ToolMediaStatus.Failed))
+                    }
                     ImageDecoder.createSource(ByteBuffer.wrap(bytes))
                 } else {
                     // Never route a tool reference to the arbitrary-path desktop image callback.
@@ -177,26 +181,36 @@ private fun rememberGalleryBitmap(path: String, maxSide: Int): ImageLoad {
                     require(file.length() in 1..MAX_TOOL_IMAGE_BYTES)
                     ImageDecoder.createSource(file)
                 }
-                ImageDecoder.decodeBitmap(input) { decoder, info, _ ->
+                val loaded = System.nanoTime()
+                val decoded = imageDecodeSlots.withPermit { ImageDecoder.decodeBitmap(input) { decoder, info, _ ->
                     require(info.size.width > 0 && info.size.height > 0 && info.size.width.toLong() * info.size.height <= 100_000_000)
                     val ratio = minOf(1.0, maxSide.toDouble() / maxOf(info.size.width, info.size.height))
                     decoder.setTargetSize(maxOf(1, (info.size.width * ratio).toInt()), maxOf(1, (info.size.height * ratio).toInt()))
                     decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-                }.asImageBitmap()
-            } }
+                }.asImageBitmap() }
+                android.util.Log.d("PocketMedia", "stage=ready kind=${if (media != null) "native" else "workspace"} readMs=${(loaded-started)/1_000_000} decodeMs=${(System.nanoTime()-loaded)/1_000_000} maxSide=$maxSide")
+                decoded
+            }
             bitmapCache.put(key, bitmap)
             ImageLoad.Ready(bitmap)
         } catch (cancelled: CancellationException) { throw cancelled }
-        catch (failure: ToolMediaLoadException) { unavailable(failure.status) }
+        catch (failure: ToolMediaLoadException) {
+            android.util.Log.d("PocketMedia", "stage=read status=${failure.status}")
+            unavailable(failure.status)
+        }
         catch (failure: PocketOperationException) { unavailable(mediaFailureStatus(failure.failure)) }
         catch (failure: dev.codexpocket.wire.WireException) { unavailable(
-            if (failure.code in setOf("offline", "disconnected")) ToolMediaStatus.Offline else mediaFailureStatus(PocketFailure.fromCode(failure.code))) }
-        catch (_: Exception) { ImageLoad.MediaUnavailable(ToolMediaStatus.Failed) }
+            if (connectionFailure(failure)) ToolMediaStatus.Offline else mediaFailureStatus(PocketFailure.fromCode(failure.code))) }
+        catch (failure: Exception) {
+            android.util.Log.d("PocketMedia", "stage=image failure=${failure.javaClass.simpleName}")
+            ImageLoad.MediaUnavailable(ToolMediaStatus.Failed)
+        }
     }
-    return load
+    return if (load == ImageLoad.MediaUnavailable(ToolMediaStatus.Offline) && LocalConnectionLoading.current) ImageLoad.Loading else load
 }
 
 private fun mediaFailureStatus(failure: PocketFailure?) = when (failure) {
+    PocketFailure.Runtime -> ToolMediaStatus.Offline
     PocketFailure.MediaOwner, PocketFailure.Ownership -> ToolMediaStatus.OwnerChanged
     PocketFailure.MediaExpired -> ToolMediaStatus.Expired
     PocketFailure.MediaUnsupported, PocketFailure.Unsupported -> ToolMediaStatus.Unsupported

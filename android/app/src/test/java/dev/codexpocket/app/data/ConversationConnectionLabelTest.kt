@@ -58,4 +58,109 @@ class ConversationConnectionLabelTest {
         assertEquals("历史会话",transient.automaticConnectionLabel())
         assertFalse(connectionLabelIsSettled("连接中"))
     }
+
+    private fun connected() = PocketState(online = true, paired = true, computerId = "pc",
+        selected = chat, runtimes = listOf(runtime), connectionPhase = "ready",
+        capabilities = setOf(BrokerCapability.AccessRead.method),
+        conversationLoadState = ConversationLoadState.Ready, conversationReadSource = "native")
+
+    private fun PocketState.withAccess(phase: AccessPhase, canSend: Boolean = false) = copy(
+        accessFresh = setOf(chat.key), threadAccess = mapOf(chat.key to ThreadAccess(
+            SessionMode.Desktop, runtime.id, "desktop", phase, canSend)))
+
+    @Test fun connectedAccessProgressNamesTheControlStepInsteadOfTheNetwork() {
+        val labels = mapOf(AccessPhase.StartingDesktop to "正在启动桌面",
+            AccessPhase.ReleasingCli to "正在释放 CLI", AccessPhase.AttachingDesktop to "正在连接桌面会话",
+            AccessPhase.WaitingIdle to "等待本轮结束", AccessPhase.WaitingRelease to "等待会话释放",
+            AccessPhase.Blocked to "交接受阻", AccessPhase.Failed to "交接失败", AccessPhase.Cancelled to "交接已取消")
+        for ((phase, label) in labels) {
+            val state = connected().withAccess(phase)
+            assertEquals(phase.name, label, state.automaticConnectionLabel())
+            assertFalse(state.accessAllowsSending())
+            assertEquals(phase.name, phase !in setOf(AccessPhase.StartingDesktop, AccessPhase.ReleasingCli,
+                AccessPhase.AttachingDesktop), connectionLabelIsSettled(label))
+        }
+    }
+
+    @Test fun cachedModelAndPermissionsDoNotTurnMissingControlIntoNetworkProgressOrSendAuthority() {
+        val state = connected().copy(model = "cached-model", permissions = PermissionState(status = "saved"),
+            conversationReadSource = "persisted")
+        assertEquals("会话待恢复", state.automaticConnectionLabel())
+        assertTrue(connectionLabelIsSettled(state.automaticConnectionLabel()!!))
+        assertFalse(state.accessAllowsSending())
+        assertTrue(state.needsConversationControlRefresh())
+        val checking = state.copy(ownershipChecks = mapOf(chat.key to OwnershipCheck.Checking))
+        assertEquals("正在检查会话", checking.automaticConnectionLabel())
+        assertFalse(connectionLabelIsSettled(checking.automaticConnectionLabel()!!))
+        assertEquals("会话待恢复", checking.copy(ownershipChecks = mapOf(chat.key to OwnershipCheck.Failed)).automaticConnectionLabel())
+    }
+
+    @Test fun aReadyAccessSnapshotWithoutSendAuthorityRemainsAControlWait() {
+        val state = connected().withAccess(AccessPhase.Ready)
+        for (local in listOf(false, true)) {
+            assertEquals("会话待恢复", state.automaticConnectionLabel(local))
+            assertTrue(connectionLabelIsSettled(state.automaticConnectionLabel(local)!!))
+            assertFalse(state.accessAllowsSending())
+        }
+    }
+
+    @Test fun authoritativeSendReadinessEndsOldRecoveryButNeverHidesAnUnknownWrite() {
+        val ready = connected().withAccess(AccessPhase.Ready, canSend = true)
+        for (recovery in listOf(ConversationRecovery("attaching"), ConversationRecovery("waiting_release"),
+            ConversationRecovery("blocked", "rollout_unavailable"),
+            ConversationRecovery("attaching", "resume_result_unknown"))) {
+            val state = ready.copy(conversationRecovery = mapOf(chat.key to recovery))
+            assertTrue(state.ownershipVerifiedFor())
+            assertNull(recovery.toString(), state.automaticConnectionLabel())
+            assertNull(recovery.toString(), state.automaticConnectionLabel(local = true))
+            val unknown = state.copy(commands = listOf(CommandEntity("write", "pc", chat.key, "turn/start", "unknown", 1)))
+            assertEquals("确认结果中", unknown.automaticConnectionLabel())
+        }
+    }
+
+    @Test fun messageReadProgressAndFailureAreNotTransportConnectionStates() {
+        for (state in listOf(connected(), connected().withAccess(AccessPhase.Ready, canSend = true))) {
+            for (local in listOf(false, true)) {
+                assertEquals("正在读取会话", state.copy(conversationLoadState = ConversationLoadState.Loading)
+                    .automaticConnectionLabel(local))
+                assertEquals("会话读取失败", state.copy(conversationLoadState = ConversationLoadState.Failed)
+                    .automaticConnectionLabel(local))
+                assertNull(state.automaticConnectionLabel(local))
+            }
+        }
+    }
+
+    @Test fun recoveryWaitsAndReadOnlyHistoryStopWithoutAControlOperation() {
+        val history = chat.copy(runtimeId = "history:store")
+        val state = connected().copy(selected = history, runtimes = emptyList(), conversationReadSource = "persisted")
+        assertEquals("历史会话", state.automaticConnectionLabel())
+        for ((recovery, label) in listOf(ConversationRecovery("waiting_release") to "等待会话释放",
+            ConversationRecovery("blocked", "native_start_unconfirmed") to "等待执行服务",
+            ConversationRecovery("disconnected", "runtime_disconnected") to "连接已中断")) {
+            val waiting = state.copy(conversationRecovery = mapOf(chat.key to recovery))
+            assertEquals(label, waiting.automaticConnectionLabel())
+            assertTrue(label, connectionLabelIsSettled(label))
+        }
+        assertEquals("正在恢复会话", state.copy(conversationRecovery = mapOf(chat.key to
+            ConversationRecovery("attaching"))).automaticConnectionLabel())
+    }
+
+    @Test fun unavailableLocalRuntimeAndFailedReadingNeverAnimateAsStartup() {
+        for (label in listOf("本机运行时未启动", "会话待恢复", "会话读取失败", "等待本机会话释放", "确认结果中"))
+            assertTrue(label, connectionLabelIsSettled(label))
+        val idle = connected().copy(conversationLoadState = ConversationLoadState.Idle, runtimes = emptyList())
+        assertEquals("会话待恢复", idle.automaticConnectionLabel(local = true))
+        assertEquals("本机运行时未启动", connected().copy(runtimes = listOf(runtime.copy(online = false)))
+            .automaticConnectionLabel(local = true))
+    }
+
+    @Test fun reconnectingLabelKeepsTheExistingThreeSecondGrace() {
+        val raw = connected().copy(online = false, connectionPhase = "recovering")
+        val window = ConnectionGraceWindow().observe(raw, 100)
+        assertEquals("连接中", raw.withConnectionGrace(window.at(3_099)).automaticConnectionLabel())
+        assertEquals("离线", raw.withConnectionGrace(window.at(3_100)).automaticConnectionLabel())
+        assertEquals("正在启动本机 Codex", raw.withConnectionGrace(window.at(3_099)).automaticConnectionLabel(local = true))
+        assertEquals("本机运行时未启动", raw.withConnectionGrace(window.at(3_100)).automaticConnectionLabel(local = true))
+        assertNull(connected().automaticConnectionLabel())
+    }
 }

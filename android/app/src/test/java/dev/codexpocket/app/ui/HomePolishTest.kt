@@ -63,8 +63,8 @@ class HomePolishTest {
     @Test fun navigationSliderStretchesInFlightAndRestsExactlyOnTheSelectedTab() {
         var tab by mutableStateOf(HomeTab.Chats)
         content { Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) { PocketHomeNavigation(tab, 0, onSelect = { tab = it }) } }
-        // 360dp - 18dp - 88dp of row padding - 2 x 6dp inside the dock = 242dp, a third each, at 3 px per dp.
-        val item = 242f
+        // 360dp - 18dp - 88dp of row padding - 2 x 6dp inside the dock = 242dp = 726px, shared in whole pixels.
+        val item = (726 / HomeTab.entries.size).toFloat()
         HomeTab.entries.forEachIndexed { index, entry ->
             val b = bounds("home-tab-${entry.name.lowercase()}")
             assertEquals(item, b.width, .01f); assertTrue("58dp minimum height", b.height >= 58 * 3f)
@@ -78,7 +78,7 @@ class HomePolishTest {
         advance(96)
         val moving = bounds("home-tab-selection")
         assertTrue("The leading edge runs ahead of the trailing one: ${moving.width}", moving.width > item + 12f)
-        assertTrue(moving.left > tabs[0].left && moving.right < tabs[2].right + 12f)
+        assertTrue(moving.left > tabs[0].left && moving.right < tabs.last().right + 12f)
         assertEquals("Height never changes", tabs[0].height, moving.height, .01f)
         compose.mainClock.autoAdvance = true
         compose.waitForIdle()
@@ -97,17 +97,17 @@ class HomePolishTest {
 
     @Test fun reducedMotionMovesTheSliderAndGlyphsAtOnce() {
         preferences = PocketGlassPreferences(false, false, false)
-        var tab by mutableStateOf(HomeTab.Attention)
+        var tab by mutableStateOf(HomeTab.Stash)
         content { Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) { PocketHomeNavigation(tab, 0, onSelect = { tab = it }) } }
-        val rest = region("home-tab-attention")
+        val rest = region("home-tab-stash")
         compose.runOnIdle { tab = HomeTab.Chats }
         compose.waitForIdle()
         compose.mainClock.autoAdvance = false
-        compose.onNodeWithTag("home-tab-attention").performClick()
+        compose.onNodeWithTag("home-tab-stash").performClick()
         advance(32)
-        assertEquals(bounds("home-tab-attention"), bounds("home-tab-selection"))
+        assertEquals(bounds("home-tab-stash"), bounds("home-tab-selection"))
         advance(700)
-        assertArrayEquals("The tab ends exactly as it is drawn at rest", rest, region("home-tab-attention"))
+        assertArrayEquals("The tab ends exactly as it is drawn at rest", rest, region("home-tab-stash"))
         // Battery saver is the same rule.
         compose.runOnIdle { preferences = PocketGlassPreferences(false, true, true) }
         compose.onNodeWithTag("home-tab-devices").performClick()
@@ -116,7 +116,7 @@ class HomePolishTest {
     }
 
     @Test fun enteringATabPlaysItsGlyphOnceAndReturnsToTheStaticPose() {
-        var tab by mutableStateOf(HomeTab.Attention)
+        var tab by mutableStateOf(HomeTab.Stash)
         content { Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) { PocketHomeNavigation(tab, 0, onSelect = { tab = it }) } }
         // Composed already selected: nothing has played, so this is the resting picture.
         val rest = region("home-navigation")
@@ -126,11 +126,11 @@ class HomePolishTest {
         compose.mainClock.autoAdvance = false
         advance(900)
         assertArrayEquals("Leaving a tab leaves nothing moving", chats, region("home-navigation"))
-        compose.onNodeWithTag("home-tab-attention").performClick()
+        compose.onNodeWithTag("home-tab-stash").performClick()
         advance(1500)
         val settled = region("home-navigation")
         advance(600)
-        assertArrayEquals("The bell rings once", settled, region("home-navigation"))
+        assertArrayEquals("The bulb lights once", settled, region("home-navigation"))
         assertArrayEquals("And ends as it would have been drawn at rest", rest, settled)
     }
 
@@ -138,7 +138,7 @@ class HomePolishTest {
         var t by mutableFloatStateOf(0f)
         var static by mutableStateOf(false)
         val glyphs = listOf(HomeGlyphs.Chat to PocketIcons.ChatBubbleOutline, HomeGlyphs.Devices to PocketIcons.Devices,
-            HomeGlyphs.tab(HomeTab.Attention) to PocketIcons.NotificationsNone)
+            HomeGlyphs.tab(HomeTab.Stash) to PocketIcons.Lightbulb)
         content {
             Column {
                 // The same boxes show either the moving glyph or the icon it replaced, so pixels compare in place.

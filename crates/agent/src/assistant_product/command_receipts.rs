@@ -89,7 +89,7 @@ mod tests {
         let dir=tempfile::tempdir().unwrap();let db=Connection::open(dir.path().join("messages.db")).unwrap();initialize(&db).unwrap();
         let wire=json!({"message":"inspect","attachments":[{"type":"pocketImage","attachmentId":uuid::Uuid::new_v4(),"name":"a.png"}]});
         let mut enriched=wire.clone();enriched["retainedAttachments"]=json!([{"type":"image","path":"private fixture path"}]);
-        let (reply,_)=oneshot::channel();let r=Request {method:"assistant/send".into(),parameters:enriched,id:"input-send".into(),caller:Some("phone".into()),directory:None,reply};
+        let (reply,_)=oneshot::channel();let r=Request {method:"assistant/send".into(),parameters:enriched,id:"input-send".into(),caller:Some("phone".into()),directory:None,storage:None,reply};
         record(&db,&r,&Value::Null).unwrap();
         let (actual,_)=read_completed_command(dir.path(),"phone","input-send").unwrap().unwrap();
         let expected=pocket_core::ledger::CommandLedger::fingerprint(&serde_json::to_vec(&json!({"method":"assistant/send","params":wire})).unwrap());
@@ -180,6 +180,7 @@ mod tests {
         actor
             .sender
             .try_send(Request {
+                storage:None,
                 method: "assistant/memory/add".into(),
                 parameters: parameters.clone(),
                 id: command.into(),
@@ -246,6 +247,7 @@ mod tests {
         initialize(&db).unwrap();
         let (reply, _) = oneshot::channel();
         let mut request = Request {
+            storage:None,
             method: "assistant/memory/add".into(),
             parameters: json!({"text":"first"}),
             id: "same-id".into(),

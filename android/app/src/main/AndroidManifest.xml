@@ -16,6 +16,20 @@
             <intent-filter><action android:name="android.intent.action.SEND_MULTIPLE" /><category android:name="android.intent.category.DEFAULT" /><data android:mimeType="*/*" /></intent-filter>
             <intent-filter><action android:name="android.intent.action.VIEW" /><category android:name="android.intent.category.DEFAULT" /><category android:name="android.intent.category.BROWSABLE" /><data android:scheme="codexpocket" android:host="notification" /></intent-filter>
         </activity>
+        <activity android:name=".StashCaptureActivity" android:exported="true" android:label="存到灵感" android:theme="@style/Theme.Pocket.Capture"
+            android:taskAffinity="${applicationId}.stash" android:excludeFromRecents="true" android:windowSoftInputMode="stateAlwaysVisible|adjustResize">
+            <intent-filter><action android:name="dev.codexpocket.app.STASH_CAPTURE" /><category android:name="android.intent.category.DEFAULT" /></intent-filter>
+            <intent-filter><action android:name="android.intent.action.SEND" /><category android:name="android.intent.category.DEFAULT" /><data android:mimeType="text/*" /><data android:mimeType="image/*" /></intent-filter>
+            <intent-filter><action android:name="android.intent.action.SEND_MULTIPLE" /><category android:name="android.intent.category.DEFAULT" /><data android:mimeType="image/*" /></intent-filter>
+        </activity>
+        <service android:name=".StashTileService" android:exported="true" android:label="记一条" android:icon="@drawable/ic_stash_tile"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE" /></intent-filter>
+        </service>
+        <receiver android:name=".StashWidgetProvider" android:exported="false" android:label="记灵感">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/stash_widget_info" />
+        </receiver>
         <service android:name=".WatchService" android:exported="false" android:foregroundServiceType="connectedDevice" />
         <service android:name=".LocalRuntimeService" android:exported="false" android:foregroundServiceType="specialUse">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Runs the coding agent the user started on this device until its tasks finish" />

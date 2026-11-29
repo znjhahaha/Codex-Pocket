@@ -16,6 +16,36 @@ pub enum Role {
     Execution,
 }
 
+/// Fixed local diagnostic codes; native errors and prompts never enter the
+/// user-visible start receipt. These describe a failed check, not dispatch proof.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StartFailure {
+    RequestValidation,
+    HostReadiness,
+    DirectoryAuthorization,
+    OriginalOperation,
+    ThreadOwnership,
+    PreviousTurnUnverified,
+    ThreadStateRead,
+    ThreadIdentityMismatch,
+    ThreadNotIdle,
+    PendingThreadInput,
+    TurnInventoryRead,
+    TurnInventoryInvalid,
+    TurnNotTerminal,
+    ModelSelection,
+    IntentPersistence,
+    NativeThreadRequest,
+    NativeThreadReadback,
+    NativeTurnRequest,
+    NativeTurnReadback,
+}
+impl std::fmt::Display for StartFailure {
+    fn fmt(&self, f:&mut std::fmt::Formatter<'_>)->std::fmt::Result { write!(f,"{self:?}") }
+}
+impl std::error::Error for StartFailure {}
+
 /// The Host must validate model availability and project authorization. The
 /// coordinator registers only the finite Assistant tools and is read-only.
 #[derive(Clone, Debug)]
@@ -111,6 +141,11 @@ pub enum AppendOutcome {
 /// ambiguous, not proof that the Host rejected or never accepted the request.
 /// `status` resolves persisted operation IDs after a lost native start receipt.
 pub trait Executor {
+    /// Name an owned execution thread once, preserving any existing native name.
+    /// Errors are best-effort metadata failures and must never restart the job.
+    fn name_thread_if_unnamed(&mut self, _thread: &str, _name: &str) -> Result<()> {
+        Ok(())
+    }
     fn append_inputs(&mut self,id:&str,mapping:&NativeMapping,message:&str,inputs:&[super::AssistantInput])->Result<AppendOutcome> {
         if inputs.is_empty() {self.append(id,mapping,message)} else {Ok(AppendOutcome::Unsupported)}
     }
@@ -160,6 +195,13 @@ pub trait Executor {
     fn start(&mut self, request: StartRequest) -> Result<NativeMapping>;
     fn resume(&mut self, request: StartRequest) -> Result<NativeMapping>;
     fn read(&mut self, request: ReadRequest) -> Result<Vec<SessionView>>;
+    /// Read the user's existing project/session catalog; never create an owner or a grant.
+    fn directory(&mut self, _request: super::project_directory::DirectoryRequest) -> Result<serde_json::Value> {
+        anyhow::bail!("Project/session directory unavailable")
+    }
+    fn artifact(&mut self, _id: &str, _version: &str, _offset: u64) -> Result<serde_json::Value> {
+        anyhow::bail!("Retained artifact content unavailable")
+    }
     fn status(&mut self, request: StatusRequest) -> Result<ExecutionStatus>;
     /// Pure local target/encoding validation, before saving a human answer intent.
     fn validate_response(&mut self, request: &ResponseRequest) -> Result<()>;
