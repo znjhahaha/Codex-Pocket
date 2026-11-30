@@ -22,10 +22,18 @@ use serde_json::json;
 mod terminal_generation;
 #[path = "tests/effort.rs"]
 mod effort;
+#[path = "tests/permission_mode.rs"]
+mod permission_mode;
 #[path = "tests/public_messages.rs"]
 mod public_messages;
 #[path = "tests/naming.rs"]
 mod naming;
+#[path = "tests/activity.rs"]
+mod activity;
+#[path = "tests/elicitation.rs"]
+mod elicitation;
+#[path = "tests/live_status.rs"]
+mod live_status;
 #[derive(Clone)]
 struct Fake {
     generation: String,
@@ -38,6 +46,7 @@ struct Fake {
     lose_answer: bool,
     models: Value,
     configured_model: Option<String>,
+    permission_readback: Option<(Value, Value)>,
     replay_batches: std::collections::VecDeque<RuntimeEvents>,
     turns: BTreeMap<String, Vec<Value>>,
     thread_status: Option<Value>,
@@ -57,6 +66,7 @@ struct Fake {
     recovery_snapshot: Option<Value>,
     answer_evidence_records: Vec<pocket_runtime_ipc::client::AnswerEvidence>,
     answer_evidence_fault: Option<&'static str>,
+    status_reuse: std::time::Duration,
 }
 impl Default for Fake {
     fn default() -> Self {
@@ -71,6 +81,7 @@ impl Default for Fake {
             lose_answer: false,
             models: json!({"data":[{"id":"m","model":"m","hidden":false,"isDefault":true}],"nextCursor":null}),
             configured_model: None,
+            permission_readback: None,
             replay_batches: Default::default(),
             turns: BTreeMap::new(),
             thread_status: None,
@@ -88,10 +99,12 @@ impl Default for Fake {
             recovery_snapshot: None,
             answer_evidence_records: vec![],
             answer_evidence_fault: None,
+            status_reuse: std::time::Duration::ZERO,
         }
     }
 }
 impl RuntimeIo for Fake {
+    fn live_status_reuse(&self) -> std::time::Duration { self.status_reuse }
     fn project_permissions(&mut self,_runtime:&str,_thread:&str,_cwd:&Path)->Result<ProjectPermissionProof> {
         self.execution_permissions.clone().context("Fixture execution owner unavailable")
     }
@@ -128,10 +141,10 @@ impl RuntimeIo for Fake {
             "config/read" => json!({"config":{"model":self.configured_model}}),
             "model/list" => self.models.clone(),
             "thread/start" => {
-                json!({"thread":{"id":format!("native-thread-{n}"),"preview":"thread"},"model":params["model"],"cwd":params["cwd"],"approvalPolicy":"on-request","approvalsReviewer":"user","sandbox":{"type":if params["sandbox"]=="workspace-write"{"workspaceWrite"}else{"readOnly"}}})
+                json!({"thread":{"id":format!("native-thread-{n}"),"preview":"thread"},"model":params["model"],"cwd":params["cwd"],"approvalPolicy":self.permission_readback.as_ref().map(|p|p.0.clone()).unwrap_or(params["approvalPolicy"].clone()),"approvalsReviewer":"user","sandbox":{"type":self.permission_readback.as_ref().map(|p|p.1.clone()).unwrap_or_else(||json!(match params["sandbox"].as_str(){Some("danger-full-access")=>"dangerFullAccess",Some("workspace-write")=>"workspaceWrite",_=>"readOnly"}))}})
             }
             "thread/resume" => {
-                json!({"thread":{"id":params["threadId"],"preview":"thread"},"model":params["model"],"cwd":params["cwd"],"approvalPolicy":"on-request","approvalsReviewer":"user","sandbox":{"type":if params["sandbox"]=="workspace-write"{"workspaceWrite"}else{"readOnly"}}})
+                json!({"thread":{"id":params["threadId"],"preview":"thread"},"model":params["model"],"cwd":params["cwd"],"approvalPolicy":self.permission_readback.as_ref().map(|p|p.0.clone()).unwrap_or(params["approvalPolicy"].clone()),"approvalsReviewer":"user","sandbox":{"type":self.permission_readback.as_ref().map(|p|p.1.clone()).unwrap_or_else(||json!(match params["sandbox"].as_str(){Some("danger-full-access")=>"dangerFullAccess",Some("workspace-write")=>"workspaceWrite",_=>"readOnly"}))}})
             }
             "thread/read" => {
                 let active = self
@@ -334,6 +347,28 @@ fn rebuild_scoped_generation_owns_an_interrupted_turns_interrupt_effect() {
         "evidenceDigest":"a".repeat(64),"pendingRequests":[],"runs":[]}));
     assert!(f.executor.adopt_scoped_generation().unwrap(), "an interrupt must not leave an unowned effect");
     assert!(f.executor.current_generation_ready("host-2"));
+}
+
+#[test]
+fn rebuild_scoped_generation_adopts_a_host_whose_only_local_history_is_a_refused_start() {
+    let mut f=Fixture::new();f.start("old",Role::Coordinator);
+    let mut f=generation_reopen(f,"host-2");
+    f.executor.runtime.scoped_admission=true;f.executor.runtime.reconciliation_required=true;
+    f.executor.runtime.recovery_snapshot=Some(json!({"generation":"host-2","sequence":1,"commandCount":2,"answerCount":0,
+        "evidenceDigest":"a".repeat(64),"pendingRequests":[],"runs":[]}));
+    // A message that lands before the new Host is adopted is refused without reaching it.
+    let calls=f.executor.runtime.calls.len();
+    let mut early=f.req("early",Role::Coordinator);early.host_generation="host-2".into();
+    assert!(f.executor.start(early.clone()).is_err());
+    assert_eq!(f.executor.runtime.calls.len(),calls);
+    assert!(f.executor.state.operations["early"].rejected);
+    assert!(f.executor.adopt_scoped_generation().unwrap(),"a refused start is not history of the new Host");
+    assert!(f.executor.current_generation_ready("host-2"));
+    assert_eq!(generation_status(&mut f,"early","host-2").unwrap(),ExecutionStatus::NotDispatched);
+    assert!(f.executor.start(early).is_err(),"the refused start is never replayed");
+    assert_eq!(f.executor.runtime.calls.len(),calls);
+    let mut fresh=f.req("fresh",Role::Coordinator);fresh.host_generation="host-2".into();
+    assert!(f.executor.start(fresh).is_ok());
 }
 
 #[test]

@@ -11,6 +11,8 @@ interface PocketConnection : AutoCloseable {
     val notifications: Flow<JsonObject>
     /** Fixed local transport failure code, never peer text or payload. */
     val failureCode: String? get() = null
+    /** Which local queue gave way when [failureCode] is "backpressure"; a fixed name for diagnostics. */
+    val failureSource: String? get() = null
     /** Only decoded TLS application traffic counts, never relay packets. Monotonic clock. */
     val lastApplicationActivityMillis: Long get() = 0
     suspend fun connect(config: ConnectionConfig)

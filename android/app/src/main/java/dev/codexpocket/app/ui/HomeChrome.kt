@@ -41,6 +41,10 @@ internal val LocalHomeSearchCoordinator = staticCompositionLocalOf<HomeSearchCoo
 internal class HomeSearchCoordinator {
     val requests = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     var expanded by mutableStateOf(false)
+    /** The notes' own search: it belongs to the 灵感 tab and is opened from its header. */
+    var stashExpanded by mutableStateOf(false)
+    /** The notes show only what is still to be done. */
+    var stashTodoOnly by mutableStateOf(false)
     fun toggle() { requests.tryEmit(Unit) }
 }
 private enum class HomeFrameSlot { Header, Dock, Content }
@@ -114,7 +118,7 @@ internal fun HomeHeader(s: PocketState, tab: HomeTab, compact: Boolean, hostExpa
     val connection = if (restoring) "正在恢复连接" else context.stateLabel(if (s.online) "online" else "offline")
     Column(Modifier.fillMaxWidth().statusBarsPadding().padding(start = 20.dp, end = 20.dp, top = padding, bottom = 4.dp)) {
         // Notes live on the phone: their page names no computer and creates no conversation.
-        if (tab == HomeTab.Stash) StashHeader(onNewNote)
+        if (tab == HomeTab.Stash) StashHeader()
         else Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             PocketGlassSurface(onClick = onHost, shape = PocketOval, modifier = Modifier.weight(1f).testTag("home-host")
                 .semantics { contentDescription = "选择电脑：${s.computerName}，$connection"; stateDescription = if (hostExpanded) "已展开" else "已收起" }) {

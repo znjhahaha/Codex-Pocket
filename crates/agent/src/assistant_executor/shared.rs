@@ -45,6 +45,7 @@ impl<R: RuntimeIo> SharedHostExecutor<R> {
     pub fn operation_records(&self) -> Result<Vec<OperationRecord>> {
         Ok(self.lock()?.operation_records())
     }
+    pub fn activity(&self, operation: &str) -> Result<Vec<Activity>> { Ok(self.lock()?.activity(operation)) }
     pub fn streaming_text(&self) -> Result<Vec<StreamObservation>> { Ok(self.lock()?.streaming_text()) }
     pub fn retained_streams(&self) -> Result<Vec<StreamObservation>> { Ok(self.lock()?.retained_streams()) }
     pub fn acknowledge_streams(&self, operations: &[String]) -> Result<()> { self.lock()?.acknowledge_streams(operations) }

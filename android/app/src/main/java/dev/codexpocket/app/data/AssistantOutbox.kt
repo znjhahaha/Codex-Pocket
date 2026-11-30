@@ -4,6 +4,9 @@ import android.content.SharedPreferences
 import kotlinx.serialization.json.*
 import java.util.UUID
 
+/** Shown state only: the snapshot on screen is the last one read, and the next read is already on its way. */
+const val ASSISTANT_STALE_READ = "助理状态暂未更新，显示上次读取结果"
+
 /** One durable user message. Transport uncertainty never creates a new identity or an automatic retry. */
 data class AssistantOutgoingMessage(
     val commandId: String, val binding: AssistantComposerBinding, val params: JsonObject,
@@ -116,6 +119,8 @@ class AssistantOutbox(private val preferences: SharedPreferences) {
     }
     companion object {
         const val STORAGE = "assistant-outbox-v1"
+        /** Why a message that was never sent is waiting when the computer could not be reached at all. */
+        const val WAITING_FOR_COMPUTER = "连上电脑后发送"
         private val gate = Any()
     }
 }

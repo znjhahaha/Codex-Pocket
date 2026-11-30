@@ -92,7 +92,10 @@ class AssistantStartupUiTest {
         settle()
         compose.onNodeWithTag("assistant-preparation-failure").assertDoesNotExist()
         compose.onNodeWithTag("assistant-prepare").assertDoesNotExist()
-        compose.onNodeWithTag("assistant-send-status").assertTextEquals("正在核对运行状态")
+        // The steps of getting ready are never named. If the wait does not end, what stands here is the plain sentence
+        // about where a message written now will go (see AssistantPresenceTest), so only the old wording is ruled out.
+        compose.onNodeWithText("正在核对运行状态").assertDoesNotExist()
+        compose.onNodeWithText("马上就好").assertDoesNotExist()
         compose.onNodeWithTag("assistant-send-failure:${sent.commandId}").assertDoesNotExist()
         typeDraft("另一个独立目标")
         compose.onNodeWithTag(AssistantSend).assertIsEnabled().performClick()

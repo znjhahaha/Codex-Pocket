@@ -120,18 +120,23 @@ class AssistantChatNavigationTest {
         assertTrue(actions.isEmpty())
     }
 
-    @Test fun offlineDraftRemainsEditableWhileSendIsBlocked() {
+    @Test fun offlineDraftRemainsEditableAndSendingHandsTheMessageOverToBeKept() {
         val actions = mutableListOf<AssistantAction>()
         content({ AssistantUiState(snapshot, error = "连接电脑后可继续使用助理") }, actions, connected = false)
+        // The passing reason is not an error to read, and nothing technical stands above the composer.
+        compose.onNodeWithTag("assistant-workspace-error").assertDoesNotExist()
+        compose.onNodeWithText("连接电脑后可继续使用助理").assertDoesNotExist()
         compose.onNodeWithTag(AssistantDraft).assertIsEnabled().performTextInput("离线草稿")
         compose.onNodeWithTag(AssistantDraft).performTextReplacement("离线修改后的草稿")
         compose.onNodeWithTag(AssistantDraft).assertTextEquals("离线修改后的草稿")
-        compose.onNodeWithTag(AssistantSend).assertIsNotEnabled().performTouchInput { click() }
-        assertTrue(actions.isEmpty())
         compose.openAssistantPage("Memory")
         compose.returnToAssistantChat()
         compose.onNodeWithTag(AssistantDraft).assertIsEnabled().assertTextEquals("离线修改后的草稿")
-        compose.onNodeWithTag(AssistantSend).assertIsNotEnabled()
+        // Sending is open: the repository keeps the message and sends it when the computer is back.
+        compose.onNodeWithTag("assistant-send-status").assertTextEquals("消息先留在手机上，连上电脑后自动送达")
+        compose.onNodeWithTag(AssistantSend).assertIsEnabled().performClick()
+        assertEquals("assistant/send", actions.single().method)
+        assertEquals("离线修改后的草稿", actions.single().params.string("message"))
     }
 
     @Test fun emptyComposerCannotDuplicateTheRetainedMessage() {
@@ -254,7 +259,8 @@ class AssistantChatNavigationTest {
             assertEquals(0, exits)
             compose.returnToAssistantChat()
         }
-        // Plans have their own entry on the bar.
+        // Plans are listed with the rest of what the assistant has.
+        compose.onNodeWithTag("assistant-title-menu").performClick()
         compose.onNodeWithTag("assistant-schedules").performClick()
         compose.onNodeWithTag("assistant-schedules-list").assertIsDisplayed()
         compose.returnToAssistantChat()

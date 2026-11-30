@@ -78,7 +78,7 @@ internal fun ApprovalCard(a: PendingApproval, online: Boolean, onRespond: (Pendi
                 PText(if (details) "收起操作详情" else "查看完整操作与权限", style = Pocket.type.caption, color = c.inkMuted)
                 ActivityExpansionIcon(details)
             }
-            if (details) Column(Modifier.fillMaxWidth().heightIn(max = 220.dp).verticalScroll(rememberScrollState())
+            PExpand(details) { Column(Modifier.fillMaxWidth().heightIn(max = 220.dp).verticalScroll(rememberScrollState())
                 .background(c.sunken, RoundedCornerShape(8.dp)).padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (command.isNotBlank()) SelectionContainer {
                     PText(command, Modifier.fillMaxWidth(), fontFamily = FontFamily.Monospace,
@@ -86,7 +86,7 @@ internal fun ApprovalCard(a: PendingApproval, online: Boolean, onRespond: (Pendi
                 }
                 paths.forEach { PText(it, fontFamily = FontFamily.Monospace, style = Pocket.type.bodySmall) }
                 PText("仅批准本次请求公布的操作；不会更改会话权限预设。", style = Pocket.type.caption, color = c.inkMuted)
-            }
+            } }
             val advertised = a.params["availableDecisions"] as? JsonArray
             fun allowed(decision: String) = if (advertised == null) decision in setOf("accept", "decline", "cancel") else JsonPrimitive(decision) in advertised
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {

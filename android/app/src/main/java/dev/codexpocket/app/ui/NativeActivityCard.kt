@@ -36,7 +36,7 @@ internal fun NativeActivityCard(item: TimelineItem, messageKey: String, expanded
             plan?.let { PText("${it.completed}/${it.steps.size}", style = Pocket.type.caption, color = c.inkMuted) }
             ActivityExpansionIcon(open)
         }
-        if (open) {
+        PExpand(open) {
             if (plan != null) Column(Modifier.padding(start = 26.dp, bottom = 8.dp)) {
                 if (plan.explanation.isNotBlank()) MarkdownText(plan.explanation, "$messageKey/explanation")
                 plan.steps.forEach { step ->

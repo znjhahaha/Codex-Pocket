@@ -92,6 +92,24 @@ impl AssistantStore {
         }
         tx.commit()?;Ok(())
     }
+    /// The Host that ran `run_id` has ended and its slot was released. Stops waiting for a
+    /// result that can no longer arrive: the task stays paused and is not run again by itself.
+    pub(super) fn stop_released_run(&mut self,task_id:&str,run_id:&str)->Result<()> {
+        let tx=self.db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let released:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM assistant_resource_releases WHERE assistant_id=?1 AND run_id=?2)",
+            params![self.assistant_id,run_id],|row|row.get(0))?;
+        ensure!(released,"Run was not released by an ended Host");
+        let mut task=read_task(&tx,&self.assistant_id,task_id)?;
+        ensure!(task.active_run_id.as_deref()!=Some(run_id),"Run still holds its task");
+        // A later run of the same task owns its state; only this run's receipt is closed then.
+        if task.active_run_id.is_none() && task.reconciliation_required {
+            task.reconciliation_required=false;task.status=TaskStatus::Paused;
+            save_task(&tx,&task)?;
+        }
+        tx.execute("UPDATE assistant_runs SET decision=?1,receipt=?2 WHERE run_id=?3 AND assistant_id=?4 AND decision IS NULL",
+            params![serde_json::to_string(&Reconciliation::Stopped)?,serde_json::to_string(&task)?,run_id,self.assistant_id])?;
+        tx.commit()?;Ok(())
+    }
     /// The caller supplies a private, local database path; its parent must exist.
     /// Opening another handle does not fence workers. Recovery is explicit.
     pub fn open(path: &Path, computer_id: &str) -> Result<Self> {

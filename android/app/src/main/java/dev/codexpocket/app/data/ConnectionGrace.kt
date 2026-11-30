@@ -7,7 +7,8 @@ import java.net.UnknownHostException
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 
-internal const val CONNECTION_GRACE_MILLIS = 3_000L
+/** Three attempts fit in this: the first, and the retries after one and two seconds. Nothing is called a failure sooner. */
+internal const val CONNECTION_GRACE_MILLIS = 8_000L
 
 /** Presentation only: this never marks a transport ready or changes a command receipt. */
 data class ConnectionGraceWindow(val computerId: String = "", val epoch: Long = -1, val fault: Boolean = false,
@@ -30,12 +31,16 @@ fun connectionFailureMessage(message: String?): Boolean = message != null && (
     message.startsWith("电脑的会话读取连接已断开") || message.startsWith("电脑读取超时") ||
     message.startsWith("会话列表更新超时"))
 
+/** An action refused for want of a runtime while the computer answers is a result, not a connection being made. */
+private fun PocketState.actionLinkFailure(message: String?): Boolean =
+    connectionFailureMessage(message) && !(online && message == PocketFailure.Runtime.label)
+
 private fun PocketState.readConnectionFailure(): Boolean =
     listOf(directoryError, conversationLoadError, modelCatalogError, assistant.readError, assistant.modelError,
         advanced.referencesError, advanced.projectFilesError, agentReader?.error, extensions.error, usage.requestError,
         permissions.error, contextSnapshot.error, assistant.error)
         .any(::connectionFailureMessage) || connectionFailureMessage(error) ||
-        actionStatus.any { (key, value) -> !key.startsWith("send:") && connectionFailureMessage(value.error) } ||
+        actionStatus.any { (key, value) -> !key.startsWith("send:") && actionLinkFailure(value.error) } ||
         usage.failureCode == "connection_unavailable" || quota.status == "connection_unavailable" || connectionReadFailures.isNotEmpty() ||
         usage.phase == UsagePhase.Offline || extensions.phase == ExtensionPhase.Offline || modelCatalogState == ModelCatalogState.RuntimeUnavailable
 
@@ -78,7 +83,7 @@ fun PocketState.withConnectionGrace(window: ConnectionGraceWindow): PocketState 
         val expired = fault && same && window.expired
         val pairing = pairingPhase in setOf(PairingPhase.Connecting, PairingPhase.Authenticating, PairingPhase.Synchronizing)
         return if (expired && !online) copy(connectionGraceExpired = true, connection = "Offline",
-            connectionDetail = connectionDetail.takeIf(::connectionFailureMessage) ?: "暂时无法连接电脑，已保留现有内容，可重试连接。",
+            connectionDetail = connectionDetail.takeIf(::connectionFailureMessage) ?: "暂时无法连接电脑，会继续自动重连；已有内容都保留着。",
             pairingPhase = if (pairing) PairingPhase.Failed else pairingPhase,
             error = if (pairing) error ?: "暂时无法连接电脑，请检查连接后重试。" else error)
         else copy(connectionGraceExpired = expired)
@@ -116,7 +121,7 @@ fun PocketState.withConnectionGrace(window: ConnectionGraceWindow): PocketState 
         extensions = if (extensionReading) extensions.copy(error = hide(extensions.error), phase = ExtensionPhase.Loading, refreshing = true) else extensions,
         usage = usage.copy(phase = if (usageReading) UsagePhase.Loading else usage.phase, refreshing = usage.refreshing || usageReading,
             requestError = hide(usage.requestError), requestLoading = usage.requestLoading || connectionFailureMessage(usage.requestError)),
-        actionStatus = actionStatus.mapValues { (key, value) -> if (!key.startsWith("send:") && connectionFailureMessage(value.error)) value.copy(error = null, loading = true) else value })
+        actionStatus = actionStatus.mapValues { (key, value) -> if (!key.startsWith("send:") && actionLinkFailure(value.error)) value.copy(error = null, loading = true) else value })
 }
 
 /** A verified new connection ends the previous transport episode. Cached reads stay cached. */

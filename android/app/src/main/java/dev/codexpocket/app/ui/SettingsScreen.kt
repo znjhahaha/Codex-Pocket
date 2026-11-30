@@ -287,7 +287,12 @@ internal fun SettingsScreen(s: PocketState, repo: PocketRepository, onPair: (() 
                 LocalPocketTutorial.current?.let { tutorial ->
                     SettingsSection("帮助") {
                         PocketActionRow("使用教程", PocketIcons.Lightbulb, tutorial::show, subtitle = "重新看一遍配对、对话、确认和助理的用法")
+                        if (dev.codexpocket.app.StashInboxWidgetProvider.canPin(context)) PocketActionRow("把灵感放到桌面", PocketIcons.Edit,
+                            { dev.codexpocket.app.StashInboxWidgetProvider.pin(context) }, subtitle = "桌面小组件：写一句就存好，最近几条也在上面")
                     }
+                }
+                (context.applicationContext as? dev.codexpocket.app.PocketApplication)?.let { app ->
+                    SettingsSection("关于") { AppUpdateRow(app.updater, dev.codexpocket.app.BuildConfig.VERSION_NAME) }
                 }
                 SettingsSection(context.getString(R.string.on_device)) {
                     PocketActionRow(context.getString(R.string.clear_histories), PocketIcons.DeleteOutline, { clear = true })

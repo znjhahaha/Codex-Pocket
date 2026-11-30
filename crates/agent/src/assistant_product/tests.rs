@@ -2,6 +2,8 @@ use super::*;
 use std::sync::atomic::AtomicI64;
 #[path = "tests/conversations.rs"]
 mod conversations;
+#[path = "tests/app_consent.rs"]
+mod app_consent;
 #[path = "tests/effort.rs"]
 mod effort;
 #[path = "tests/storage.rs"]

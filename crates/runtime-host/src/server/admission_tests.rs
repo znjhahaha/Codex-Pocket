@@ -44,6 +44,147 @@ async fn register(store: &mut Store, id: &str, thread: &str, root: &std::path::P
 }
 
 #[tokio::test]
+async fn permission_mode_app_consent_accept_invalidates_sandbox_scope_but_denial_preserves_it() {
+    for action in ["accept", "decline", "cancel"] {
+        let dir=tempfile::tempdir().unwrap();let mut store=empty_store(&dir);
+        register(&mut store,"create","reader",dir.path(),false).await;
+        store.observe_native(json!({"id":"app-consent","method":"mcpServer/elicitation/request",
+            "params":{"threadId":"reader","turnId":null,"serverName":"cua_repl","mode":"form",
+            "message":"Allow app?","requestedSchema":{"type":"object","properties":{}}}})).unwrap();
+        store.scope_before_answer("s:app-consent",&json!({"result":{"action":action,"content":{}}}));
+        assert_eq!(store.threads.contains_key("reader"),action!="accept");
+        assert_eq!(store.state.commands["s:create"].scope.is_some(),action!="accept");
+    }
+}
+
+#[tokio::test]
+async fn permission_mode_full_access_has_no_disjoint_scope_or_replay_authority() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = empty_store(&dir);
+    let mut request = start("full-start", dir.path(), false);
+    request["params"]["sandbox"] = json!("danger-full-access");
+    request["params"]["approvalPolicy"] = json!("never");
+    assert!(store.request_scope(&request).is_none());
+    store.state.reconciliation_required = true;
+    let (reply, frame) = submit_request(&mut store, request.clone()).await;
+    assert!(frame.is_none());
+    assert_eq!(reply["error"]["notDispatched"], true);
+    store.state.reconciliation_required = false;
+    let (_, frame) = submit_request(&mut store, request.clone()).await;
+    assert!(frame.is_some());
+    assert!(store.state.commands["s:full-start"].scope.is_none());
+    let (_, frame) = submit_request(&mut store, request).await;
+    assert!(frame.is_none(), "unknown full-access request must not replay");
+}
+
+#[tokio::test]
+async fn permission_mode_unscoped_transition_invalidates_old_thread_scope() {
+    for method in ["thread/resume", "turn/start"] {
+        let dir = tempfile::tempdir().unwrap();
+        let a = dir.path().join("a");
+        let b = dir.path().join("b");
+        std::fs::create_dir(&a).unwrap();
+        std::fs::create_dir(&b).unwrap();
+        let mut store = empty_store(&dir);
+        register(&mut store, "create", "reader", &a, false).await;
+        let mut answered = store.state.commands["s:create"].clone();
+        answered.reply = Some(json!({"id":"answer","result":{}}));
+        store.state.answers.insert("s:answer".into(), answered);
+        let old_receipt = store.receipt("s:create");
+        let mut request = if method == "thread/resume" {
+            let mut r = start("full", &a, false);
+            r["method"] = json!(method);
+            r["params"]["threadId"] = json!("reader");
+            r["params"]["sandbox"] = json!("danger-full-access");
+            r
+        } else {
+            let mut r = turn("full", "reader", &a, false);
+            r["params"]["sandboxPolicy"] = json!({"type":"dangerFullAccess"});
+            r
+        };
+        request["params"]["approvalPolicy"] = json!("never");
+        let (_, frame) = submit_request(&mut store, request).await;
+        assert!(frame.is_some());
+        assert!(!store.threads.contains_key("reader"), "full access must invalidate the previous read-only proof");
+        assert!(store.state.commands["s:create"].scope.is_none());
+        assert!(store.state.commands["s:full"].scope.is_none());
+        assert!(store.state.answers["s:answer"].scope.is_none());
+        assert!(store.state.answers["s:answer"].completed);
+        assert_eq!(store.receipt("s:create").response, old_receipt.response);
+        let result = if method == "thread/resume" {
+            json!({"thread":{"id":"reader"},"cwd":a,"approvalPolicy":"never","approvalsReviewer":"user","sandbox":{"type":"dangerFullAccess"}})
+        } else {
+            json!({"turn":{"id":"full-turn","status":"inProgress"}})
+        };
+        store.observe_native(json!({"id":"full","result":result})).unwrap();
+        store.observe_native(json!({"method":"turn/started","params":{"threadId":"reader","turn":{"id":"full-turn","status":"inProgress"}}})).unwrap();
+        store.state.reconciliation_required = true;
+        let (reply, frame) = submit_request(&mut store, start("disjoint-writer", &b, true)).await;
+        assert!(frame.is_none());
+        assert_eq!(reply["error"]["notDispatched"], true);
+    }
+}
+
+#[tokio::test]
+async fn permission_mode_full_access_turn_receipt_reserves_run_before_notification() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = empty_store(&dir);
+    register(&mut store, "create", "reader", dir.path(), false).await;
+    let mut request = turn("full-turn", "reader", dir.path(), false);
+    request["params"]["sandboxPolicy"] = json!({"type":"dangerFullAccess"});
+    request["params"]["approvalPolicy"] = json!("never");
+    let (_, frame) = submit_request(&mut store, request.clone()).await;
+    assert!(frame.is_some());
+    store.observe_native(json!({"id":"full-turn","result":{"turn":{"id":"active-full","status":"inProgress"}}})).unwrap();
+    assert!(store.state.runs.values().any(|r| r.thread_id == "reader" && r.turn_id == "active-full" && r.state == "active"));
+    store.state.reconciliation_required = true;
+    assert!(!store.admits_independent(&start("writer", dir.path(), true)));
+    let (_, frame) = submit_request(&mut store, request).await;
+    assert!(frame.is_none());
+    store.observe_native(json!({"method":"turn/completed","params":{"threadId":"reader","turn":{"id":"active-full","status":"completed"}}})).unwrap();
+    assert!(store.admits_independent(&start("writer", dir.path(), true)));
+}
+
+#[tokio::test]
+async fn permission_mode_rejected_or_duplicate_transition_preserves_scope_and_receipts() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = empty_store(&dir);
+    register(&mut store, "create", "reader", dir.path(), false).await;
+    let original_scope = store.threads["reader"].clone();
+    let mut request = turn("full-turn", "reader", dir.path(), false);
+    request["params"]["sandboxPolicy"] = json!({"type":"dangerFullAccess"});
+    request["params"]["approvalPolicy"] = json!("never");
+    store.state.reconciliation_required = true;
+    let (reply, frame) = submit_request(&mut store, request.clone()).await;
+    assert!(frame.is_none());
+    assert_eq!(reply["error"]["notDispatched"], true);
+    assert_eq!(store.threads["reader"], original_scope);
+    assert!(store.state.commands["s:create"].scope.is_some());
+    assert!(!store.state.commands.contains_key("s:full-turn"));
+    store.state.reconciliation_required = false;
+    let mut conflicting = request.clone();
+    conflicting["id"] = json!("create");
+    let (_, frame) = submit_request(&mut store, conflicting).await;
+    assert!(frame.is_none());
+    assert_eq!(store.threads["reader"], original_scope);
+    let (_, frame) = submit_request(&mut store, request.clone()).await;
+    assert!(frame.is_some());
+    assert!(!store.threads.contains_key("reader"));
+    let (_, frame) = submit_request(&mut store, request.clone()).await;
+    assert!(frame.is_none(), "unknown effect remains reserved");
+    let error = json!({"id":"full-turn","error":{"code":-32602,"message":"Native rejected transition"}});
+    store.observe_native(error.clone()).unwrap();
+    assert!(store.state.runs.is_empty());
+    assert_eq!(store.receipt("s:full-turn").response, Some(error));
+    // A definite native rejection does not invent a run or replay the request.
+    // A later independently established scope is not invalidated by reading its receipt.
+    store.threads.insert("reader".into(), original_scope.clone());
+    let (_, frame) = submit_request(&mut store, request).await;
+    assert!(frame.is_none());
+    assert_eq!(store.threads["reader"], original_scope);
+}
+
+#[tokio::test]
 async fn admission_legacy_unknown_does_not_block_fresh_readonly_conversation_or_replay_unknown() {
     let dir = tempfile::tempdir().unwrap();
     let mut store = empty_store(&dir);

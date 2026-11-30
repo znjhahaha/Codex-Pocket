@@ -42,9 +42,10 @@ class ConnectionGraceUiTest {
             }
         } } } }
         frames()
-        compose.onNodeWithTag("home-sync-state").assert(hasAnyDescendant(hasText("正在恢复连接 · 已保留本机记录")))
+        // The saved conversations stay as they are; a connection coming back by itself adds no row above them.
+        compose.onNodeWithTag("home-sync-state").assertDoesNotExist()
         compose.onNodeWithTag("home-chat-${chat.key.encoded}").assertExists()
-        compose.runOnIdle { management = true; grace = grace.at(3_099) }
+        compose.runOnIdle { management = true; grace = grace.at(8_099) }
         frames()
         compose.onNodeWithText("正在连接电脑").assertExists()
         compose.onNodeWithText("电脑已离线").assertDoesNotExist()
@@ -57,7 +58,7 @@ class ConnectionGraceUiTest {
         }
         File("build/reports/connection-grace/management-loading.png").apply { parentFile.mkdirs() }
             .outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
-        compose.runOnIdle { grace = grace.at(3_100) }
+        compose.runOnIdle { grace = grace.at(8_100) }
         frames()
         compose.onNodeWithText("电脑已离线").assertExists()
         compose.onNodeWithText("已保存的扩展").assertExists()
@@ -76,6 +77,7 @@ class ConnectionGraceUiTest {
             grace = grace.observe(state, 4_100)
         }
         frames()
-        compose.onNodeWithText("正在恢复连接 · 已保留本机记录").assertExists()
+        compose.onNodeWithTag("home-sync-state").assertDoesNotExist()
+        compose.onNodeWithTag("home-chat-${chat.key.encoded}").assertExists()
     }
 }

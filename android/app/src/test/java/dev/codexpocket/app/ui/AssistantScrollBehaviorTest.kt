@@ -262,7 +262,10 @@ class AssistantScrollBehaviorTest {
         assertTrue("Preparation must leave a readable transcript viewport at large text", clear.height >= screen.height*.22f)
         compose.onNodeWithTag("assistant-prepare-card").assertDoesNotExist()
         compose.onNodeWithTag("assistant-prepare").assertDoesNotExist()
-        compose.onNodeWithTag("assistant-send-status").assertTextEquals("正在核对运行状态")
+        // The steps of getting ready are never named. If the wait does not end, what stands here is the plain sentence
+        // about where a message written now will go (see AssistantPresenceTest), so only the old wording is ruled out.
+        compose.onNodeWithText("正在核对运行状态").assertDoesNotExist()
+        compose.onNodeWithText("马上就好").assertDoesNotExist()
         compose.onNodeWithTag(AssistantDraft).assertIsDisplayed()
         assertTrue(actions.isEmpty())
     }

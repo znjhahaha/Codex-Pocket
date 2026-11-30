@@ -37,6 +37,10 @@ impl Broker {
             || !matches!(op.phase.as_str(), "queued" | "waiting_idle" | "waiting_release") {
             return Ok(false);
         }
+        // The access store before the state, as everywhere else: the thread list and the
+        // subscriptions take them in that order, and the other way round here could leave
+        // each waiting for the other with the state held for good.
+        let mut access = self.access.lock().await;
         let state = self.state.lock().await;
         let key = ThreadKey { computer_id: self.config.computer_id.clone(),
             config_store_id: op.store.clone(), native_thread_id: op.thread.clone() };
@@ -48,7 +52,6 @@ impl Broker {
         let Some(native) = runtime.native_process.as_ref().filter(|p|
             !p.terminated() && NativeProcess::capture(p.pid).is_ok_and(|actual| actual == **p))
             else { return Ok(false) };
-        let mut access = self.access.lock().await;
         let previous = access.clone();
         let Some(current) = access.migrations.get_mut(&format!("{}\0{}",op.store,op.thread))
             .filter(|m| m.operation_id == op.operation_id && m.native.is_none() && m.runtime.is_none()
@@ -121,7 +124,7 @@ impl Broker {
             return Err(e)
         }
         // The phone is waiting on this; do not leave it for the next 2s cycle.
-        if !missing {self.discovery_wake.notify_one();}
+        if !missing {self.wake_discovery();}
         Ok(op.snapshot())
     }
     pub(super) async fn drive_history_migrations(&self) {
@@ -213,6 +216,7 @@ impl Broker {
         let started=async {
             let home_copy=home.clone();
             let profile=tokio::task::spawn_blocking(move||crate::managed_runtime::discovery::for_cli_home(&home_copy)).await??;
+            crate::cli_daemon::allow_outliving();
             let mut command=tokio::process::Command::new(profile.native_binary());
             command.args(["app-server","daemon","start"]).env("CODEX_HOME",profile.config_home())
                 .kill_on_drop(true)

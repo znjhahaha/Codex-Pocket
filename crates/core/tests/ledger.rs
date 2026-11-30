@@ -397,3 +397,33 @@ fn restore_rejects_terminal_from_impossible_older_generation() {
         Err(LedgerError::InvalidSnapshot)
     ));
 }
+
+#[test]
+fn rewriting_a_retained_reply_keeps_the_command_recognised_and_its_outcome() {
+    let mut l = ledger(3);
+    l.begin(key("a"), b"body", 0).unwrap();
+    l.finish(&key("a"), Status::Accepted { native_result: json!({"id":"t","snapshot":{"large":[1,2,3]}}) }, 1).unwrap();
+    l.begin(key("b"), b"body", 1).unwrap();
+    l.finish(&key("b"), Status::Rejected { reason: "no".into() }, 2).unwrap();
+    l.begin(key("c"), b"body", 2).unwrap();
+    let changed = l.rewrite_results(|value| value.get("snapshot").map(|_| json!({"id":value["id"]})));
+    assert_eq!(changed, 1);
+    assert_eq!(l.begin(key("a"), b"body", 3), Ok(Begin::Existing(Status::Accepted { native_result: json!({"id":"t"}) })));
+    assert_eq!(l.begin(key("a"), b"other", 3), Err(LedgerError::BodyConflict));
+    assert_eq!(l.begin(key("b"), b"body", 3), Ok(Begin::Existing(Status::Rejected { reason: "no".into() })));
+    // A rewritten ledger restores exactly like any other.
+    let restored = CommandLedger::restore_json(&l.snapshot_json(), runtime(), config(3), 1, 3).unwrap();
+    assert_eq!(restored.status(&key("a")), Some(&Status::Accepted { native_result: json!({"id":"t"}) }));
+}
+
+#[test]
+fn outcomes_list_every_command_without_copying_its_reply() {
+    let mut l = ledger(3);
+    l.begin(key("a"), b"body", 0).unwrap();
+    l.finish(&key("a"), accepted(), 1).unwrap();
+    l.begin(key("b"), b"body", 1).unwrap();
+    l.finish(&key("b"), Status::Unknown, 2).unwrap();
+    l.begin(key("c"), b"body", 2).unwrap();
+    let all: Vec<_> = l.outcomes().map(|(k, s)| (k.command_id.clone(), s.clone())).collect();
+    assert_eq!(all, vec![("a".to_string(), accepted()), ("b".to_string(), Status::Unknown), ("c".to_string(), Status::Submitted)]);
+}

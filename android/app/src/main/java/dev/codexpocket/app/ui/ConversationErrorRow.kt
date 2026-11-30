@@ -52,7 +52,7 @@ internal fun ConversationErrorRow(error: ConversationErrorPresentation, identity
         }
         PText(error.summary, Modifier.padding(start = 22.dp, bottom = 4.dp), style = Pocket.type.bodySmall,
             color = colors.inkMuted, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        if (expanded) PSurface(Modifier.fillMaxWidth().padding(start = 22.dp, top = 4.dp).heightIn(max = 260.dp).testTag("error-detail:$identity"),
+        PExpand(expanded) { PSurface(Modifier.fillMaxWidth().padding(start = 22.dp, top = 4.dp).heightIn(max = 260.dp).testTag("error-detail:$identity"),
             shape = RoundedCornerShape(10.dp), color = colors.sunken,
             border = BorderStroke(1.dp, colors.line.copy(alpha = .45f))) {
             Column {
@@ -70,6 +70,6 @@ internal fun ConversationErrorRow(error: ConversationErrorPresentation, identity
                         Modifier.padding(10.dp), style = Pocket.type.caption, color = colors.inkMuted)
                 }
             }
-        }
+        } }
     }
 }

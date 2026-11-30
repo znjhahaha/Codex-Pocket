@@ -4,6 +4,13 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ConversationConnectionLabelTest {
+    @Test fun aPendingRecoveryIsLookedAtOftenAtFirstAndThenLeftAlone() {
+        assertEquals(300, conversationObserveDelay(first = true, pending = false, pendingChecks = 0))
+        assertEquals(250, conversationObserveDelay(first = false, pending = true, pendingChecks = 1))
+        assertEquals(250, conversationObserveDelay(first = false, pending = true, pendingChecks = 8))
+        assertEquals(1_000, conversationObserveDelay(first = false, pending = true, pendingChecks = 9))
+        assertEquals(2_000, conversationObserveDelay(first = false, pending = false, pendingChecks = 0))
+    }
     private val chat=ChatEntity(ThreadKey("pc","store","chat"),"runtime","desktop","Chat","","",1,"active",false)
     private val runtime=RuntimeInfo("runtime","desktop","1","store",true,setOf("chat"),emptySet())
     @Test fun readingConnectionDoesNotWaitForSendAuthority() {
@@ -154,13 +161,13 @@ class ConversationConnectionLabelTest {
             .automaticConnectionLabel(local = true))
     }
 
-    @Test fun reconnectingLabelKeepsTheExistingThreeSecondGrace() {
+    @Test fun reconnectingLabelKeepsTheGrace() {
         val raw = connected().copy(online = false, connectionPhase = "recovering")
         val window = ConnectionGraceWindow().observe(raw, 100)
-        assertEquals("连接中", raw.withConnectionGrace(window.at(3_099)).automaticConnectionLabel())
-        assertEquals("离线", raw.withConnectionGrace(window.at(3_100)).automaticConnectionLabel())
-        assertEquals("正在启动本机 Codex", raw.withConnectionGrace(window.at(3_099)).automaticConnectionLabel(local = true))
-        assertEquals("本机运行时未启动", raw.withConnectionGrace(window.at(3_100)).automaticConnectionLabel(local = true))
+        assertEquals("连接中", raw.withConnectionGrace(window.at(8_099)).automaticConnectionLabel())
+        assertEquals("离线", raw.withConnectionGrace(window.at(8_100)).automaticConnectionLabel())
+        assertEquals("正在启动本机 Codex", raw.withConnectionGrace(window.at(8_099)).automaticConnectionLabel(local = true))
+        assertEquals("本机运行时未启动", raw.withConnectionGrace(window.at(8_100)).automaticConnectionLabel(local = true))
         assertNull(connected().automaticConnectionLabel())
     }
 }

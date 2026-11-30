@@ -294,14 +294,29 @@ fn spawn(
         capability_failed: false,
     }
 }
+/// A descriptor left behind by a Codex desktop that has exited. There is nothing to connect
+/// to, and it is not a failure of discovery: the desktop that is open has its own descriptor.
+pub async fn desktop_ended(descriptor: &Path) -> bool {
+    let Ok(bytes) = tokio::fs::read(descriptor).await else { return false };
+    if bytes.len() > 16384 { return false }
+    serde_json::from_slice::<Value>(&bytes).ok()
+        .and_then(|v| descriptor_process(&v))
+        .is_some_and(|p| p.terminated())
+}
+/// The process that wrote a desktop descriptor: `proxyProcess`, or in descriptors written
+/// before that field existed, the bridge named by its startup admission.
+fn descriptor_process(descriptor: &Value) -> Option<NativeProcess> {
+    [&descriptor["proxyProcess"], &descriptor["startupAdmission"]["bridge"]]
+        .into_iter()
+        .find_map(|p| serde_json::from_value::<NativeProcess>(p.clone()).ok())
+}
 pub async fn desktop(descriptor: &Path, events: mpsc::Sender<NativeEvent>) -> Result<Connected> {
     let bytes = tokio::fs::read(descriptor).await?;
     if bytes.len() > 16384 {
         bail!("Invalid runtime descriptor")
     };
     let v: Value = serde_json::from_slice(&bytes)?;
-    if v.get("proxyProcess").and_then(|p|serde_json::from_value::<NativeProcess>(p.clone()).ok())
-        .is_some_and(|p|p.terminated()) {bail!("Desktop proxy exited")}
+    if descriptor_process(&v).is_some_and(|p|p.terminated()) {bail!("Desktop proxy exited")}
     let runtime_id = v["runtimeId"].as_str().context("runtime ID")?.to_owned();
     let port = u16::try_from(v["port"].as_u64().context("port")?)?;
     let stream = tokio::time::timeout(
@@ -622,5 +637,17 @@ pub(crate) mod test_peer {
                 assert!(result.is_err());
             }
         }
+    }
+}
+#[cfg(test)]
+mod descriptor_tests {
+    use super::*;
+    #[test]
+    fn ux9_an_early_descriptor_is_known_by_the_bridge_of_its_startup_admission() {
+        let current = json!({"proxyProcess":{"pid":7,"createdAt":70},"nativeProcess":{"pid":8,"createdAt":80}});
+        assert_eq!(descriptor_process(&current).map(|p| (p.pid, p.created_at)), Some((7, 70)));
+        let early = json!({"pid":9,"startupAdmission":{"bridge":{"pid":9,"createdAt":90},"native":{"pid":10,"createdAt":100}}});
+        assert_eq!(descriptor_process(&early).map(|p| (p.pid, p.created_at)), Some((9, 90)));
+        assert!(descriptor_process(&json!({"pid":9})).is_none(), "a bare process ID proves nothing");
     }
 }

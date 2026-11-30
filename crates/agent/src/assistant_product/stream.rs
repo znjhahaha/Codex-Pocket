@@ -46,6 +46,8 @@ pub(super) struct Stream {
     coordinators: BTreeSet<String>,
     sent_lines: BTreeMap<String, (JobLine, i64)>,
     latest_stages: BTreeMap<String, StageObservation>,
+    latest_activity: BTreeMap<String, Vec<crate::assistant_executor::Activity>>,
+    sent_activity: BTreeMap<String, Vec<crate::assistant_executor::Activity>>,
     attention: BTreeSet<(String, String)>,
 }
 
@@ -56,6 +58,7 @@ impl Stream {
         self.closed.retain(|id|!operations.contains(id));
         self.coordinators.retain(|id|!operations.contains(id));self.sent_lines.retain(|id,_|!operations.contains(id));
         self.latest_stages.retain(|id,_|!operations.contains(id));self.attention.retain(|(id,_)|!operations.contains(id));
+        self.latest_activity.retain(|id,_|!operations.contains(id));self.sent_activity.retain(|id,_|!operations.contains(id));
     }
     pub fn new(sender: broadcast::Sender<Value>) -> Self {
         Self {
@@ -72,6 +75,8 @@ impl Stream {
             coordinators: BTreeSet::new(),
             sent_lines: BTreeMap::new(),
             latest_stages: BTreeMap::new(),
+            latest_activity: BTreeMap::new(),
+            sent_activity: BTreeMap::new(),
             attention: BTreeSet::new(),
         }
     }
@@ -88,9 +93,13 @@ impl Stream {
     pub fn stage(&mut self, stage: StageObservation) {
         self.latest_stages.insert(stage.operation_id.clone(), stage);
     }
+    pub fn activity(&mut self, operation: &str, activity: Vec<crate::assistant_executor::Activity>) {
+        if !self.closed.contains(operation) { self.latest_activity.insert(operation.into(), activity); }
+    }
     /// An operation whose last frame may still need a successor, even if it has just ended.
     pub fn tracks(&self, operation: &str) -> bool {
         self.latest_text.contains_key(operation)
+            || self.latest_activity.contains_key(operation)
             || self.coordinators.contains(operation)
             || self.sent_lines.contains_key(operation)
             || self.attention.iter().any(|(op, _)| op == operation)
@@ -131,10 +140,19 @@ impl Stream {
         }
 
         let coordinators: BTreeSet<&str> = operations.iter().filter(|o| o.coordinator).map(|o| o.id.as_str()).collect();
+        self.latest_activity.retain(|op, _| coordinators.contains(op.as_str()));
+        for (operation, activity) in &self.latest_activity {
+            if self.sent_activity.get(operation) != Some(activity) {
+                let view = find(operation).expect("activity has a coordinator");
+                frames.push(json!({"kind":"coordinator_activity","operationId":operation,"threadId":view.thread_id,"activity":activity}));
+                self.sent_activity.insert(operation.clone(), activity.clone());
+            }
+        }
         self.latest_text.retain(|op, _| coordinators.contains(op.as_str()));
         self.latest_messages.retain(|op, _| coordinators.contains(op.as_str()));
         self.coordinators.extend(operations.iter().filter(|o| o.coordinator && live(o.status) && !self.closed.contains(&o.id)).map(|o| o.id.clone()));
         self.coordinators.extend(self.latest_text.keys().filter(|op| !self.closed.contains(*op)).cloned());
+        self.coordinators.extend(self.latest_activity.keys().filter(|op| !self.closed.contains(*op)).cloned());
         for op in self.coordinators.clone() {
             let Some(view) = find(&op) else {
                 self.coordinators.remove(&op);
@@ -170,6 +188,8 @@ impl Stream {
                 self.closed.insert(op);
             }
         }
+        self.latest_activity.retain(|op, _| !self.closed.contains(op));
+        self.sent_activity.retain(|op, _| !self.closed.contains(op));
 
         for o in operations.iter().filter(|o| !o.coordinator) {
             let previous = self.sent_lines.get(&o.id).cloned();

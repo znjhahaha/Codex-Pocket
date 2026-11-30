@@ -1,6 +1,9 @@
 package dev.codexpocket.app.ui.kit
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -50,6 +53,19 @@ internal fun <S> PSwap(state: S, modifier: Modifier = Modifier, contentAlignment
             label = "$label-blur") { if (it == EnterExitState.Visible) 0f else 1f }
         Box(if (motion && blur > 0.dp) Modifier.pocketBlur { soft * blur.toPx() } else Modifier) { content(shown) }
     }
+}
+
+/**
+ * Content that opens downward out of the line above it and folds back into it: its room eases open while it fades in.
+ * Use it wherever a tap shows more of the same thing (details, steps, the rest of a list) instead of a bare `if`.
+ */
+@Composable
+internal fun PExpand(visible: Boolean, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    val motion = rememberPocketMotion()
+    AnimatedVisibility(visible, modifier,
+        enter = if (motion) fadeIn(tween(200, 40, PocketMotion.EaseOut)) + expandVertically(PocketMotion.resize(), expandFrom = Alignment.Top) else EnterTransition.None,
+        exit = if (motion) fadeOut(tween(120, easing = PocketMotion.EaseOut)) + shrinkVertically(PocketMotion.resize(), shrinkTowards = Alignment.Top) else ExitTransition.None,
+        label = "expand") { content() }
 }
 
 /** A line of text that blur-replaces when it changes. */

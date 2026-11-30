@@ -7,6 +7,9 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.*
 
+/** Method names and how long each took, for a debug build's log. Never parameters or replies. */
+@Volatile var requestObserver: ((method: String, millis: Long, failure: String?) -> Unit)? = null
+
 /** A request is dispatched once to one authenticated connection. Failover never replays requests. */
 class RoutingPocketConnection internal constructor(
     private val manager: RouteManager,
@@ -32,6 +35,7 @@ class RoutingPocketConnection internal constructor(
     }
     override val lastApplicationActivityMillis: Long get() = synchronized(gate) { delegate?.lastApplicationActivityMillis ?: 0 }
     @Volatile override var failureCode: String? = null
+    @Volatile override var failureSource: String? = null
         private set
     @Volatile var activeRoute: ConnectionRoute? = null
         private set
@@ -203,7 +207,18 @@ class RoutingPocketConnection internal constructor(
     }
 
     override suspend fun request(method: String, params: JsonObject, commandId: String?, timeoutMillis: Long): JsonElement {
-        return dispatchRequest(method, params, commandId, timeoutMillis, heartbeat = false)
+        val observer = requestObserver ?: return dispatchRequest(method, params, commandId, timeoutMillis, heartbeat = false)
+        val started = System.nanoTime()
+        // The native method a forwarded request carries, so a slow read can be told from a slow send.
+        val name = if (method == "codex/request") "codex:" + (params["method"] as? JsonPrimitive)?.content.orEmpty() else method
+        try {
+            return dispatchRequest(method, params, commandId, timeoutMillis, heartbeat = false).also {
+                observer(name, (System.nanoTime() - started) / 1_000_000, null)
+            }
+        } catch (e: Exception) {
+            observer(name, (System.nanoTime() - started) / 1_000_000, (e as? WireException)?.code ?: e.javaClass.simpleName)
+            throw e
+        }
     }
 
     /** A heartbeat deadline measures its response, excluding time queued behind a route swap. */
@@ -399,6 +414,7 @@ class RoutingPocketConnection internal constructor(
                 synchronized(gate) {
                     if (delegate === current && !closed) {
                         failureCode = current.failureCode ?: "disconnected"
+                        failureSource = current.failureSource
                         candidateRoute?.let(manager::failed); activeRoute = null; link.value = LinkState.OFFLINE
                     }
                 }

@@ -92,8 +92,13 @@ private fun PocketContent(s: PocketState, repo: PocketRepository) {
     var assistantReturn by rememberSaveable {mutableStateOf(false)}
     var assistantOpen by rememberSaveable { mutableStateOf(false) }
     val assistantScope = rememberCoroutineScope()
+    // While the assistant is settled its changes arrive by themselves (the live stream, and a notice of every
+    // change): the page then only looks again now and then. It looks every two seconds while it is waiting for something.
+    val assistantSettled by rememberUpdatedState(s.assistant.snapshot.let { it?.prepared == true && it.fresh != false && it.messageWaiting == null } &&
+        s.assistant.readError == null && s.assistant.error == null)
+    DisposableEffect(assistantOpen) { repo.watchAssistant(assistantOpen); onDispose { repo.watchAssistant(false) } }
     LaunchedEffect(assistantOpen, s.online, s.computerId) {
-        if (assistantOpen) while (true) { repo.loadAssistant().join(); kotlinx.coroutines.delay(2000) }
+        if (assistantOpen) while (true) { repo.loadAssistant().join(); kotlinx.coroutines.delay(if (assistantSettled) 8000 else 2000) }
     }
     LaunchedEffect(home, tab, s.online, s.computerId) { if (home && tab == HomeTab.Devices) repo.loadUsage() }
     var repairPairing by rememberSaveable { mutableStateOf(false) }
@@ -212,6 +217,9 @@ private fun PocketContent(s: PocketState, repo: PocketRepository) {
         assistantReturn -> PocketPage.Assistant
         else -> pageFor(atHome = true)
     }?.takeIf { it != page }
+    // A note named in a message or a draft opens over the page it is named on.
+    val openStashNote: ((Int) -> Unit)? = stash?.let { service -> { id: Int -> service.store.note(id)?.let { stashOpen = it }; Unit } }
+    CompositionLocalProvider(LocalStashOpen provides openStashNote) {
     PStage(page, depth = { it.depth }, back = backPage, onBack = goBack.takeIf { canGoBack }, source = { shown ->
         // What each page opens out of: its row on the home list, its card in the conversation, the assistant's button.
         when (shown) {
@@ -334,6 +342,7 @@ private fun PocketContent(s: PocketState, repo: PocketRepository) {
             }
         }
     }
+    }
     s.agentReader?.takeIf { conversation && it.parent == s.selected?.key }?.let { reader ->
         CompositionLocalProvider(LocalNativeAgentNames provides s.agentChats.associate { it.key.nativeId to it.title },
             LocalDesktopImages provides remember(repo, reader.child?.key, reader.child?.runtimeId) { reader.child?.let { child -> object : DesktopImageSource {
@@ -452,6 +461,7 @@ internal fun pocketPage(assistant: Boolean, repair: Boolean, files: Boolean, det
 @Composable
 internal fun ConversationHeader(s: PocketState, onBack: () -> Unit, onHost: () -> Unit, onModels: () -> Unit, compact: Boolean = false, actions: @Composable () -> Unit = {}) {
     val syncLabel = LocalConversationSyncLabel.current
+    val syncQuiet = LocalConversationSyncQuiet.current
     val inset by animateDpAsState(if (compact) 6.dp else 14.dp, tween(pocketMotionMillis(220)), label = "header-inset")
     Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 14.dp, vertical = inset).testTag("conversation-header"), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         CircleAction(PocketIcons.ArrowBack, stringResource(R.string.open_chats), onBack)
@@ -465,11 +475,13 @@ internal fun ConversationHeader(s: PocketState, onBack: () -> Unit, onHost: () -
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     // Fixed subtitle slot: refresh events never change the transcript's top padding.
                     val lineHeight = with(LocalDensity.current) { Pocket.type.labelSmall.lineHeight.toDp() }
-                    androidx.compose.animation.Crossfade(targetState = syncLabel, modifier = Modifier.weight(1f).height(lineHeight),
+                    androidx.compose.animation.Crossfade(targetState = syncLabel.takeUnless { syncQuiet }, modifier = Modifier.weight(1f).height(lineHeight),
                         animationSpec = tween(pocketMotionMillis(140)), label = "header-sync-status") { label ->
                         if (label != null) ConversationSyncStatus(label)
                         else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Box(Modifier.size(5.dp).background(if (s.online) Pocket.colors.accent else Pocket.colors.inkFaint, CircleShape))
+                            // Work behind what is already on screen: the dot becomes the moving mark, the words stay as they were.
+                            if (syncQuiet && syncLabel != null) ConversationSyncStatus(syncLabel, compact = true)
+                            else Box(Modifier.size(5.dp).background(if (s.online) Pocket.colors.accent else Pocket.colors.inkFaint, CircleShape))
                             PText(s.computerName, style = Pocket.type.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }

@@ -125,7 +125,7 @@ class PocketAssistantIntegrationTest {
         scroll("assistant-global-pause").assertIsNotEnabled()
     }
 
-    @Test fun offlineTransitionDisablesSendEvenBeforeTheNextReadCanFinish()=fixture(true) {repo,db->
+    @Test fun offlineTransitionKeepsSendOpenAndTheMessageWaitsOnThePhone()=fixture(true) {repo,db->
         compose.onNodeWithTag("assistant-pocket-button").performClick()
         compose.waitForIdle()
         compose.waitUntil(5_000) {repo.state.value.assistant.error!=null}
@@ -136,13 +136,19 @@ class PocketAssistantIntegrationTest {
             compose.onNodeWithTag(AssistantDraft).performTextInput("保留离线草稿")
             compose.onNodeWithTag(AssistantSend).assertIsEnabled()
             compose.runOnIdle {state(repo).update {it.copy(online=false)}}
-            compose.onNodeWithTag(AssistantSend).assertIsNotEnabled()
+            compose.onNodeWithTag(AssistantSend).assertIsEnabled()
             compose.onNodeWithTag(AssistantDraft).assertTextEquals("保留离线草稿")
             compose.onNodeWithTag(AssistantDraft).assertIsEnabled().performTextReplacement("离线仍可修改草稿")
             compose.onNodeWithTag(AssistantDraft).assertTextEquals("离线仍可修改草稿")
-            compose.onNodeWithTag(AssistantSend).assertIsNotEnabled().performTouchInput {click()}
+            compose.onNodeWithTag(AssistantSend).performClick()
+            // Kept under its own identity and never dispatched: no command row, no receipt, and nothing to retry by hand.
+            val outbox=AssistantOutbox(compose.activity.getSharedPreferences("assistant-drafts-v2",0))
+            compose.waitUntil(5_000) {outbox.all().any {it.text=="离线仍可修改草稿" && it.status=="waiting"}}
+            assertEquals(AssistantOutbox.WAITING_FOR_COMPUTER,outbox.all().single {it.text=="离线仍可修改草稿"}.reason)
             db.openHelper.readableDatabase.query("SELECT COUNT(*) FROM commands").use {cursor->cursor.moveToFirst();assertEquals(0,cursor.getInt(0))}
             assertTrue(repo.state.value.assistant.sendReceipts.isEmpty())
+            compose.onNodeWithText("离线仍可修改草稿").assertExists()
+            compose.onNodeWithText("连上电脑后送达").assertExists()
         } finally {readGate.unlock()}
     }
 
@@ -177,7 +183,7 @@ class PocketAssistantIntegrationTest {
         compose.onNodeWithTag(AssistantDraft).assertIsEnabled().performTextInput("离线第一稿")
         compose.onNodeWithTag(AssistantDraft).performTextReplacement(draft)
         compose.onNodeWithTag(AssistantDraft).assertTextEquals(draft)
-        compose.onNodeWithTag(AssistantSend).assertIsNotEnabled()
+        compose.onNodeWithTag(AssistantSend).assertIsEnabled()
         compose.onNodeWithTag("assistant-back").performClick()
         compose.onNodeWithTag("assistant-workspace").assertDoesNotExist()
         compose.onNodeWithTag(AssistantDraft).assertDoesNotExist()
@@ -186,7 +192,7 @@ class PocketAssistantIntegrationTest {
         compose.onNodeWithTag("assistant-pocket-button").performClick()
         compose.onNodeWithTag("assistant-workspace").assertIsDisplayed()
         compose.onNodeWithTag(AssistantDraft).assertIsEnabled().assertTextEquals(draft)
-        compose.onNodeWithTag(AssistantSend).assertIsNotEnabled()
+        compose.onNodeWithTag(AssistantSend).assertIsEnabled()
 
         // Save the latest edit again through Android Back, rather than only retaining the first draft.
         val revised="$draft，再核对一次"
@@ -196,7 +202,7 @@ class PocketAssistantIntegrationTest {
         compose.onNodeWithTag("home-tab-stash").assertIsSelected()
         compose.onNodeWithTag("assistant-pocket-button").performClick()
         compose.onNodeWithTag(AssistantDraft).assertIsEnabled().assertTextEquals(revised)
-        compose.onNodeWithTag(AssistantSend).assertIsNotEnabled()
+        compose.onNodeWithTag(AssistantSend).assertIsEnabled()
 
         assertEquals("Editing and reopening an offline draft must not call the transport",emptyList<String>(),transport.calls.toList())
         db.openHelper.readableDatabase.query("SELECT COUNT(*) FROM commands").use {cursor->cursor.moveToFirst();assertEquals(0,cursor.getInt(0))}
@@ -222,7 +228,7 @@ class PocketAssistantIntegrationTest {
         compose.onNodeWithTag("home-tab-devices").assertIsSelected()
     }
 
-    @Test fun repositoryRejectsEveryOfflineAssistantMutationWithARetainedTransport()=fixture(true) {repo,db->
+    @Test fun repositoryNeverCallsARetainedTransportOfflineAndKeepsOnlyTheMessageToSendLater()=fixture(true) {repo,db->
         val transport=RecordingOfflineConnection()
         assign(repo,"client",transport)
         val workspace=AssistantWorkspaceChoice("managed","authorized","项目",true)
@@ -234,11 +240,10 @@ class PocketAssistantIntegrationTest {
             AssistantActions.respond("managed","operation","request","回答"),AssistantActions.approve("managed","operation","request",false))
         runBlocking {actions.forEach {repo.assistantAction(it).join()}}
         assertEquals("Offline mutations must never call the retained transport",emptyList<String>(),transport.calls.toList())
-        db.openHelper.readableDatabase.query("SELECT method,status,draftText FROM commands").use {cursor->
-            assertTrue(cursor.moveToFirst())
-            assertEquals("assistant/send",cursor.getString(0));assertEquals("rejected",cursor.getString(1))
-            assertTrue(cursor.getString(2).contains("真实 fixture 消息"));assertFalse(cursor.moveToNext())
-        }
+        // The message is neither sent nor refused: it waits in the outbox with no command row behind it.
+        db.openHelper.readableDatabase.query("SELECT COUNT(*) FROM commands").use {cursor->cursor.moveToFirst();assertEquals(0,cursor.getInt(0))}
+        val kept=AssistantOutbox(compose.activity.getSharedPreferences("assistant-drafts-v2",0)).all().single {it.text=="真实 fixture 消息"}
+        assertEquals("waiting",kept.status);assertEquals(AssistantOutbox.WAITING_FOR_COMPUTER,kept.reason)
         assertTrue(repo.state.value.assistant.sendReceipts.none {it.status=="accepted"})
     }
 

@@ -34,6 +34,7 @@ internal class StashService(context: Context, locationsProvider: () -> Execution
         scope.launch {
             locations.active.filterNotNull().flatMapLatest { it.stashSent }.collect { sent -> linkSent(sent) }
         }
+        scope.launch { locations.active.filterNotNull().collect { repository -> repository.stashNote = store::note } }
         scope.launch {
             locations.active.filterNotNull().flatMapLatest { repository -> repository.state.map { it.chats } }
                 .debounce(2_000).collect { chats -> refreshLinks(chats) }
@@ -45,6 +46,9 @@ internal class StashService(context: Context, locationsProvider: () -> Execution
         if (store.note(note.id) == null) { if (note.blank) store.discard(note.id) else store.save(note) }
         else store.update(note.id) { it.copy(title = note.title, body = note.body) }
     }
+
+    /** Deletes notes after the page that offered to bring them back has gone. */
+    fun deleteDetached(ids: Collection<Int>) = scope.launch { store.delete(ids) }
 
     /** Sending `[Stash #N]` ties the conversation to the note and moves the note on to "实施中". */
     private suspend fun linkSent(sent: StashSent) {

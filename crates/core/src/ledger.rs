@@ -186,6 +186,24 @@ impl CommandLedger {
         self.expire();
         Ok(())
     }
+    /// Every command and its outcome, for readers that must not serialize every retained reply.
+    pub fn outcomes(&self) -> impl Iterator<Item = (&CommandKey, &Status)> {
+        self.entries.values().map(|entry| (&entry.key, &entry.status))
+    }
+    /// Replace retained accepted replies. Keys, body digests, outcomes and times are
+    /// untouched: a command is recognised by its key and digest, never by its reply.
+    pub fn rewrite_results(&mut self, mut rewrite: impl FnMut(&Value) -> Option<Value>) -> usize {
+        let mut changed = 0;
+        for entry in self.entries.values_mut() {
+            if let Status::Accepted { native_result } = &mut entry.status {
+                if let Some(value) = rewrite(native_result) {
+                    *native_result = value;
+                    changed += 1;
+                }
+            }
+        }
+        changed
+    }
     pub fn snapshot_json(&self) -> String {
         serde_json::to_string(&Snapshot {
             version: 1,

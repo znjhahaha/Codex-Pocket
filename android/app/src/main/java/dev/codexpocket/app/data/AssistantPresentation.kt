@@ -7,7 +7,7 @@ data class AssistantAction(val method: String, val params: JsonObject, val comma
     val composerBinding: AssistantComposerBinding? = null,val attachments:List<LocalAttachment> = emptyList(), val retry: Boolean = false)
 data class AssistantStartupStage(val id: String, val status: String, val recoveryAction: String? = null) {
     val label get() = when(id) { "runtime"->"电脑服务"; "account"->"登录与提供商"; "capabilities"->"执行能力"; "coordinator"->"助理协调"; else->"准备状态" }
-    val statusLabel get() = when(status) {"ready"->"已就绪";"paused"->"已暂停";"reconciling"->"核对中";"blocked"->"需处理";"preparing"->"准备中";else->"等待前一步"}
+    val statusLabel get() = when(status) {"ready"->"已就绪";"paused"->"已暂停";"reconciling"->"准备中";"blocked"->"需处理";"preparing"->"准备中";else->"等待前一步"}
     val recoveryText get() = when(recoveryAction) {
         "install_or_locate_native_codex_cli", "locate_saved_native_codex_cli" -> "在电脑端安装或定位 Codex CLI，再重试准备。"
         "login_with_codex_cli" -> "在电脑端用现有 Codex 配置登录，再重试准备。"
@@ -31,11 +31,13 @@ enum class AssistantOperationPhase { Unknown, Running, Waiting, Paused, Complete
 enum class AssistantQuestionKind { Input, Approval, Unknown }
 data class AssistantNotifications(val completed: Boolean = true, val failed: Boolean = true, val waitingUser: Boolean = true)
 data class AssistantSettings(val personality: String = "", val tone: String = "", val model: String? = null, val timezone: String = "Asia/Shanghai", val notifications: AssistantNotifications = AssistantNotifications(),
-    val coordinatorModel: String? = null, val effort: String? = null, val coordinatorEffort: String? = null, val catchphrase: String = "")
+    val coordinatorModel: String? = null, val effort: String? = null, val coordinatorEffort: String? = null, val catchphrase: String = "",
+    val permissionMode: String = "ask")
 data class AssistantTask(val id: String, val prompt: String, val status: AssistantTaskStatus, val activeRunId: String?, val reconciliationRequired: Boolean, val detail: String?, val assignment: AssistantAssignment? = null, val conversationId: String? = null)
 data class AssistantQuestion(val requestId: String, val kind: AssistantQuestionKind, val text: String)
 data class AssistantOperation(val id: String, val role: String, val taskId: String?, val phase: AssistantOperationPhase, val suspended: Boolean, val threadId: String?, val question: AssistantQuestion?, val result: String?, val heldInputs:List<AssistantHeldInput> = emptyList(),
-    val handoffRecovery: AssistantHandoffRecovery? = null, val conversationId: String? = null)
+    val handoffRecovery: AssistantHandoffRecovery? = null, val conversationId: String? = null,
+    val activity: List<AssistantActivity>? = null)
 data class AssistantEvent(val sequence: Long, val id: String, val operationId: String?, val kind: String, val detail: String, val atMs: Long?, val taskId: String? = null, val memberId: String? = null, val groupId: String? = null, val threadId: String? = null, val memberAttributionProvided: Boolean = memberId != null, val conversationId: String? = null)
 data class AssistantMemory(val id: String, val text: String, val source:String? = null, val scope:String = "personal", val automatic:Boolean = false, val updatedAtMs:Long? = null, val revisions:List<Long> = emptyList())
 data class AssistantSchedule(val id: String, val prompt: String, val kind: JsonObject, val timezone: String, val nextMs: Long?, val missed: Boolean, val error: String?, val paused:Boolean = false, val missedPolicy:String = "skip", val writes:Boolean = false)
@@ -79,7 +81,7 @@ data class AssistantSnapshot(val enabled: Boolean? = null, val runtimeId: String
     val protocolVersion:Int = 1,val acceptingMessages:Boolean? = null,val domain:AssistantDomain? = null,
     val jobs:List<AssistantJob> = emptyList(), val scopeId: String? = null, val selectedRuntimeId: String? = null,
     val conversationId: String? = null, val activeCoordinatorOperationId: String? = null,
-    val defaultFolder: String? = null) {
+    val defaultFolder: String? = null, val runtimeReady: Boolean? = null) {
     private val environmentStagesReady get() = listOf("runtime", "account", "capabilities").all { id ->
         startupStages.any { it.id == id && it.status == "ready" }
     }
@@ -119,14 +121,14 @@ data class AssistantSnapshot(val enabled: Boolean? = null, val runtimeId: String
     val preparationIssue: String? get() = preparationFailure
     val messageWaiting: String? get() = when {
         retainedRequestNeedsResponse || (protocolVersion < 2 && recoveries.isNotEmpty()) -> "请先结束待恢复的原操作，再继续与助理对话"
-        prepared && protocolVersion >= 2 && !canStartIndependentMessage() -> "正在等待电脑确认消息接收状态"
-        prepared && protocolVersion < 2 && coordinatorReconciling -> "正在核对运行状态"
+        prepared && protocolVersion >= 2 && !canStartIndependentMessage() -> "上一条消息还在送达"
+        prepared && protocolVersion < 2 && coordinatorReconciling -> "马上就好"
         else -> null
     }
     val preparationWaiting: String? get() = when {
         prepared || preparationFailure != null -> null
-        coordinatorReconciling || errorCode == "service_reconciliation_required" || recoveries.isNotEmpty() -> "正在核对运行状态"
-        else -> "正在启动助理"
+        coordinatorReconciling || errorCode == "service_reconciliation_required" || recoveries.isNotEmpty() -> "马上就好"
+        else -> "正在准备"
     }
     val needsAutomaticPreparation get() = !prepared && preparationFailure == null && fresh != false && !dispatchInFlight &&
         paused != true && (preparationStatus == "idle" || (preparationStatus == null && enabled == false))
@@ -152,7 +154,7 @@ data class AssistantSnapshot(val enabled: Boolean? = null, val runtimeId: String
     companion object {
         fun from(o: JsonObject): AssistantSnapshot = AssistantSnapshot(
             scopeId=o.assistantText("scopeId"), conversationId=o.assistantText("conversationId"), activeCoordinatorOperationId=o.assistantText("activeCoordinatorOperationId"),
-            defaultFolder=o.assistantText("defaultFolder"),
+            defaultFolder=o.assistantText("defaultFolder"), runtimeReady=o.assistantBoolean("runtimeReady"),
             selectedRuntimeId=o.assistantText("selectedRuntimeId"),
             protocolVersion=(o.assistantLong("protocolVersion") ?: 1).toInt(),
             acceptingMessages=o.assistantBoolean("acceptingMessages"),
@@ -182,7 +184,7 @@ data class AssistantSnapshot(val enabled: Boolean? = null, val runtimeId: String
             settings = (o["settings"] as? JsonObject)?.let { s ->
                 val n = s["notifications"] as? JsonObject
                 if (s.assistantText("personality") == null || s.assistantText("tone") == null || s.assistantText("timezone") == null || n == null || listOf("completed", "failed", "waiting_user").any { n.assistantBoolean(it) == null }) null
-                else AssistantSettings(s.assistantText("personality")!!, s.assistantText("tone")!!, s.assistantText("model"), s.assistantText("timezone")!!, AssistantNotifications(n.flag("completed"), n.flag("failed"), n.flag("waiting_user")), s.assistantText("coordinator_model"), s.assistantText("effort"), s.assistantText("coordinator_effort"), s.assistantText("catchphrase").orEmpty())
+                else AssistantSettings(s.assistantText("personality")!!, s.assistantText("tone")!!, s.assistantText("model"), s.assistantText("timezone")!!, AssistantNotifications(n.flag("completed"), n.flag("failed"), n.flag("waiting_user")), s.assistantText("coordinator_model"), s.assistantText("effort"), s.assistantText("coordinator_effort"), s.assistantText("catchphrase").orEmpty(), s.assistantText("permission_mode") ?: "ask")
             },
             tasks = o.assistantObjects("tasks").mapNotNull { t -> t.assistantText("id")?.let { id ->
                 AssistantTask(id, t.assistantText("prompt").orEmpty(), when (t.assistantText("status")) {
@@ -195,7 +197,8 @@ data class AssistantSnapshot(val enabled: Boolean? = null, val runtimeId: String
                     op.assistantBoolean("suspended") ?: true, (op["mapping"] as? JsonObject)?.assistantText("thread_id"),
                     (op["question"] as? JsonObject)?.let { q -> q.assistantText("request_id")?.let { request ->
                         AssistantQuestion(request, AssistantQuestionKind.entries.firstOrNull { it.name == q.assistantText("kind") } ?: AssistantQuestionKind.Unknown, q.assistantText("text").orEmpty())
-                    } }, op.assistantText("result"),op.assistantHeldInputs(),AssistantHandoffRecovery.from(op), op.assistantText("conversationId"))
+                    } }, op.assistantText("result"),op.assistantHeldInputs(),AssistantHandoffRecovery.from(op), op.assistantText("conversationId"),
+                    AssistantActivity.listFrom(op["activity"]))
             } },
             events = o.assistantObjects("events").mapNotNull { e -> e.assistantText("id")?.let { id ->
                 val sequence = e.assistantLong("sequence")?.takeIf { it >= 0 } ?: return@mapNotNull null
@@ -219,7 +222,8 @@ data class AssistantUiState(val snapshot: AssistantSnapshot? = null, val message
     /** Stream bookkeeping, not for display: a local frame counter and the revisions at which held entries ended. */
     val streamRevision: Long = 0, val streamCoordinatorEnd: Long = 0, val streamJobEnds: Map<String, Long> = emptyMap(),
     val selectedConversationId: String? = null, val conversations: List<AssistantConversation> = emptyList(),
-    val preparationError: String? = null, val streamingCoordinatorMessages: List<AssistantLiveMessage>? = null) {
+    val preparationError: String? = null, val streamingCoordinatorMessages: List<AssistantLiveMessage>? = null,
+    val liveCoordinatorActivity: Map<String, AssistantLiveActivity> = emptyMap(), val activityCursor: AssistantActivityCursor? = null) {
     val preparationFailure get() = snapshot?.preparationFailure ?: preparationError?.takeUnless { snapshot?.prepared == true }
 }
 data class AssistantScheduleDraft(val prompt: String = "", val kind: String = "Once", val date: String = "", val time: String = "09:00", val weekday: Int = 0, val intervalMinutes: String = "60", val timezone: String = "Asia/Shanghai", val writes: Boolean = false)
@@ -301,15 +305,17 @@ object AssistantActions {
     /** A settings page owns preferences only. Its stale draft cannot overwrite model selection. */
     fun preferences(runtime: String, settings: AssistantSettings,
         fields: Set<String> = setOf("personality", "tone", "timezone", "notifications")): AssistantAction {
-        require(fields.all { it in setOf("personality", "tone", "catchphrase", "timezone", "notifications") })
+        require(fields.all { it in setOf("personality", "tone", "catchphrase", "timezone", "notifications", "permission_mode") })
         if ("personality" in fields) bounded(settings.personality,8192,"角色定位不能为空，最多 8KiB")
         if ("tone" in fields) bounded(settings.tone,2048,"说话风格不能为空，最多 2KiB")
         if ("catchphrase" in fields) validateCatchphrase(settings.catchphrase)
+        if ("permission_mode" in fields) require(settings.permissionMode in setOf("ask", "full_access")) {"请选择有效执行权限"}
         if ("timezone" in fields) require(runCatching {ZoneId.of(settings.timezone)}.isSuccess) {"时区名称无效"}
         return payload("assistant/settings/update",runtime) {put("patch",buildJsonObject {
             if ("personality" in fields) put("personality",settings.personality)
             if ("tone" in fields) put("tone",settings.tone)
             if ("catchphrase" in fields) put("catchphrase",settings.catchphrase)
+            if ("permission_mode" in fields) put("permission_mode",settings.permissionMode)
             if ("timezone" in fields) put("timezone",settings.timezone)
             if ("notifications" in fields) put("notifications",buildJsonObject {put("completed",settings.notifications.completed);put("failed",settings.notifications.failed);put("waiting_user",settings.notifications.waitingUser)})
         })}

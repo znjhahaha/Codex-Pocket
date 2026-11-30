@@ -1,12 +1,23 @@
 use super::*;
 
+// Execution permissions and external app consent are independent. Supported
+// MCP consent is answered from the phone using the original native request ID.
+const COMPUTER_USE_INSTRUCTIONS: &str = r#"Computer Use and browser access:
+Use browser or desktop control only when the relevant tool is available and the task permits it. Describe capabilities conditionally until tool results establish access; never promise control or claim permission has already been granted without evidence.
+Before the first browser or desktop access call in a task, give brief public commentary about what you will look at, then make the authorized call. Pocket forwards native MCP confirmation forms with no input fields to the phone. The user can approve or decline there; do not routinely send the user to the computer. Say it is waiting for permission only if an explicit pending-approval signal establishes that. Full execution permissions do not themselves grant access to an external app. An app/window inventory proves only the listed names and window titles, not browser tabs or page content.
+When a tool explicitly returns "Computer Use app approval timed out", explain that the application access request expired. Do not claim the expired prompt is still pending. Do not automatically repeat the blocked call or ask the user to resend the original request. Continue when the user explicitly asks to retry; only a successful tool result establishes access. Preserve already observed facts and say which content could not be read. A generic timeout alone is not evidence of an approval wait; describe the actual tool error.
+"Computer Use native pipe is unavailable" means the desktop control connection is unavailable, not denied permission. Pocket refreshes changed desktop MCP configuration before the next reply; if it still fails, tell the user the desktop control connection needs restoring. Do not invent approval or browser contents. A kernel reset saying code was not executed permits reinitializing the documented CUA entry point once.
+Do not fabricate a phone approval, use assistant_request_input as an approval substitute, approve on the user's behalf, or bypass a denied grant through another tool. Supported native permission requests continue through the human approval flow. Login challenges or forms requiring extra fields are separate from a simple application access confirmation.
+"#;
+
 pub(super) fn thread_params(
     req: &StartRequest,
     directory: &Path,
     model: Option<&str>,
     resume: bool,
 ) -> Value {
-    let mut v = json!({"model":model,"cwd":directory,"sandbox":if sandbox_writes(req){"workspace-write"}else{"read-only"},"approvalPolicy":"on-request","approvalsReviewer":"user","baseInstructions":req.instructions,"runtimeWorkspaceRoots":[directory]});
+    let instructions = format!("{}\n\n{}", req.instructions, COMPUTER_USE_INSTRUCTIONS);
+    let mut v = json!({"model":model,"cwd":directory,"sandbox":sandbox_mode(req),"approvalPolicy":approval_policy(req),"approvalsReviewer":"user","baseInstructions":instructions,"runtimeWorkspaceRoots":[directory]});
     if resume {
         v["threadId"] = json!(req.thread_id);
     } else {
@@ -31,16 +42,27 @@ pub(super) fn turn_params(
     directory: &Path,
     model: Option<&str>,
 ) -> Value {
-    let sandbox = if sandbox_writes(req) {
-        json!({"type":"workspaceWrite","writableRoots":[directory],"networkAccess":false,"excludeSlashTmp":true,"excludeTmpdirEnvVar":true})
-    } else {
-        json!({"type":"readOnly","networkAccess":false})
+    let sandbox = match sandbox_type(req) {
+        "dangerFullAccess" => json!({"type":"dangerFullAccess"}),
+        "workspaceWrite" => json!({"type":"workspaceWrite","writableRoots":[directory],"networkAccess":false,"excludeSlashTmp":true,"excludeTmpdirEnvVar":true}),
+        _ => json!({"type":"readOnly","networkAccess":false}),
     };
-    json!({"threadId":thread,"model":model,"effort":req.settings.effort,"cwd":directory,"input":crate::assistant::inputs::native_input(&req.prompt,&req.inputs),"approvalPolicy":"on-request","approvalsReviewer":"user","sandboxPolicy":sandbox,"runtimeWorkspaceRoots":[directory],"clientUserMessageId":req.operation_id})
+    json!({"threadId":thread,"model":model,"effort":req.settings.effort,"cwd":directory,"input":crate::assistant::inputs::native_input(&req.prompt,&req.inputs),"approvalPolicy":approval_policy(req),"approvalsReviewer":"user","sandboxPolicy":sandbox,"runtimeWorkspaceRoots":[directory],"clientUserMessageId":req.operation_id})
 }
-/// The coordinator reads and delegates; it never gets a writable sandbox.
-pub(super) fn sandbox_writes(req: &StartRequest) -> bool {
-    req.writes && req.role == Role::Execution
+pub(super) fn approval_policy(req: &StartRequest) -> &'static str {
+    if req.settings.permission_mode.is_ask() { "on-request" } else { "never" }
+}
+pub(super) fn sandbox_mode(req: &StartRequest) -> &'static str {
+    if !req.settings.permission_mode.is_ask() { "danger-full-access" }
+    else if req.writes && req.role == Role::Execution { "workspace-write" }
+    else { "read-only" }
+}
+pub(super) fn sandbox_type(req: &StartRequest) -> &'static str {
+    match sandbox_mode(req) {
+        "danger-full-access" => "dangerFullAccess",
+        "workspace-write" => "workspaceWrite",
+        _ => "readOnly",
+    }
 }
 fn function_tool((name, description, properties, required): (&str, &str, Value, Vec<&str>)) -> Value {
     json!({"type":"function","name":name,"description":description,"inputSchema":{"type":"object","properties":properties,"required":required,"additionalProperties":false}})
@@ -52,7 +74,7 @@ pub fn super_pa_tools() -> Vec<Value> {
     let specs = [
         (
             "assistant_dispatch_session",
-            "Delegate work needing writes, command execution, isolation, a long multi-step investigation or continued background execution to its own native session and return at once with its task_id; never wait or poll for it. The prompt must stand alone: goal, scope, known facts, constraints and completion criteria. directory must be one of the handoff's authorizedDirectories or inside one; personalWorkspace is also allowed for explicitly requested standalone work such as a new report, never as a substitute for a named project. Do simple project lookup, file reading, status explanation and short text organization directly with the read tools and reply in this conversation; do not dispatch a task for these. A denied read is not a reason to delegate around permissions. Set use_worktree only when the user asked for or against an isolated branch.",
+            "Delegate work needing project writes, isolation, a long multi-step investigation or continued background execution to its own native session and return at once with its task_id; never wait or poll for it. The prompt must stand alone: goal, scope, known facts, constraints and completion criteria. directory must be one of the handoff's authorizedDirectories or inside one; personalWorkspace is also allowed for explicitly requested standalone work such as a new report, never as a substitute for a named project. Do simple project lookup, file reading, status explanation and short text organization directly with the read tools and reply in this conversation; do not dispatch a task for these. A denied read is not a reason to delegate around permissions. Set use_worktree only when the user asked for or against an isolated branch.",
             json!({"title":{"type":"string","minLength":1,"maxLength":120},"prompt":text,"directory":{"type":"string","minLength":1,"maxLength":32768},"writes":{"type":"boolean"},"use_worktree":{"type":"boolean"},"model":id}),
             vec!["title", "prompt", "directory", "writes"],
         ),
@@ -397,6 +419,9 @@ pub(super) fn turn_summaries(response: &Value) -> Result<String> {
 }
 pub(super) fn human_response(p: &PendingRequest, answer: &HumanResponse) -> Result<Value> {
     match (p.method.as_str(), answer) {
+        ("mcpServer/elicitation/request", HumanResponse::Approval { approved }) => {
+            super::elicitation::response(&p.params, *approved)
+        }
         (
             "item/commandExecution/requestApproval" | "item/fileChange/requestApproval",
             HumanResponse::Approval { approved },
@@ -428,6 +453,10 @@ pub(super) fn human_response(p: &PendingRequest, answer: &HumanResponse) -> Resu
         }
         _ => anyhow::bail!("Human response kind does not match native question"),
     }
+}
+
+pub(super) fn is_simple_mcp_approval(params: &Value) -> bool {
+    super::elicitation::is_simple_approval(params)
 }
 
 /// One encoding for native transport and redacted public history. Multi-question
@@ -473,4 +502,80 @@ pub(crate) fn normalize_input_answers(questions: &[Value], text: &str) -> Result
         }
     }
     Ok(Value::Object(answers))
+}
+
+#[cfg(test)]
+mod computer_use_tests {
+    use super::*;
+
+    fn request(role: Role, resume: bool) -> StartRequest {
+        StartRequest {
+            operation_id: "computer-use-policy".into(),
+            host_generation: "host-1".into(),
+            role,
+            thread_id: resume.then(|| "existing-thread".into()),
+            prompt: "看看我的谷歌浏览器打开的页面是啥".into(),
+            inputs: vec![],
+            directory: None,
+            writes: false,
+            settings: Settings::default(),
+            instructions: "Keep the user's reply language, personality and task scope.".into(),
+        }
+    }
+
+    #[test]
+    fn computer_use_policy_reaches_new_and_resumed_native_threads() {
+        for role in [Role::Coordinator, Role::Execution] {
+            for resume in [false, true] {
+                let req = request(role, resume);
+                let params = thread_params(&req, Path::new("."), Some("configured-model"), resume);
+                let instructions = params["baseInstructions"].as_str().unwrap();
+                assert!(instructions.starts_with(&req.instructions));
+                for rule in [
+                    "only when the relevant tool is available and the task permits it",
+                    "Before the first browser or desktop access call",
+                    "brief public commentary",
+                    "approve or decline there",
+                    "An app/window inventory proves only the listed names and window titles",
+                    "not browser tabs or page content",
+                    "Computer Use app approval timed out",
+                    "the application access request expired",
+                    "Computer Use native pipe is unavailable",
+                    "Do not automatically repeat the blocked call",
+                    "only a successful tool result establishes access",
+                    "A generic timeout alone is not evidence of an approval wait",
+                    "Do not fabricate a phone approval",
+                ] {
+                    assert!(instructions.contains(rule), "Missing Computer Use rule: {rule}");
+                }
+                assert_eq!(params["approvalPolicy"], "on-request");
+                assert_eq!(params["approvalsReviewer"], "user");
+                assert_eq!(params["sandbox"], "read-only");
+                assert_eq!(params["model"], "configured-model");
+                assert_eq!(params["threadId"].as_str(), req.thread_id.as_deref());
+                assert_eq!(params.get("dynamicTools").is_some(), !resume);
+                let turn = turn_params(&req, "native-thread", Path::new("."), None);
+                assert_eq!(turn["input"][0]["text"], req.prompt);
+            }
+        }
+    }
+
+    #[test]
+    fn computer_use_desktop_approval_is_not_a_native_human_response() {
+        let pending = PendingRequest {
+            operation_id: "computer-use-policy".into(),
+            mapping: NativeMapping {
+                host_generation: "host-1".into(),
+                thread_id: "native-thread".into(),
+                turn_id: "native-turn".into(),
+            },
+            native_id: json!("desktop-app-request"),
+            handle: "desktop-app-request".into(),
+            method: "requestComputerUseApproval".into(),
+            params: json!({}),
+            call_id: None,
+        };
+        assert!(human_response(&pending, &HumanResponse::Approval { approved: true }).is_err());
+        assert!(human_response(&pending, &HumanResponse::Answer("approved".into())).is_err());
+    }
 }

@@ -1,4 +1,6 @@
 use super::*;
+#[path = "service_permission_tests.rs"]
+mod permission_mode;
 
 #[test]
 fn coordinator_project_read_requires_both_handoff_and_current_read_grant() {
@@ -3578,6 +3580,7 @@ fn settings_and_explicit_memory_crud_survive_reopen_without_text_copies() {
         coordinator_model: None,
         effort: Some("high".into()),
         coordinator_effort: Some("low".into()),
+        permission_mode: PermissionMode::Ask,
         timezone: "Asia/Shanghai".into(),
         notifications: NotificationSettings {
             completed: false,
@@ -4165,23 +4168,70 @@ fn ended_unknown_coordinator_turn_settles_without_redispatch_and_unblocks_main()
     let mut f = Fixture::new();
     let op = f.submit();
     f.observe(&op, ExecutionStatus::Unknown, "lost", 1);
-    assert!(f.service.ended_coordinator_unknowns().is_empty(), "the current Host can still report it");
+    assert!(f.service.ended_read_only_unknowns().is_empty(), "the current Host can still report it");
     let Fixture { root, service } = f;
     let native = service.executor.clone();
     drop(service);
     let mut service = AssistantService::open(&root.path().join("service.db"), "pc", "profile", "host-2", native).unwrap();
-    assert!(service.ended_coordinator_unknowns().is_empty(), "an ended but unreleased Host is not proof");
+    assert!(service.ended_read_only_unknowns().is_empty(), "an ended but unreleased Host is not proof");
     service.release_ended_resources(&["host-1".to_string()].into()).unwrap();
-    let ended = service.ended_coordinator_unknowns();
+    let ended = service.ended_read_only_unknowns();
     assert_eq!(ended.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(), [op.id.as_str()]);
     let requests = service.executor.requests.len();
     service.abandon_ended_unknown(&op.id, 2).unwrap();
     assert_eq!(service.state.operations[&op.id].phase, OperationPhase::Paused);
-    assert!(service.ended_coordinator_unknowns().is_empty());
+    assert!(service.ended_read_only_unknowns().is_empty());
     assert!(service.abandon_ended_unknown(&op.id, 3).is_err());
     service.submit("phone-2", "Next objective", vec![root.path().join("work")], 4).unwrap();
     service.tick(5).unwrap();
     assert!(service.executor.requests[requests..].iter().all(|r| r.operation_id != op.id), "never redispatched");
     assert!(service.operations().iter().any(|o| o.role == Role::Coordinator && o.id != op.id && o.phase.live()),
         "the main conversation dispatches again");
+}
+
+/// A task run on a Host that has since ended, reopened on its successor.
+fn ended_execution(writes: bool) -> (tempfile::TempDir, AssistantService<Fake>, Operation, Task) {
+    let mut f = Fixture::new();
+    let task = f.task("entrusted-task", writes);
+    f.service.tick(0).unwrap();
+    let op = f.op(Role::Execution);
+    f.observe(&op, ExecutionStatus::Unknown, "lost", 1);
+    let Fixture { root, service } = f;
+    let native = service.executor.clone();
+    drop(service);
+    let service = AssistantService::open(&root.path().join("service.db"), "pc", "profile", "host-2", native).unwrap();
+    (root, service, op, task)
+}
+
+#[test]
+fn ended_unknown_read_only_execution_settles_as_paused_and_is_never_run_again() {
+    let (_root, mut service, op, task) = ended_execution(false);
+    assert!(service.ended_read_only_unknowns().is_empty(), "an ended but unreleased Host is not proof");
+    service.release_ended_resources(&["host-1".to_string()].into()).unwrap();
+    let ended = service.ended_read_only_unknowns();
+    assert_eq!(ended.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(), [op.id.as_str()]);
+    let requests = service.executor.requests.len();
+    service.abandon_ended_unknown(&op.id, 2).unwrap();
+    assert_eq!(service.state.operations[&op.id].phase, OperationPhase::Paused);
+    let settled = service.tasks().unwrap().into_iter().find(|t| t.id == task.id).unwrap();
+    assert_eq!(settled.status, TaskStatus::Paused);
+    assert!(!settled.reconciliation_required && settled.active_run_id.is_none());
+    assert!(service.ended_read_only_unknowns().is_empty());
+    assert!(service.abandon_ended_unknown(&op.id, 3).is_err());
+    for now in 4..9 {
+        service.tick(now).unwrap();
+    }
+    assert_eq!(service.executor.requests.len(), requests, "never run again by itself");
+    assert!(service.operations().iter().all(|o| o.phase != OperationPhase::Unknown));
+}
+
+#[test]
+fn ended_unknown_write_capable_execution_stays_unresolved() {
+    let (_root, mut service, op, task) = ended_execution(true);
+    service.release_ended_resources(&["host-1".to_string()].into()).unwrap();
+    assert!(service.ended_read_only_unknowns().is_empty());
+    assert!(service.abandon_ended_unknown(&op.id, 2).is_err());
+    assert_eq!(service.state.operations[&op.id].phase, OperationPhase::Unknown);
+    let kept = service.tasks().unwrap().into_iter().find(|t| t.id == task.id).unwrap();
+    assert!(kept.reconciliation_required, "what it may have written is still unknown");
 }

@@ -23,19 +23,6 @@ fun AssistantScreen(state: AssistantUiState, models: List<NativeModel>, runtimes
 
 internal fun AssistantUiState.busy(method: String, id: String? = null) =
     (method in unconfirmedActions && !(snapshot?.protocolVersion==2 && method=="assistant/respond")) || method in pendingActions || (id!=null && "$method:$id" in pendingActions)
-/** One short phrase for the readiness dot; the same wording wherever the assistant's state is named. */
-internal fun assistantStatus(state: AssistantUiState): String = when {
-    state.loading -> "正在读取状态"; state.preparationFailure != null -> "助理需要处理"; state.error != null -> "暂时无法确认状态"; state.snapshot?.enabled==null -> "状态尚未读取"
-    state.snapshot.messageWaiting != null -> state.snapshot.messageWaiting!!
-    state.snapshot.preparationWaiting != null -> state.snapshot.preparationWaiting!!
-    state.snapshot.preparationStatus in setOf("starting","preparing") || state.busy("assistant/prepare") -> "正在启动助理"
-    state.snapshot.dispatchInFlight -> "正在处理"
-    state.snapshot.enabled==false -> "尚未启用"; state.busy("assistant/prepare") || state.snapshot.ready==false -> "正在准备助理"; state.snapshot.paused==true -> "助理已暂停"
-    state.snapshot.operations.any {it.phase==AssistantOperationPhase.Waiting && !it.suspended} -> "等待你确认"
-    state.snapshot.operations.any {it.phase==AssistantOperationPhase.Unknown && !it.suspended} -> "正在核对运行状态"
-    state.snapshot.operations.any {it.phase==AssistantOperationPhase.Running && !it.suspended} -> "正在处理"
-    state.snapshot.tasks.any {it.status==AssistantTaskStatus.Queued} -> "有任务在排队"; else -> "自动安排任务"
-}
 internal fun taskLabel(status: AssistantTaskStatus) = when(status) {
     AssistantTaskStatus.Queued -> "排队中"; AssistantTaskStatus.Running -> "运行中"; AssistantTaskStatus.WaitingUser -> "等你确认"; AssistantTaskStatus.Paused -> "已暂停"
     AssistantTaskStatus.Done -> "已完成"; AssistantTaskStatus.Failed -> "执行失败"; AssistantTaskStatus.Unknown -> "状态待确认"
@@ -103,6 +90,14 @@ internal fun taskLabel(status: AssistantTaskStatus) = when(status) {
                 val permissionLines=permissions?.let {assistantPermissionLines(it)}
                 if(details==null) MarkdownText(q.text,"assistant:$runtime:question:${op.id}:${q.requestId}")
                 else {
+                    if(details.string("mode")=="form" && details.string("serverName").isNotBlank()) {
+                        val appName=details.obj("_meta").array("tool_params_display").asSequence()
+                            .map {it.asObject()}.firstOrNull {it.string("name")=="app"}
+                            ?.get("value")?.let {it as? JsonPrimitive}?.takeIf {it.isString}?.content?.trim()
+                            ?.takeIf {it.length in 1..128 && it.none(Char::isISOControl)}
+                        PText(appName?.let {"应用访问 · $it"} ?: "应用访问",style=Pocket.type.titleSmall)
+                        details.string("message").takeIf(String::isNotBlank)?.let {PText(it,style=Pocket.type.body)}
+                    }
                     details.string("command").takeIf(String::isNotBlank)?.let {command -> SelectionContainer {
                         PText(command,Modifier.fillMaxWidth().clip(PocketRadii.chip).background(c.fill).padding(horizontal=10.dp,vertical=8.dp),style=Pocket.type.mono)
                     }}

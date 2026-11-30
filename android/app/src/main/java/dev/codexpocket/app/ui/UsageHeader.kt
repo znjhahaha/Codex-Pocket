@@ -253,7 +253,7 @@ internal fun UsageNotice(state: UsageScreenState, onRefresh: () -> Unit) {
             if (state.observedSchemaVersion != null || state.failureCode != null) {
                 PTextAction(if (details) "收起详情" else "读取详情", { details = !details }, Modifier.padding(top = 6.dp).testTag("usage-diagnostics"),
                     tint = Pocket.colors.inkMuted)
-                if (details) UsageDiagnostics(state)
+                PExpand(details) { UsageDiagnostics(state) }
             }
         }
     }

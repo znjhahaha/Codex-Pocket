@@ -149,7 +149,7 @@ class AssistantScreenTest {
         compose.runOnIdle {state=state.copy(readError=null,snapshot=state.snapshot!!.copy(fresh=true))}
         scroll("assistant-answer:input").assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText,AnnotatedString("fixture answer"))).assertIsEnabled()
         scroll("assistant-respond:input").assertIsEnabled()
-        compose.onNodeWithContentDescription("等待你确认").assertExists()
+        compose.onNodeWithTag("assistant-title-menu").assertTextContains("1 项等你确认")
         scroll("assistant-respond:input").performClick()
         assertEquals("assistant/respond",actions.last().method)
         assertEquals("q",actions.last().params.string("requestId"))

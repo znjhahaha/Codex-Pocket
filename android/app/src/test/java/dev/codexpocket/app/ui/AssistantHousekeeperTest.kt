@@ -32,8 +32,8 @@ class AssistantHousekeeperTest {
     }
     @Test fun destinationsOpenFromTheBarAndTheMenuAndReturnToTheStage() {
         content {AssistantUiState(snapshot)}
-        // Plans are one tap away on the bar; the other pages are listed only once the menu is opened.
-        compose.onNodeWithTag("assistant-schedules").assertIsDisplayed()
+        // The bar is the assistant and one way to start anew; its pages are listed once its capsule is opened.
+        compose.onNodeWithTag("assistant-schedules").assertDoesNotExist()
         listOf("Tasks","Artifacts","Memory","Settings").forEach {compose.onNodeWithTag("assistant-menu:$it").assertDoesNotExist()}
         mapOf("Tasks" to "assistant-tasks-list","Artifacts" to "assistant-artifact-filter","Plans" to "assistant-schedules-list","Memory" to "assistant-memory-list").forEach {(page,tag) ->
             compose.openAssistantPage(page)

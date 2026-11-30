@@ -34,6 +34,46 @@ async fn cold_generation_retries_read_only_evidence_after_startup_failure_withou
 }
 
 #[tokio::test]
+async fn message_sent_before_the_new_host_is_adopted_waits_and_is_delivered_once() {
+    let mut f=Fixture::new(false).await;
+    let first=f.send("before-restart").await;
+    let old=Fixture::op(&first,"Coordinator");
+    f.io.complete(&Fixture::mapping(&old),"Earlier result");
+    f.read().await;f.stop().await;
+    {
+        let mut state=f.io.0.lock().unwrap();
+        state.generation=Some("cold-new-host".into());
+        state.events.clear();
+        state.scoped_recovery=Some(json!({"generation":"cold-new-host","sequence":0,"commandCount":2,"answerCount":0,
+            "evidenceDigest":"a".repeat(64),"pendingRequests":[],"runs":[]}));
+        state.scoped_recovery_unavailable=true;
+    }
+    f.start().await;
+    // The phone's waiting message lands the moment the computer is back, before the new Host is adopted.
+    f.send("during-restart").await;
+    let held=f.read().await;
+    assert_eq!(held["executorGenerationReady"],false);
+    assert_eq!(f.io.count("turn/start"),1,"Nothing is started on a Host that is not adopted");
+    assert!(held["operations"].as_array().unwrap().iter().all(|op|op["phase"]!="Paused"),"The message must wait, not be set aside");
+    assert!(held["generationDetail"].is_string());
+    f.io.0.lock().unwrap().scoped_recovery_unavailable=false;
+    f.clock.fetch_add(1500,Ordering::SeqCst);
+    let recovered=f.read().await;
+    assert_eq!(recovered["executorGenerationReady"],true,"A waiting message hurries the next attempt");
+    assert!(recovered["generationDetail"].is_null());
+    let recovered=f.read().await;
+    assert_eq!(f.io.count("turn/start"),2,"The waiting message is delivered once the Host is adopted");
+    let delivered=recovered["operations"].as_array().unwrap().iter().find(|op|op["id"]!=old["id"]).unwrap().clone();
+    assert_eq!(delivered["expected_generation"],"cold-new-host");
+    assert_eq!(delivered["phase"],"Running");
+    f.clock.fetch_add(6000,Ordering::SeqCst);
+    f.read().await;
+    f.send("during-restart").await;
+    assert_eq!(f.io.count("turn/start"),2,"Delivered exactly once");
+    f.stop().await;
+}
+
+#[tokio::test]
 async fn terminal_pending_input_is_recoverable_without_blocking_assistant_preparation() {
     let mut f = Fixture::new(false).await;
     let first = f.send("retained-question").await;

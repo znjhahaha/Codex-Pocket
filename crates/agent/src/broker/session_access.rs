@@ -394,6 +394,7 @@ impl Broker {
                 crate::managed_runtime::discovery::for_cli_home(&home)
             }).await.map_err(|err| classify(err.into(), Code::RuntimeUnavailable))?
                 .map_err(|err| classify(err, Code::RuntimeUnavailable))?;
+            crate::cli_daemon::allow_outliving();
             let mut command = tokio::process::Command::new(profile.native_binary());
             command.args(["app-server", "daemon", "start"])
                 .env("CODEX_HOME", profile.config_home()).env_remove("CODEX_CLI_PATH")
@@ -620,7 +621,7 @@ impl Broker {
                 return Err(error);
             }
         }
-        self.discovery_wake.notify_one();
+        self.wake_discovery();
         self.access_snapshot(p).await
     }
 

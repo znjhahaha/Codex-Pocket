@@ -300,7 +300,7 @@ class RuntimePresentationUiTest {
         for ((location, message) in listOf(
             ExecutionTargetKind.ThisPhone to "此手机的 Codex 未连接，显示已缓存的会话",
             ExecutionTargetKind.LinuxSsh to "SSH 主机离线，显示已缓存的会话",
-            ExecutionTargetKind.Computer to "电脑离线，显示已缓存的会话",
+            ExecutionTargetKind.Computer to "暂时没连上电脑，先显示已保存的会话，连上后自动更新",
         )) {
             compose.runOnIdle { kind = location }
             repeat(8) { compose.mainClock.advanceTimeByFrame(); compose.waitForIdle() }

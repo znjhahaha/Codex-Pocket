@@ -21,13 +21,16 @@ internal sealed interface AssistantTimeline {
     data class Delivery(val delivery:AssistantDelivery):AssistantTimeline {override val key="delivery:${delivery.id}";override val atMs=delivery.atMs}
     data class History(val history:AssistantQuestionHistory):AssistantTimeline {override val key="question-history:${history.id}";override val atMs=history.atMs}
     data class Result(val operation:AssistantOperation,override val atMs:Long?):AssistantTimeline {override val key="result:${operation.id}"}
+    data class Activity(val operation:AssistantOperation,val verified:Boolean,override val atMs:Long?):AssistantTimeline {override val key="activity:${operation.id}"}
 }
 
 internal fun assistantTimeline(state:AssistantUiState):List<AssistantTimeline> {
     val snapshot=state.snapshot ?: return emptyList()
-    val displayed=assistantLiveMessages(state)
+    fun visible(message:AssistantChatMessage):AssistantChatMessage? = if(message.role!="Assistant") message else
+        message.copy(text=assistantDisplayText(message.text)).takeIf {it.text.isNotBlank()}
+    val displayed=assistantLiveMessages(state).mapNotNull(::visible)
     val itemOperations=displayed.filter {it.role=="Assistant" && it.id.startsWith("assistant-item:")}.mapNotNull {it.operationId}.toSet()
-    val replies=snapshot.coordinatorReplies.filter {it.operationId !in itemOperations}
+    val replies=snapshot.coordinatorReplies.mapNotNull(::visible).filter {it.operationId !in itemOperations}
     val nativeMessages=displayed.filter {it.role=="User" || it.role=="Assistant"}.map {message ->
         if(message.role=="Assistant" && message.atMs==null && message.operationId!=null) {
             message.copy(atMs=replies.firstOrNull {it.operationId==message.operationId && it.text==message.text && it.atMs!=null}?.atMs)
@@ -79,7 +82,21 @@ internal fun assistantTimeline(state:AssistantUiState):List<AssistantTimeline> {
             .distinctBy {it.id}.forEach {add(AssistantTimeline.Result(it,at(it.id,true)))}
     }
     // Unknown timestamps keep their source order at the end; never fabricate a send time.
-    return items.sortedBy {it.atMs ?: Long.MAX_VALUE}
+    val ordered=items.sortedBy {it.atMs ?: Long.MAX_VALUE}.toMutableList()
+    state.activityOperations().forEach { (operation,verified) ->
+        val row=AssistantTimeline.Activity(operation,verified,operation.activity.orEmpty().mapNotNull {it.startedAtMs}.minOrNull() ?: at(operation.id))
+        val reply=ordered.indexOfLast {it is AssistantTimeline.Message && it.message.operationId==operation.id && it.message.role=="Assistant"}
+        val source=if(reply>=0) reply else ordered.indexOfLast {it is AssistantTimeline.Message && it.message.operationId==operation.id}
+        val result=ordered.indexOfLast {it is AssistantTimeline.Result && it.operation.id==operation.id}
+        when {
+            source>=0 -> ordered.add(source+1,row)
+            result>=0 -> ordered.add(result+1,row)
+            row.atMs!=null -> ordered.add(ordered.indexOfFirst {it.atMs!=null && it.atMs!!>row.atMs}.takeIf {it>=0} ?: ordered.size,row)
+            operation.phase in setOf(AssistantOperationPhase.Completed,AssistantOperationPhase.Failed,AssistantOperationPhase.Paused) -> ordered.add(0,row)
+            else -> ordered.add(row)
+        }
+    }
+    return ordered
 }
 
 /** A poll may lag behind the live frame. Update the same bubble instead of hiding the remainder. */
@@ -88,7 +105,7 @@ private fun assistantLiveMessages(state:AssistantUiState):List<AssistantChatMess
     if(state.snapshot?.operations?.any {it.id==operation && it.phase in setOf(AssistantOperationPhase.Completed,AssistantOperationPhase.Failed,AssistantOperationPhase.Paused)}==true)
         return state.messages
     val public=state.streamingCoordinatorMessages
-    fun newest(stored:String,live:String)=if(stored.startsWith(live)) stored else live
+    fun newest(stored:String,live:String)=assistantStreamingText(if(stored.startsWith(live)) stored else live)
     if(public==null) return state.messages.map { message ->
         if(message.role=="Assistant" && message.operationId==operation && state.streamingCoordinatorText.isNotBlank())
             message.copy(text=newest(message.text,state.streamingCoordinatorText)) else message
@@ -96,7 +113,7 @@ private fun assistantLiveMessages(state:AssistantUiState):List<AssistantChatMess
     val byId=state.messages.associateBy {it.id}
     val live=public.filter {it.text.isNotBlank()}.map { item ->
         byId[item.id]?.let {it.copy(text=newest(it.text,item.text))}
-            ?: AssistantChatMessage(item.id,"Assistant",item.text,operationId=operation)
+            ?: AssistantChatMessage(item.id,"Assistant",assistantStreamingText(item.text),operationId=operation)
     }
     val ids=live.map {it.id}.toSet()
     return state.messages.filterNot {it.id in ids || (it.role=="Assistant" && it.operationId==operation && !it.id.startsWith("assistant-item:"))} + live

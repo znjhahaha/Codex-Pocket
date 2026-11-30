@@ -225,6 +225,8 @@ fn assistant_protocol_ready(c: &crate::capabilities::Capabilities) -> bool {
             .is_some_and(|schema| fields.iter().all(|field| schema.contains(*field)))
     })
 }
+/// A turn the event stream is reporting is read from native history at most this often.
+const LIVE_STATUS_REUSE: Duration = Duration::from_secs(10);
 impl RuntimeIo for HostIo {
     fn supports(&self, method: &str, parameters: &Value) -> bool {
         self.capabilities.supports(method, parameters)
@@ -325,6 +327,9 @@ impl RuntimeIo for HostIo {
             events,
             pending_requests: r.pending_requests,
         })
+    }
+    fn live_status_reuse(&self) -> Duration {
+        LIVE_STATUS_REUSE
     }
     fn health(&mut self) -> Result<RuntimeHealth> {
         let h = self.handle.block_on(self.runtime.health())?;
@@ -540,6 +545,9 @@ impl<R: RuntimeIo> RuntimeIo for WorkerIo<R> {
         }
         Ok(batch)
     }
+    fn live_status_reuse(&self) -> Duration {
+        self.inner.live_status_reuse()
+    }
     fn health(&mut self) -> Result<RuntimeHealth> {
         self.inner.health()
     }
@@ -678,7 +686,9 @@ impl Actor {
                     worker.flush_stream();
                     continue;
                 }
+                let began=std::time::Instant::now();
                 worker.observe_runtime();
+                let observed=began.elapsed();
                 if request.as_ref().is_some_and(|r| !is_read(&r.method)) {
                     let mut cache = out.lock().unwrap();
                     cache["dispatchInFlight"] = json!(true);
@@ -718,11 +728,15 @@ impl Actor {
                     }
                     request => request,
                 };
+                let before_dispatch=std::time::Instant::now();
                 worker.dispatch_pending();
                 worker.flush_stream();
+                let dispatched=before_dispatch.elapsed();
                 published=std::time::Instant::now();
                 let value=worker.snapshot(None);
                 if let Ok(v)=&value{*out.lock().unwrap()=v.clone();}
+                let millis=|d:Duration|d.as_millis().min(u64::MAX as u128) as u64;
+                worker.cycle=[millis(observed),millis(dispatched),millis(published.elapsed()),worker.cycle[3].max(millis(began.elapsed()))];
                 if let Some(request)=request{
                     let response=(||->Result<Value>{match result.unwrap(){
                         Ok(receipt) if request.method=="assistant/artifact/read"=>Ok(receipt),
@@ -877,6 +891,11 @@ struct Worker<R: RuntimeIo + Clone> {
     generation: String,
     error: Option<&'static str>,
     generation_checked_at: i64,
+    /// Why the current Host could not be adopted on the last attempt; for diagnosis only.
+    generation_error: Option<String>,
+    /// Milliseconds the last full beat spent observing, dispatching and drawing the snapshot,
+    /// and the longest beat since start; for diagnosis only.
+    cycle: [u64; 4],
     runtime_ready: bool,
     startup_runtime_ready: bool,
     capabilities_ready: bool,
@@ -889,6 +908,10 @@ struct Worker<R: RuntimeIo + Clone> {
 }
 /// Whether a native turn's persisted rollout records its completion. Errors
 /// (no rollout, too large, unreadable) are not evidence either way.
+/// The checks' own wording, bounded: it names what was missing, never what was said.
+fn generation_detail(error: &anyhow::Error) -> String {
+    error.to_string().chars().take(120).collect()
+}
 fn rollout_turn_completed(home: &Path, thread: &str, turn: &str) -> Result<bool> {
     ensure!(!turn.is_empty(), "Turn identity missing");
     let path = crate::history_catalog::rollout_path(home, thread)?;
@@ -1075,6 +1098,7 @@ impl<R: RuntimeIo + Clone> Worker<R> {
         service.import_legacy_conversation(legacy)?;
         let answers_confirmed={let tracking=probe.tracking.lock().unwrap();!tracking.old_answers && tracking.uncertain_answers.is_empty()};
         let scoped_transition=executor.adopt_scoped_generation();
+        let scoped_error=scoped_transition.as_ref().err().map(generation_detail);
         let terminal_proof_failed = if matches!(scoped_transition,Ok(true)) {false}
         else if scoped_transition.is_err() {true}
         else if recovered_permits.is_empty() && answers_confirmed {
@@ -1104,6 +1128,8 @@ impl<R: RuntimeIo + Clone> Worker<R> {
             generation,
             error: if terminal_proof_failed || !executor_generation_ready {Some("terminal_generation_requires_reconciliation")}else{None},
             generation_checked_at: (clock)(),
+            generation_error: scoped_error,
+            cycle: [0; 4],
             runtime_ready: health.online && health.initialized && health.protocol_verified,
             startup_runtime_ready: health.online && health.initialized,
             capabilities_ready: health.protocol_verified,
@@ -1820,14 +1846,12 @@ impl<R: RuntimeIo + Clone> Worker<R> {
         }
         Ok(json!({"accepted":true,"commandId":r.id}))
     }
-    /// Unknown coordinator turns of an ended Host would otherwise block the
-    /// conversation forever. A mapped turn is settled only when its own rollout
-    /// shows it never completed; one that completed (or cannot be read) waits.
-    fn settle_ended_coordinator_unknowns(&mut self) {
-        if !self.executor.current_generation_ready(&self.generation).unwrap_or(false) {
-            return;
-        }
-        let ended = self.service.ended_coordinator_unknowns();
+    /// Unknown read-only turns of an ended Host would otherwise be waited for
+    /// forever. A mapped turn is settled only when its own rollout shows it never
+    /// completed; one that completed (or cannot be read) waits. A released
+    /// generation stays released, so this does not wait for the current Host.
+    fn settle_ended_unknowns(&mut self) {
+        let ended = self.service.ended_read_only_unknowns();
         if ended.is_empty() {
             return;
         }
@@ -1894,7 +1918,9 @@ impl<R: RuntimeIo + Clone> Worker<R> {
             return;
         }
         let at=(self.clock)();
-        if at.saturating_sub(self.generation_checked_at)<5000 {return;}
+        // Someone is waiting for an answer: look again in a second instead of five.
+        let wait=if self.service.has_queued_handoffs() {1000} else {5000};
+        if at.saturating_sub(self.generation_checked_at)<wait {return;}
         self.generation_checked_at=at;
         let result=(||->Result<()> {
             let scoped=self.executor.adopt_scoped_generation()?;
@@ -1908,6 +1934,7 @@ impl<R: RuntimeIo + Clone> Worker<R> {
             }
             Ok(())
         })();
+        self.generation_error=result.as_ref().err().map(generation_detail);
         if result.is_err() {self.error=Some("terminal_generation_requires_reconciliation");}
     }
     fn validate_selected_models(&mut self, settings: &Settings) -> Result<()> {
@@ -2088,6 +2115,14 @@ impl<R: RuntimeIo + Clone> Worker<R> {
         self.flush_stream_with_force(true);
     }
     fn flush_stream_with_force(&mut self, force: bool) {
+        let activity_operations = self.service.operations().into_iter().filter(|o| o.role == Role::Coordinator
+            && !self.service.conversation_deleted("operation", &o.id)
+            && (o.phase.live() || self.stream.tracks(&o.id))).collect::<Vec<_>>();
+        for operation in activity_operations {
+            if let Ok(activity) = self.executor.activity(&operation.id) {
+                if !activity.is_empty() { self.stream.activity(&operation.id, activity); }
+            }
+        }
         let views = self
             .service
             .operations()
@@ -2210,15 +2245,19 @@ impl<R: RuntimeIo + Clone> Worker<R> {
                 && self.runtime_ready
             {
                 if let Ok(permit) = self.admit() {
-                    if self
-                        .revalidate_pending_projects()
-                        .and_then(|_| self.pause_unverified_tasks())
-                        .and_then(|_| self.service.tick((self.clock)()))
-                        .is_err()
+                    // Nothing is started on a Host the executor has not adopted yet: the start
+                    // would be refused, the user's message set aside, and the refusal recorded
+                    // against the new Host. What is queued waits for `reconcile_generation`.
+                    if self.executor.current_generation_ready(&self.generation).unwrap_or(false)
+                        && self
+                            .revalidate_pending_projects()
+                            .and_then(|_| self.pause_unverified_tasks())
+                            .and_then(|_| self.service.tick((self.clock)()))
+                            .is_err()
                     {
                         self.error = Some("service_reconciliation_required");
                     }
-                    self.settle_ended_coordinator_unknowns();
+                    self.settle_ended_unknowns();
                     // A typed pre-dispatch rejection can be resolved locally
                     // in this same response without polling every live turn.
                     if self
@@ -2281,6 +2320,8 @@ impl<R: RuntimeIo + Clone> Worker<R> {
         value["runtimeEventCursor"] = json!(self.executor.cursor()?);
         value["runtimeReady"] = json!(self.runtime_ready);
         value["executorGenerationReady"] = json!(self.executor.current_generation_ready(&self.generation)?);
+        value["generationDetail"] = if value["executorGenerationReady"] == true {Value::Null} else {json!(self.generation_error)};
+        value["cycleMillis"] = json!({"observe":self.cycle[0],"dispatch":self.cycle[1],"snapshot":self.cycle[2],"longest":self.cycle[3]});
         value["reconciliationRequired"] = json!(self.uncertain());
         value["unconfirmedWrites"] = json!(self.permits.len() + self.recovered_permits.len());
         value["ready"] = json!(
@@ -2509,7 +2550,13 @@ fn snapshot_value<R: RuntimeIo>(
     runtime: &str,
     error: Option<&str>,
 ) -> Result<Value> {
-    let operations = service.operations().into_iter().filter(|o|!service.conversation_deleted("operation",&o.id)).collect::<Vec<_>>();
+    let operations = service.operations().into_iter().filter(|o|!service.conversation_deleted("operation",&o.id))
+        .map(|o| -> Result<Value> {
+            let activity = executor.activity(&o.id)?;
+            let mut value = serde_json::to_value(o)?;
+            value["activity"] = json!(activity);
+            Ok(value)
+        }).collect::<Result<Vec<_>>>()?;
     let mut chat = if messages
         .prepare("SELECT id FROM product_timeline LIMIT 1")
         .is_ok()

@@ -18,7 +18,11 @@ impl<R: RuntimeIo> HostExecutor<R> {
         ensure!(commands.checked_add(answers).is_some_and(|n|n<=pocket_runtime_ipc::MAX_RECOVERY_RECORDS as u64),"Scoped recovery capacity invalid");
         let mut effects=std::collections::BTreeSet::new();
         for op in self.state.operations.values() {
-            ensure!(op.generation!=h.generation,"New Host generation already has conflicting local history");
+            // A start refused before this Host was adopted reached nothing. It is not history
+            // of the Host, and holding it against the Host would keep it from ever being adopted.
+            ensure!(op.generation!=h.generation
+                || (op.rejected && !op.thread_submitted && !op.turn_submitted && op.mapping.is_none()),
+                "New Host generation already has conflicting local history");
             // An interrupted turn also owns its turn/interrupt effect. Leaving it out
             // made every later transition fail as an "unowned" effect.
             let interrupt=rpc_id(&op.operation_id,"interrupt");

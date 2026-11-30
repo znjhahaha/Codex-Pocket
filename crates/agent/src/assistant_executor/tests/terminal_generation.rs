@@ -8,6 +8,7 @@ fn terminal_fixture() -> (Fixture, Vec<crate::assistant::Operation>) {
     f.executor.save().unwrap();
     let op=crate::assistant::Operation {
         id:"cold-completed".into(),role:Role::Coordinator,task_id:None,mapping:Some(mapping.clone()),
+        permission_mode:crate::assistant::PermissionMode::Ask,
         expected_generation:"host-1".into(),phase:crate::assistant::OperationPhase::Completed,
         suspended:false,question:None,input_tool_call:None,held_inputs:vec![],result:Some("done".into()),
         authorized_directories:vec![],prompt:None,user_message_ids:vec![],

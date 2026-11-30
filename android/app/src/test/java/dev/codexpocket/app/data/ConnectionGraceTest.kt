@@ -11,21 +11,21 @@ class ConnectionGraceTest {
     private val offline = PocketState(paired = true, computerId = "pc", selected = chat, connectionPhase = "recovering")
     private val pending = ConnectionGraceWindow("pc", 0, fault = true)
 
-    @Test fun exactThreeSecondBoundarySurvivesRetriesAndOnlyRecoveryResetsIt() {
+    @Test fun exactGraceBoundarySurvivesRetriesAndOnlyRecoveryResetsIt() {
         val failedRead = offline.copy(online = true, connectionPhase = "ready", directoryError = "会话列表更新超时，已保留缓存，可重试")
         val first = ConnectionGraceWindow().observe(failedRead, 100)
-        assertFalse(first.at(3_099).expired)
-        assertTrue(first.at(3_100).expired)
+        assertFalse(first.at(8_099).expired)
+        assertTrue(first.at(8_100).expired)
         val retry = failedRead.copy(directoryError = null, directoryRefreshing = true)
         val duringRetry = first.observe(retry, 2_900)
         assertEquals(first.startedAt, duringRetry.startedAt)
-        assertTrue(duringRetry.at(3_100).expired)
+        assertTrue(duringRetry.at(8_100).expired)
         assertEquals(first.startedAt, duringRetry.observe(failedRead, 3_200).startedAt)
         val recovered = duringRetry.observe(retry.copy(directoryRefreshing = false), 3_300)
         assertFalse(recovered.fault)
         val again = recovered.observe(failedRead, 3_400)
-        assertFalse(again.at(6_399).expired)
-        assertTrue(again.at(6_400).expired)
+        assertFalse(again.at(11_399).expired)
+        assertTrue(again.at(11_400).expired)
     }
 
     @Test fun newConnectionClearsOnlyTransportReadFailuresAndKeepsAuthoritativeFailures() {
@@ -85,7 +85,7 @@ class ConnectionGraceTest {
         try {
             val states = MutableStateFlow(offline)
             val grace = connectionGraceWindows(states, owner)
-            delay(2_000)
+            delay(CONNECTION_GRACE_MILLIS - 1_000)
             // A new collector represents leaving chat for management. Repeated state reads do not own time.
             val management = launch { grace.collect() }
             repeat(5) { states.value = states.value.copy(lastSyncAt = it.toLong(), directoryRefreshing = it % 2 == 0) }

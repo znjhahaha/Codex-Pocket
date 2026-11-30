@@ -10,16 +10,13 @@ internal const val AssistantSend = "assistant-workspace-send"
 
 internal fun ComposeTestRule.onAssistantMain() = onAllNodesWithTag(AssistantDraft).fetchSemanticsNodes().isNotEmpty()
 
-/** Plans open from the bar; tasks, results, memory and settings from the more menu. Pages are pushed, so start from the stage. */
+/** Plans, tasks, results, memory and settings open from the assistant's own capsule. Pages are pushed, so start from the stage. */
 internal fun ComposeTestRule.openAssistantPage(page: String) {
     returnToAssistantChat()
     val destination = assistantDestination(page)
-    if (destination == "Plans") onNodeWithTag("assistant-schedules").assertIsDisplayed().performClick()
-    else {
-        onNodeWithTag("assistant-title-menu").assertIsDisplayed().performClick()
-        settleAssistantFrames()
-        onNodeWithTag("assistant-menu:$destination").assertIsDisplayed().performClick()
-    }
+    onNodeWithTag("assistant-title-menu").assertIsDisplayed().performClick()
+    settleAssistantFrames()
+    onNodeWithTag(if (destination == "Plans") "assistant-schedules" else "assistant-menu:$destination").assertIsDisplayed().performClick()
     settleAssistantFrames()
 }
 

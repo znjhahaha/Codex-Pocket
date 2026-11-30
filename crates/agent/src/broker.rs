@@ -42,6 +42,8 @@ mod history_native;
 mod history_takeover;
 mod stash_ai;
 mod desktop_control;
+#[cfg(test)]
+mod resilience_tests;
 mod history_settings;
 #[cfg(test)]
 mod context_tests;
@@ -605,6 +607,14 @@ pub struct Broker {
     cli_start_retry: std::sync::Mutex<HashMap<String, std::time::Instant>>,
     /// Wakes discovery early when a phone queued work it is waiting for.
     discovery_wake: tokio::sync::Notify,
+    /// Wakes the scan for runtimes, which no longer waits behind the work above.
+    scan_wake: tokio::sync::Notify,
+    discovery_watch: std::sync::Mutex<[RoundWatch; 2]>,
+    request_times: std::sync::Mutex<RequestTimes>,
+    /// When every online runtime last answered with its complete inventory.
+    inventory_read: std::sync::Mutex<Option<std::time::Instant>>,
+    #[cfg(test)]
+    discovery_fault: std::sync::atomic::AtomicBool,
     desktop_attach: Mutex<()>,
     inventory_refresh: Mutex<()>,
     media: Arc<crate::media::MediaStore>,
@@ -621,6 +631,54 @@ pub struct Broker {
     lifecycle_reads: Mutex<()>,
     notifications: broadcast::Sender<Value>,
     native_events: mpsc::Sender<NativeEvent>,
+}
+/// How long phone requests take, by method: names and durations only, kept in memory.
+/// A slow computer side was otherwise only visible as a phone that waits.
+#[derive(Default)]
+struct RequestTimes {
+    methods: BTreeMap<String, (u64, u64, u64)>,
+    slow: std::collections::VecDeque<Value>,
+}
+impl RequestTimes {
+    const SLOW_MILLIS: u64 = 300;
+    fn record(&mut self, method: String, taken: Duration, ok: bool) {
+        if method.len() > 80 || !method.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b':' | b'.' | b'_' | b'-')) {
+            return;
+        }
+        let millis = taken.as_millis().min(u128::from(u64::MAX)) as u64;
+        if millis >= Self::SLOW_MILLIS {
+            if self.slow.len() == 48 {
+                self.slow.pop_front();
+            }
+            self.slow.push_back(json!({"method":method,"millis":millis,"ok":ok,"at":crate::connection::now()}));
+        }
+        if self.methods.len() < 128 || self.methods.contains_key(&method) {
+            let entry = self.methods.entry(method).or_default();
+            entry.0 += 1;
+            entry.1 += millis;
+            entry.2 = entry.2.max(millis);
+        }
+    }
+    fn shown(&self) -> Value {
+        json!({"methods":self.methods.iter().map(|(method,(count,total,longest))|
+            json!({"method":method,"count":count,"averageMillis":total/(*count).max(1),"longestMillis":longest})).collect::<Vec<_>>(),
+            "slow":self.slow})
+    }
+}
+const SCAN: usize = 0;
+const DRIVE: usize = 1;
+/// Where one of discovery's two loops is, and how often it has had to be started again.
+struct RoundWatch {
+    stage: &'static str,
+    since: Option<std::time::Instant>,
+    rounds: u64,
+    restarts: u64,
+    stalled: u64,
+}
+impl Default for RoundWatch {
+    fn default() -> Self {
+        Self { stage: "starting", since: None, rounds: 0, restarts: 0, stalled: 0 }
+    }
 }
 // Native-history media metadata; no message bodies or local image paths are retained.
 type MediaHistoryKey = (String, String, String);
@@ -1791,6 +1849,32 @@ fn question_outcome(phase: crate::questions::Phase) -> Status {
         _ => Status::Unknown,
     }
 }
+const ASSISTANT_STATE_OMITTED: &str = "assistantState";
+fn assistant_state(value: &Value) -> bool {
+    value.get("assistantId").is_some() && value.get("coordinatorThreadId").is_some()
+}
+/// What the ledger keeps of an accepted reply. The assistant answers every command with its
+/// whole state: hundreds of kilobytes, out of date by the next message, and the ledger is
+/// written in full before and after every command. The outcome stays; a repeated command is
+/// answered with the state as it is then (`Broker::replayed`).
+fn retained_result(value: &Value) -> Option<Value> {
+    let omitted = || json!({"pocketOmitted":ASSISTANT_STATE_OMITTED});
+    if assistant_state(value) {
+        return Some(omitted());
+    }
+    if !value.get("snapshot").is_some_and(assistant_state) {
+        return None;
+    }
+    let mut kept = value.clone();
+    kept["snapshot"] = omitted();
+    Some(kept)
+}
+fn retained(value: &Value) -> Value {
+    retained_result(value).unwrap_or_else(|| value.clone())
+}
+fn state_omitted(value: &Value) -> bool {
+    value["pocketOmitted"] == ASSISTANT_STATE_OMITTED
+}
 fn status_value(s: &Status) -> Value {
     match s {
         Status::Submitted => json!({"status":"submitted"}),
@@ -1841,6 +1925,8 @@ impl Broker {
             CommandLedger::new(identity, policy, 1, now)
         }
         .map_err(|e| anyhow::anyhow!("Invalid command ledger: {e:?}"))?;
+        // Replies kept before they were trimmed: tens of megabytes rewritten around every command.
+        ledger.rewrite_results(retained_result);
         let questions = crate::questions::Receipts::open(&state_dir)?;
         for (key, phase) in questions.terminal_receipts() {
             if matches!(ledger.status(&key),Some(Status::Unknown | Status::Submitted)) {
@@ -1906,6 +1992,12 @@ impl Broker {
                 cli_launch: Mutex::new(()),
                 cli_start_retry: Default::default(),
                 discovery_wake: tokio::sync::Notify::new(),
+                scan_wake: tokio::sync::Notify::new(),
+                discovery_watch: Default::default(),
+                request_times: Default::default(),
+                inventory_read: Default::default(),
+                #[cfg(test)]
+                discovery_fault: Default::default(),
                 desktop_attach: Mutex::new(()),
                 inventory_refresh: Mutex::new(()),
                 media: Arc::new(crate::media::MediaStore::new(&state_dir)?),
@@ -1951,6 +2043,22 @@ impl Broker {
             });
         broker.register_assistant_permission_reader()?;
         Ok((broker, rx))
+    }
+    /// A reply as the ledger kept it, with the assistant's state as it is now where the
+    /// original carried it. Unavailable, the place stays marked rather than invented.
+    async fn replayed(&self, mut value: Value) -> Value {
+        let whole = state_omitted(&value);
+        if !whole && !state_omitted(&value["snapshot"]) {
+            return value;
+        }
+        let Ok(current) = self.assistant_read(&json!({})).await else {
+            return value;
+        };
+        if whole {
+            return current;
+        }
+        value["snapshot"] = current;
+        value
     }
     fn save_ledger(&self, state: &State) -> Result<()> {
         storage::atomic_write(
@@ -2037,6 +2145,8 @@ impl Broker {
                 .collect::<Vec<_>>()
         );
         value["auxiliaryRuntimes"] = json!(s.runtimes.iter().filter(|(_,r)|r.role.is_auxiliary()).map(|(id,r)|json!({"id":id,"role":r.role,"online":r.rpc.online(),"version":r.version})).collect::<Vec<_>>());
+        value["discovery"] = self.discovery_progress();
+        value["requestTimes"] = self.request_times.lock().unwrap_or_else(|e| e.into_inner()).shown();
         value["discoveryErrors"] = json!(
             s.discovery_errors
                 .iter()
@@ -2461,6 +2571,8 @@ impl Broker {
         if let Some(status) = initial_status {
             Self::apply_desktop_status(&mut s, &runtime_id, &connection_id, &status);
         }
+        // A runtime that has just joined has not been asked yet.
+        *self.inventory_read.lock().unwrap_or_else(|e| e.into_inner()) = None;
         let _ = self
             .notifications
             .send(json!({"method":"runtimes/changed","params":{"data":self.public_runtime_values(&s)}}));
@@ -2548,8 +2660,82 @@ impl Broker {
         self.save_ledger(state)?;
         Ok(events)
     }
+    /// Discovery is the only thing that makes a Codex opened later reachable from a phone, and
+    /// the only thing that carries a queued recovery forward. Nothing else starts it again, so
+    /// neither a round that panics nor a stage that never returns may be its last: both loops
+    /// are restarted when they end, every stage of the scan has a limit, and where each loop is
+    /// can be read in the local status (`discovery`).
     pub async fn discover(self: Arc<Self>) {
+        struct Rounds(tokio::task::JoinHandle<()>);
+        impl Drop for Rounds {
+            fn drop(&mut self) {
+                self.0.abort();
+            }
+        }
+        let scanning = async {
+            loop {
+                let mut rounds = Rounds(tokio::spawn(self.clone().scan_rounds()));
+                let _ = (&mut rounds.0).await;
+                self.restarted(SCAN);
+                tokio::time::sleep(Duration::from_secs(1)).await;
+            }
+        };
+        let driving = async {
+            loop {
+                let mut rounds = Rounds(tokio::spawn(self.clone().drive_rounds()));
+                let _ = (&mut rounds.0).await;
+                self.restarted(DRIVE);
+                tokio::time::sleep(Duration::from_secs(1)).await;
+            }
+        };
+        tokio::join!(scanning, driving);
+    }
+    fn at(&self, round: usize, stage: &'static str) {
+        let mut watch = self.discovery_watch.lock().unwrap_or_else(|e| e.into_inner());
+        watch[round].stage = stage;
+        watch[round].since = Some(std::time::Instant::now());
+    }
+    fn finished(&self, round: usize) {
+        let mut watch = self.discovery_watch.lock().unwrap_or_else(|e| e.into_inner());
+        watch[round].stage = "waiting";
+        watch[round].since = Some(std::time::Instant::now());
+        watch[round].rounds += 1;
+    }
+    fn restarted(&self, round: usize) {
+        self.discovery_watch.lock().unwrap_or_else(|e| e.into_inner())[round].restarts += 1;
+    }
+    pub(crate) fn discovery_progress(&self) -> Value {
+        let watch = self.discovery_watch.lock().unwrap_or_else(|e| e.into_inner());
+        let shown = |round: &RoundWatch| json!({"stage":round.stage,"stageSeconds":round.since.map(|at|at.elapsed().as_secs()),
+            "rounds":round.rounds,"restarts":round.restarts,"stalled":round.stalled});
+        json!({"scan":shown(&watch[SCAN]),"drive":shown(&watch[DRIVE])})
+    }
+    /// Queued work a phone is waiting for: carry it forward now, and look for the Codex it may have started.
+    pub(super) fn wake_discovery(&self) {
+        self.discovery_wake.notify_one();
+        self.scan_wake.notify_one();
+    }
+    /// One stage of the scan. Reads and subscriptions only: abandoning one is what a lost
+    /// connection already does, and the next round asks again.
+    async fn bounded<T>(&self, stage: &'static str, seconds: u64, errors: &mut BTreeSet<(String, String)>,
+        work: impl std::future::Future<Output = T>) -> Option<T> {
+        self.at(SCAN, stage);
+        match tokio::time::timeout(Duration::from_secs(seconds), work).await {
+            Ok(value) => Some(value),
+            Err(_) => {
+                errors.insert(("discovery".into(), format!("{stage}_stalled")));
+                self.discovery_watch.lock().unwrap_or_else(|e| e.into_inner())[SCAN].stalled += 1;
+                None
+            }
+        }
+    }
+    async fn scan_rounds(self: Arc<Self>) {
         loop {
+            self.at(SCAN, "runtimes");
+            #[cfg(test)]
+            if self.discovery_fault.swap(false, std::sync::atomic::Ordering::AcqRel) {
+                panic!("discovery round fault");
+            }
             let mut errors = BTreeSet::new();
             let mut descriptors = Vec::new();
             for dir in &self.config.runtime_directories {
@@ -2571,6 +2757,9 @@ impl Broker {
                             .get(&id)
                             .is_some_and(|r| r.rpc.online())
                         {
+                            continue;
+                        }
+                        if native::desktop_ended(&e.path()).await {
                             continue;
                         }
                         descriptors.push(e.path());
@@ -2604,30 +2793,47 @@ impl Broker {
                 {
                     continue;
                 }
-                match native::cli(home, self.native_events.clone()).await {
-                    Ok(c) => {
-                        if self.add_runtime(c).await.is_err() {
+                self.at(SCAN, "cli");
+                match tokio::time::timeout(Duration::from_secs(30), native::cli(home, self.native_events.clone())).await {
+                    Ok(Ok(c)) => {
+                        if !matches!(tokio::time::timeout(Duration::from_secs(10), self.add_runtime(c)).await, Ok(Ok(()))) {
                             errors.insert(("cli".into(), "registration_failed".into()));
                         }
                     }
-                    Err(_) => {
+                    _ => {
                         errors.insert(("cli".into(), "unavailable".into()));
                     }
                 }
             }
-            if !matches!(tokio::time::timeout(Duration::from_secs(5),self.restore_managed_observers())
-                .await, Ok(Ok(()))) {
+            if !matches!(self.bounded("observers",5,&mut errors,self.restore_managed_observers())
+                .await, Some(Ok(()))) {
                 errors.insert(("assistant".into(), "observer_unavailable".into()));
             }
-            self.restore_desktop_followers().await;
-            self.refresh_desktop_capabilities().await;
-            if self.refresh_loaded().await.is_err() {
+            self.bounded("followers", 60, &mut errors, self.restore_desktop_followers()).await;
+            self.bounded("capabilities", 30, &mut errors, self.refresh_desktop_capabilities()).await;
+            if !matches!(self.bounded("inventory", 120, &mut errors, self.refresh_loaded()).await, Some(Ok(()))) {
                 errors.insert(("native".into(), "inventory_unavailable".into()));
             }
-            self.refresh_fast_capabilities().await;
-            self.drive_access_operations().await;
-            self.drive_history_migrations().await;
+            self.bounded("speeds", 100, &mut errors, self.refresh_fast_capabilities()).await;
+            self.at(SCAN, "publishing");
             self.state.lock().await.discovery_errors = errors;
+            self.finished(SCAN);
+            tokio::select! {
+                _ = tokio::time::sleep(Duration::from_secs(2)) => {}
+                _ = self.scan_wake.notified() => {}
+            }
+        }
+    }
+    /// Handoffs and recoveries write, and keep their own durable phases: they are never cut
+    /// short here. They run beside the scan so that one waiting on a runtime cannot keep a
+    /// newly opened Codex from being found.
+    async fn drive_rounds(self: Arc<Self>) {
+        loop {
+            self.at(DRIVE, "access");
+            self.drive_access_operations().await;
+            self.at(DRIVE, "recovery");
+            self.drive_history_migrations().await;
+            self.finished(DRIVE);
             tokio::select! {
                 _ = tokio::time::sleep(Duration::from_secs(2)) => {}
                 _ = self.discovery_wake.notified() => {}
@@ -2923,6 +3129,7 @@ impl Broker {
         }
         drop(reads);
         if let Some(error)=failure {return Err(error)}
+        *self.inventory_read.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::time::Instant::now());
         self.subscribe_loaded(&runtimes).await
     }
     async fn read_loaded_inventory(rpc: &Rpc) -> Result<BTreeSet<String>> {
@@ -3380,6 +3587,16 @@ impl Broker {
         }
     }
     pub async fn request(&self, device: &str, method: &str, p: Value) -> Result<Value> {
+        let started = std::time::Instant::now();
+        let name = match p["method"].as_str().filter(|_| method == "codex/request") {
+            Some(native) => format!("codex:{native}"),
+            None => method.to_owned(),
+        };
+        let result = self.answer(device, method, p).await;
+        self.request_times.lock().unwrap_or_else(|e| e.into_inner()).record(name, started.elapsed(), result.is_ok());
+        result
+    }
+    async fn answer(&self, device: &str, method: &str, p: Value) -> Result<Value> {
         if !self.device_exists(device).await {
             return Err(classify(anyhow::anyhow!("Device revoked"), Code::Revoked));
         }
@@ -3534,14 +3751,20 @@ impl Broker {
                     command_id: field(&p, "commandId")?.into(),
                 };
                 self.reconcile_assistant_command(&key).await?;
-                let state=self.state.lock().await;
-                let mut value=state.ledger.status(&key).map(status_value)
-                    .ok_or_else(|| classify(anyhow::anyhow!("Command not found"), Code::NotFound))?;
-                if let Some(delivery)=state.questions.status(&key) {value["delivery"]=delivery;}
+                let (mut value,delivery)={
+                    let state=self.state.lock().await;
+                    (state.ledger.status(&key).map(status_value)
+                        .ok_or_else(|| classify(anyhow::anyhow!("Command not found"), Code::NotFound))?,
+                    state.questions.status(&key))
+                };
+                if value.get("result").is_some() {
+                    value["result"]=self.replayed(value["result"].take()).await;
+                }
+                if let Some(delivery)=delivery {value["delivery"]=delivery;}
                 return Ok(value);
             }
             "sync" => return self.sync(&p).await,
-            "threads/list" => return self.threads(&p).await,
+            "threads/list" => return self.threads_from(&p, true).await,
             "threads/history/read" => return self.persisted_history(device,&p).await,
             "threads/takeover/status" => return self.migration_status(&p).await,
             "assistant/artifact/read" => return self.assistant_artifact_read(&p).await,
@@ -3641,7 +3864,10 @@ impl Broker {
                         },
                     )
                 })? {
-                Begin::Existing(Status::Accepted { native_result }) => return Ok(native_result),
+                Begin::Existing(Status::Accepted { native_result }) => {
+                    drop(s);
+                    return Ok(self.replayed(native_result).await);
+                }
                 Begin::Existing(Status::Rejected { reason }) => {
                     return Err(classify(anyhow::anyhow!(reason), Code::Rejected));
                 }
@@ -3722,7 +3948,7 @@ impl Broker {
         }
         let status = match &result {
             Ok(value) => Status::Accepted {
-                native_result: value.clone(),
+                native_result: retained(value),
             },
             Err(e)
                 if matches!(
@@ -4609,7 +4835,16 @@ impl Broker {
         )
     }
     async fn threads(&self, p: &Value) -> Result<Value> {
-        let _ = self.refresh_loaded().await;
+        self.threads_from(p, false).await
+    }
+    /// The scan reads every runtime's inventory every two seconds. A phone's list asked for
+    /// in between is drawn from that, not made to wait for another read of every runtime.
+    async fn threads_from(&self, p: &Value, recent: bool) -> Result<Value> {
+        let fresh = recent && self.inventory_read.lock().unwrap_or_else(|e| e.into_inner())
+            .is_some_and(|at| at.elapsed() < Duration::from_secs(3));
+        if !fresh {
+            let _ = self.refresh_loaded().await;
+        }
         let (mut data,mut next,covered,errors)=self.persisted_directory(p).await?;
         let runtimes = {
             let s = self.state.lock().await;

@@ -153,9 +153,13 @@ internal fun PSwitch(checked: Boolean, onCheckedChange: ((Boolean) -> Unit)?, mo
     })
 }
 
-/** A checkbox whose mark is drawn stroke by stroke when it becomes checked. */
+/**
+ * A checkbox whose mark is drawn stroke by stroke when it becomes checked. [box] is the square that is drawn and
+ * [touch] the room kept around it: a list of small boxes whose rows take the tap passes smaller ones.
+ */
 @Composable
-internal fun PCheck(checked: Boolean, onCheckedChange: ((Boolean) -> Unit)?, modifier: Modifier = Modifier, enabled: Boolean = true) {
+internal fun PCheck(checked: Boolean, onCheckedChange: ((Boolean) -> Unit)?, modifier: Modifier = Modifier, enabled: Boolean = true,
+    box: Dp = 22.dp, touch: Dp = 48.dp) {
     val c = Pocket.colors
     val motion = rememberPocketMotion()
     val drawn = animateFloatAsState(if (checked) 1f else 0f, PocketMotion.state<Float>().orSnap(motion), label = "check-mark")
@@ -166,8 +170,9 @@ internal fun PCheck(checked: Boolean, onCheckedChange: ((Boolean) -> Unit)?, mod
     val segment = remember { Path() }
     val measure = remember { PathMeasure() }
     val toggle = if (onCheckedChange != null) Modifier.pocketToggleable(checked, enabled, Role.Checkbox, pressedScale = .92f, onValueChange = onCheckedChange) else Modifier
-    Box(modifier.size(48.dp).then(toggle).drawBehind {
-        val box = 22.dp.toPx(); val radius = CornerRadius(7.dp.toPx())
+    val side = box
+    Box(modifier.size(touch).then(toggle).drawBehind {
+        val box = side.toPx(); val radius = CornerRadius(box * 7f / 22f)
         val origin = Offset((size.width - box) / 2, (size.height - box) / 2)
         val fade = if (enabled) 1f else .5f
         drawRoundRect(fill.copy(alpha = fill.alpha * fade), origin, Size(box, box), radius)

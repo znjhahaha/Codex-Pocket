@@ -14,6 +14,11 @@ use std::{
 };
 #[path = "assistant_executor/events.rs"]
 mod events;
+#[path = "assistant_executor/activity.rs"]
+mod activity;
+#[path = "assistant_executor/elicitation.rs"]
+mod elicitation;
+pub use activity::Activity;
 #[path = "assistant_executor/permissions.rs"]
 mod permissions;
 #[path = "assistant_executor/protocol.rs"]
@@ -125,6 +130,11 @@ pub trait RuntimeIo {
     }
     fn events(&mut self, after: u64, limit: usize) -> Result<RuntimeEvents>;
     fn health(&mut self) -> Result<RuntimeHealth>;
+    /// How long a live turn's status may be taken from the ordered event stream (or its last
+    /// exact reading) before native history is read again. Zero reads on every inquiry.
+    fn live_status_reuse(&self) -> std::time::Duration {
+        std::time::Duration::ZERO
+    }
     /// Fixed local account evidence; never expose credentials or infer auth from files.
     fn account(&mut self) -> Result<AccountReadiness> {
         Ok(AccountReadiness::Unavailable)
@@ -172,6 +182,8 @@ pub struct OperationRecord {
     pub operation_id: String,
     pub generation: String,
     pub role: Role,
+    #[serde(default, skip_serializing_if = "crate::assistant::PermissionMode::is_ask")]
+    pub permission_mode: crate::assistant::PermissionMode,
     pub directory: PathBuf,
     pub writes: bool,
     pub fingerprint: String,
@@ -242,6 +254,8 @@ struct Durable {
     #[serde(default)]
     streaming_order: BTreeMap<String, Vec<String>>,
     #[serde(default)]
+    activity: BTreeMap<String, Vec<Activity>>,
+    #[serde(default)]
     streaming_stopped: std::collections::BTreeSet<String>,
     #[serde(default)]
     streaming_gap: bool,
@@ -264,7 +278,7 @@ pub(crate) fn forget_retained_conversation_text(path:&Path,operations:&std::coll
     let db=Connection::open_with_flags(path,rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)?;
     let raw:Option<String>=db.query_row("SELECT data FROM assistant_executor_state WHERE singleton=1",[],|r|r.get(0)).optional()?;
     let Some(raw)=raw else {return Ok(());};let mut state:Durable=serde_json::from_str(&raw)?;
-    for id in operations {state.streaming.retain(|key,_|!key.starts_with(&format!("{id}:")));state.streaming_order.remove(id);state.redacted_operations.insert(id.clone());}
+    for id in operations {state.streaming.retain(|key,_|!key.starts_with(&format!("{id}:")));state.streaming_order.remove(id);state.activity.remove(id);state.redacted_operations.insert(id.clone());}
     db.execute("UPDATE assistant_executor_state SET data=?1 WHERE singleton=1",[serde_json::to_string(&state)?])?;
     Ok(())
 }
@@ -277,6 +291,7 @@ impl Durable {
             && self.thread_names.is_empty()
             && self.streaming.is_empty()
             && self.streaming_order.is_empty()
+            && self.activity.is_empty()
             && self.streaming_stopped.is_empty()
     }
 }
@@ -345,6 +360,9 @@ pub struct HostExecutor<R: RuntimeIo> {
     state: Durable,
     pending: BTreeMap<String, PendingRequest>,
     statuses: BTreeMap<String, ExecutionStatus>,
+    /// When each live status was last borne out: by an event of its own turn, in order, or
+    /// by reading the turn from native history.
+    evidence: BTreeMap<String, std::time::Instant>,
     /// Native child agents seen per operation and whether each is still working.
     subagents: BTreeMap<String, BTreeMap<String, bool>>,
     /// Worker-validated job continuations, scoped to an already entrusted thread.
@@ -429,6 +447,7 @@ impl<R: RuntimeIo> HostExecutor<R> {
             state,
             pending: BTreeMap::new(),
             statuses: BTreeMap::new(),
+            evidence: BTreeMap::new(),
             subagents: BTreeMap::new(),
             continuations: BTreeMap::new(),
             event_gap,
@@ -537,7 +556,7 @@ impl<R: RuntimeIo> HostExecutor<R> {
     }
     pub(crate) fn forget_conversation_text(&mut self,operations:&std::collections::BTreeSet<String>)->Result<()> {
         ensure!(!self.pending.values().any(|p|operations.contains(&p.operation_id)),"Conversation has pending native requests");
-        for id in operations {self.clear_stream(id);self.statuses.remove(id);self.state.redacted_operations.insert(id.clone());}
+        for id in operations {self.clear_stream(id);self.state.activity.remove(id);self.statuses.remove(id);self.state.redacted_operations.insert(id.clone());}
         self.save()
     }
     pub fn pending_requests(&self) -> Vec<PendingRequest> {
@@ -785,7 +804,7 @@ impl<R: RuntimeIo> HostExecutor<R> {
             Role::Coordinator => {
                 ensure!(
                     !req.writes && req.directory.is_none(),
-                    "Coordinator must be read-only"
+                    "Coordinator must retain its personal workspace and delegate project writes"
                 );
                 self.policy.coordinator_directory.clone()
             }
@@ -881,6 +900,7 @@ impl<R: RuntimeIo> HostExecutor<R> {
             operation_id: req.operation_id.clone(),
             generation: req.host_generation.clone(),
             role: req.role,
+            permission_mode: req.settings.permission_mode,
             directory: directory.clone(),
             writes: req.writes,
             fingerprint,
@@ -915,23 +935,29 @@ impl<R: RuntimeIo> HostExecutor<R> {
             thread_params,
         )?;
         *stage=StartFailure::NativeThreadReadback;
+        // A new thread must start on the verified model. A loaded thread answers a resume with
+        // the model of its last turn; the user may have chosen another since, and the turn names
+        // the verified one itself.
         ensure!(
-            model
+            resume || model
                 .as_ref()
                 .is_none_or(|model| result["model"].as_str() == Some(model.as_str())),
             "Native changed the verified model"
         );
+        // A thread that is still loaded answers a resume with the policy of its last turn, not
+        // the one asked for. When the user has since allowed more (full access), that answer is
+        // the stricter of the two and the turn itself carries the selected policy; at worst the
+        // turn is held to less than was allowed. The other way round nothing here proves the turn
+        // will be held to less, so it is refused: the service continues in a fresh thread instead.
+        let widened = resume && !req.settings.permission_mode.is_ask()
+            && matches!(result["approvalPolicy"].as_str(), Some("on-request" | "never"))
+            && matches!(result["sandbox"]["type"].as_str(), Some("readOnly" | "workspaceWrite" | "dangerFullAccess"));
         ensure!(
-            result["approvalPolicy"] == "on-request" && result["approvalsReviewer"] == "user",
-            "Native did not retain manual approval policy"
+            (widened || result["approvalPolicy"] == protocol::approval_policy(&req)) && result["approvalsReviewer"] == "user",
+            "Native did not retain the selected approval policy"
         );
         ensure!(
-            result["sandbox"]["type"]
-                == if req.writes {
-                    "workspaceWrite"
-                } else {
-                    "readOnly"
-                },
+            widened || result["sandbox"]["type"] == protocol::sandbox_type(&req),
             "Native did not retain assistant sandbox mode"
         );
         let native_cwd = PathBuf::from(
@@ -1033,7 +1059,20 @@ impl<R: RuntimeIo> HostExecutor<R> {
         }
         self.statuses
             .insert(id.into(), ExecutionStatus::Running(mapping));
+        self.evidence.insert(id.into(), std::time::Instant::now());
         self.save()
+    }
+    /// A turn that is running, or waiting for its user, with recent evidence. Its end arrives
+    /// through the same ordered, gap-checked stream, so native history (a whole page of turns
+    /// with every item, read from a rollout that may be large) is not read again on every
+    /// beat: that reading took over a second on a real thread and held up every other request.
+    fn live_status(&self, id: &str) -> Option<ExecutionStatus> {
+        let window = self.runtime.live_status_reuse();
+        let status = self.statuses.get(id)?;
+        (matches!(status, ExecutionStatus::Running(..) | ExecutionStatus::Waiting(..))
+            && !self.event_gap
+            && self.evidence.get(id).is_some_and(|at| at.elapsed() < window))
+        .then(|| status.clone())
     }
     fn recover_mapping(&mut self, id: &str) -> Result<Option<NativeMapping>> {
         let mut op = self
@@ -1206,6 +1245,7 @@ impl<R: RuntimeIo> HostExecutor<R> {
                     operation_id: req.operation_id.clone(),
                     generation: req.host_generation.clone(),
                     role: req.role,
+                    permission_mode: req.settings.permission_mode,
                     directory: req
                         .directory
                         .clone()
@@ -1573,6 +1613,9 @@ impl<R: RuntimeIo> Executor for HostExecutor<R> {
                 return Ok(status.clone());
             }
         }
+        if let Some(status) = self.live_status(&req.operation_id) {
+            return Ok(status);
+        }
         self.read_exact_status(&req.operation_id, &mapping)
     }
     fn validate_response(&mut self, req: &ResponseRequest) -> Result<()> {
@@ -1587,7 +1630,10 @@ impl<R: RuntimeIo> Executor for HostExecutor<R> {
             "Answer target mismatch"
         );
         if self.state.operations[&p.operation_id].role == Role::Coordinator
+            && self.state.operations[&p.operation_id].permission_mode.is_ask()
             && matches!(req.response, HumanResponse::Approval { approved: true })
+            && !(p.method == "mcpServer/elicitation/request"
+                && protocol::is_simple_mcp_approval(&p.params))
         {
             anyhow::bail!(
                 "Read-only coordinator cannot receive permission expansion; entrust an execution task"
@@ -1642,6 +1688,8 @@ impl<R: RuntimeIo> Executor for HostExecutor<R> {
             .find(|o| o.mapping.as_ref() == Some(&mapping))
             .cloned()
             .context("Unmanaged turn is observation-only")?;
+        // What was known of this turn is about to change: read it afresh next time.
+        self.evidence.remove(&op.operation_id);
         self.effect(
             rpc_id(&op.operation_id, "interrupt"),
             "turn/interrupt",

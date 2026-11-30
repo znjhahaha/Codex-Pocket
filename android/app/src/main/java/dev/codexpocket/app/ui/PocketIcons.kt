@@ -113,5 +113,10 @@ internal object PocketIcons {
     val ListTree: ImageVector by lazy { icon("ListTree", "M21 12h-8M21 6H8M21 18h-8M3 6v4c0 1.1.9 2 2 2h3M3 10v6c0 1.1.9 2 2 2h3") }
     val ChevronLeft: ImageVector by lazy { icon("ChevronLeft", "M15 5.5L8.5 12l6.5 6.5") }
     val RefreshCw: ImageVector by lazy { icon("RefreshCw", "M20 9a8 8 0 0 0-14-3L3 9M3 3v6h6M4 15a8 8 0 0 0 14 3l3-3M15 15h6v6") }
+    val Mic: ImageVector by lazy { icon("Mic", "M12 3.5a3 3 0 0 1 3 3v5a3 3 0 0 1-6 0v-5a3 3 0 0 1 3-3z", "M6 11.5a6 6 0 0 0 12 0M12 17.5v3M9 20.5h6") }
+    val Share: ImageVector by lazy { icon("Share", "M12 15V3.5M7.5 8L12 3.5 16.5 8", "M5 12v6.5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V12") }
+    val Play: ImageVector by lazy { icon("Play", "M8 5.5v13l10.5-6.5z") }
+    val Pause: ImageVector by lazy { icon("Pause", "M8.5 5.5v13M15.5 5.5v13") }
+    val Download: ImageVector by lazy { icon("Download", "M12 4v11M7.5 10.5L12 15l4.5-4.5", "M5 19.5h14") }
     val Cube: ImageVector by lazy { icon("Cube", "M12 2.5l9 5v9l-9 5-9-5v-9z", "M3 7.5l9 5 9-5M12 12.5v9") }
 }

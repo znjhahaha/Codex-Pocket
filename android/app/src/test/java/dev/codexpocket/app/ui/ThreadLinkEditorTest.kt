@@ -40,6 +40,20 @@ class ThreadLinkEditorTest {
         val typed = TextFieldValue(text + "!", TextRange(text.length + 1))
         assertEquals(typed, editThreadLinkToken(before, typed, links))
     }
+    @Test fun aNoteInADraftIsOneTokenWithItsTitleAndGoesAwayWhole() {
+        val notes = listOf(StashNote(5, title = "首屏慢"))
+        val text = "做 [Stash #5] 吧，另见 [Stash #9]"
+        val tokens = stashEditorTokens(text, notes, emptyList())
+        assertEquals("A note this phone does not have stays as written", listOf(5), tokens.map { it.stash })
+        val display = ThreadLinkVisualTransformation(ReferenceVisualTransformation(emptyList(), ReferenceBlue), tokens, ReferenceBlue)
+            .filter(AnnotatedString(text))
+        assertEquals("做 \u2003首屏慢 吧，另见 [Stash #9]", display.text.text)
+        val token = tokens.single().link
+        val before = TextFieldValue(text, TextRange(token.end))
+        val after = TextFieldValue(text.removeRange(token.end - 1, token.end), TextRange(token.end - 1))
+        assertEquals(TextFieldValue("做  吧，另见 [Stash #9]", TextRange(token.start)), editThreadLinkToken(before, after, tokens))
+        assertTrue("Text being composed is not a token yet", stashEditorTokens(text, notes, listOf(2 until 5)).isEmpty())
+    }
     @Test fun aTitleFromAnotherComputerOrProfileCannotReplaceALink() {
         val link = threadTextLinks(url).single()
         val origin = ThreadKey("pc", "store", "origin")

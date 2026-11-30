@@ -187,9 +187,9 @@ internal fun AssistantGroupInlineCard(group: AssistantGroup, tasks: List<Assista
             PText("${tasks.size} 项分工：$done 已完成 · $running 执行中 · $waiting 待处理", style = Pocket.type.bodySmall, color = c.inkMuted)
             if (waiting > 0 && running > 0) PText("部分分工等待你处理，其余仍在执行", style = Pocket.type.bodySmall, color = c.warning)
         }
-        if (expanded) Column(Modifier.padding(start = 10.dp, end = 10.dp, bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        PExpand(expanded) { Column(Modifier.padding(start = 10.dp, end = 10.dp, bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             tasks.forEach { task -> key(task.id) { AssistantJobInlineCard(task, state, canAct, act, navigate, open, confirm, nested = true) } }
-        }
+        } }
     }
 }
 

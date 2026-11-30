@@ -59,6 +59,21 @@ class ReferenceTextTest {
             assertEquals("codex://threads/$id",readClipboard())
         }
     }
+    @Test fun aSentNoteIsItsTokenAndItsWordsOpenFromTheToken() {
+        val wire = StashText.wire("[Stash #5] 请直接在当前项目里实施这条需求。") { StashNote(5, title = "首屏慢", body = "要在一秒内出现") }
+        content { SentReferenceText(wire, buildJsonObject {}, Modifier.testTag("sent-note")) }
+        compose.onNodeWithTag("sent-note").assertTextContains("首屏慢", substring = true)
+        compose.onNodeWithTag("sent-note").assertTextContains("请直接在当前项目里实施这条需求。", substring = true)
+        val shown = compose.onNodeWithTag("sent-note").fetchSemanticsNode().config[SemanticsProperties.Text].joinToString { it.text }
+        assertFalse("The marker and the words that went along are not shown as text: $shown",
+            shown.contains("[Stash") || shown.contains("要在一秒内出现") || shown.contains("灵感 #5"))
+        assertEquals("The title is shown once, as the token", 1, Regex("首屏慢").findAll(shown).count())
+        compose.onNodeWithContentDescription("灵感 #5", useUnmergedTree = true).performClick()
+        compose.onNodeWithTag("stash-token-menu").assertExists()
+        compose.onNodeWithText("要在一秒内出现").assertExists()
+        compose.onNodeWithText("这条灵感已不在这台手机上").assertExists()
+        compose.onNodeWithTag("stash-token-open").assertDoesNotExist()
+    }
     @Test fun visualOffsetsRoundTripEveryUtf16PositionWithoutChangingComposingText() {
         val first = insertVerifiedReference("中文🙂 /r @a", "中文🙂 /r @a", 5, 7, skill)!!
         val app = JsonObject(skill + ("type" to JsonPrimitive("mention")))

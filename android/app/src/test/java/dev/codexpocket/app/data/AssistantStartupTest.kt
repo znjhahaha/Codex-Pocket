@@ -47,7 +47,8 @@ class AssistantStartupTest {
                 startupStages = environment + AssistantStartupStage("coordinator", "reconciling"))
             assertFalse(snapshot.prepared)
             assertNull(code, snapshot.preparationIssue)
-            assertEquals("正在核对运行状态", snapshot.preparationWaiting)
+            // Named as a wait, never as a check of the computer's state.
+            assertEquals("马上就好", snapshot.preparationWaiting)
         }
     }
 

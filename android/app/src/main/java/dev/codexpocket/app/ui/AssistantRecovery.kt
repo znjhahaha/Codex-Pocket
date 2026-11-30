@@ -8,9 +8,32 @@ import androidx.compose.ui.unit.dp
 import dev.codexpocket.app.data.*
 import dev.codexpocket.app.ui.kit.*
 
+/** How long after it was sent a message that was never begun is still taken up again without being asked. */
+internal const val AssistantHandoffSelfResumeMillis = 24L * 60 * 60 * 1000
+
+/**
+ * Whether a message the computer kept but never began goes on by itself: it is the last thing in the conversation
+ * (nothing was said after it, by either side) and it is not old. Anything else is the user's to decide.
+ */
+internal fun assistantHandoffResumesItself(operation: AssistantOperation, rows: List<AssistantTimeline>, now: Long): Boolean {
+    val ids = operation.handoffRecovery?.messageIds?.mapTo(HashSet()) { it.removePrefix("user:") } ?: return false
+    val last = (rows.lastOrNull { it is AssistantTimeline.Message } as? AssistantTimeline.Message)?.message ?: return false
+    val at = last.atMs ?: return false
+    return last.role == "User" && last.id.removePrefix("user:") in ids && now - at in 0..AssistantHandoffSelfResumeMillis
+}
+
 @Composable internal fun AssistantHandoffRecoveryCard(operation:AssistantOperation,runtime:String,state:AssistantUiState,
-    canAct:Boolean,act:(()->AssistantAction)->Unit) {
+    canAct:Boolean,act:(()->AssistantAction)->Unit,calm:Boolean=false) {
     val c=Pocket.colors
+    // Taken up again by itself: nothing to decide, so nothing to press.
+    if(calm) {
+        Row(Modifier.fillMaxWidth().testTag("assistant-handoff-resuming:${operation.id}"),verticalAlignment=androidx.compose.ui.Alignment.CenterVertically,
+            horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+            PSpinner(Modifier.size(14.dp),1.5.dp)
+            PText("正在接着处理这条消息",style=Pocket.type.bodySmall,color=c.inkMuted)
+        }
+        return
+    }
     val unconfirmed="assistant/resume" in state.unconfirmedActions
     val pending=state.busy("assistant/resume",operation.id)
     val enabled=canAct && runtime.isNotBlank() && state.snapshot?.fresh==true && state.readError==null &&

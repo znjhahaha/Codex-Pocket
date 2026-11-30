@@ -8,6 +8,19 @@ const DEFAULT_TONE: &str = "自然、简短的口语，直接接话，少用套�
 const LEGACY_PERSONALITY: &str = "先理解用户需求，阅读并审阅实际成果，再汇报结论、影响和建议，说明需要用户拍板的事项。";
 const LEGACY_TONE: &str = "自然口语、简洁直接，像可靠的助理当面汇报，先说重点。";
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PermissionMode {
+    #[default]
+    Ask,
+    FullAccess,
+}
+impl PermissionMode {
+    pub fn is_ask(&self) -> bool {
+        *self == Self::Ask
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NotificationSettings {
     pub completed: bool,
@@ -19,6 +32,37 @@ pub struct NotificationSettings {
 mod patch_tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn permission_mode_legacy_data_updates_and_role_selection() {
+        let old = Settings::default();
+        let mut legacy = serde_json::to_value(&old).unwrap();
+        legacy.as_object_mut().unwrap().remove("permission_mode");
+        assert_eq!(serde_json::from_value::<Settings>(legacy.clone()).unwrap(), old);
+        let full = old.updated(&json!({"patch":{"permission_mode":"full_access"}})).unwrap();
+        for role in [super::super::Role::Coordinator, super::super::Role::Execution] {
+            assert_eq!(serde_json::to_value(full.for_role(role, None)).unwrap()["permission_mode"], "full_access");
+        }
+        legacy["tone"] = json!("New tone from an old client");
+        let updated = full.updated(&json!({"settings":legacy})).unwrap();
+        assert_eq!(serde_json::to_value(&updated).unwrap()["permission_mode"], "full_access");
+        assert_eq!(updated.tone, "New tone from an old client");
+        assert_eq!(updated.updated(&json!({"patch":{"permission_mode":"ask","tone":old.tone}})).unwrap(), old);
+        let mut explicit = serde_json::to_value(&full).unwrap();
+        explicit["permission_mode"] = json!("ask");
+        assert_eq!(full.updated(&json!({"settings":explicit})).unwrap(), old);
+    }
+
+    #[test]
+    fn permission_mode_rejects_unknown_or_non_string_values() {
+        let old = Settings::default();
+        for value in [json!(null), json!(true), json!(42), json!("never"), json!("FullAccess"), json!("full_access ")] {
+            assert!(old.updated(&json!({"patch":{"permission_mode":value}})).is_err());
+            let mut full = serde_json::to_value(&old).unwrap();
+            full["permission_mode"] = value;
+            assert!(old.updated(&json!({"settings":full})).is_err());
+        }
+    }
 
     #[test]
     fn catchphrase_patch_legacy_omission_and_explicit_clear_preserve_preferences() {
@@ -124,6 +168,10 @@ pub struct Settings {
     /// Independent from model inheritance: None follows the work effort.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub coordinator_effort: Option<String>,
+    /// Native sandbox/approval policy, independent of each task's authorized scope.
+    /// Omit the legacy default so existing durable request receipts stay comparable.
+    #[serde(default, skip_serializing_if = "PermissionMode::is_ask")]
+    pub permission_mode: PermissionMode,
     pub timezone: String,
     pub notifications: NotificationSettings,
 }
@@ -137,26 +185,40 @@ impl Default for Settings {
             coordinator_model: None,
             effort: None,
             coordinator_effort: None,
+            permission_mode: PermissionMode::Ask,
             timezone: "Asia/Shanghai".into(),
             notifications: NotificationSettings::default(),
         }
     }
 }
 impl Settings {
+    pub(crate) fn native_permission_instructions(&self, role: super::Role) -> &'static str {
+        match (self.permission_mode, role) {
+            (PermissionMode::Ask, super::Role::Coordinator) =>
+                "Selected native permission policy: ask. Use only registered assistant tools; do not run commands or edit project files. Delegate work that needs command execution. Native approvals go to the human through the existing approval flow.",
+            (PermissionMode::Ask, super::Role::Execution) =>
+                "Selected native permission policy: ask. Keep the task's sandbox and request native approvals through the existing human approval flow.",
+            (PermissionMode::FullAccess, super::Role::Coordinator) =>
+                "Selected native permission policy: full_access. The user selected native danger-full-access with approvalPolicy never. Use available native tools and simple native commands directly when they serve the current request and its authorized scope. Delegate project writes and long-running or isolated work. This setting does not grant external app consent: actual MCP/app permission requests still require the user's explicit response. Never answer an approval on the user's behalf.",
+            (PermissionMode::FullAccess, super::Role::Execution) =>
+                "Selected native permission policy: full_access. The user selected native danger-full-access with approvalPolicy never for the entrusted task. Proceed with authorized native tools within that task's explicit scope. This setting does not grant external app consent: actual MCP/app permission requests still require the user's explicit response. Never answer an approval on the user's behalf.",
+        }
+    }
     /// Legacy clients replace the whole object. New clients name only fields they edited.
-    /// An absent catchphrase in a legacy object is preserved. Patches change only named fields.
+    /// Legacy omissions preserve catchphrase and permission mode. Patches change only named fields.
     pub fn updated(&self, parameters: &serde_json::Value) -> Result<Self> {
         use serde_json::Value;
         let settings = match (parameters.get("settings"), parameters.get("patch")) {
             (Some(full), None) => {
                 let mut settings: Self = serde_json::from_value(full.clone())?;
                 if full.get("catchphrase").is_none() { settings.catchphrase = self.catchphrase.clone(); }
+                if full.get("permission_mode").is_none() { settings.permission_mode = self.permission_mode; }
                 settings
             },
             (None, Some(Value::Object(patch))) => {
                 let mut current = serde_json::to_value(self)?;
                 for (key, value) in patch {
-                    ensure!(["personality","tone","catchphrase","model","coordinator_model","effort","coordinator_effort","timezone","notifications"].contains(&key.as_str()), "Unknown assistant setting");
+                    ensure!(["personality","tone","catchphrase","model","coordinator_model","effort","coordinator_effort","permission_mode","timezone","notifications"].contains(&key.as_str()), "Unknown assistant setting");
                     if key == "notifications" {
                         let fields = value.as_object().ok_or_else(|| anyhow::anyhow!("Invalid notifications patch"))?;
                         for (name, flag) in fields {

@@ -18,6 +18,8 @@ mod storage_management;
 mod command_receipts;
 #[path = "broker_assistant/models.rs"]
 mod models;
+#[path = "broker_assistant/desktop_tools.rs"]
+mod desktop_tools;
 use models::assistant_scope;
 
 #[cfg(test)]
@@ -669,6 +671,9 @@ impl Broker {
                 "reconciliationRequired":value["reconciliationRequired"],
                 "paused":value["paused"], "runtimeId":value["runtimeId"]
                 ,"startupStages":value["startupStages"]
+                ,"executorGenerationReady":value["executorGenerationReady"]
+                ,"generationDetail":value["generationDetail"]
+                ,"cycleMillis":value["cycleMillis"]
             }),
             Err(_) => json!({"ready":false,"error":"assistant_status_unavailable"}),
         }
@@ -1290,6 +1295,10 @@ impl Broker {
         if !self.device_exists(device).await {
             return Err(classify(anyhow::anyhow!("Device revoked"), Code::Revoked));
         }
+        let actor = if matches!(method, "assistant/send" | "assistant/v2/send") {
+            self.refresh_assistant_desktop_tools(&profile, actor).await
+                .map_err(|e|classify(e,Code::RuntimeUnavailable))?
+        } else { actor };
         let directory = if let Some(thread) = p.get("threadId") {
             let thread = thread
                 .as_str()

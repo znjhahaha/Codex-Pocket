@@ -189,6 +189,8 @@ data class StashFilter(
     val within: StashWithin = StashWithin.All,
     val projects: Set<String> = emptySet(),
     val showDone: Boolean = false,
+    /** Only notes with a to-do still to be done. */
+    val todoOnly: Boolean = false,
 ) {
     val active get() = statuses.isNotEmpty() || within != StashWithin.All || projects.isNotEmpty()
 }
@@ -205,6 +207,7 @@ fun StashFilter.groups(notes: List<StashNote>, now: Long = System.currentTimeMil
         (statuses.isEmpty() || note.status in statuses) &&
             (since == null || note.updated >= since) &&
             (projects.isEmpty() || note.project in projects) &&
+            (!todoOnly || StashText.tasks(note.body).any { !it.done }) &&
             (words.isEmpty() || (note.title + "\n" + note.body + "\n#" + note.id).lowercase().let { text -> words.all(text::contains) })
     }.sortedByDescending { it.id }
     val (done, open) = matching.partition { it.status == StashStatus.Done }

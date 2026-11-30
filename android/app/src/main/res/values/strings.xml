@@ -53,7 +53,7 @@
     <string name="default_effort">默认</string>
     <string name="mode">工作模式</string>
     <string name="native_default">电脑端默认</string>
-    <string name="offline_history">当前离线 · 正在显示本机记录，草稿已保留。</string>
+    <string name="offline_history">还没连上电脑，会继续自动重连。已有内容和草稿都在。</string>
     <string name="owner_conflict">会话归属尚未确认，发送已暂停。请在电脑上确认后重新核验。</string>
     <string name="unknown_action">上一次操作的结果尚未确认，不会自动重发。</string>
     <string name="check">查询状态</string>
@@ -157,6 +157,7 @@
     <string name="notification_channel_connection">电脑连接</string>
     <string name="notification_channel_activity">任务动态</string>
     <string name="notification_channel_local_runtime">此手机上的 Codex</string>
+    <string name="notification_channel_stash_reminders">灵感提醒</string>
     <string name="notification_local_runtime_title">Codex 正在此手机上运行</string>
     <string name="notification_local_runtime_text">任务在应用自己的私有目录内执行</string>
     <string name="notification_local_runtime_stop">停止运行</string>

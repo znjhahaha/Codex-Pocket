@@ -105,6 +105,17 @@ pub(crate) fn snapshot(root: &Path, p: &Value) -> Result<Value> {
         "memories":value.get("memories").cloned().unwrap_or(json!([])),"memoryMetadata":value["memory_metadata"],"memoryUsage":value["memory_usage"],
         "memoryDisabledTasks":value["memory_disabled_tasks"],"artifacts":value.get("artifacts").cloned().unwrap_or(json!([])),"snapshotSource":"retained"});
     out["defaultFolder"]=json!(crate::assistant::conversation_storage::default_folder(root)?);
+    if let Some(db) = read_db(&root.join("executor.db"))? {
+        let raw: Option<String> = db.query_row("SELECT data FROM assistant_executor_state WHERE singleton=1", [], |r| r.get(0)).optional()?;
+        if let Some(raw) = raw {
+            let executor: Value = serde_json::from_str(&raw)?;
+            for operation in out["operations"].as_array_mut().into_iter().flatten() {
+                if let Some(activity) = operation["id"].as_str().and_then(|id| executor["activity"].get(id)) {
+                    operation["activity"] = activity.clone();
+                }
+            }
+        }
+    }
     for key in ["members","groups","deliveries"] {
         out[key]=json!(value["collaboration"][key].as_object().map(|m|m.values().cloned().collect::<Vec<_>>()).unwrap_or_default());
     }

@@ -75,12 +75,14 @@ impl Store {
                 "item/commandExecution/requestApproval"
                     | "item/fileChange/requestApproval"
                     | "item/permissions/requestApproval"
+                    | "mcpServer/elicitation/request"
             )
         ) {
             return;
         }
         let result = &response["result"];
         let declined = matches!(result["decision"].as_str(), Some("decline" | "cancel"))
+            || matches!(result["action"].as_str(), Some("decline" | "cancel"))
             || result["permissions"]
                 .as_object()
                 .is_some_and(|p| p.is_empty());
@@ -95,7 +97,21 @@ impl Store {
         };
         // User approval may exceed the original sandbox; do not retain a false
         // read-only/disjoint writer proof after granting it.
-        self.threads.remove(&thread);
+        self.invalidate_thread_scope(&thread);
+    }
+    /// Called only after reserving a fresh request, before it can reach native.
+    /// Missing scope on a policy-changing request invalidates the previous proof,
+    /// even if its reply is lost. Receipts and run ownership remain unchanged.
+    pub(crate) fn scope_before_request(&mut self, value: &Value, scope: Option<&Scope>) {
+        if scope.is_none()
+            && matches!(value["method"].as_str(), Some("thread/resume" | "turn/start"))
+            && let Some(thread) = id(&value["params"]["threadId"])
+        {
+            self.invalidate_thread_scope(thread);
+        }
+    }
+    fn invalidate_thread_scope(&mut self, thread: &str) {
+        self.threads.remove(thread);
         for c in self
             .state
             .commands
@@ -104,7 +120,7 @@ impl Store {
         {
             if c.scope
                 .as_ref()
-                .is_some_and(|s| s.thread.as_ref() == Some(&thread))
+                .is_some_and(|s| s.thread.as_deref() == Some(thread))
             {
                 c.scope = None;
             }
@@ -266,8 +282,10 @@ impl Store {
             }
         }
         if record.method.as_deref() == Some("turn/start") {
-            if let (Some(scope), Some(turn)) = (&record.scope, id(&value["result"]["turn"]["id"])) {
-                if let Some(thread) = &scope.thread {
+            if let Some(turn) = id(&value["result"]["turn"]["id"]) {
+                // Correlation is not sandbox proof: unbounded turns also own a
+                // live run before their turn/started notification arrives.
+                if let Some(thread) = record.request_thread.as_ref().or_else(|| record.scope.as_ref().and_then(|s| s.thread.as_ref())) {
                     let run = RunRecord {
                         generation: self.state.generation.clone(),
                         thread_id: thread.clone(),

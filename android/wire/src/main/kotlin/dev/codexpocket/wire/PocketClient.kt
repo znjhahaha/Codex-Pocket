@@ -21,6 +21,7 @@ class PocketClient internal constructor(private val connector: TransportConnecto
     /** Fixed local source for diagnostics; error mapping still uses "backpressure". */
     @Volatile var backpressureSource: String? = null
         private set
+    override val failureSource get() = backpressureSource
     private val notices = Channel<JsonObject>(64)
     /** One ordered consumer; overflow disconnects and closes the flow with an error. */
     override val notifications: Flow<JsonObject> = notices.receiveAsFlow()

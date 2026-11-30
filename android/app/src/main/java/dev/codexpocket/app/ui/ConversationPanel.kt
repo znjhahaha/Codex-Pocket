@@ -88,7 +88,7 @@ internal fun ContextIndicator(s: PocketState, onCompact: () -> Unit, onRefresh: 
                 PText("详细用量", style = Pocket.type.caption, color = c.inkMuted)
                 ActivityExpansionIcon(details)
             }
-            if (details) Column(Modifier.testTag("context-details"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            PExpand(details) { Column(Modifier.testTag("context-details"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 s.advanced.usage?.obj("last")?.let { last ->
                     PText("输入 ${last.number("inputTokens")} · 输出 ${last.number("outputTokens")}", style = Pocket.type.caption, color = c.inkMuted)
                 }
@@ -97,7 +97,7 @@ internal fun ContextIndicator(s: PocketState, onCompact: () -> Unit, onRefresh: 
                 usage.cumulative?.let { PText("累计使用 $it tokens", style = Pocket.type.caption, color = c.inkMuted) }
                 if (snapshot.updatedAt > 0) PText("更新于 " + DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(snapshot.updatedAt)),
                     style = Pocket.type.caption, color = c.inkMuted)
-            }
+            } }
             PDivider(color = c.line.copy(alpha = .55f))
             Row(Modifier.fillMaxWidth().heightIn(min = 44.dp)
                 .clickable(enabled = actionUnavailableReason(s, "thread/compact/start", true) == null) { open = false; onCompact() }

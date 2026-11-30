@@ -291,6 +291,12 @@ internal fun ChatScreen(s: PocketState, repo: PocketRepository, onModels: () -> 
                 val gutter = if (minimapShown) minOf(minimapState.reservedWidth, maxWidth * .18f) else 0.dp
                 val transcriptInset = maxOf(16.dp, (maxWidth - gutter - 720.dp) / 2)
                 val arrivals = rememberPocketArrivals(chat.key.encoded)
+                // Opening or closing a fold ("上 N 条消息") lets its rows fade in or out while the others move to make room.
+                // Only then: at any other time rows come and go as the conversation itself does, and are not animated here.
+                var folds by remember { mutableIntStateOf(0) }
+                var folding by remember { mutableStateOf(false) }
+                val foldMotion = rememberPocketMotion()
+                LaunchedEffect(folds) { if (folds > 0) { pocketPause(900); folding = false } }
                 // While one message is being edited the rest of the conversation steps back.
                 val aside = androidx.compose.animation.core.animateFloatAsState(if (editingKey != null) .36f else 1f,
                     PocketMotion.state<Float>().orSnap(rememberPocketMotion()), label = "edit-aside")
@@ -311,6 +317,7 @@ internal fun ChatScreen(s: PocketState, repo: PocketRepository, onModels: () -> 
                         val tail = rows.size - index <= 2
                         val launch = remember(row.key) { flight.take(row.key, tail && row.kind == TranscriptKind.User) }
                         Column(Modifier.fillMaxWidth().testTag("transcript-row:${row.key}")
+                            .then(if (folding && foldMotion) Modifier.animateItem(PocketMotion.enter(), PocketMotion.state(), PocketMotion.exit()) else Modifier)
                             .pocketArrival(arrivals, row.key, tail && launch == null, origin = if (row.kind == TranscriptKind.User) TransformOrigin(1f, 1f) else TransformOrigin(0f, 1f))
                             .graphicsLayer { alpha = (if (row.key == editingKey) 1f else aside.value) * revealed.value }
                             .padding(top = when (row.kind) {
@@ -318,7 +325,8 @@ internal fun ChatScreen(s: PocketState, repo: PocketRepository, onModels: () -> 
                             TranscriptKind.Answer -> 10.dp
                             else -> 2.dp
                         })) {
-                            TranscriptRowView(row, chat.key.encoded, row.kind == TranscriptKind.User || row.key in expansions, { repo.toggleExpansion(row.key) }, onDetail,
+                            TranscriptRowView(row, chat.key.encoded, row.kind == TranscriptKind.User || row.key in expansions,
+                                { if (row.kind == TranscriptKind.Process) { folding = true; folds++ }; repo.toggleExpansion(row.key) }, onDetail,
                                 // No one-tap fork under answers: it silently moved the chat to a new desktop thread.
                                 // Branch/side chat stay in the "…" menu, where the choice is explicit.
                                 {}, false,
@@ -372,7 +380,9 @@ internal fun ChatScreen(s: PocketState, repo: PocketRepository, onModels: () -> 
                         if (s.historyLoading) "加载历史中" else "同步中"
                     else -> null
                 }
-                CompositionLocalProvider(LocalConversationSyncLabel provides syncLabel) { header() }
+                // A step that passes by itself is not announced; see ConnectionCalm.
+                val calm = rememberCalmSyncLabel(syncLabel)
+                CompositionLocalProvider(LocalConversationSyncLabel provides calm?.text, LocalConversationSyncQuiet provides (calm?.quiet == true)) { header() }
                 AgentRosterChip(agents, s.online, s.busy, onAgent,
                     Modifier.align(Alignment.CenterHorizontally).padding(horizontal = 16.dp, vertical = 2.dp),
                     names = agentNames, onShow = repo::showAgentReader)
@@ -386,7 +396,9 @@ internal fun ChatScreen(s: PocketState, repo: PocketRepository, onModels: () -> 
                 }
                 Column(Modifier.align(Alignment.CenterHorizontally).widthIn(max = 752.dp).fillMaxWidth().padding(horizontal = 16.dp)) {
                 s.error?.takeUnless(::automaticConnectionMessage)?.let { Notice(it, error = true, action = stringResource(R.string.dismiss), onAction = repo::clearError) }
-                if (!s.online && !s.connectionLoading) Notice(stringResource(R.string.offline_history), action = stringResource(R.string.reconnect), onAction = repo::reconnect)
+                // Reconnection is automatic. The header says "离线"; the offer to retry by hand comes only when that has gone on a while.
+                val offlineLingers = rememberLingering(!s.online && !s.connectionLoading, ConnectionCalm.OfflineNoticeMillis)
+                if (offlineLingers) Notice(stringResource(R.string.offline_history), action = stringResource(R.string.reconnect), onAction = repo::reconnect)
                 // The visible-conversation observer restores control automatically. Connection
                 // progress belongs in the existing header, never a second blocking banner.
                 // A recovery that cannot proceed on its own explains why once, in place.

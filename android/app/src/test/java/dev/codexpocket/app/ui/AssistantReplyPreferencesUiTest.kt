@@ -45,11 +45,11 @@ class AssistantReplyPreferencesUiTest {
     private fun reveal(tag:String):SemanticsNodeInteraction {
         // A frozen frame clock cannot advance ScrollToNode's repeated lazy-list search.
         val index=when(tag) {
-            "assistant-personality" -> 3
-            "assistant-tone" -> 4
-            "assistant-catchphrase" -> 5
-            "assistant-save-settings" -> 9
-            else -> 2
+            "assistant-personality" -> 4
+            "assistant-tone" -> 5
+            "assistant-catchphrase" -> 6
+            "assistant-save-settings" -> 10
+            else -> 3
         }
         compose.onNodeWithTag("assistant-settings-list").performScrollToIndex(index);frames()
         return compose.onNodeWithTag(tag)

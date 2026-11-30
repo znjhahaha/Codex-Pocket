@@ -292,6 +292,28 @@ class AssistantActorRepositoryTest {
         assertEquals("waiting-once", outbox().all().single().commandId)
     }
 
+    @Test fun aMessageWrittenWhileTheComputerIsOutOfReachWaitsAndLeavesOnceWhenItIsBack()=runBlocking<Unit> {
+        transport.snapshot=startedSnapshot()
+        repo.loadAssistant().join()
+        val action=retainedSend("offline-once")
+        state().update {it.copy(online=false)}
+        repo.assistantAction(action).join()
+        val kept=outbox().all().single()
+        assertEquals("waiting", kept.status)
+        assertEquals(AssistantOutbox.WAITING_FOR_COMPUTER, kept.reason)
+        assertNull("nothing was dispatched, so nothing is recorded as sent or refused", db.dao().command("offline-once"))
+        assertNull("being out of reach is not an error to show", repo.state.value.assistant.error)
+        assertTrue(transport.calls.none {it.first=="assistant/send"})
+        // Sending again while still out of reach changes nothing.
+        repo.assistantAction(action).join()
+        assertEquals("waiting", outbox().all().single().status)
+        state().update {it.copy(online=true)}
+        repo.loadAssistant().join()
+        withTimeout(8_000) {repo.state.first {it.assistant.sendReceipts.any {r -> r.commandId=="offline-once" && r.status=="accepted"}}}
+        assertEquals(listOf("offline-once"), transport.calls.filter {it.first=="assistant/send"}.map {it.second.string("commandId")})
+        assertEquals("accepted", outbox().all().single().status)
+    }
+
     @Test fun prepareReturningStartingDoesNotRejectTheMessage()=runBlocking<Unit> {
         transport.snapshot=idleSnapshot()
         transport.preparation=JsonObject(startedSnapshot()+mapOf("ready" to JsonPrimitive(false), "preparationStatus" to JsonPrimitive("starting")))

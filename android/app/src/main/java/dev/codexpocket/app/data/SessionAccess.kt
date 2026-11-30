@@ -62,7 +62,11 @@ enum class PocketFailure(val label: String) {
     Ownership("会话归属已变化，请刷新归属后继续"), Handoff("会话正在交接，请等待完成"),
     OwnerUncertain("尚未确认会话归属，发送已暂停。请在电脑上确认 Codex 已就绪，再重新核验"),
     MultipleOwners("多个运行端声明拥有这段对话，发送已暂停。请在电脑上确认会话归属，再重新核验"),
-    Runtime("所选运行环境尚未就绪，请稍后重试"), Unsupported("电脑助手尚未支持此功能，请更新后重试"),
+    Runtime("所选运行环境尚未就绪，请稍后重试"),
+    /** The computer answers, but its Codex never joined: said as it is, not as a connection still being made. */
+    DesktopNotJoined("电脑已连上，但电脑上的 Codex 还没接进来。在电脑上打开 Codex（已经开着就重开一次）后再试"),
+    CliNotStarted("电脑已连上，但 Codex CLI 没有启动起来。请在电脑上确认 Codex CLI 可用后再试"),
+    Unsupported("电脑助手尚未支持此功能，请更新后重试"),
     DesktopIntegration("此桌面连接尚未完整接入，请在电脑空闲后重启 Codex"),
     ProjectReadback("项目目录核验未通过，请刷新后重新选择目录"),
     ProjectAssociation("会话已创建，但项目关联尚未确认，请在首页重新打开"),

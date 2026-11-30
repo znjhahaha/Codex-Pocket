@@ -39,6 +39,7 @@ import dev.codexpocket.app.data.*
 
 internal val ReferenceBlue = Color(0xFF3078D0)
 internal fun referenceIcon(type: String) = when (type) {
+    "stash" -> PocketIcons.Lightbulb
     "skill" -> PocketIcons.Cube
     "mention" -> PocketIcons.Link
     "directory" -> PocketIcons.Folder
@@ -80,9 +81,12 @@ internal fun ReferenceEditor(value: TextFieldValue, onValueChange: (TextFieldVal
     onMetadataOpenChange: (Boolean) -> Unit = {}) {
     val valid = remember(value.text, spans) { validReferenceSpans(value.text, spans) }
     val title = rememberThreadTitles()
-    val threads = remember(value.text, valid, title, value.composition) {
-        threadTextLinks(value.text, valid.map { it.start until it.end } + listOfNotNull(value.composition?.let { it.min until it.max }))
-            .map { EditorThreadLink(it, title(it)) }
+    val notes = LocalStash.current?.store?.notes?.collectAsState()?.value.orEmpty()
+    val threads = remember(value.text, valid, title, value.composition, notes) {
+        val held = valid.map { it.start until it.end } + listOfNotNull(value.composition?.let { it.min until it.max })
+        val stash = stashEditorTokens(value.text, notes, held)
+        (threadTextLinks(value.text, held + stash.map { it.link.start until it.link.end }).map { EditorThreadLink(it, title(it)) } + stash)
+            .sortedBy { it.link.start }
     }
     val transformed = remember(valid, threads) { ThreadLinkVisualTransformation(ReferenceVisualTransformation(valid, ReferenceBlue), threads, ReferenceBlue) }
     val display = remember(value.annotatedString, transformed) { transformed.filter(value.annotatedString) }
@@ -91,9 +95,12 @@ internal fun ReferenceEditor(value: TextFieldValue, onValueChange: (TextFieldVal
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
     var anchor by remember { mutableStateOf<Rect?>(null) }
     var selected by remember { mutableStateOf<ReferenceSpan?>(null) }
+    var selectedStash by remember { mutableStateOf<Int?>(null) }
     val painters = valid.map { rememberVectorPainter(referenceIcon(it.reference.string("type"))) }
     val threadPainter = rememberVectorPainter(PocketIcons.Link2)
+    val stashPainter = rememberVectorPainter(PocketIcons.Lightbulb)
     val currentSpans by rememberUpdatedState(valid)
+    val currentTokens by rememberUpdatedState(threads)
     val currentDisplay by rememberUpdatedState(display)
     val reportMetadata by rememberUpdatedState(onMetadataOpenChange)
     val inputActive by rememberUpdatedState(LocalPocketInputActive.current)
@@ -116,7 +123,7 @@ internal fun ReferenceEditor(value: TextFieldValue, onValueChange: (TextFieldVal
                 val box = result.getBoundingBox(display.offsetMapping.originalToTransformed(thread.link.start) - 1)
                 val size = minOf(box.width, box.height) * .85f
                 translate(box.left + (box.width - size) / 2, box.top + (box.height - size) / 2) {
-                    with(threadPainter) { draw(Size(size, size), colorFilter = ColorFilter.tint(ReferenceBlue)) }
+                    with(if (thread.stash != null) stashPainter else threadPainter) { draw(Size(size, size), colorFilter = ColorFilter.tint(ReferenceBlue)) }
                 }
             }
         }.pointerInput(readOnly) {
@@ -124,8 +131,23 @@ internal fun ReferenceEditor(value: TextFieldValue, onValueChange: (TextFieldVal
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                 // Sample at event time: a nested modal may cover us before our recomposition.
-                if (!inputActive() || selected != null) return@awaitEachGesture
+                if (!inputActive() || selected != null || selectedStash != null) return@awaitEachGesture
                 val result = layout?.takeIf { it.layoutInput.text.text == currentRenderedText }
+                // A note's token opens the note's words; a conversation's title stays plain text to edit.
+                val note = result?.let { textLayout ->
+                    val offset = textLayout.getOffsetForPosition(down.position)
+                    currentTokens.firstOrNull { token -> token.stash != null &&
+                        offset in (currentDisplay.offsetMapping.originalToTransformed(token.link.start) - 1)..currentDisplay.offsetMapping.originalToTransformed(token.link.end) &&
+                        textLayout.getBoundingBox(offset).contains(down.position) }
+                }
+                if (note != null) {
+                    val up = waitForUpOrCancellation(pass = PointerEventPass.Initial)
+                    if (up != null && inputActive() && selectedStash == null &&
+                        up.uptimeMillis - down.uptimeMillis < viewConfiguration.longPressTimeoutMillis) {
+                        up.consume(); selectedStash = note.stash; reportMetadata(true)
+                    }
+                    return@awaitEachGesture
+                }
                 val hit = result?.let { textLayout ->
                     val offset = textLayout.getOffsetForPosition(down.position)
                     currentSpans.firstOrNull { span ->
@@ -146,14 +168,25 @@ internal fun ReferenceEditor(value: TextFieldValue, onValueChange: (TextFieldVal
         cursorBrush = SolidColor(Pocket.colors.accent), visualTransformation = transformed,
         onTextLayout = { layout = it }, decorationBox = decorationBox)
     selected?.let { ReferenceMetadata(it, anchor, closeMetadata) }
+    selectedStash?.let { id -> StashTokenMenu(id, notes.firstOrNull { it.id == id }, null, anchor) { selectedStash = null; reportMetadata(false) } }
 }
 
 /** Read-only display for the separate history preview and for a parent SelectionContainer. */
 @Composable
 internal fun ReferenceText(text: String, spans: List<ReferenceSpan>, modifier: Modifier = Modifier,
     maxLines: Int = Int.MAX_VALUE, color: Color = Pocket.colors.ink) {
+    // A message that named a note took the note's words along; they are shown through its token, not as text.
+    val carried = remember(text) { StashText.sent(text) }
+    @Suppress("NAME_SHADOWING") val text = carried.text
+    val notes = LocalStash.current?.store?.notes?.collectAsState()?.value.orEmpty()
     val valid = remember(text, spans) { validReferenceSpans(text, spans) }
-    val threads = remember(text, valid) {threadTextLinks(text, valid.map {it.start until it.end})}
+    // The title is the one the message was sent with; the phone's note may have been renamed or removed since.
+    val stashTitle = { id: Int -> carried.notes[id]?.title?.ifBlank { null } ?: notes.firstOrNull { it.id == id }?.displayTitle }
+    val stash = remember(text, valid, notes, carried) {
+        StashText.tokens(text, stashTitle).filter { token -> stashTitle(token.id) != null && valid.none { it.start < token.end && token.start < it.end } }
+    }
+    var selectedStash by remember { mutableStateOf<Int?>(null) }
+    val threads = remember(text, valid, stash) {threadTextLinks(text, valid.map {it.start until it.end} + stash.map {it.start until it.end})}
     val binding = LocalThreadLinkBinding.current
     val threadTitle = rememberThreadTitles()
     val clipboard = LocalClipboardManager.current
@@ -169,10 +202,18 @@ internal fun ReferenceText(text: String, spans: List<ReferenceSpan>, modifier: M
     val annotated = buildAnnotatedString {
         var cursor = 0
         val decorations = (valid.mapIndexed {i, span -> Triple(span.start, span.end, "reference:$i")} +
+            stash.mapIndexed {i, token -> Triple(token.start, token.end, "stash:$i")} +
             threads.mapIndexed {i, link -> Triple(link.start, link.end, "thread:$i")}).sortedBy {it.first}
         decorations.forEach { (start, end, tag) ->
             append(text.substring(cursor, start))
-            if(tag.startsWith("thread:")) {
+            if(tag.startsWith("stash:")) {
+                val id = stash[tag.substringAfter(':').toInt()].id
+                appendInlineContent(tag," ")
+                withLink(LinkAnnotation.Clickable(tag,TextLinkStyles(SpanStyle(color=ReferenceBlue))) {if (inputActive() && selectedStash == null) selectedStash = id}) {
+                    append(stashTitle(id) ?: "灵感 #$id")
+                }
+            }
+            else if(tag.startsWith("thread:")) {
                 val link = threads[tag.substringAfter(':').toInt()]
                 appendInlineContent(tag," ")
                 withLink(LinkAnnotation.Clickable(tag,TextLinkStyles(SpanStyle(color=ReferenceBlue))) {openThread(link)}) {
@@ -205,9 +246,16 @@ internal fun ReferenceText(text: String, spans: List<ReferenceSpan>, modifier: M
             }
         }
     }.toMap()
-    PText(annotated, modifier.onGloballyPositioned { anchor = it.boundsInRoot() }, inlineContent = inline + threadInline,
+    val stashInline = stash.mapIndexed { index, token -> "stash:$index" to InlineTextContent(
+        Placeholder(1.em, 1.em, PlaceholderVerticalAlign.TextCenter)) {
+        Box(Modifier.fillMaxSize().clickable { if (inputActive() && selectedStash == null) selectedStash = token.id }, contentAlignment = Alignment.Center) {
+            PIcon(PocketIcons.Lightbulb, "灵感 #${token.id}", Modifier.fillMaxSize().padding(1.dp), tint = ReferenceBlue)
+        }
+    } }.toMap()
+    PText(annotated, modifier.onGloballyPositioned { anchor = it.boundsInRoot() }, inlineContent = inline + threadInline + stashInline,
         style = Pocket.type.body, color = color, maxLines = maxLines, overflow = TextOverflow.Ellipsis)
     selected?.let { ReferenceMetadata(it, anchor) { selected = null } }
+    selectedStash?.let { id -> StashTokenMenu(id, notes.firstOrNull { it.id == id }, carried.notes[id], anchor) { selectedStash = null } }
     selectedThread?.let {link ->
         PocketAnchoredMenu("会话链接", {selectedThread = null}, anchor, widthDp = 288f, below=anchor?.top?.let {it < screenHeight * .45f} ?: true) {
             Column(Modifier.padding(12.dp).testTag("thread-reference-menu")) {
@@ -224,6 +272,27 @@ internal fun ReferenceText(text: String, spans: List<ReferenceSpan>, modifier: M
 internal fun SentReferenceText(text: String, raw: kotlinx.serialization.json.JsonObject, modifier: Modifier = Modifier) {
     val display = remember(text, raw) { sentReferenceDraft(text, raw) }
     ReferenceText(display.text, display.spans, modifier)
+}
+
+/** A note's token, opened: the words it stands for (the phone's note if it is still here, else what the message took along) and the way to the note. */
+@Composable
+private fun StashTokenMenu(id: Int, note: StashNote?, sent: StashAttached?, anchor: Rect?, onDismiss: () -> Unit) {
+    val screenHeight = with(LocalDensity.current) { LocalConfiguration.current.screenHeightDp.dp.toPx() }
+    val open = LocalStashOpen.current
+    val title = sent?.title?.ifBlank { null } ?: note?.displayTitle ?: "灵感 #$id"
+    val body = remember(note, sent) { (sent?.body ?: note?.let { StashText.preview(it.body, skipFirst = it.title.isBlank()) }.orEmpty()).trim() }
+    PocketAnchoredMenu("灵感 #$id", onDismiss, anchor, widthDp = 288f, below = anchor != null && anchor.top < screenHeight * .45f) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp).testTag("stash-token-menu"), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                PIcon(PocketIcons.Lightbulb, null, Modifier.size(18.dp), tint = ReferenceBlue)
+                PText(title, Modifier.weight(1f), style = Pocket.type.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                PText("#$id", style = Pocket.type.labelSmall, color = Pocket.colors.inkMuted)
+            }
+            if (body.isNotBlank() && body != title) PText(body, style = Pocket.type.bodySmall, color = Pocket.colors.inkMuted, maxLines = 6, overflow = TextOverflow.Ellipsis)
+            if (note == null) PText("这条灵感已不在这台手机上", style = Pocket.type.labelSmall, color = Pocket.colors.inkMuted)
+        }
+        if (note != null && open != null) PocketMenuItem("打开灵感", PocketIcons.Lightbulb, { onDismiss(); open(id) }, Modifier.testTag("stash-token-open"))
+    }
 }
 
 @Composable

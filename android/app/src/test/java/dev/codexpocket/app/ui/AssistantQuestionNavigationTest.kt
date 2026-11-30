@@ -46,7 +46,9 @@ class AssistantQuestionNavigationTest {
         compose.onNodeWithTag("assistant-prepare").assertDoesNotExist()
         compose.onNodeWithTag("assistant-workspace-draft").assertIsEnabled().performTextReplacement("恢复后继续")
         frames(2)
-        compose.onNodeWithTag("assistant-workspace-send").assertIsNotEnabled()
+        // Writing stays open; what is sent waits its turn behind the request that has to be ended first.
+        compose.onNodeWithTag("assistant-workspace-send").assertIsEnabled()
+        compose.onNodeWithTag("assistant-send-status").assertDoesNotExist()
         compose.onNodeWithTag("assistant-attention").assertIsDisplayed().performClick();frames()
         sheet("assistant-answer:original").assertDoesNotExist()
         compose.onNodeWithTag("assistant-attention-sheet").performSemanticsAction(SemanticsActions.ScrollBy) {it(0f,300f)};frames()

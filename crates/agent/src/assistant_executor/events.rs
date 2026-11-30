@@ -61,12 +61,22 @@ impl<R: RuntimeIo> HostExecutor<R> {
                 .values()
                 .find(|o| {
                     o.generation==generation && o.mapping.as_ref().is_some_and(|m| {
-                        Some(m.thread_id.as_str()) == thread && Some(m.turn_id.as_str()) == turn
+                        Some(m.thread_id.as_str()) == thread && (Some(m.turn_id.as_str()) == turn
+                            || (turn.is_none() && method == "mcpServer/elicitation/request"
+                                && self.state.threads.get(&m.thread_id).and_then(|t|t.current_operation.as_deref()) == Some(o.operation_id.as_str())
+                                && !self.state.streaming_stopped.contains(&o.operation_id)))
                     })
                 })
                 .cloned();
             if let Some(op) = op {
                 let mapping = op.mapping.clone().unwrap();
+                if event.sequence > 0 {
+                    self.evidence.insert(op.operation_id.clone(), std::time::Instant::now());
+                }
+                if op.role == Role::Coordinator && !self.state.streaming_stopped.contains(&op.operation_id)
+                    && matches!(method, "item/started" | "item/completed") {
+                    self.observe_activity(&op.operation_id, &p["item"], Some(method == "item/started"), chrono::Utc::now().timestamp_millis());
+                }
                 if (method == "item/agentMessage/delta" && public_fields(p))
                     || (method == "item/completed" && public_item(&p["item"]))
                 {
@@ -174,7 +184,7 @@ impl<R: RuntimeIo> HostExecutor<R> {
                         | "item/commandExecution/requestApproval"
                         | "item/fileChange/requestApproval"
                         | "item/permissions/requestApproval"
-                ) {
+                ) || (method == "mcpServer/elicitation/request" && protocol::is_simple_mcp_approval(p)) {
                     let native_id = v.get("id").context("Native request id missing")?.clone();
                     let handle = native_key(&native_id)?;
                     let pending = PendingRequest {
@@ -621,6 +631,11 @@ impl<R: RuntimeIo> HostExecutor<R> {
             turn["id"].as_str() == Some(mapping.turn_id.as_str()),
             "Turn read identity mismatch"
         );
+        if let Some(operation) = self.state.operations.values()
+            .find(|op| op.role == Role::Coordinator && op.mapping.as_ref() == Some(mapping))
+            .map(|op| op.operation_id.clone()) {
+            self.settle_activity(&operation, turn, chrono::Utc::now().timestamp_millis());
+        }
         let status = match turn["status"].as_str() {
             Some("completed") => {
                 // A bounded text projection must never poison completion/control
@@ -765,6 +780,7 @@ impl<R: RuntimeIo> HostExecutor<R> {
             status = self.pending_status(mapping)?.unwrap_or(status);
         }
         self.statuses.insert(id.into(), status.clone());
+        self.evidence.insert(id.into(), std::time::Instant::now());
         if self.state.streaming_stopped.contains(id) {
             self.save()?;
         }

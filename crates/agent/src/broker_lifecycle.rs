@@ -584,32 +584,24 @@ impl Broker {
         {
             verified = false;
         }
-        let ledger: Value =
-            serde_json::from_str(&state.ledger.snapshot_json()).unwrap_or(Value::Null);
         if let Some(proof)=&empty {
             if !empty_broker_verified(proof,&state,self) {verified=false;}
         }
-        let entries = ledger["entries"].as_array();
+        // Read from the ledger itself: this runs on every status poll, and writing the whole
+        // ledger out and parsing it back held the state lock for as long as its size took.
         // Only broker ledger tombstones can travel in a helper checkpoint. Host
         // ambiguity and unacknowledged question delivery still require reconciliation.
         let mut transferable = 0;
-        let unknown = entries.map(|entries| entries.iter().filter(|entry| {
-            let question_in_flight = serde_json::from_value::<CommandKey>(entry["key"].clone()).ok()
-                .and_then(|key| state.questions.status(&key)).is_some_and(|receipt| matches!(
-                    receipt["phase"].as_str(), Some("dispatching" | "forwarded" | "awaiting_confirmation")));
-            let tombstone = entry["status"] == "Unknown";
+        let mut submitted = 0;
+        let unknown = Some(state.ledger.outcomes().filter(|(key, status)| {
+            let question_in_flight = state.questions.status(key).is_some_and(|receipt| matches!(
+                receipt["phase"].as_str(), Some("dispatching" | "forwarded" | "awaiting_confirmation")));
+            let tombstone = matches!(status, pocket_core::ledger::Status::Unknown);
+            if matches!(status, pocket_core::ledger::Status::Submitted) { submitted += 1; }
             if tombstone && !question_in_flight { transferable += 1; }
             tombstone || question_in_flight
         }).count());
-        let submitted = entries.map(|entries| {
-            entries
-                .iter()
-                .filter(|e| e["status"] == "Submitted")
-                .count()
-        });
-        if unknown.is_none() {
-            verified = false;
-        }
+        let submitted = Some(submitted);
         activity.pending = activity.pending.max(state.pending.len() as u64);
         activity.writes = activity
             .writes

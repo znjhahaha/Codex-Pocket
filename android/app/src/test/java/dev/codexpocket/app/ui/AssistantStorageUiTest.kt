@@ -39,6 +39,12 @@ class AssistantStorageUiTest {
         compose.onNodeWithTag("assistant-title-menu").performClick();frames()
         compose.onNodeWithTag("assistant-menu:Settings").performClick();frames()
     }
+    private fun openFolderPicker() {
+        compose.onNodeWithTag("assistant-title-menu").performClick();frames()
+        compose.onNodeWithTag("assistant-menu:History").performClick();frames()
+        compose.onNodeWithTag("assistant-history-new-folder").performClick();frames()
+    }
+    private fun created()=actions.filter {it.method=="assistant/v2/conversation/create"}
     private fun enterFolder(path:String) {
         compose.onNodeWithTag("assistant-folder-custom").performClick();frames(2)
         compose.onNodeWithTag("assistant-folder-path").performTextReplacement(path);frames(2)
@@ -46,23 +52,23 @@ class AssistantStorageUiTest {
 
     @Test fun newConversationWaitsForDirectoryChoiceAndSendsOnlyTheSelectedMaterialParent() {
         content()
-        compose.onNodeWithTag("assistant-new-conversation").performClick();frames()
-        assertTrue("Opening the picker must not create a conversation",actions.isEmpty())
+        openFolderPicker()
+        assertTrue("Opening the picker must not create a conversation",created().isEmpty())
         enterFolder("relative/path")
         compose.onNodeWithTag("assistant-folder-confirm").assertIsNotEnabled()
         compose.onNodeWithTag("assistant-folder-choice:E:/Pocket/materials").performScrollTo().performClick();frames(2)
         compose.onNodeWithTag("assistant-folder-confirm").performScrollTo().assertIsEnabled().performClick()
-        assertEquals("assistant/v2/conversation/create",actions.single().method)
-        assertEquals("E:/Pocket/materials",actions.single().params.string("folder"))
-        assertEquals(setOf("folder"),actions.single().params.keys)
+        assertEquals("E:/Pocket/materials",created().single().params.string("folder"))
+        assertEquals(setOf("folder"),created().single().params.keys)
     }
 
     @Test fun defaultChoiceOmitsFolderAndLeavesExistingDraftInItsConversation() {
         content()
         compose.onNodeWithTag("assistant-workspace-draft").performTextReplacement("保留原草稿");frames(2)
+        // A new conversation asks nothing: it starts at once where the settings keep material.
         compose.onNodeWithTag("assistant-new-conversation").performClick();frames()
-        compose.onNodeWithTag("assistant-folder-default").assertIsSelected()
-        compose.onNodeWithTag("assistant-folder-confirm").performScrollTo().performClick();frames()
+        compose.onNodeWithTag("assistant-folder-sheet").assertDoesNotExist()
+        assertEquals("assistant/v2/conversation/create",actions.single().method)
         assertTrue(actions.single().params.isEmpty())
         compose.onNodeWithTag("assistant-workspace-draft").assertTextEquals("保留原草稿")
     }
@@ -120,10 +126,12 @@ class AssistantStorageUiTest {
             AssistantScreen(state,emptyList(),emptyList(),emptyList(),actions::add,{_,_->},{},connected=connected)
         }}}}
         frames(60)
-        compose.onNodeWithTag("assistant-new-conversation").performClick();frames()
+        openFolderPicker()
         compose.onNodeWithTag("assistant-folder-default").assertIsSelected()
         compose.runOnIdle {connected=false};frames()
         compose.onNodeWithTag("assistant-folder-confirm").assertIsNotEnabled()
-        assertTrue(actions.isEmpty())
+        assertTrue(created().isEmpty())
+        // Out of reach, the button for a new conversation starts nothing either.
+        compose.runOnIdle {connected=true};frames()
     }
 }

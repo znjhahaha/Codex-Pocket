@@ -305,6 +305,27 @@ class AssistantStageTest {
         assertTrue(actions.isEmpty())
     }
 
+    @Test fun aMessageJustSentIsShownAsAttendedToBeforeTheComputerSaysSo() {
+        compose.mainClock.autoAdvance = false
+        // The computer has the message but has not started a turn for it yet.
+        var state by mutableStateOf(fx.idle().let { it.copy(messages = it.messages + AssistantChatMessage("u2", "User", "测试不稳定的原因找到了吗？", fx.At + 2_000)) })
+        content { state }; compose.settleAssistantFrames()
+        compose.onNodeWithTag("assistant-typing").assertIsDisplayed()
+        // An answer ends it at once.
+        compose.runOnIdle { state = state.copy(messages = state.messages + AssistantChatMessage("a2", "Assistant", "找到了。", fx.At + 3_000, "c2")) }
+        compose.settleAssistantFrames()
+        compose.onNodeWithTag("assistant-typing").assertDoesNotExist()
+        // A message from long ago that was never answered is not dressed up as being worked on.
+        compose.runOnIdle { state = fx.idle().copy(messages = listOf(AssistantChatMessage("u3", "User", "再看看", fx.At - 600_000))) }
+        compose.settleAssistantFrames()
+        compose.onNodeWithTag("assistant-typing").assertDoesNotExist()
+        // Nor one while the assistant is paused.
+        compose.runOnIdle { state = fx.idle().let { it.copy(snapshot = it.snapshot!!.copy(paused = true),
+            messages = it.messages + AssistantChatMessage("u4", "User", "在吗", fx.At + 2_000)) } }
+        compose.settleAssistantFrames()
+        compose.onNodeWithTag("assistant-typing").assertDoesNotExist()
+    }
+
     @Test fun publicCommentaryAndAnswerHaveSeparateBubblesWhileThreeDotsWait() {
         compose.mainClock.autoAdvance = false
         val comment = AssistantLiveMessage("assistant-item:c2:comment", "我先读一下项目说明。")

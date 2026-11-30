@@ -52,8 +52,8 @@ android {
         }
         minSdk = 28
         targetSdk = 36
-        versionCode = 82
-        versionName = "0.7.1-rc.20261129.82"
+        versionCode = 89
+        versionName = "0.7.1-rc.20261201.89"
         buildConfigField("String", "POCKET_BUILD_ID", "\"${providers.environmentVariable("POCKET_BUILD_ID").orElse("development").get().also { require(it.matches(Regex("[A-Za-z0-9._-]{1,96}"))) }}\"")
         buildConfigField("String", "HUAWEI_APP_ID", "\"$huaweiAppId\"")
         manifestPlaceholders["pocketHuaweiAppId"] = huaweiAppId
@@ -77,8 +77,12 @@ android {
     buildFeatures { compose = true; buildConfig = true }
     // Built from locked sources by scripts/build-p2p-product.ps1. Never load from downloads.
     sourceSets.getByName("main").jniLibs.srcDir(rootProject.file("../.local/p2p/product-libs"))
-    sourceSets.getByName("main").assets.srcDir(providers.gradleProperty("pocketExecutionRuntimeAssets").orNull
-        ?.let(::file) ?: rootProject.file("../.local/execution-runtime/assets"))
+    // A local SSH runtime build must not silently enter ordinary APKs. Phone Linux uses the on-demand bootstrap below.
+    // Keep explicitly supplied asset directories usable; pocketLinuxRuntime=false also disables that opt-in.
+    val executionRuntimeAssets = providers.gradleProperty("pocketExecutionRuntimeAssets").orNull
+    val bundleLinuxRuntime = providers.gradleProperty("pocketLinuxRuntime").orNull?.toBooleanStrict() ?: (executionRuntimeAssets != null)
+    if (bundleLinuxRuntime) sourceSets.getByName("main").assets.srcDir(
+        executionRuntimeAssets?.let(::file) ?: rootProject.file("../.local/execution-runtime/assets"))
     // The on-device variant: a directory staged by scripts/android-native (fetch_official.py, package_agent.py).
     // Android starts the native PRoot/bootstrap from extracted libraries; PRoot loads downloaded Linux ELF.
     providers.gradleProperty("pocketOnDeviceRuntime").orNull?.let { staged ->

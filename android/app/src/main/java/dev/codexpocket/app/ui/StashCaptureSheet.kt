@@ -41,7 +41,8 @@ private val CaptureDraftSaver = listSaver<StashNote?, Any>(
  * way keeps what was typed, and an empty one is thrown away with its number.
  */
 @Composable
-internal fun StashCaptureSheet(stash: StashService, sharedText: String, sharedUris: List<Uri>, onDone: () -> Unit, onOpenFull: (Int) -> Unit) {
+internal fun StashCaptureSheet(stash: StashService, sharedText: String, sharedUris: List<Uri>, onDone: () -> Unit, onOpenFull: (Int) -> Unit,
+    startAsTodo: Boolean = false) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var draft by rememberSaveable(stateSaver = CaptureDraftSaver) { mutableStateOf<StashNote?>(null) }
@@ -50,6 +51,8 @@ internal fun StashCaptureSheet(stash: StashService, sharedText: String, sharedUr
     var importedShares by rememberSaveable { mutableIntStateOf(0) }
     var problem by remember { mutableStateOf<String?>(null) }
     var closing by remember { mutableStateOf(false) }
+    // What is written is kept as to-dos, one for every line.
+    var todo by rememberSaveable { mutableStateOf(startAsTodo) }
     val focus = remember { FocusRequester() }
     suspend fun add(uri: Uri) {
         val note = draft ?: return
@@ -78,7 +81,7 @@ internal fun StashCaptureSheet(stash: StashService, sharedText: String, sharedUr
         closing = true
         scope.launch {
             val note = draft
-            val saved = if (note == null) null else stash.store.save(note.copy(body = body.text.trim('\n')))
+            val saved = if (note == null) null else stash.store.save(note.copy(body = StashText.quick(body.text.trim('\n'), todo)))
             if (open && saved != null) onOpenFull(saved.id) else onDone()
         }
     }
@@ -93,23 +96,25 @@ internal fun StashCaptureSheet(stash: StashService, sharedText: String, sharedUr
             .testTag("stash-capture"), shape = RoundedCornerShape(26.dp), color = Pocket.colors.surface) {
             Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    PText("记一条", style = Pocket.type.titleSmall)
+                    PSwapText(if (todo) "记待办" else "记一条", style = Pocket.type.titleSmall)
                     draft?.let { PText("  #${it.id}", style = Pocket.type.labelSmall, color = Pocket.colors.inkMuted) }
                     Spacer(Modifier.weight(1f))
                     PIconButton(PocketIcons.OpenInFull, "展开编辑", { finish(true) })
                     PButton("完成", { finish(false) }, kind = PButtonKind.Secondary)
                 }
                 problem?.let { PText(it, style = Pocket.type.caption, color = Pocket.colors.danger) }
-                BasicTextField(body, { body = it }, Modifier.fillMaxWidth().heightIn(min = 110.dp, max = 320.dp).padding(vertical = 6.dp)
+                BasicTextField(body, { body = stashContinueList(body, it) }, Modifier.fillMaxWidth().heightIn(min = 110.dp, max = 320.dp).padding(vertical = 6.dp)
                     .focusRequester(focus).testTag("stash-capture-body"),
                     textStyle = Pocket.type.body.copy(color = Pocket.colors.ink), cursorBrush = SolidColor(Pocket.colors.accent),
-                    decorationBox = { inner -> Box { if (body.text.isEmpty()) PText("想到什么，先记下来", style = Pocket.type.body, color = Pocket.colors.inkFaint); inner() } })
+                    decorationBox = { inner -> Box { if (body.text.isEmpty()) PText(if (todo) "要做的事，一行一件" else "想到什么，先记下来", style = Pocket.type.body, color = Pocket.colors.inkFaint); inner() } })
                 if (images.isNotEmpty()) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     images.mapNotNull(stash.store::asset).forEach { file ->
                         Box(Modifier.size(64.dp).clip(RoundedCornerShape(10.dp)).background(Pocket.colors.sunken)) { LocalImage(file, file.name, 200, Modifier.fillMaxSize()) }
                     }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    PIconButton(PocketIcons.Checklist, if (todo) "不记成待办" else "记成待办", { todo = !todo }, Modifier.testTag("stash-capture-todo"),
+                        tint = if (todo) Pocket.colors.accent else androidx.compose.ui.graphics.Color.Unspecified)
                     PIconButton(PocketIcons.Image, "添加图片", { pick.launch("image/*") })
                     PIconButton(PocketIcons.PhotoCamera, "拍照", {
                         runCatching { captureUri(context).also { capture = it.toString(); camera.launch(it) } }.onFailure { capture = null; problem = "相机不可用" }

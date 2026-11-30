@@ -68,7 +68,8 @@ internal fun AssistantExpansion(expanded: Boolean, content: @Composable () -> Un
                 PText(selected, Modifier.weight(1f), style = Pocket.type.body, color = if (enabled) c.ink else c.inkMuted, maxLines = 3, overflow = TextOverflow.Ellipsis)
                 PToggleGlyph(MotionGlyphs.Chevron, open, Modifier.size(18.dp), c.inkFaint)
             }
-            if (open) {
+            // The options take their room at once (so they can be brought into view) and the field grows open over them.
+            Column(Modifier.fillMaxWidth().pocketResize()) { if (open) {
                 PDivider(color = c.line.copy(alpha = .5f))
                 // Opened near the bottom of a list or a dialog, the options are scrolled into view.
                 val reveal = remember { BringIntoViewRequester() }
@@ -76,7 +77,7 @@ internal fun AssistantExpansion(expanded: Boolean, content: @Composable () -> Un
                 Column(Modifier.padding(4.dp).bringIntoViewRequester(reveal)) {
                     choices.forEach { (id, text) -> key(id) { PRow(text, { expanded = false; onChoose(id) }, Modifier.testTag("$tag:$id"), selected = text == selected) } }
                 }
-            }
+            } }
         }
     }
 }

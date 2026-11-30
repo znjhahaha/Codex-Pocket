@@ -47,7 +47,8 @@ impl std::fmt::Display for StartFailure {
 impl std::error::Error for StartFailure {}
 
 /// The Host must validate model availability and project authorization. The
-/// coordinator registers only the finite Assistant tools and is read-only.
+/// coordinator registers the finite Assistant tools. Native permissions follow
+/// Settings independently of the task's directory/write authorization.
 #[derive(Clone, Debug)]
 pub struct StartRequest {
     pub operation_id: String,

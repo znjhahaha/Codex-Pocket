@@ -3,6 +3,7 @@ package dev.codexpocket.app
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -36,7 +37,7 @@ class StashCaptureActivity : ComponentActivity() {
                     startActivity(Intent(this, MainActivity::class.java).putExtra(MainActivity.OPEN_STASH, id)
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
                     finish()
-                })
+                }, startAsTodo = intent?.getBooleanExtra(TODO, false) == true)
             } }
         }
     }
@@ -45,6 +46,9 @@ class StashCaptureActivity : ComponentActivity() {
 
     @Suppress("DEPRECATION")
     private fun sharedContent(intent: Intent?): SharedContent {
+        // Text selected in another app arrives as the selection itself.
+        if (intent?.action == Intent.ACTION_PROCESS_TEXT)
+            return SharedContent(intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString().orEmpty().take(200_000), emptyList())
         if (intent?.action !in setOf(Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE)) return SharedContent("", emptyList())
         val subject = intent?.getStringExtra(Intent.EXTRA_SUBJECT).orEmpty()
         val text = intent?.getStringExtra(Intent.EXTRA_TEXT).orEmpty().take(200_000)
@@ -56,9 +60,11 @@ class StashCaptureActivity : ComponentActivity() {
     }
 
     companion object {
-        fun intent(context: Context) = Intent(context, StashCaptureActivity::class.java)
-            .setAction(ACTION).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
+        /** [todo] opens the sheet ready to write to-dos. */
+        fun intent(context: Context, todo: Boolean = false) = Intent(context, StashCaptureActivity::class.java)
+            .setAction(ACTION).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK).putExtra(TODO, todo)
         const val ACTION = "dev.codexpocket.app.STASH_CAPTURE"
+        const val TODO = "dev.codexpocket.app.STASH_TODO"
 
         /** The launcher's long-press entry. Dynamic, so every build variant points at its own package. */
         fun publishShortcut(context: Context) {
@@ -89,6 +95,72 @@ class StashWidgetProvider : AppWidgetProvider() {
         val open = PendingIntent.getActivity(context, 0, StashCaptureActivity.intent(context), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         ids.forEach { id ->
             manager.updateAppWidget(id, RemoteViews(context.packageName, R.layout.widget_stash).apply { setOnClickPendingIntent(R.id.stash_widget, open) })
+        }
+    }
+}
+
+/**
+ * The notes on the home screen: the line a thought is written into, and under it the latest ones still open. A tap on
+ * the line opens the quick capture; a tap on a note opens it in Pocket. Redrawn whenever the notes change.
+ */
+class StashInboxWidgetProvider : AppWidgetProvider() {
+    override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
+        val stash = (context.applicationContext as? PocketApplication)?.stash
+        render(context, manager, ids, stash?.store?.notes?.value.orEmpty(), stash?.store?.loaded?.value == true)
+    }
+
+    companion object {
+        private val lines = intArrayOf(R.id.stash_inbox_note1, R.id.stash_inbox_note2, R.id.stash_inbox_note3)
+
+        fun canPin(context: Context) = runCatching { AppWidgetManager.getInstance(context).isRequestPinAppWidgetSupported }.getOrDefault(false)
+
+        /** Asks the launcher to place the widget; the launcher shows its own confirmation. */
+        fun pin(context: Context) = runCatching {
+            AppWidgetManager.getInstance(context).requestPinAppWidget(ComponentName(context, StashInboxWidgetProvider::class.java), null, null)
+        }.getOrDefault(false)
+
+        internal fun refresh(context: Context, notes: List<dev.codexpocket.app.data.StashNote>) {
+            runCatching {
+                val manager = AppWidgetManager.getInstance(context)
+                val ids = manager.getAppWidgetIds(ComponentName(context, StashInboxWidgetProvider::class.java))
+                if (ids.isNotEmpty()) render(context, manager, ids, notes, true)
+            }
+        }
+
+        /** The notes the widget shows: still open, pinned ones first, then the newest. */
+        internal fun shown(notes: List<dev.codexpocket.app.data.StashNote>) = notes.filter { it.status != dev.codexpocket.app.data.StashStatus.Done && !it.blank }
+            .sortedWith(compareByDescending<dev.codexpocket.app.data.StashNote> { it.pinned }.thenByDescending { it.id }).take(3)
+
+        /** A note on the widget: a list of to-dos is shown as the next one still to be done. */
+        internal fun label(note: dev.codexpocket.app.data.StashNote): String {
+            val next = dev.codexpocket.app.data.StashText.tasks(note.body).firstOrNull { !it.done }
+            return if (next != null && note.title.isBlank() && dev.codexpocket.app.data.StashText.onlyTasks(note.body)) "☐ ${next.text}" else note.displayTitle
+        }
+
+        private fun render(context: Context, manager: AppWidgetManager, ids: IntArray, notes: List<dev.codexpocket.app.data.StashNote>, loaded: Boolean) {
+            val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            val capture = PendingIntent.getActivity(context, 1, StashCaptureActivity.intent(context), flags)
+            // The request code keeps the to-do entry apart: extras alone do not make two intents different.
+            val todo = PendingIntent.getActivity(context, 2, StashCaptureActivity.intent(context, todo = true), flags)
+            val shown = shown(notes)
+            ids.forEach { id ->
+                val views = RemoteViews(context.packageName, R.layout.widget_stash_inbox)
+                views.setOnClickPendingIntent(R.id.stash_inbox_capture, capture)
+                views.setOnClickPendingIntent(R.id.stash_inbox, capture)
+                views.setOnClickPendingIntent(R.id.stash_inbox_todo, todo)
+                views.setViewVisibility(R.id.stash_inbox_empty, if (shown.isEmpty() && loaded) android.view.View.VISIBLE else android.view.View.GONE)
+                lines.forEachIndexed { index, line ->
+                    val note = shown.getOrNull(index)
+                    views.setViewVisibility(line, if (note == null) android.view.View.GONE else android.view.View.VISIBLE)
+                    if (note != null) {
+                        views.setTextViewText(line, label(note))
+                        // The request code is the note's number, so each line keeps its own intent.
+                        views.setOnClickPendingIntent(line, PendingIntent.getActivity(context, 100 + note.id, Intent(context, MainActivity::class.java)
+                            .putExtra(MainActivity.OPEN_STASH, note.id).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP), flags))
+                    }
+                }
+                manager.updateAppWidget(id, views)
+            }
         }
     }
 }

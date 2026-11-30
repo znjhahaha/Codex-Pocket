@@ -179,7 +179,7 @@ class StashLiveDeviceTest {
                 frames(30)
                 compose.onNodeWithTag("composer-input").assertTextEquals(expected)
                 assertTrue(expected.contains(note.marker))
-                assertTrue(expected.contains(note.body))
+                assertTrue(StashText.wire(expected) { titled }.contains(note.body))
                 val observeUntil = SystemClock.elapsedRealtime() + 2_000
                 do {
                     frames()

@@ -1,5 +1,39 @@
 use super::*;
 
+#[tokio::test]
+async fn rc83_tool_activity_reaches_stream_snapshot_and_retained_history_without_replay() {
+    let mut f = Fixture::new(false).await;
+    let snapshot = f.send("activity-browser").await;
+    let op = Fixture::op(&snapshot, "Coordinator");
+    let mapping = Fixture::mapping(&op);
+    let mut frames = f.actor.as_ref().unwrap().subscribe_stream();
+    f.io.emit(Value::Null, "item/started", &mapping, json!({"item":{
+        "id":"chrome","type":"mcpToolCall","server":"cua_repl","tool":"js","status":"inProgress",
+        "arguments":{"title":"读取 Chrome 窗口"}}}));
+    let live = f.read().await;
+    assert_eq!(Fixture::op(&live, "Coordinator")["activity"][0]["status"], "running");
+    let sent = drain(&mut frames);
+    let frame = sent.iter().find(|f| f["kind"] == "coordinator_activity").unwrap();
+    assert_eq!(frame["conversationId"], live["conversationId"]);
+    assert_eq!(frame["operationId"], op["id"]);
+    assert_eq!(frame["activity"][0]["label"], "读取 Chrome 窗口");
+    f.io.emit(Value::Null, "item/completed", &mapping, json!({"item":{
+        "id":"chrome","type":"mcpToolCall","server":"cua_repl","tool":"js","status":"completed",
+        "result":{"content":[{"type":"text","text":"Computer Use app approval timed out"}]}}}));
+    f.io.complete(&mapping, "电脑上的应用授权没有完成。");
+    let finished = f.read().await;
+    let activity = Fixture::op(&finished, "Coordinator")["activity"].clone();
+    assert_eq!(activity[0]["status"], "failed");
+    assert!(activity[0]["detail"].as_str().unwrap().contains("授权等待超时"));
+    f.stop().await;
+    let retained = retained::snapshot(&f.root.path().join("assistant"), &json!({})).unwrap();
+    assert_eq!(Fixture::op(&retained, "Coordinator")["activity"], activity);
+    f.start().await;
+    assert_eq!(Fixture::op(&f.read().await, "Coordinator")["activity"], activity);
+    assert_eq!(f.io.count("turn/start"), 1);
+    f.stop().await;
+}
+
 pub(super) fn finish_items(io: &Fake, mapping: &NativeMapping, items: Value) {
     let turn = json!({"id":mapping.turn_id,"status":"completed","items":items});
     *io.0.lock().unwrap().turns.get_mut(&mapping.thread_id).unwrap()

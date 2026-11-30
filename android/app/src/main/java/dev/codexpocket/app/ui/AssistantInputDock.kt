@@ -20,6 +20,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.codexpocket.app.data.*
@@ -120,6 +122,10 @@ internal fun rememberAssistantOutbox(composer: AssistantComposer, receipts: List
     return entries
 }
 
+/** The `#word` being typed at the end of the draft, if any: where the sign is and what follows it. It names a note. */
+internal fun assistantNoteQuery(draft: String): Pair<Int, String>? =
+    Regex("(?:^|\\s)#([^\\s#\\[\\]]{0,24})$").find(draft)?.let { match -> match.groups[1]!!.range.first - 1 to match.groupValues[1] }
+
 /** The `@word` being typed at the end of the draft, if any: its start and what follows the sign. */
 internal fun assistantMention(draft: String): Pair<Int, String>? =
     Regex("(?:^|\\s)@([^\\s@]*)$").find(draft)?.let { match -> match.groups[1]!!.range.first - 1 to match.groupValues[1] }
@@ -146,7 +152,8 @@ private fun AssistantDockChip(text: String, description: String, onClick: () -> 
  */
 @Composable
 internal fun AssistantInputDock(composer: AssistantComposer, state: AssistantUiState, workspaces: List<AssistantWorkspaceChoice>, canAct: Boolean,
-    connected: Boolean, act: (() -> AssistantAction) -> Unit, onTools: () -> Unit, toolsOpen: Boolean, modifier: Modifier = Modifier, models: List<NativeModel> = emptyList(), modelPanelVisible: Boolean = true) {
+    connected: Boolean, act: (() -> AssistantAction) -> Unit, onTools: () -> Unit, toolsOpen: Boolean, modifier: Modifier = Modifier, models: List<NativeModel> = emptyList(), modelPanelVisible: Boolean = true,
+    presenceNote: String? = null) {
     val snapshot = state.snapshot ?: AssistantSnapshot()
     val c = Pocket.colors
     val project = workspaces.firstOrNull { !it.isSubagent && it.selectionKey == composer.project }
@@ -157,9 +164,19 @@ internal fun AssistantInputDock(composer: AssistantComposer, state: AssistantUiS
     val mention = if (composer.target == null) assistantMention(composer.draft) else null
     val offered = mention?.let { (_, query) -> open.filter { query.isBlank() || title(it).contains(query, true) }.take(8) }.orEmpty()
     val files = composer.attachments.files
-    val canSend = connected && snapshot.enabled != null && !state.loading && state.readError == null && state.preparationFailure == null &&
-        snapshot.paused != true && snapshot.messageWaiting == null && (composer.draft.isNotBlank() || files.isNotEmpty()) && composer.sentId == null && !missingTarget
-    val note = when { snapshot.paused == true -> "助理已暂停"; !connected && LocalConnectionLoading.current -> "正在连接电脑 · 草稿已保存"; !connected -> "电脑离线 · 草稿已保存"; state.preparationFailure != null -> null; else -> snapshot.messageWaiting ?: snapshot.preparationWaiting }
+    // A note is named the way it is in a conversation: `#` offers the open ones, and the one chosen is a token in the draft.
+    val stashNotes = LocalStash.current?.store?.notes?.collectAsState()?.value.orEmpty()
+    val noteQuery = if (mention == null) assistantNoteQuery(composer.draft) else null
+    val offeredNotes = noteQuery?.let { (_, query) -> stashNotes.filter { it.status != StashStatus.Done && !it.blank &&
+        (query.isBlank() || it.displayTitle.contains(query, true) || it.id.toString().startsWith(query)) }.take(6) }.orEmpty()
+    // Sending is open whenever the assistant is known and nothing on the computer has to be put right by hand. A message
+    // written while it is getting ready, catching up or out of reach is kept in the outbox and leaves by itself.
+    // The one wait is a conversation that is being opened or created: until its first read there is nowhere to send to.
+    val opening = connected && state.loading && state.messages.isEmpty()
+    val canSend = snapshot.enabled != null && state.preparationFailure == null && snapshot.paused != true && !opening &&
+        (composer.draft.isNotBlank() || files.isNotEmpty()) && composer.sentId == null && !missingTarget
+    // Only what changes what sending will do is said here; the steps of getting ready are not.
+    val note = if (snapshot.paused == true) "助理已暂停，可在助理设置里恢复" else presenceNote
     val currentReply = snapshot.operations.lastOrNull { it.role == "Coordinator" &&
         (snapshot.conversationId == null || it.id == snapshot.activeCoordinatorOperationId) &&
         it.phase in setOf(AssistantOperationPhase.Running, AssistantOperationPhase.Unknown) }
@@ -188,6 +205,13 @@ internal fun AssistantInputDock(composer: AssistantComposer, state: AssistantUiS
                 }
             } }
         }
+        if (offeredNotes.isNotEmpty()) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).testTag("assistant-note-strip"),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            offeredNotes.forEach { note -> key(note.id) {
+                PPill("#${note.id} ${note.displayTitle.take(18)}", false, { composer.edit(composer.draft.substring(0, noteQuery!!.first) + StashText.reference(note) + " ") },
+                    Modifier.testTag("assistant-note:${note.id}"), leading = PocketIcons.Lightbulb)
+            } }
+        }
         PocketGlassSurface(Modifier.fillMaxWidth().testTag("assistant-composer-glass"), PocketRadii.panel, dense = true) {
             Column(Modifier.fillMaxWidth()) {
                 if (composer.target != null || project != null || files.isNotEmpty()) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
@@ -208,8 +232,14 @@ internal fun AssistantInputDock(composer: AssistantComposer, state: AssistantUiS
                 Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.Bottom) {
                     PIconButton(PocketIcons.Add, if (toolsOpen) "收起项目与附件" else "选择项目或添加附件", onTools, Modifier.testTag("assistant-tools"),
                         glyph = { PToggleGlyph(MotionGlyphs.PlusClose, toolsOpen, Modifier.size(20.dp)) })
-                    PTextField(composer.draft, composer::edit, Modifier.weight(1f).padding(horizontal = 4.dp, vertical = 11.dp).testTag("assistant-workspace-draft"),
-                        placeholder = "交办新目标，或继续聊", minLines = 1, maxLines = 5, bare = true)
+                    // The draft is a string kept with the conversation; the field also needs its caret, kept here while the two agree.
+                    var field by remember(composer.key) { mutableStateOf(TextFieldValue(composer.draft, TextRange(composer.draft.length))) }
+                    val shown = if (field.text == composer.draft) field else TextFieldValue(composer.draft, TextRange(composer.draft.length))
+                    Column(Modifier.weight(1f).heightIn(max = 136.dp).verticalScroll(rememberScrollState()).padding(horizontal = 4.dp, vertical = 11.dp)) {
+                        ReferenceEditor(shown, { next -> field = next; if (next.text != composer.draft) composer.edit(next.text) }, emptyList(),
+                            Modifier.fillMaxWidth().testTag("assistant-workspace-draft"),
+                            decorationBox = { inner -> Box { if (shown.text.isEmpty()) PText("交办新目标，或继续聊", style = Pocket.type.body, color = c.inkMuted); inner() } })
+                    }
                     if (replying || stopping) PIconButton(PocketIcons.StopCircle, if (stopping) "正在停止回复，等待确认" else "停止当前回复", {
                         stoppingReply = snapshot.activeCoordinatorOperationId
                         act { assistantConversationInterrupt(requireNotNull(snapshot.conversationId), requireNotNull(snapshot.activeCoordinatorOperationId)) }
@@ -257,6 +287,15 @@ internal fun AssistantToolsSheet(composer: AssistantComposer, workspaces: List<A
             if (project != null) Row(Modifier.fillMaxWidth().padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 PText(project.permissionStatus, Modifier.weight(1f).testTag("assistant-project-permission-status"), style = Pocket.type.caption, color = c.inkMuted)
                 PTextAction("重新核验项目权限", { onProjectSelected(project) }, Modifier.testTag("assistant-project-recheck"), enabled = canAct)
+            }
+            val notes = LocalStash.current?.store?.notes?.collectAsState()?.value.orEmpty().filter { it.status != StashStatus.Done && !it.blank }.take(4)
+            if (notes.isNotEmpty()) {
+                PDivider(Modifier.padding(vertical = 8.dp, horizontal = 10.dp))
+                PText("引用灵感（输入 # 也可以）", Modifier.padding(start = 10.dp, bottom = 2.dp).semantics { heading() }, style = Pocket.type.labelSmall, color = c.inkMuted)
+                notes.forEach { note -> key(note.id) {
+                    PRow(note.displayTitle, { composer.edit(composer.draft.trimEnd().let { if (it.isEmpty()) "" else "$it " } + StashText.reference(note) + " "); onDismiss() },
+                        Modifier.testTag("assistant-tools-note:${note.id}"), icon = PocketIcons.Lightbulb, subtitle = "#${note.id}")
+                } }
             }
             PDivider(Modifier.padding(vertical = 8.dp, horizontal = 10.dp))
             PText("附件", Modifier.padding(start = 10.dp, bottom = 2.dp).semantics { heading() }, style = Pocket.type.labelSmall, color = c.inkMuted)

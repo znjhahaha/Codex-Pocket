@@ -155,7 +155,7 @@ internal fun composerSuggestionGroups(trigger: ComposerTrigger, state: ComposerS
             note.displayTitle.contains(query, ignoreCase = true) || note.body.contains(query, ignoreCase = true)) }
             .sortedByDescending { it.updated }.take(6)
             .forEach { note -> candidates += ComposerSuggestion("stash:${note.id}", ComposerSuggestionGroup.Stash, "#${note.id} ${note.displayTitle}",
-                "${note.status.label} · 内容会随消息一起发出", token = StashText.reference(note).trimEnd()) }
+                "${note.status.label} · 内容会随消息一起发出", token = StashText.reference(note)) }
     }
     if (state.trigger == trigger && !state.loading && state.error == null) {
         state.data.forEach { value ->

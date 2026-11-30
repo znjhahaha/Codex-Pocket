@@ -148,7 +148,7 @@ class AssistantCollaborationUiTest {
 
     @Test fun glassFallbackKeepsChromeComposerAndDirectWorkEntryUsableWithoutMotion() {
         content(glass=true,preferences=PocketGlassPreferences(highContrast=true,batterySaver=true,animatorsEnabled=false)) {AssistantUiState(snapshot)}
-        compose.onNodeWithTag("assistant-header-glass").assertIsDisplayed()
+        compose.onNodeWithTag("assistant-title-menu").assertIsDisplayed()
         compose.onNodeWithTag("assistant-composer-glass").assertIsDisplayed()
         compose.scrollAssistantChatTo("assistant-work-open:task").assertIsDisplayed().performClick()
         assertEquals(listOf("managed" to "native"),opens)

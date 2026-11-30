@@ -114,7 +114,16 @@ data class PocketState(
 }
 
 /** Turns per history page. Busy agent turns carry hundreds of commands; at 20 one page measured 7.6MB. */
+/** Reads of the assistant's whole state asked for by its change notices are at least this far apart. */
+internal const val ASSISTANT_CHANGE_GAP_MILLIS = 1_500L
 internal const val HISTORY_FIRST_PAGE = 8
+/** How long the visible conversation waits before looking again; [pendingChecks] counts looks at one pending recovery. */
+internal fun conversationObserveDelay(first: Boolean, pending: Boolean, pendingChecks: Int): Long = when {
+    first -> 300
+    pending && pendingChecks <= 8 -> 250
+    pending -> 1_000
+    else -> 2_000
+}
 internal const val HISTORY_OLDER_PAGE = 10
 
 class PocketRepository(
@@ -259,6 +268,35 @@ class PocketRepository(
         }
         if(reconcile) reconcileAssistant()
     }
+    /** The assistant's page is in front. Behind it nothing shows the assistant's state. */
+    @Volatile private var assistantWatched = false
+    fun watchAssistant(watched: Boolean) { assistantWatched = watched }
+    private val assistantChangeGate = Any()
+    private var assistantChangeRead = 0L
+    private var assistantChangeTrailing: Job? = null
+    /**
+     * The computer says the assistant changed far more often than anything worth showing does, and each read brings
+     * its whole state over the same connection every other page reads through. So a change is read only while the
+     * assistant is on screen or a message is waiting to leave, and then not more often than
+     * [ASSISTANT_CHANGE_GAP_MILLIS]: the last change in a burst is still read, once the gap has passed.
+     */
+    private fun assistantChanged() {
+        val computer = pair?.computerId
+        if (!assistantWatched && AssistantOutbox(context.getSharedPreferences("assistant-drafts-v2", 0)).all()
+                .none { it.binding.computerId == computer && it.status == "waiting" }) return
+        synchronized(assistantChangeGate) {
+            val now = System.nanoTime() / 1_000_000
+            val wait = assistantChangeRead + ASSISTANT_CHANGE_GAP_MILLIS - now
+            if (assistantChangeRead == 0L || wait <= 0) { assistantChangeRead = now; loadAssistant(); return }
+            if (assistantChangeTrailing?.isActive == true) return
+            assistantChangeTrailing = scope.launch {
+                delay(wait)
+                synchronized(assistantChangeGate) { assistantChangeRead = System.nanoTime() / 1_000_000 }
+                loadAssistant()
+            }
+        }
+    }
+
     /** Any number of hints during a read share one read that starts after it; reads never run in parallel. */
     private fun reconcileAssistant() {
         synchronized(assistantReconcileGate) {
@@ -372,8 +410,8 @@ class PocketRepository(
                         !sameCatalogOwner -> null
                         else -> previous.modelError
                     },
-                    readError = if(snapshot.fresh == false && !liveWorkerCache) "助理状态暂未更新，显示上次读取结果" else null)
-                    .streamReconciled(previous.snapshot?.runtimeId, if(older || params.containsKey("taskId")) null else if(snapshot.fresh == false) -1 else streamMark),
+                    readError = if(snapshot.fresh == false && !liveWorkerCache) ASSISTANT_STALE_READ else null)
+                    .streamReconciled(previous.snapshot?.runtimeId, if(older || params.containsKey("taskId")) null else if(snapshot.fresh == false) -1 else streamMark, previous.snapshot),
                     // Publish the snapshot and its directory together; another scope's cached choices are never offered.
                     assistantModels = returnedModels ?: current.assistantModels.takeIf { sameCatalogOwner }.orEmpty())
             }
@@ -471,6 +509,13 @@ class PocketRepository(
                     outbox.settle(sendBinding.receiptKey(sendId), "rejected", reason)
             }
         }
+        // Nothing has gone out yet: a message written while the computer is out of reach waits on the phone
+        // under its own identity and leaves by itself once the assistant can be reached (reconcileAssistantOutbox).
+        if (sendId != null && sendBinding != null && (!_state.value.online || actionTransport == null || client == null)) {
+            outbox.retain(action.copy(commandId = sendId, composerBinding = sendBinding))
+            outbox.settle(sendBinding.receiptKey(sendId), "waiting", AssistantOutbox.WAITING_FOR_COMPUTER)
+            return@launch
+        }
         if(sendId!=null && (sendScope==null || !currentSend())) {rejectSendDraft();return@launch}
         if (!_state.value.online || client == null) {
             rejectSendDraft()
@@ -535,6 +580,10 @@ class PocketRepository(
                 actionParams = JsonObject(actionParams + ("runtimeId" to JsonPrimitive(runtime)))
             }
             val retainedWire = if (action.retry && sendBinding != null && sendId != null) outbox.messages(sendBinding).firstOrNull { it.commandId == sendId }?.wireParams else null
+            // The assistant cannot read the phone's notes either: a note the message names goes along, as it does in a conversation.
+            if (sendId != null && retainedWire == null) actionParams.string("message").let { message ->
+                stashWire(message).takeIf { it != message }?.let { actionParams = JsonObject(actionParams + ("message" to JsonPrimitive(it))) }
+            }
             val params=retainedWire ?: if(sendId!=null && action.attachments.isNotEmpty()) {
                 val inputs=prepareAssistantAttachments(context,action.attachments,::currentSend) {upload->
                     mutate("attachment/upload",upload,assistantSendScope=sendScope).asObject()
@@ -657,7 +706,7 @@ class PocketRepository(
         val computer = pair?.computerId ?: _state.value.computerId
         context.getSharedPreferences("assistant-drafts-v2", 0).edit().putString("selected-conversation:$computer", id).apply()
         _state.update { current -> current.copy(assistant = current.assistant.withoutStream().copy(
-            selectedConversationId = id, messages = emptyList(), nextBefore = null, historyPaged = false, loading = true,
+            selectedConversationId = id, messages = emptyList(), nextBefore = null, historyPaged = false, loading = true, liveCoordinatorActivity = emptyMap(), activityCursor = null,
             snapshot = current.assistant.snapshot?.copy(conversationId = id, activeCoordinatorOperationId = null),
             error = null, readError = null)) }
         return loadAssistant(automaticPrepare = false, explicitRead = true)
@@ -1335,6 +1384,9 @@ class PocketRepository(
                         stage = "connected"
                         connectionDiagnostics.record(generation, stage, "ready")
                         attempt = 0
+                        // What was written to the assistant while this computer was out of reach is sent now, whichever page is open.
+                        if (AssistantOutbox(context.getSharedPreferences("assistant-drafts-v2", 0)).all()
+                                .any { it.binding.computerId == currentPair.computerId && it.status == "waiting" }) loadAssistant()
                         launch {
                             for (notification in buffered) {
                                 val batch = mutableListOf(notification)
@@ -1422,7 +1474,7 @@ class PocketRepository(
                 } catch (cancelled: CancellationException) { throw cancelled }
                 catch (e: Exception) {
                     ownerContext.ensureActive()
-                    val failureStage = (transport as? PocketClient)?.backpressureSource ?: stage
+                    val failureStage = transport.failureSource ?: stage
                     connectionDiagnostics.record(generation, failureStage, transport.failureCode ?: (e as? WireException)?.code ?: "unknown", e)
                     val authorizationRequired = e is WireException && e.code in setOf("revoked", "unauthorized", "device_revoked", "authentication_failed")
                     if (client === transport) _state.update { it.copy(online = false, settingsFresh = false, connection = "Offline", connectionPhase = if (authorizationRequired) "authorization_required" else "recovering", connectionDetail = safeError(e), error = null,
@@ -1455,10 +1507,14 @@ class PocketRepository(
         var nextControlCheck=0L
         var checkedLink=-1L
         var first=true
+        var pendingChecks=0
         while (isActive && _state.value.selected?.key == key) {
-            // Opening a conversation connects it now; a queued recovery is
-            // usually ready within a second, so poll it faster than idle history.
-            delay(if (first) 300 else if (_state.value.conversationRecovery[key]?.pending == true) 1_000 else 2_000)
+            // Opening a conversation connects it now. A queued recovery is usually ready in a
+            // few hundred milliseconds, and each check is three small reads: look often at
+            // first, so the conversation is not left "restoring" for a second it does not need.
+            val pending=_state.value.conversationRecovery[key]?.pending == true
+            pendingChecks=if (pending) pendingChecks+1 else 0
+            delay(conversationObserveDelay(first, pending, pendingChecks))
             first=false
             var s = _state.value
             var chat = s.selected?.takeIf { it.key == key } ?: break
@@ -2865,7 +2921,8 @@ class PocketRepository(
             delay(500)
         }
             @Suppress("UNREACHABLE_CODE") null
-        } ?: throw PocketOperationException(PocketFailure.Runtime)
+        // The computer accepted the request and was asked for twenty seconds: this is not a lost connection.
+        } ?: throw PocketOperationException(if (mode == SessionMode.Cli) PocketFailure.CliNotStarted else PocketFailure.DesktopNotJoined)
     }
 
     fun create(runtime: RuntimeInfo, cwd: String) = create(SessionMode.from(runtime.source) ?: SessionMode.Desktop, cwd, runtime.id)
@@ -3527,7 +3584,7 @@ class PocketRepository(
                     put("runtimeId", chat.runtimeId); put("method", "turn/start"); put("preparedInput", edit.token)
                     put("params", buildJsonObject {
                         put("threadId", chat.key.nativeId); put("clientUserMessageId", UUID.randomUUID().toString())
-                        put("input", buildJsonArray { add(buildJsonObject { put("type", "text"); put("text", edit.text) }) })
+                        put("input", buildJsonArray { add(buildJsonObject { put("type", "text"); put("text", stashWire(edit.text)) }) })
                         s.nativeSettings.turnSelection(s.model, s.effort, s.mode, s.pendingSettings).forEach { (key, value) -> put(key, value) }
                     })
                 }
@@ -3863,6 +3920,9 @@ class PocketRepository(
         dropped.forEach { runCatching { attachmentFile(it).delete() } }
     }
 
+    /** This phone's notes, set by the stash service: a message that names one takes its words along. */
+    @Volatile var stashNote: ((Int) -> StashNote?)? = null
+    private fun stashWire(text: String) = stashNote?.let { StashText.wire(text, it) } ?: text
     private val _stashSent = MutableSharedFlow<StashSent>(extraBufferCapacity = 32)
     /** Messages accepted by Codex that name a note with `[Stash #N]`. */
     val stashSent: SharedFlow<StashSent> = _stashSent
@@ -4190,7 +4250,7 @@ class PocketRepository(
         val references = restoreReferenceDraft(text, draft.references)
         // The helper revalidates each typed reference against this runtime's current enabled catalog.
         val prepared = prepareReferenceInputs(references.text, references.spans)
-        if (prepared.text.isNotBlank()) input += buildJsonObject { put("type", "text"); put("text", prepared.text) }
+        if (prepared.text.isNotBlank()) input += buildJsonObject { put("type", "text"); put("text", stashWire(prepared.text)) }
         input += prepared.references
         for (attachment in attachments) {
             if (attachment.mime == "text/plain") {
@@ -4629,7 +4689,7 @@ class PocketRepository(
                 }
             }
             "codex/event" -> consumeEvent(notification.obj("params"))
-            "assistant/changed" -> loadAssistant()
+            "assistant/changed" -> assistantChanged()
             "assistant/stream" -> {
                 // Same ownership rule as quota/updated: a cancelled pipeline cannot feed the next connection.
                 val receiver = currentCoroutineContext()[Job] ?: return
@@ -5009,7 +5069,7 @@ class PocketRepository(
             require(text.isNotBlank() && text.length <= 1_000_000)
             val entry = _state.value.nativeQueue.firstOrNull { it.string("id") == id } ?: error("Queued message changed")
             // Preserve attachments and structured references when editing its text.
-            val input = listOf(buildJsonObject { put("type", "text"); put("text", text) }) + entry.array("input").filter { it.asObject().string("type") != "text" }
+            val input = listOf(buildJsonObject { put("type", "text"); put("text", stashWire(text)) }) + entry.array("input").filter { it.asObject().string("type") != "text" }
             checkedMutation(chat, "thread/queue/update", buildJsonObject { put("queuedSubmissionId", id); put("input", JsonArray(input)) })
             loadQueue(chat, generation)
         }

@@ -93,7 +93,7 @@ class AssistantWorkspaceTest {
         assertEquals("assistant/prepare",actions.single().method)
         compose.runOnIdle {state=state.copy(readError="无法读取助理历史")}
         compose.onNodeWithText("无法读取助理历史").assertExists()
-        compose.onNodeWithText("重试读取").performClick()
+        compose.onNodeWithText("再试一次").performClick()
         assertEquals("assistant/read",actions.last().method)
         compose.onAllNodesWithText(issue).assertCountEquals(1)
     }

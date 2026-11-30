@@ -41,13 +41,14 @@ private val AssistantReplyPresets = listOf(
     var personality by rememberSaveable {mutableStateOf(s?.personality.orEmpty())}
     var tone by rememberSaveable {mutableStateOf(s?.tone.orEmpty())}
     var catchphrase by rememberSaveable {mutableStateOf(s?.catchphrase.orEmpty())}
+    var permissionMode by rememberSaveable {mutableStateOf(s?.permissionMode ?: "ask")}
     var zone by rememberSaveable {mutableStateOf(s?.timezone ?: ZoneId.systemDefault().id)}
     var completed by rememberSaveable {mutableStateOf(s?.notifications?.completed ?: true)}
     var failed by rememberSaveable {mutableStateOf(s?.notifications?.failed ?: true)}
     var waiting by rememberSaveable {mutableStateOf(s?.notifications?.waitingUser ?: true)}
     var edited by rememberSaveable {mutableStateOf(listOf<String>())}
     fun edit(field: String) { if (field !in edited) edited=edited+field }
-    val draft=(s ?: AssistantSettings()).copy(personality=personality,tone=tone,catchphrase=catchphrase,timezone=zone,
+    val draft=(s ?: AssistantSettings()).copy(personality=personality,tone=tone,catchphrase=catchphrase,permissionMode=permissionMode,timezone=zone,
         notifications=AssistantNotifications(completed,failed,waiting))
     LaunchedEffect(s) {
         if (s!=null) {
@@ -55,6 +56,7 @@ private val AssistantReplyPresets = listOf(
                 if (s.personality==personality) add("personality")
                 if (s.tone==tone) add("tone")
                 if (s.catchphrase==catchphrase) add("catchphrase")
+                if (s.permissionMode==permissionMode) add("permission_mode")
                 if (s.timezone==zone) add("timezone")
                 if (s.notifications==draft.notifications) add("notifications")
             }
@@ -62,6 +64,7 @@ private val AssistantReplyPresets = listOf(
             if ("personality" !in edited) personality=s.personality
             if ("tone" !in edited) tone=s.tone
             if ("catchphrase" !in edited) catchphrase=s.catchphrase
+            if ("permission_mode" !in edited) permissionMode=s.permissionMode
             if ("timezone" !in edited) zone=s.timezone
             if ("notifications" !in edited) { completed=s.notifications.completed;failed=s.notifications.failed;waiting=s.notifications.waitingUser }
         }
@@ -70,6 +73,7 @@ private val AssistantReplyPresets = listOf(
         "personality" -> personality
         "tone" -> tone
         "catchphrase" -> catchphrase
+        "permission_mode" -> permissionMode
         "notifications" -> draft.notifications
         else -> zone
     } }
@@ -87,6 +91,18 @@ private val AssistantReplyPresets = listOf(
                 PText(if(state.snapshot?.enabled==null) "请先读取启用状态。" else "保存运行入口，发送消息时启动。",style=Pocket.type.bodySmall,color=c.inkMuted)
                 PButton("使用这个运行入口",{act {AssistantActions.enable(selected,initialFolder)}},Modifier.fillMaxWidth().testTag("assistant-enable"),
                     enabled=connected && state.snapshot?.enabled!=null && choices.any {it.id==selected} && !state.loading && state.error==null && !state.busy("assistant/enable"),haptic=PocketHaptic.Confirm)
+            }
+        }}
+        item {PSection("执行权限",Modifier.testTag("assistant-permissions")) {
+            Column(Modifier.padding(6.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
+                PSegmented(listOf("按需确认","完全访问"),if(permissionMode=="full_access") 1 else 0,{ index ->
+                    val mode=if(index==1) "full_access" else "ask"
+                    if(permissionMode!=mode) {permissionMode=mode;edit("permission_mode")}
+                },Modifier.testTag("assistant-permission-mode"))
+                PText(if(permissionMode=="full_access") "允许助理执行命令、读写文件和访问网络，不再逐次请求 Codex 执行确认。"
+                    else "由 Codex 在需要时请求执行确认。",style=Pocket.type.bodySmall)
+                PText("保存后用于后续回复和任务。",style=Pocket.type.bodySmall,color=c.inkMuted)
+                PText("应用访问授权会在手机上询问，不必回电脑。",style=Pocket.type.bodySmall,color=c.inkMuted)
             }
         }}
         item {AssistantPageHeading("角色与说话方式")}

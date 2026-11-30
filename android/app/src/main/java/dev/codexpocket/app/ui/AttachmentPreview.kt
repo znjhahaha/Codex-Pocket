@@ -108,7 +108,7 @@ internal fun AttachmentStrip(attachments: List<LocalAttachment>, fileFor: (Local
 }
 
 @Composable
-internal fun LocalImage(file: File, name: String, maxSide: Int, modifier: Modifier = Modifier) {
+internal fun LocalImage(file: File, name: String, maxSide: Int, modifier: Modifier = Modifier, crop: Boolean = false) {
     var failed by remember(file.path, maxSide) { mutableStateOf(false) }
     val bitmap by produceState<ImageBitmap?>(null, file.path, maxSide) {
         failed = false
@@ -125,7 +125,7 @@ internal fun LocalImage(file: File, name: String, maxSide: Int, modifier: Modifi
     }
     Box(modifier, contentAlignment = Alignment.Center) {
         val image = bitmap
-        if (image != null) Image(image, contentDescription = name, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+        if (image != null) Image(image, contentDescription = name, modifier = Modifier.fillMaxSize(), contentScale = if (crop) ContentScale.Crop else ContentScale.Fit)
         else if (failed) Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(8.dp)) {
             PIcon(PocketIcons.Image, null)
             PText(LocalContext.current.getString(R.string.delivery_image_unavailable), style = Pocket.type.caption)

@@ -35,6 +35,9 @@ pub(crate) struct CommandRecord {
     pub scope: Option<crate::admission::Scope>,
     #[serde(default)]
     pub method: Option<String>,
+    /// Same-generation request/reply correlation, never scope or durable authority.
+    #[serde(skip)]
+    pub request_thread: Option<String>,
 }
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -168,6 +171,7 @@ impl Evidence {
                             completed: r.completed,
                             scope: None,
                             method: None,
+                            request_thread: None,
                         },
                     )
                 })
@@ -308,6 +312,7 @@ impl Store {
                 record.reply = None;
                 record.scope = None;
                 record.method = None;
+                record.request_thread = None;
             }
             self.state.generation = generation.into();
         }
@@ -398,9 +403,13 @@ impl Store {
         let scope = self.request_scope(value);
         let receipt = self.state.reserve(id.clone(), value, false)?;
         if receipt.is_none() {
+            self.scope_before_request(value, scope.as_ref());
             let r = self.state.commands.get_mut(&id).unwrap();
             r.scope = scope;
             r.method = value["method"].as_str().map(str::to_owned);
+            r.request_thread = value["params"]["threadId"].as_str()
+                .filter(|t| !t.is_empty() && t.len() <= 256 && !t.contains('\0'))
+                .map(str::to_owned);
         }
         Ok(PreparedRequest {
             receipt,
@@ -730,6 +739,7 @@ impl Recovery {
                 completed: false,
                 scope: None,
                 method: None,
+                request_thread: None,
             },
         );
         Ok(None)

@@ -6,7 +6,16 @@ import androidx.compose.ui.text.*
 import androidx.compose.ui.text.input.*
 import dev.codexpocket.app.data.*
 
-internal data class EditorThreadLink(val link: ThreadTextLink, val title: String)
+/** [stash] is the note's number when the token is `[Stash #N]`: then [link] only carries its place in the text. */
+internal data class EditorThreadLink(val link: ThreadTextLink, val title: String, val stash: Int? = null)
+
+/** The notes named in [text] that this phone still has, as tokens; [held] is text that already belongs to something else. */
+internal fun stashEditorTokens(text: String, notes: List<StashNote>, held: List<IntRange>): List<EditorThreadLink> =
+    StashText.tokens(text) { id -> notes.firstOrNull { it.id == id }?.displayTitle }.mapNotNull { token ->
+        val note = notes.firstOrNull { it.id == token.id } ?: return@mapNotNull null
+        if (held.any { it.first < token.end && token.start <= it.last }) return@mapNotNull null
+        EditorThreadLink(ThreadTextLink(token.start, token.end, "", null), note.displayTitle, token.id)
+    }
 
 @Composable
 internal fun rememberThreadTitles(): (ThreadTextLink) -> String {

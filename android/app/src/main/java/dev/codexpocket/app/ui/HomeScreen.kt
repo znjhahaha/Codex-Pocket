@@ -89,9 +89,20 @@ internal fun ChatsHome(
         val projectStates = rememberSaveableStateHolder()
         Column(Modifier.fillMaxSize().padding(top = LocalHomeContentPadding.current.calculateTopPadding())) {
             HomeProjectChips(projects, project, selectProject, { showProjects = true })
-            projectStates.SaveableStateProvider(project?.id ?: "all-projects") {
-                HomeProjectSessions(s, project, runtimeFilter, onSelect, onNew, onRefresh, onPin, onArchive,
-                    onScrollState, onAttention, onClearProject = { selectProject(null) }, onEnsureDirectory = onEnsureDirectory)
+            // Another project's conversations rise into place under the row, so the change is seen to answer the choice.
+            val arrive = remember { androidx.compose.animation.core.Animatable(1f) }
+            val arriveMotion = rememberPocketMotion()
+            var arrived by remember { mutableStateOf(project?.id) }
+            LaunchedEffect(project?.id) {
+                if (arrived == project?.id) return@LaunchedEffect
+                arrived = project?.id
+                if (arriveMotion) { arrive.snapTo(0f); arrive.animateTo(1f, PocketMotion.enter()) }
+            }
+            Column(Modifier.weight(1f).fillMaxWidth().graphicsLayer { alpha = arrive.value; translationY = (1f - arrive.value) * 10.dp.toPx() }) {
+                projectStates.SaveableStateProvider(project?.id ?: "all-projects") {
+                    HomeProjectSessions(s, project, runtimeFilter, onSelect, onNew, onRefresh, onPin, onArchive,
+                        onScrollState, onAttention, onClearProject = { selectProject(null) }, onEnsureDirectory = onEnsureDirectory)
+                }
             }
         }
         if (showProjects) HomeProjectsSheet(projects, project, { showProjects = false }) {
@@ -182,7 +193,9 @@ private fun ColumnScope.HomeProjectSessions(
         Modifier.weight(1f).fillMaxWidth().testTag("chats-home"), state = listState,
         contentPadding = PaddingValues(top = 2.dp, bottom = LocalHomeContentPadding.current.calculateBottomPadding() + 24.dp),
     ) {
-        if (!s.online || showInitialLoading || s.directoryError != null) item(key = "home-state", contentType = "state") {
+        // While the connection is coming back by itself and the saved conversations are on screen, the header's mark is all that is said.
+        val quietRestore = s.restoringConnection && s.directoryError == null && chats.isNotEmpty()
+        if ((!s.online || showInitialLoading || s.directoryError != null) && !quietRestore) item(key = "home-state", contentType = "state") {
             HomeSyncState(s, onRetry = { onRefresh(search, archived, false) })
         }
         if (attentionCount > 0 && !archived && search.isBlank()) item(key = "home-attention", contentType = "attention") {

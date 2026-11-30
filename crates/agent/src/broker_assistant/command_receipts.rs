@@ -39,7 +39,7 @@ impl Broker {
                 .finish(
                     key,
                     Status::Accepted {
-                        native_result: value,
+                        native_result: retained(&value),
                     },
                     storage::now(),
                 )
