@@ -30,12 +30,13 @@ struct PocketRoot: View {
                 VStack(spacing: 20) { PocketMark(); Text("资料暂时无法打开").font(.title2.bold()); Text(failure); Button("重新打开") { model.storageError = nil; Task { await model.initialize() } }.buttonStyle(PocketButtonStyle(primary: true)) }.padding(30)
             } else {
                 TabView(selection: $model.tab) {
-                    NavigationStack { SessionsView() }
-                        .toolbar(model.selected == nil ? .visible : .hidden, for: .tabBar)
-                        .tabItem { Label("对话", systemImage: "bubble.left.and.bubble.right") }.tag(0)
-                    NavigationStack { StashHomeView() }.tabItem { Label("灵感", systemImage: "lightbulb") }.tag(1)
-                    NavigationStack { AssistantView() }.tabItem { Label("助理", systemImage: "bubble.left.and.text.bubble.right") }.tag(2)
-                    NavigationStack { SettingsView() }.tabItem { Label("设置", systemImage: "slider.horizontal.3") }.tag(3)
+                    Tab("对话", systemImage: "bubble.left.and.bubble.right", value: 0) {
+                        NavigationStack { SessionsView() }
+                            .toolbar(model.selected == nil ? .visible : .hidden, for: .tabBar)
+                    }
+                    Tab("灵感", systemImage: "lightbulb", value: 1) { NavigationStack { StashHomeView() } }
+                    Tab("助理", systemImage: "bubble.left.and.text.bubble.right", value: 2) { NavigationStack { AssistantView() } }
+                    Tab("设置", systemImage: "slider.horizontal.3", value: 3) { NavigationStack { SettingsView() } }
                 }
             }
         }.pocketScreen()

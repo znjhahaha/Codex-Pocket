@@ -1,0 +1,26 @@
+# Native Liquid Glass
+
+The iPhone app uses the system's navigation layer: four SwiftUI `Tab` destinations in `TabView`, native navigation toolbars, menus and sheets. On iOS 26 the SDK supplies Liquid Glass to these components. Chat hides the main tab bar while reading a conversation, and restores it on return to the session list.
+
+`PocketGlass.swift` applies the native `glassEffect` to the conversation/assistant composer, Stash quick-capture bar and return-to-latest control. The input bars float with a margin around their rounded surface. The effect is not added to message bubbles, Markdown or note cards. Pocket's text, icons and adaptive colors remain the content layer.
+
+The app still supports iOS 18. Native navigation follows that system's style; custom floating bars fall back to regular material. Reduced transparency or increased contrast uses an opaque Pocket surface and visible border for custom controls. Native controls retain the system's accessibility adaptations.
+
+## Build and acceptance
+
+- [x] Select the installed Xcode 26.2 SDK in the iPhone job; keep minimum deployment target 18.0.
+- [x] Select iOS 26.2 explicitly rather than taking the first listed simulator.
+- [x] Use native tabs/toolbars and limited custom glass surfaces.
+- [ ] Run the complete app/UI suite on iOS 26.2 and inspect retained light/dark/keyboard screenshots.
+- [ ] Run the same binary's app tests and native-navigation smoke cases on iOS 18.5.
+
+The CI script `scripts/apple/test-ios.sh` produces separate `apple-tests.xcresult` and `apple-tests-compat.xcresult` bundles. `NativeChromeUITests` checks tab destinations and captures the floating controls with the keyboard present. This is a simulator rendering checkpoint; device accessibility and signed distribution remain separate acceptance work.
+
+## Primary references checked December 1, 2026
+
+- Apple: https://developer.apple.com/documentation/technologyoverviews/adopting-liquid-glass
+- Apple: https://developer.apple.com/documentation/swiftui/applying-liquid-glass-to-custom-views
+- Apple: https://developer.apple.com/documentation/swiftui/view/glasseffect(_:in:)
+- GitHub runner inventory: https://github.com/actions/runner-images/blob/main/images/macos/macos-15-Readme.md
+
+The runner inventory lists Xcode 26.2 with the iOS 26.2 SDK/runtime and the iOS 18.5 compatibility runtime. Native glass APIs are guarded at iOS 26.0 availability; no compatibility-design opt-out key is set.

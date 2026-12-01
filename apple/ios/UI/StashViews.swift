@@ -69,7 +69,7 @@ struct StashHomeView: View {
                             Button { capture() } label: { Image(systemName: "arrow.up.circle.fill").font(.system(size: 32)).frame(width: 44, height: 44) }.disabled(quick.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty).accessibilityLabel("保存灵感").accessibilityIdentifier("stash-save")
                         }.padding(10)
                     }
-                }.background(.regularMaterial)
+                }.pocketFloatingBar()
             }
             .navigationDestination(isPresented: Binding(get: { editing != nil || model.openNote != nil }, set: { if !$0 { editing = nil; model.openNote = nil } })) { if let id = editing ?? model.openNote { StashEditorView(noteID: id) } }
             .onChange(of: model.openCapture) { _, value in if value { model.openCapture = false; quick = "" } }

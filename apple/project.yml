@@ -3,7 +3,7 @@ options:
   bundleIdPrefix: dev.codexpocket
   deploymentTarget:
     iOS: "18.0"
-  xcodeVersion: "16.0"
+  xcodeVersion: "26.2"
   createIntermediateGroups: true
 packages:
   PocketCore:

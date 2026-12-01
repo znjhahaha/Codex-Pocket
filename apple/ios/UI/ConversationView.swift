@@ -64,7 +64,7 @@ struct ConversationView: View {
                 .onChange(of: model.timeline.items.last?.text) { _, _ in if restored, follow { proxy.scrollTo("bottom", anchor: .bottom) } }
                 .onChange(of: model.timeline.items.count) { _, _ in if restored, follow { proxy.scrollTo("bottom", anchor: .bottom) } }
                 .overlay(alignment: .bottomTrailing) {
-                    if !follow { Button { proxy.scrollTo("bottom", anchor: .bottom); follow = true; saveReading() } label: { Image(systemName: "arrow.down").padding(13).background(.regularMaterial, in: Circle()) }.padding(16).accessibilityLabel("回到最新消息") }
+                    if !follow { Button { proxy.scrollTo("bottom", anchor: .bottom); follow = true; saveReading() } label: { Image(systemName: "arrow.down").frame(width: 44, height: 44).pocketGlass(in: Circle(), interactive: true) }.buttonStyle(.plain).padding(16).accessibilityLabel("回到最新消息") }
                 }
         }.safeAreaInset(edge: .bottom, spacing: 0) { composer }
             .navigationTitle(model.selected?.title ?? "对话").navigationBarTitleDisplayMode(.inline)
@@ -137,7 +137,7 @@ struct ConversationView: View {
                 }
             }.padding(.horizontal, 10)
             if model.timeline.activeTurn != nil, !model.draft.isEmpty { Button("立即引导这一轮") { model.run("send") { try await model.send(steer: true) } }.font(.footnote).disabled(!model.canSend || !model.supports("turn/steer")) }
-        }.padding(.vertical, 8).background(.regularMaterial)
+        }.padding(.vertical, 8).pocketFloatingBar()
     }
 }
 

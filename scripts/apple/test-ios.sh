@@ -11,7 +11,17 @@ swift test --package-path apple/Packages/PocketCore
 python3 scripts/apple/stage-linux-runtime.py
 bash scripts/apple/build-transport.sh
 xcodegen generate --spec apple/project.yml
-device=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin); print(next(x["udid"] for k,v in d["devices"].items() if "iOS" in k for x in v if x.get("isAvailable") and "iPhone" in x["name"]))')
+select_device() {
+  xcrun simctl list devices available -j | python3 -c '
+import json,sys
+runtime = "com.apple.CoreSimulator.SimRuntime.iOS-" + sys.argv[1].replace(".", "-")
+devices = [d for d in json.load(sys.stdin)["devices"].get(runtime, []) if d.get("isAvailable") and d["name"].startswith("iPhone")]
+if not devices: sys.exit("Missing required iPhone simulator runtime: " + runtime)
+device = next((d for d in devices if d["name"] == "iPhone 16"), devices[0])
+print(device["udid"])
+' "$1"
+}
+device=$(select_device "${POCKET_IOS_SIMULATOR_RUNTIME:-26.2}")
 xcrun simctl bootstatus "$device" -b
 open -a Simulator
 xcodebuild -project apple/CodexPocket.xcodeproj -scheme CodexPocket \
@@ -19,3 +29,18 @@ xcodebuild -project apple/CodexPocket.xcodeproj -scheme CodexPocket \
   -parallel-testing-enabled NO \
   -derivedDataPath .local/apple-derived CODE_SIGNING_ALLOWED=NO \
   -resultBundlePath .local/apple-tests.xcresult test
+
+# The same SDK-built app must still run at the supported iOS 18 floor.
+# Keep this focused on app behavior and native chrome rather than rerunning
+# every domain and editor scenario already exercised above.
+if [ -n "${POCKET_IOS_COMPAT_RUNTIME:-}" ]; then
+  xcrun simctl shutdown "$device"
+  compatibility=$(select_device "$POCKET_IOS_COMPAT_RUNTIME")
+  xcrun simctl bootstatus "$compatibility" -b
+  xcodebuild -project apple/CodexPocket.xcodeproj -scheme CodexPocket \
+    -destination "platform=iOS Simulator,id=$compatibility" \
+    -parallel-testing-enabled NO \
+    -derivedDataPath .local/apple-derived CODE_SIGNING_ALLOWED=NO \
+    -only-testing:PocketAppTests -only-testing:PocketUITests/NativeChromeUITests \
+    -resultBundlePath .local/apple-tests-compat.xcresult test-without-building
+fi
