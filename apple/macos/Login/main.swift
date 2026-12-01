@@ -10,6 +10,7 @@ import ServiceManagement
             case "Enable": try service.register()
             case "Disable": try await service.unregister()
             case "Status": break
+            case "OpenSettings": SMAppService.openSystemSettingsLoginItems()
             default: throw LoginError.invalidAction
             }
             let status = service.status

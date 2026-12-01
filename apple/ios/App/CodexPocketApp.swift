@@ -11,7 +11,8 @@ struct CodexPocketApp: App {
         WindowGroup {
             PocketRoot().environmentObject(model)
                 .preferredColorScheme(appearance == "light" ? .light : appearance == "dark" ? .dark : nil)
-                .task { delegate.model = model; await model.initialize() }
+                .task { delegate.model = model; await model.initialize(); delegate.flushPending() }
+                .onChange(of: model.initialized) { _, ready in if ready { delegate.flushPending() } }
                 .onChange(of: scenePhase) { _, phase in Task { await model.setForeground(phase == .active) } }
                 .onOpenURL { url in model.run("deep-link") { try await model.route(url) } }
                 .onReceive(NotificationCenter.default.publisher(for: .pocketIntentDestination)) { _ in model.consumeIntentDestination() }

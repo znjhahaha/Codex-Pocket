@@ -55,14 +55,23 @@ pub struct CodexApp {
 pub fn codex_app() -> Result<CodexApp> {
     let team = option_env!("POCKET_CODEX_TEAM_ID").context("macos_codex_publisher_not_configured")?;
     ensure!(team.len() == 10 && team.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit()), "macos_codex_publisher_invalid");
-    let bundle = if let Some(path) = std::env::var_os("POCKET_CODEX_APP") {
+    if let Some(path) = std::env::var_os("POCKET_CODEX_APP") {
         let path = PathBuf::from(path);
         ensure!(path.is_absolute(), "macos_codex_app_path_invalid");
-        path
-    } else {
-        [home()?.join("Applications/Codex.app"), PathBuf::from("/Applications/Codex.app")]
-            .into_iter().find(|p| p.is_dir()).context("macos_codex_app_missing")?
-    }.canonicalize()?;
+        return verified_codex_bundle(&path,team);
+    }
+    // The official 26.1120.50957 DMG contains ChatGPT.app, whose signed bundle
+    // identifier remains com.openai.codex. A filename alone is never identity.
+    for directory in [home()?.join("Applications"),PathBuf::from("/Applications")] {
+        for name in ["ChatGPT.app","Codex.app"] {
+            if let Ok(app)=verified_codex_bundle(&directory.join(name),team){return Ok(app)}
+        }
+    }
+    anyhow::bail!("macos_codex_verified_app_missing")
+}
+
+fn verified_codex_bundle(bundle:&Path,team:&str)->Result<CodexApp> {
+    let bundle=bundle.canonicalize()?;
     let output = Command::new("/usr/bin/plutil").args(["-convert", "json", "-o", "-"]).arg(bundle.join("Contents/Info.plist")).output()?;
     ensure!(output.status.success() && output.stdout.len() <= 65536, "macos_codex_metadata_unavailable");
     let info: serde_json::Value = serde_json::from_slice(&output.stdout)?;
@@ -70,11 +79,13 @@ pub fn codex_app() -> Result<CodexApp> {
     let executable = info["CFBundleExecutable"].as_str().filter(|s| !s.is_empty() && !s.contains(['/', '\\']) && *s != "." && *s != "..")
         .context("macos_codex_executable_invalid")?;
     let requirement = format!("anchor apple generic and identifier \"com.openai.codex\" and certificate leaf[subject.OU] = \"{team}\"");
-    let status = Command::new("/usr/bin/codesign").args(["--verify", "--strict", "-R", &requirement]).arg(&bundle)
+    let status = Command::new("/usr/bin/codesign").args(["--verify", "--deep", "--strict", "-R", &requirement]).arg(&bundle)
         .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status()?;
     ensure!(status.success(), "macos_codex_signature_invalid");
     let executable = bundle.join("Contents/MacOS").join(executable).canonicalize()?;
-    let cli = bundle.join("Contents/Resources/codex").canonicalize()?;
+    // This is the executable selected by module 29805/P in the Mac bootstrap,
+    // also present in the downloaded DMG. Do not select the shell wrapper.
+    let cli = bundle.join("Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex").canonicalize()?;
     ensure!(executable.starts_with(&bundle) && cli.starts_with(&bundle) && executable.is_file() && cli.is_file(), "macos_codex_bundle_layout_unsupported");
     let version = info["CFBundleShortVersionString"].as_str().context("macos_codex_version_missing")?.to_owned();
     Ok(CodexApp { bundle, executable, cli, version })

@@ -5,6 +5,7 @@ import WidgetKit
 @MainActor
 final class PocketModel: ObservableObject {
     @Published var computers: [PairedComputer] = []
+    @Published var devices: [PairedDevice] = []
     @Published var computer: PairedComputer?
     @Published var online = false
     @Published var connectingSince: Date?
@@ -48,6 +49,8 @@ final class PocketModel: ObservableObject {
     var draftTask: Task<Void, Never>?
     var assistantDraftTask: Task<Void, Never>?
     var bufferedEvents: [JSON] = []
+    var liveTurns: Set<String> = []
+    var historySource: HistorySource = .persisted
     var foreground = true
     var directoryQuery = ""
     var directoryArchived = false
@@ -56,10 +59,17 @@ final class PocketModel: ObservableObject {
     var assistantLoading = false
     var resumedHandoffs: Set<String> = []
     var notificationToken: String?
-    var pendingPush: String?
+    var pendingPush: PendingPushRoute?
     var lastAssistantFailure: Date?
     var testFixture = false
     var pendingSettings = false
+    var draftRevision: UInt64 = 0
+    var assistantDraftRevision: UInt64 = 0
+    var reconcilingEdit = false
+    @Published var initialized = false
+    var pushRegistering = false
+    var nextPushAttempt: [String: Date] = [:]
+    var routesReadAt = Date.distantPast
 
     struct MessageEdit {
         var item: TimelineItem
@@ -67,6 +77,12 @@ final class PocketModel: ObservableObject {
         var preparation: JSON
         var reverted = false
         var scope: String
+        var runtimeID: String = ""
+        var phase: EditPhase = .prepared
+        var revertCommandID: String?
+        var sendCommandID: String?
+        var requiresStatus = false
+        var canSubmit: Bool { !requiresStatus && (phase == .prepared || phase == .reverted) }
     }
     var unresolved: Bool { outbox.contains { $0.state.unresolved && ($0.scope == selected?.id || $0.scope == "global") } }
     var selectedRuntime: Runtime? { runtimes.first { $0.id == selected?.runtimeID } }
@@ -99,19 +115,24 @@ final class PocketModel: ObservableObject {
     func initialize() async {
         do {
             #if DEBUG
-            if ProcessInfo.processInfo.arguments.contains("--ui-fixture") { try await initializeFixture(); return }
+            if ProcessInfo.processInfo.arguments.contains("--ui-fixture") { try await initializeFixture(); initialized = true; return }
             #endif
             store = try AppStorageLocation.store()
             computers = try KeychainStore.load()
             notes = try await store!.notes()
             let selectedID = UserDefaults.standard.string(forKey: "selected-computer")
             if let chosen = computers.first(where: { $0.id == selectedID }) ?? computers.first { try await chooseComputer(chosen) }
+            initialized = true
         } catch { storageError = Self.friendly(error) }
     }
     func chooseComputer(_ next: PairedComputer) async throws {
         await stopConnection()
         await saveDrafts()
-        computer = next; selected = nil; timeline = Timeline(); assistant = AssistantState(); access = [:]
+        selection &+= 1
+        computer = next; selected = nil; timeline = Timeline(); assistant = AssistantState(); access = [:]; devices = []
+        edit = nil; liveTurns = []; bufferedEvents = []; historyLoading = false
+        draft = ""; draftRevision = 0; assistantDraft = ""; assistantDraftRevision = 0
+        attachmentInputs = []; attachmentNames = []
         UserDefaults.standard.set(next.id, forKey: "selected-computer")
         if let store {
             chats = try await store.get([Chat].self, bucket: "chats", key: next.id) ?? []
@@ -120,6 +141,7 @@ final class PocketModel: ObservableObject {
             assistant = try await store.get(AssistantState.self, bucket: "assistant", key: next.id) ?? AssistantState()
             assistant.raw["fresh"] = false
             assistantDraft = try await store.get(String.self, bucket: "draft", key: assistantScope) ?? ""
+            assistantDraftRevision = try await store.get(UInt64.self, bucket: "draftRevision", key: assistantScope) ?? 0
             try await store.recoverInterrupted(computer: next.id)
             outbox = try await store.outbox(computer: next.id)
         }
@@ -143,7 +165,10 @@ final class PocketModel: ObservableObject {
         let remaining = computers.filter { $0.id != saved.id }
         try KeychainStore.save(remaining); computers = remaining
         if computer?.id == saved.id {
-            await stopConnection(); computer = nil; chats = []; selected = nil; timeline = Timeline(); assistant = AssistantState()
+            await saveDrafts(); await stopConnection(); selection &+= 1
+            computer = nil; chats = []; selected = nil; timeline = Timeline(); assistant = AssistantState(); devices = []
+            edit = nil; draft = ""; assistantDraft = ""; outbox = []; capabilities = []; liveTurns = []
+            attachmentInputs = []; attachmentNames = []; historyLoading = false
             if let next = remaining.first { try await chooseComputer(next) }
         }
     }
@@ -161,6 +186,7 @@ final class PocketModel: ObservableObject {
         }
     }
     func stopConnection() async {
+        edit?.requiresStatus = true
         generation &+= 1; connectionTask?.cancel(); connectionTask = nil; pollingTask?.cancel(); pollingTask = nil
         let old = connection; connection = nil; online = false; approvals = []; access = [:]
         await old?.disconnect()
@@ -173,12 +199,14 @@ final class PocketModel: ObservableObject {
     func connectionLoop() async {
         var attempts = 0
         while !Task.isCancelled, foreground, let paired = computer {
+            edit?.requiresStatus = true
             generation &+= 1; let ticket = generation, client = WireConnection(); connection = client
             do {
                 try await client.connect(config: paired.config)
                 let hello = try await client.request(method: "hello", params: paired.hello, commandID: nil)
                 guard generation == ticket, !Task.isCancelled else { throw CancellationError() }
                 try paired.verifyHello(hello)
+                try persistRouteDirectory(hello, computerID: paired.id); routesReadAt = Date()
                 runtimes = hello["runtimes"].array.map(Runtime.init)
                 capabilities = Set(hello["capabilities"].array.map(\.string)); access = [:]
                 try await synchronize(); online = true; connectingSince = nil; attempts = 0
@@ -221,10 +249,11 @@ final class PocketModel: ObservableObject {
         while ticket == generation, foreground, !Task.isCancelled {
             do {
                 if tick % 5 == 0 { try await loadChats(); try await reconcileCommands() }
+                if Date().timeIntervalSince(routesReadAt) >= 60 { try await refreshRouteDirectory() }
                 if supports("assistant.v1") { try await loadAssistant(); try await drainAssistant() }
                 if selected != nil, !historyLoading, tick % 3 == 0 { try await refreshSelected() }
                 if let token = notificationToken { try await registerPush(token) }
-                if let event = pendingPush { try await resolvePush(event) }
+                if pendingPush != nil { try await routePendingPush() }
             } catch is CancellationError { return }
             catch PocketError.staleConnection { return }
             catch { /* The foreground connection keeps reading; a delayed reply is not an alarm. */ }
@@ -234,10 +263,18 @@ final class PocketModel: ObservableObject {
     }
     func synchronize() async throws {
         guard !syncing else { return }; syncing = true; defer { syncing = false }
-        let value = try await read("sync", ["cursors": .object(cursors.mapValues(\.json))])
+        let before = cursors
+        let value = try await read("sync", ["cursors": .object(before.mapValues(\.json))])
         for envelope in value["events"].array { try await consumeEvent(envelope) }
         for (runtime, raw) in value["cursors"].object {
-            if !raw["epoch"].string.isEmpty { cursors[runtime] = EventCursor(epoch: raw["epoch"].string, sequence: raw["sequence"].int) }
+            guard !raw["epoch"].string.isEmpty else { continue }
+            let incoming = EventCursor(epoch: raw["epoch"].string, sequence: raw["sequence"].int)
+            if let current = cursors[runtime], current.epoch == incoming.epoch, current.sequence > incoming.sequence { continue }
+            if let current = cursors[runtime], current.epoch != incoming.epoch {
+                guard current == before[runtime] else { continue }
+                if selected?.runtimeID == runtime { liveTurns = [] }
+            }
+            cursors[runtime] = incoming
         }
         approvals = value["pendingRequests"].array.compactMap(PendingApproval.init)
         if let computer, let store { try await store.put(cursors, bucket: "cursors", key: computer.id) }
@@ -251,6 +288,7 @@ final class PocketModel: ObservableObject {
         case "pocket/resync": try await synchronize(); if selected != nil { try await loadHistory() }
         case "runtimes/changed": runtimes = notification["params"]["data"].array.map(Runtime.init); access = [:]; try await loadChats()
         case "thread/access/changed": access = [:]; if selected != nil { try await refreshAccess() }
+        case "devices/revoked": try await deviceRevoked(notification["params"]["deviceId"].string)
         default: break
         }
     }
@@ -272,7 +310,14 @@ final class PocketModel: ObservableObject {
                 guard bufferedEvents.count < 512 else { throw PocketError.protocolFailure("history_backpressure") }
                 bufferedEvents.append(envelope)
             }
-            else { timeline.apply(event); if let store { try await store.put(timeline, bucket: "timeline", key: selected.id) } }
+            // A native snapshot may already include an event still queued on the transport.
+            if timeline.cursor?.epoch != incoming.epoch || (timeline.cursor?.sequence ?? 0) < incoming.sequence {
+                let turn = params["turnId"].optionalString ?? params["turn"]["id"].string
+                if !turn.isEmpty { liveTurns.insert(turn) }
+                timeline.apply(event)
+                timeline.cursor = incoming
+            }
+            if let store { try await store.put(timeline, bucket: "timeline", key: selected.id) }
             if event["method"].string == "thread/queue/changed" { try await loadQueue() }
         }
         if !event["id"].isNull, let approval = PendingApproval(wrapper: envelope), !approvals.contains(where: { $0.id == approval.id }) { approvals.append(approval) }

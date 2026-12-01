@@ -194,7 +194,7 @@ pub fn open_manager(state:&Path,background:bool)->Result<Command> {
     Ok(command)
 }
 pub fn login(action:&str)->Result<Value> {
-    ensure!(["Status","Enable","Disable"].contains(&action),"macos_login_action_invalid");
+    ensure!(["Status","Enable","Disable","OpenSettings"].contains(&action),"macos_login_action_invalid");
     let app=bundle()?;verify_bundle(&app)?;
     let mut command=Command::new(app.join("Contents/MacOS/pocket-login"));command.arg(action);
     Ok(serde_json::from_slice(&process::run_bounded(command,20)?)?)

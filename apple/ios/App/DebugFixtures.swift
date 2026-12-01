@@ -23,7 +23,7 @@ extension PocketModel {
         models = [NativeModel(["id": "model", "model": "fixture-model", "displayName": "测试模型", "description": "仅供界面测试", "supportedReasoningEfforts": [["reasoningEffort": "medium"], ["reasoningEffort": "high"]], "defaultReasoningEffort": "medium", "serviceTiers": ["fast"]])]
         modes = [["mode": "plan"]]; settings = SendSettings(model: "fixture-model", effort: "medium")
         assistant.read(["enabled": true, "ready": true, "fresh": true, "acceptingMessages": true, "runtimeId": "assistant-runtime", "scopeId": "assistant", "conversationId": "main", "settings": ["personality": "可靠、细心的项目伙伴", "tone": "直接、自然", "timezone": "Asia/Shanghai"], "messages": [["id": "u1", "role": "User", "text": "帮我整理今天的工作，先看 Pocket 的进展。"], ["id": "a1", "role": "Assistant", "text": "今天先把最影响体验的两件事做好。\n\n- 检查消息断线后是否保留\n- 走一遍灵感录入和待办勾选\n\n我会按这个顺序推进，需要你决定时再来问。"]], "tasks": [["id": "task", "prompt": "检查 Pocket 的日常使用流程", "status": "running", "detail": "正在检查消息与草稿"]], "operations": [], "schedules": [], "artifacts": [], "memories": [["id": "m1", "text": "先让日常流程顺手，再增加设置。"]]])
-        if screen == "chat" || screen == "approval" {
+        if screen == "chat" || screen == "approval" || screen == "markdown" {
             selected = chat
             timeline.snapshot([["id": "turn", "status": "completed", "items": [
                 ["id": "u", "type": "userMessage", "content": [["type": "text", "text": "把待办的点击范围改一下，文字点开笔记，方框只负责勾选。"]]],
@@ -31,6 +31,11 @@ extension PocketModel {
                 ["id": "f", "type": "fileChange", "status": "completed", "changes": [["path": "StashCard.swift", "diff": "@@ -12,2 +12,2 @@\n- onTapGesture { toggleTask() }\n+ onTapGesture { openNote() }"]]],
                 ["id": "a", "type": "agentMessage", "text": "已经分开了两个点击区域。\n\n**方框**勾选待办，**文字**打开笔记。长按仍然选择整张卡片。\n\n```swift\nButton(action: toggleTask) {\n    TaskCheckbox(done: task.done)\n}\n```"]
             ]]])
+            if screen == "markdown" {
+                timeline.snapshot([["id": "markdown-turn", "status": "completed", "items": [
+                    ["id": "markdown-answer", "type": "agentMessage", "text": "## 这次改动\n标题下面的说明保留为正文，**重点**与 `代码` 都可以选中。\n\n| 操作 | 结果 |\n| :--- | :--- |\n| 点击方框 | 勾选待办 |\n| 点击文字 | 打开笔记 |\n| 长按卡片 | 选择多个 |\n\n- [x] 保留原来的手势\n- [ ] 在手机上走一遍\n\n> 先把日常使用做顺手。\n\n```swift\n// Keep actions separate\nlet title = \"Pocket\"\nButton(action: toggleTask) {\n    TaskCheckbox(done: task.done)\n}\n```"]
+                ]]])
+            }
             if screen == "approval", let approval = PendingApproval(wrapper: ["runtimeId": "runtime", "event": ["id": 7, "method": "item/commandExecution/requestApproval", "params": ["threadId": "thread", "command": "swift test", "reason": "运行修改后的领域测试。", "cwd": "/Users/pocket/Projects/Pocket"]]]) { approvals = [approval] }
         }
         if screen == "stash" { tab = 1 }

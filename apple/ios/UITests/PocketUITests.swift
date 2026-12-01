@@ -56,4 +56,26 @@ final class PocketUITests: XCTestCase {
         let app = launch("settings")
         capture("10-settings", app: app)
     }
+    func testRichMarkdownRemainsReadable() {
+        let app = launch("markdown")
+        XCTAssertTrue(app.textViews["conversation-composer"].waitForExistence(timeout: 5))
+        capture("11-markdown-code", app: app)
+        app.swipeDown(); app.swipeDown()
+        XCTAssertTrue(app.staticTexts["这次改动"].exists)
+        XCTAssertTrue(app.staticTexts["点击方框"].exists)
+        capture("12-markdown-table", app: app)
+    }
+    func testTutorialScenesAndCompletion() {
+        let app = launch("settings")
+        let entry = app.staticTexts["使用教程"]
+        for _ in 0..<6 { if entry.isHittable { break }; app.swipeUp() }
+        XCTAssertTrue(entry.isHittable); entry.tap()
+        XCTAssertTrue(app.staticTexts["把电脑带在身边"].waitForExistence(timeout: 5))
+        capture("13-tutorial-pairing", app: app)
+        for _ in 0..<6 { app.buttons["继续"].tap() }
+        XCTAssertTrue(app.buttons["开始使用"].waitForExistence(timeout: 5))
+        capture("14-tutorial-capture", app: app)
+        app.buttons["开始使用"].tap()
+        XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 5))
+    }
 }

@@ -23,25 +23,41 @@ extension PocketModel {
     func open(_ chat: Chat) async throws {
         await saveDrafts(); selection &+= 1; let ticket = selection
         selected = chat; timeline = Timeline(); nextTurns = .null; queue = []; models = []; modes = []; edit = nil; historyLoading = true
+        liveTurns = []; bufferedEvents = []
         pendingSettings = false
         attachmentInputs = []; attachmentNames = []; historyError = nil
         if let store {
             let cached = try await store.get(Timeline.self, bucket: "timeline", key: chat.id)
+            let savedDraft = try await store.get(String.self, bucket: "draft", key: chat.id) ?? ""
+            let savedRevision = try await store.get(UInt64.self, bucket: "draftRevision", key: chat.id) ?? 0
+            let savedSettings = try await store.get(SendSettings.self, bucket: "settings", key: chat.id) ?? SendSettings()
+            let inputs = try await store.get([JSON].self, bucket: "attachments", key: chat.id) ?? []
+            let names = try await store.get([String].self, bucket: "attachmentNames", key: chat.id) ?? []
+            let saved = try await store.get(JSON.self, bucket: "edit", key: chat.id)
             guard ticket == selection else { return }
             timeline = cached ?? Timeline()
-            draft = try await store.get(String.self, bucket: "draft", key: chat.id) ?? ""
-            settings = try await store.get(SendSettings.self, bucket: "settings", key: chat.id) ?? SendSettings()
-            attachmentInputs = try await store.get([JSON].self, bucket: "attachments", key: chat.id) ?? []
-            attachmentNames = try await store.get([String].self, bucket: "attachmentNames", key: chat.id) ?? []
-            if let saved = try await store.get(JSON.self, bucket: "edit", key: chat.id), !saved.isNull {
+            liveTurns.formUnion(timeline.observedTurns ?? Set(timeline.items.filter { !$0.complete }.map(\.turnID)))
+            for envelope in bufferedEvents {
+                let raw = envelope["cursor"].isNull ? envelope : envelope["cursor"]
+                if timeline.cursor?.epoch != raw["epoch"].string || (timeline.cursor?.sequence ?? 0) < raw["sequence"].int {
+                    timeline.apply(envelope["event"])
+                    timeline.cursor = EventCursor(epoch: raw["epoch"].string, sequence: raw["sequence"].int)
+                }
+            }
+            draft = savedDraft; draftRevision = savedRevision; settings = savedSettings
+            attachmentInputs = inputs; attachmentNames = names
+            if let saved, !saved.isNull {
                 let item = TimelineItem(turnID: saved["turnId"].string, raw: saved["item"])
-                edit = MessageEdit(item: item, text: saved["text"].string, preparation: saved["preparation"], reverted: saved["reverted"].bool, scope: chat.id)
+                edit = MessageEdit(item: item, text: saved["text"].string, preparation: saved["preparation"], reverted: saved["reverted"].bool, scope: chat.id,
+                                   runtimeID: saved["runtimeId"].optionalString ?? chat.runtimeID,
+                                   phase: EditPhase(rawValue: saved["phase"].string) ?? (saved["reverted"].bool ? .reverted : .prepared),
+                                   revertCommandID: saved["revertCommandId"].optionalString, sendCommandID: saved["sendCommandId"].optionalString, requiresStatus: true)
             }
         }
         guard ticket == selection else { return }; historyLoading = false
         if online { try await refreshSelected() }
     }
-    func closeChat() async { await saveDrafts(); selection &+= 1; selected = nil; timeline = Timeline(); edit = nil }
+    func closeChat() async { await saveDrafts(); selection &+= 1; selected = nil; timeline = Timeline(); edit = nil; historyLoading = false; bufferedEvents = []; liveTurns = [] }
     func refreshSelected() async throws {
         guard let chat = selected else { return }
         try await loadHistory()
@@ -53,42 +69,29 @@ extension PocketModel {
             }
         }
         if supports("thread/access/read") { try await refreshAccess() }
+        if edit != nil { try await reconcileEdit() }
         if models.isEmpty { try await loadCatalog() }
         try await loadQueue()
     }
     func loadHistory(older: Bool = false) async throws {
-        guard let chat = selected, !historyLoading else { return }
-        let ticket = selection
+        guard let chat = selected, let transport = connection, !historyLoading else { return }
+        let ticket = selection, link = generation
         historyLoading = true; bufferedEvents = []; historyError = nil
         defer { if selection == ticket { historyLoading = false; bufferedEvents = [] } }
         do {
-            var params = chat.key.selector.merging(["limit": 30])
-            if older { guard !nextTurns.isNull else { return }; params["cursor"] = nextTurns }
-            let persisted = capabilities.contains("threads/history/read")
-            let reply: JSON
-            if persisted { reply = try await read("threads/history/read", params) }
-            else { reply = try await native("thread/read", ["threadId": .string(chat.key.thread), "includeTurns": true], runtime: chat.runtimeID) }
-            guard selection == ticket, selected?.id == chat.id else { return }
-            guard reply["thread"]["id"].string == chat.key.thread else { throw PocketError.protocolFailure("history_identity") }
-            let turns = persisted ? Array(reply["data"].array.reversed()) : reply["thread"]["turns"].array
-            let previousCount = timeline.items.count, previousCursor = nextTurns
-            var fresh = older ? timeline : Timeline()
-            fresh.snapshot(turns, older: older)
-            if !older {
-                // Keep previously paged turns before the first overlap.
-                if let first = turns.first?["id"].string, let index = timeline.items.firstIndex(where: { $0.turnID == first }) {
-                    fresh.items = Array(timeline.items.prefix(index)) + fresh.items
-                }
-            }
-            let watermark = reply["pocketCursor"]
-            for envelope in bufferedEvents {
-                let eventCursor = envelope["cursor"]
-                if !watermark.isNull, eventCursor["epoch"] == watermark["epoch"], eventCursor["sequence"].int > watermark["sequence"].int { fresh.apply(envelope["event"]) }
-            }
-            // A disk history read has no live cursor; re-read on the next beat rather than double-append deltas.
-            timeline = fresh
-            if older || previousCount == 0 || previousCursor.isNull { nextTurns = reply["nextCursor"] }
-            if let store { try await store.put(fresh, bucket: "timeline", key: chat.id) }
+            if older, nextTurns.isNull { return }
+            let runtime = runtimes.first { $0.id == chat.runtimeID && $0.online }
+            let source: HistorySource = older ? historySource : (runtime?.supports("thread/read") == true || !capabilities.contains("threads/history/read") ? .native : .persisted)
+            let page = try await HistoryReader.read(transport: transport, chat: chat, source: source,
+                                                   cursor: older ? nextTurns : .null,
+                                                   knownTurns: older ? [] : Set(timeline.items.map(\.turnID)),
+                                                   nativePaging: runtime?.supports("thread/turns/list") == true)
+            guard selection == ticket, generation == link, connection === transport, selected?.id == chat.id else { throw PocketError.staleConnection }
+            let merged = try HistoryMerge.apply(page, to: timeline, events: bufferedEvents, liveTurns: liveTurns, older: older)
+            timeline = merged.timeline; liveTurns = merged.liveTurns
+            if older || !merged.keptPrefix || historySource != page.source { nextTurns = page.next }
+            historySource = page.source
+            if let store { try await store.put(timeline, bucket: "timeline", key: chat.id) }
         } catch {
             if ticket == selection { historyError = Self.friendly(error) }
             throw error
@@ -151,33 +154,40 @@ extension PocketModel {
         queue = entries
     }
     func updateDraft(_ text: String) {
-        draft = text; draftTask?.cancel()
+        draft = text; draftRevision &+= 1; draftTask?.cancel()
         guard let scope = selected?.id, let store else { return }
+        let revision = draftRevision
         draftTask = Task {
-            do { try await Task.sleep(for: .milliseconds(200)); try await store.put(text, bucket: "draft", key: scope) }
+            do { try await Task.sleep(for: .milliseconds(200)); try await store.saveDraft(text, scope: scope, revision: revision) }
             catch is CancellationError {} catch { storageError = Self.friendly(error) }
         }
     }
     func updateAssistantDraft(_ text: String) {
-        assistantDraft = text; assistantDraftTask?.cancel(); let scope = assistantScope
+        assistantDraft = text; assistantDraftRevision &+= 1; assistantDraftTask?.cancel(); let scope = assistantScope
         guard let store else { return }
+        let revision = assistantDraftRevision
         assistantDraftTask = Task {
-            do { try await Task.sleep(for: .milliseconds(200)); try await store.put(text, bucket: "draft", key: scope) }
+            do { try await Task.sleep(for: .milliseconds(200)); try await store.saveDraft(text, scope: scope, revision: revision) }
             catch is CancellationError {} catch { storageError = Self.friendly(error) }
         }
     }
     func saveDrafts() async {
         draftTask?.cancel(); assistantDraftTask?.cancel()
         guard let store else { return }
+        let chat = selected, text = draft, revision = draftRevision, savedSettings = settings
+        let inputs = attachmentInputs, names = attachmentNames
+        let assistantText = assistantDraft, assistantRevision = assistantDraftRevision
+        let savedAssistantScope = assistant.known ? assistantScope : nil
+        let savedEdit = edit.map { ($0.scope, editRecord($0)) }
         do {
-            if let chat = selected {
-                try await store.put(draft, bucket: "draft", key: chat.id)
-                try await store.put(settings, bucket: "settings", key: chat.id)
-                try await store.put(attachmentInputs, bucket: "attachments", key: chat.id)
-                try await store.put(attachmentNames, bucket: "attachmentNames", key: chat.id)
+            if let chat {
+                try await store.saveDraft(text, scope: chat.id, revision: revision)
+                try await store.put(savedSettings, bucket: "settings", key: chat.id)
+                try await store.put(inputs, bucket: "attachments", key: chat.id)
+                try await store.put(names, bucket: "attachmentNames", key: chat.id)
             }
-            if assistant.known { try await store.put(assistantDraft, bucket: "draft", key: assistantScope) }
-            try await persistEdit()
+            if let savedAssistantScope { try await store.saveDraft(assistantText, scope: savedAssistantScope, revision: assistantRevision) }
+            if let savedEdit { try await store.saveEdit(savedEdit.1, scope: savedEdit.0) }
         } catch { storageError = Self.friendly(error) }
     }
     func createChat(runtime: Runtime, cwd: String, project: String?) async throws {

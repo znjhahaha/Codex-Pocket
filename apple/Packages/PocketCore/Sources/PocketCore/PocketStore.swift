@@ -14,9 +14,10 @@ public struct OutboxEntry: Codable, Identifiable, Sendable {
     public var state: DeliveryState
     public var created: Date
     public var result: JSON?
-    public init(computer: String, scope: String, action: WireAction, draft: String = "", id: String = UUID().uuidString) {
+    public var draftRevision: UInt64?
+    public init(computer: String, scope: String, action: WireAction, draft: String = "", id: String = UUID().uuidString, draftRevision: UInt64? = nil) {
         self.id = id; self.computer = computer; self.scope = scope; method = action.method; params = action.params
-        self.draft = draft; state = .waiting; created = Date()
+        self.draft = draft; state = .waiting; created = Date(); self.draftRevision = draftRevision
     }
 }
 
@@ -90,7 +91,7 @@ public actor PocketStore {
         try execute("BEGIN IMMEDIATE")
         do {
             guard var entry = try entry(id), entry.state == .waiting else { try execute("COMMIT"); return nil }
-            let blocked = try outbox(computer: entry.computer).contains { $0.id != id && $0.scope == entry.scope && $0.state.unresolved }
+            let blocked = try outbox(computer: entry.computer).contains { $0.id != id && ($0.scope == entry.scope || $0.scope == "global") && $0.state.unresolved }
             if blocked { try execute("COMMIT"); return nil }
             entry.state = .submitted
             try execute("UPDATE outbox SET state=?,value=? WHERE id=? AND state='waiting'", [entry.state.rawValue, encode(entry), id])
@@ -111,10 +112,47 @@ public actor PocketStore {
         guard let entry = try entry(id), entry.state == .waiting else { throw PocketError.unavailable("这条消息已送出，不能从手机撤回。") }
         try settle(id, state: .cancelled)
     }
-    public func consumeDraft(scope: String, sent: String) throws {
+    public func saveDraft(_ text: String, scope: String, revision: UInt64) throws {
         try execute("BEGIN IMMEDIATE")
         do {
-            if try get(String.self, bucket: "draft", key: scope) == sent { try remove(bucket: "draft", key: scope) }
+            let stored = try get(UInt64.self, bucket: "draftRevision", key: scope) ?? 0
+            if revision >= stored {
+                try put(text, bucket: "draft", key: scope)
+                try put(revision, bucket: "draftRevision", key: scope)
+            }
+            try execute("COMMIT")
+        } catch { try? execute("ROLLBACK"); throw error }
+    }
+    public func consumeDraft(scope: String, sent: String, revision: UInt64? = nil) throws {
+        try execute("BEGIN IMMEDIATE")
+        do {
+            let stored = try get(UInt64.self, bucket: "draftRevision", key: scope)
+            if (revision == nil || revision == stored), try get(String.self, bucket: "draft", key: scope) == sent {
+                try remove(bucket: "draft", key: scope)
+                if let revision { try put(revision &+ 1, bucket: "draftRevision", key: scope) }
+            }
+            try execute("COMMIT")
+        } catch { try? execute("ROLLBACK"); throw error }
+    }
+    public func finishEdit(scope: String, token: String) throws {
+        try execute("BEGIN IMMEDIATE")
+        do {
+            try put(true, bucket: "finishedEdit", key: token)
+            if let current = try get(JSON.self, bucket: "edit", key: scope), current["preparation"]["editToken"].string == token { try remove(bucket: "edit", key: scope) }
+            try execute("COMMIT")
+        } catch { try? execute("ROLLBACK"); throw error }
+    }
+    public func saveEdit(_ value: JSON, scope: String) throws {
+        let token = value["preparation"]["editToken"].string
+        guard !token.isEmpty else { throw PocketError.storage("edit_token") }
+        try execute("BEGIN IMMEDIATE")
+        do {
+            if try get(Bool.self, bucket: "finishedEdit", key: token) != true {
+                let current = try get(JSON.self, bucket: "edit", key: scope)
+                if current == nil || current?["preparation"]["editToken"].string == token {
+                    try put(value, bucket: "edit", key: scope)
+                }
+            }
             try execute("COMMIT")
         } catch { try? execute("ROLLBACK"); throw error }
     }

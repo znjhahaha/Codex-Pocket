@@ -108,8 +108,10 @@ struct InlineEditView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(model.edit?.reverted == true ? "修改消息后重新发送" : "编辑这条消息").font(.caption).foregroundStyle(PColor.muted)
-            ReferenceEditor(text: Binding(get: { model.edit?.text ?? "" }, set: { model.edit?.text = $0; Task { try? await model.persistEdit() } }), placeholder: "编辑消息", minHeight: 90)
-            HStack { Button("取消") { model.run { try await model.cancelEdit() } }; Spacer(); Button("保存并发送") { model.run("edit-send") { try await model.submitEdit() } }.buttonStyle(PocketButtonStyle(primary: true)).disabled(model.unresolved || model.busy.contains("edit-send")) }
+            ReferenceEditor(text: Binding(get: { model.edit?.text ?? "" }, set: { model.edit?.text = $0; Task { do { try await model.persistEdit() } catch { model.storageError = PocketModel.friendly(error) } } }), placeholder: "编辑消息", minHeight: 90).disabled(model.busy.contains("edit-send"))
+            if let phase = model.edit?.phase, phase == .expired { Text("编辑凭据已过期，草稿仍在；请在电脑上确认记录后重新编辑。").font(.footnote).foregroundStyle(PColor.muted) }
+            else if model.edit?.canSubmit == false { Text("正在确认这次编辑的结果").font(.footnote).foregroundStyle(PColor.muted) }
+            HStack { Button("取消") { model.run { try await model.cancelEdit() } }.disabled(model.busy.contains("edit-send") || model.unresolved); Spacer(); Button("保存并发送") { model.run("edit-send") { try await model.submitEdit() } }.buttonStyle(PocketButtonStyle(primary: true)).disabled(model.edit?.canSubmit != true || model.unresolved || model.busy.contains("edit-send")) }
         }.padding(16).background(PColor.accentSoft, in: RoundedRectangle(cornerRadius: 20))
     }
 }

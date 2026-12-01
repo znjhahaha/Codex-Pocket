@@ -403,3 +403,12 @@ describe('native automatic background recovery',()=>{
   expect(model.tone).not.toBe('success');
  });
 });
+
+
+it('macOS reopening guidance uses Applications while preserving Windows instructions',()=>{
+ const mac=snapshot();mac.platform='macos';mac.installation=undefined;
+ expect(upgradeRecovery(mac,100).description).toContain('应用程序');
+ expect(upgradeRecovery(mac,100).description).not.toContain('Windows');
+ const windows=snapshot();windows.installation=undefined;
+ expect(upgradeRecovery(windows,100).description).toContain('Windows 开始菜单');
+});

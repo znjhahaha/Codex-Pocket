@@ -8,7 +8,7 @@ struct SettingsView: View {
     @State private var pairing = false
     @State private var tutorial = false
     @State private var forget: PairedComputer?
-    @State private var devices: [JSON] = []
+    @State private var revoke: PairedDevice?
     @State private var pushConfigured: Bool?
     var body: some View {
         PocketPage {
@@ -32,15 +32,24 @@ struct SettingsView: View {
                 Button { tutorial = true } label: { PRow(title: "使用教程", icon: "book") }
                 Text("在主屏幕编辑模式中添加 Pocket 灵感小组件；控制中心也可添加“记一条灵感”。").font(.footnote).foregroundStyle(PColor.muted).padding(16)
             }
-            if !devices.isEmpty { PSection("已配对设备") { ForEach(devices, id: \.["id"]) { device in PRow(title: device["name"].optionalString ?? device["deviceName"].optionalString ?? "设备", subtitle: device["lastSeen"].optionalString, icon: "iphone", chevron: false) } } }
+            if !model.devices.isEmpty { PSection("已配对设备") {
+                ForEach(model.devices) { device in HStack {
+                    PRow(title: device.name, subtitle: device.id == model.computer?.deviceID ? "这部 iPhone" : nil, icon: "iphone", chevron: false)
+                    if model.capabilities.contains("devices/revoke") { Button("撤销配对", role: .destructive) { revoke = device }.font(.footnote).padding(.trailing, 16).disabled(!model.online) }
+                } }
+            } }
             Text("版本 \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0.0")").font(.footnote).foregroundStyle(PColor.muted)
         }.navigationTitle("设置")
             .sheet(isPresented: $pairing) { NavigationStack { PairingView() } }
             .sheet(isPresented: $tutorial) { TutorialView() }
             .confirmationDialog("移除配对后，需要电脑上的新配对码才能重新连接。", isPresented: Binding(get: { forget != nil }, set: { if !$0 { forget = nil } })) { Button("移除配对", role: .destructive) { if let computer = forget { model.run("forget") { try await model.forget(computer) } }; forget = nil } }
-            .task {
+            .confirmationDialog("撤销“\(revoke?.name ?? "设备")”的配对？这台设备将失去访问这台电脑的权限。", isPresented: Binding(get: { revoke != nil }, set: { if !$0 { revoke = nil } })) {
+                Button("撤销配对", role: .destructive) { if let target = revoke { model.run("revoke-device") { try await model.revokeDevice(target) } }; revoke = nil }
+            }
+            .task(id: "\(model.computer?.id ?? ""):\(model.online)") {
+                pushConfigured = nil
                 if model.online {
-                    if model.capabilities.contains("devices/list") { do { devices = try await model.read("devices/list")["data"].array } catch {} }
+                    if model.capabilities.contains("devices/list") { do { try await model.loadDevices() } catch { model.error = PocketModel.friendly(error) } }
                     if model.capabilities.contains("push.apns.v1") { do { pushConfigured = try await model.read("push/status")["configured"].bool } catch { pushConfigured = false } } else { pushConfigured = false }
                 }
             }
@@ -60,6 +69,7 @@ extension PocketModel {
             let baseline = try await candidate.request(method: "sync", params: ["cursors": .object(cursors.mapValues(\.json))], commandID: nil)
             guard baseline["snapshotRequired"].array.isEmpty else { throw PocketError.unavailable("对话正在更新，请稍后再切换连接。") }
             guard generation == ticket, connection === old else { throw PocketError.staleConnection }
+            try persistRouteDirectory(hello, computerID: paired.id)
             connection = candidate
             for event in baseline["events"].array { try await consumeEvent(event) }
             approvals = baseline["pendingRequests"].array.compactMap(PendingApproval.init)

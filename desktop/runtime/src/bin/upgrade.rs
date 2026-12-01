@@ -35,6 +35,7 @@ fn main() {
             pocket_desktop_runtime::ui_update::resume(std::path::Path::new(&args[1]),std::path::Path::new(&args[2]),number(3)?.parse()?,number(4)?.parse()?,args[5]=="visible")
         })();std::process::exit(if result.is_ok(){0}else{1});
     }
+    #[cfg(windows)]
     if args.first().is_some_and(|v|v=="--manager-update") {
         let result=(|| -> anyhow::Result<()> {
             anyhow::ensure!(args.len()==5&&args[1]=="--install-root"&&args[3]=="--state","Invalid manager update arguments");

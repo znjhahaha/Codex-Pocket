@@ -27,14 +27,13 @@ impl Broker {
             return Ok(json!({"runtimeId":runtime,"runtimes":self.public_runtime_values(&*self.state.lock().await)}))
         }
         #[cfg(not(any(windows, target_os = "macos")))] {let _=home;return Ok(json!({"runtimeId":null,"reason":"desktop_control_unavailable"}));}
-        #[cfg(target_os = "macos")]
-        if std::env::var_os("POCKET_CODEX_IPC_SOCKET").is_none() {
-            return Ok(json!({"runtimeId":null,"reason":"macos_desktop_protocol_unverified"}));
-        }
         #[cfg(any(windows, target_os = "macos"))] {
             let catalog=self.state.lock().await.runtimes.values().find(|r|r.store==store&&matches!(r.role,native::NativeRole::CliDaemon)&&r.rpc.online()).map(|r|r.rpc.clone());
             let connected=match tokio::time::timeout(Duration::from_secs(12),native::desktop_ipc::Client::connect(&home,thread,catalog,self.native_events.clone())).await {
                 Ok(Ok(c))=>c,
+                #[cfg(target_os="macos")]
+                _=>return Ok(json!({"runtimeId":null,"reason":"macos_desktop_protocol_unverified"})),
+                #[cfg(not(target_os="macos"))]
                 _=>return Ok(json!({"runtimeId":null,"reason":"desktop_owner_unavailable"})),
             };
             let runtime=connected.runtime_id.clone();

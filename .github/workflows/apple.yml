@@ -56,19 +56,40 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - name: Build tools
+        id: build-tools
         run: |
           brew install xcodegen ninja
           rustup toolchain install 1.93.1 --profile minimal
           rustup override set 1.93.1
           xcodebuild -version
+          echo "xcode=$(xcodebuild -version | tr '\n ' '--')" >> "$GITHUB_OUTPUT"
           python3 -m venv .local/apple-python
           .local/apple-python/bin/pip install cryptography==46.0.3
+      - name: Restore native build cache
+        id: native-cache
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: |
+            .local/apple-target
+            .local/apple-native
+            .local/p2p
+          key: apple-native-${{ runner.arch }}-${{ steps.build-tools.outputs.xcode }}-rust193-${{ hashFiles('crates/**/*.rs', 'crates/**/Cargo.lock', 'crates/**/Cargo.toml', 'native/p2p/**', 'scripts/apple/build-transport.sh') }}
+          restore-keys: apple-native-${{ runner.arch }}-${{ steps.build-tools.outputs.xcode }}-rust193-
       - name: Signed Linux resource tests
         run: .local/apple-python/bin/python -m unittest discover -s scripts/apple -p 'test_*.py'
       - name: iPhone domain, native transport, simulator tests
         run: |
           export PATH="$PWD/.local/apple-python/bin:$PATH"
           bash scripts/apple/test-ios.sh
+      - name: Retain compiled native dependencies
+        if: always() && steps.native-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: |
+            .local/apple-target
+            .local/apple-native
+            .local/p2p
+          key: ${{ steps.native-cache.outputs.cache-primary-key }}
       - name: Preserve Apple test results
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -89,5 +110,22 @@ jobs:
         with:
           name: apple-simulator-screenshots
           path: .local/apple-screenshots
+          if-no-files-found: ignore
+          retention-days: 7
+  desktop-evidence:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Verify official desktop layout and publisher
+        run: bash apple/macos/inspect-codex.sh
+      - name: Preserve inspection evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: codex-macos-inspection
+          path: |
+            .local/codex-macos-probe/*.txt
+            .local/codex-macos-probe/*.json
           if-no-files-found: ignore
           retention-days: 7

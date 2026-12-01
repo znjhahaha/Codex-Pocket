@@ -1,0 +1,28 @@
+{
+  "observedAt": "2026-12-01",
+  "downloadPage": "https://openai.com/codex/",
+  "artifactUrl": "https://persistent.oaistatic.com/codex-app-prod/ChatGPT.dmg",
+  "artifactBytes": 531053276,
+  "bundleName": "ChatGPT.app",
+  "bundleIdentifier": "com.openai.codex",
+  "executable": "Contents/MacOS/ChatGPT",
+  "version": "26.1120.50957",
+  "build": "30866",
+  "codeDirectoryTeamIdentifier": "2DC432GLL2",
+  "nativeCli": "Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
+  "bootstrap": ".vite/build/early-bootstrap-824-2ecd0bf923d56c72.js",
+  "modules": {"home": 34338, "unixSockets": 92272, "nativeCli": 29805},
+  "unixSocket": {
+    "home": "CODEX_HOME or homedir()/.codex",
+    "primary": "<home>/ipc/ipc.sock",
+    "macosByteLimit": 103,
+    "longPath": "/tmp/codex-ipc-<uid>/<sha256(realpath(home/ipc))>/ipc.sock",
+    "longPathAlias": "Parent of ipc.sock is a symlink to realpath(home/ipc)",
+    "legacy": "os.tmpdir()/codex-ipc/ipc-<uid>.sock; uid 0 uses ipc.sock"
+  },
+  "verification": {
+    "staticDmgPlistMachOAndAsarInspection": "completed on Windows",
+    "appleSignatureAndGatekeeper": "pending native macOS execution of inspect-codex.sh",
+    "liveFollowerProtocol": "pending Mac with an installed running desktop"
+  }
+}

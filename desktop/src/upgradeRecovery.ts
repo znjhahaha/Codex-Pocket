@@ -57,6 +57,7 @@ export function installerCoordinatorNotice(status?:UpdateState):{stopped:boolean
 
 /** Installed files, live process identity and a handoff journal are distinct evidence. */
 export function upgradeRecovery(s:Snapshot,now:number):RecoveryModel {
+ const applicationEntry=s.platform==='macos'?'应用程序':'Windows 开始菜单';
  const installation=s.installation,upgrade=installation?.upgrade,target=installation?.installedGeneration;
  const liveBridgePending=s.processes.some(p=>p.state==='在线'&&p.bridgeUpdatePending===true);
  let bridge:RecoveryModel['bridge']=liveBridgePending||upgrade?.bridgeRestartRequired===true
@@ -66,8 +67,8 @@ export function upgradeRecovery(s:Snapshot,now:number):RecoveryModel {
   kind,visible:true,title,description,tone:'attention',blockMutations:true,bridge,upgradeHistorical,...options,
  });
  const unknown=(description='尚未取得可靠的安装或后台运行证据。请刷新状态，或在诊断中检查读取结果。')=>model('unknown','后台状态尚未核验',description);
- if(installation?.consistent===false)return model('inconsistent','安装状态需要检查','当前界面与安装或状态目录不一致。请关闭 Pocket 界面，从 Windows 开始菜单打开新版 Codex Pocket，再查看诊断。');
- if(!installation||!validGeneration(target))return unknown('安装目标尚未核验，暂时无法判断新版是否已生效。请从 Windows 开始菜单打开 Codex Pocket，再刷新状态。');
+ if(installation?.consistent===false)return model('inconsistent','安装状态需要检查',`当前界面与安装或状态目录不一致。请关闭 Pocket 界面，从 ${applicationEntry}打开新版 Codex Pocket，再查看诊断。`);
+ if(!installation||!validGeneration(target))return unknown(`安装目标尚未核验，暂时无法判断新版是否已生效。请从 ${applicationEntry}打开 Codex Pocket，再刷新状态。`);
  const ui=installation.ui;
  const dashboard=ui?.state==='staged_dashboard'&&ui.runningVerified===true&&validGeneration(ui.generation)&&!!s.updates&&ui.generation===s.updates.generation;
  const notice=dashboard?installerCoordinatorNotice(s.updates):undefined;
@@ -86,8 +87,8 @@ export function upgradeRecovery(s:Snapshot,now:number):RecoveryModel {
  if(dashboard&&s.updates&&(['staged','waiting_idle'].includes(s.updates.phase)||s.updates.phase==='failed'&&s.updates.failure==='legacy_restart_unverified')){
   return model('staged_dashboard','新版界面已打开，后台尚未切换','可以查看本机 Codex 运行状态。当前任务与连接仍由原后台处理。',{tone:'neutral',blockMutations:false});
  }
- if(ui?.state==='restart_required'||(validGeneration(ui?.generation)&&ui?.generation!==target))return model('ui_outdated','请打开新版 Pocket 界面','当前管理界面仍属于旧安装代次。请关闭此界面，从 Windows 开始菜单打开新版 Codex Pocket。');
- if(!ui?.runningVerified||ui.state!=='current'||ui.generation!==target)return unknown('当前界面的安装代次尚未核验。请从 Windows 开始菜单打开新版 Codex Pocket，再刷新状态。');
+ if(ui?.state==='restart_required'||(validGeneration(ui?.generation)&&ui?.generation!==target))return model('ui_outdated','请打开新版 Pocket 界面',`当前管理界面仍属于旧安装代次。请关闭此界面，从 ${applicationEntry}打开新版 Codex Pocket。`);
+ if(!ui?.runningVerified||ui.state!=='current'||ui.generation!==target)return unknown(`当前界面的安装代次尚未核验。请从 ${applicationEntry}打开新版 Codex Pocket，再刷新状态。`);
  const issue=(stages:string[])=>s.issues?.some(e=>stages.includes(e.stage));
  const criticalReadFailed=issue(['installation','state_read','state_access','desired_read','supervisor_read','upgrade_read']);
  const source=installation.supervisor;

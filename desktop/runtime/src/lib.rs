@@ -15,6 +15,7 @@ pub mod diagnostics;
 pub mod desktop_presence;
 pub mod updates;
 pub mod package_update;
+#[cfg(windows)]
 pub mod manager_update;
 pub mod ui_update;
 pub mod local_update;

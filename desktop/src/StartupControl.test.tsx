@@ -3,6 +3,13 @@ import {renderToStaticMarkup} from 'react-dom/server';
 import {StartupControl,startupDescription} from './StartupControl';
 
 describe('user-driven logon status verification',()=>{
+ it('guides a pending macOS approval without claiming login is enabled',()=>{
+  const html=renderToStaticMarkup(<StartupControl status="requires_approval" enabled={false} disabled={false} onCheck={()=>{}} onToggle={()=>{}} onOpenSettings={()=>{}}/>);
+  expect(startupDescription('requires_approval',false)).toContain('登录项');
+  expect(html).toContain('打开登录项设置');
+  expect(html).toContain('aria-checked="false"');
+  expect(html).not.toContain('switch on');
+ });
  it.each(['unknown',undefined] as const)('offers a check while keeping unknown logon state disabled (%s)',status=>{
   let calls=0;
   for(let i=0;i<3;i++){

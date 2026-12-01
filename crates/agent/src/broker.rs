@@ -2427,7 +2427,9 @@ impl Broker {
         #[cfg(not(any(windows, target_os = "macos")))]
         capabilities.insert("runtime.desktop.unavailable".to_owned());
         #[cfg(target_os = "macos")]
-        if std::env::var_os("POCKET_CODEX_IPC_SOCKET").is_none() {
+        if !s.runtimes.iter().any(|(id,r)|id.starts_with("desktop-follower-") && r.rpc.online()
+            && r.desktop_initialized==Some(true) && r.inventory_ready
+            && r.native_process.as_ref().is_some_and(|p|!p.terminated())) {
             capabilities.insert("runtime.desktop.protocol_unverified".to_owned());
         }
         let routes=crate::config::routes::snapshot(&self.config,&self.state_dir);

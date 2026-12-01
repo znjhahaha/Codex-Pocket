@@ -20,6 +20,7 @@ pub struct Context {
 #[derive(Default)]
 pub struct StartupCache {
     enabled:Option<bool>,failure:Option<OperationError>,checked_at:Option<Instant>,in_flight:bool,
+    requires_approval:bool,
 }
 impl Context {
     pub fn new(state:PathBuf,bin:PathBuf)->Self{Self{state,bin,operation:Arc::new(Mutex::new(())),startup_cache:Arc::new(Mutex::new(StartupCache::default())),action_failures:Arc::new(Mutex::new(Vec::new())),control_start_request:Arc::new(Mutex::new(None)),control_start_error:Arc::new(Mutex::new(None)),background_recovery:Arc::new(Mutex::new(Default::default())),preparation_error:Arc::new(Mutex::new(None))}}
@@ -71,16 +72,17 @@ fn startup_cached(c:&Context)->Result<Option<bool>,OperationError>{
 }
 fn startup_cache_status(c:&Context)->&'static str{
     match c.startup_cache.lock(){Ok(cache) if cache.in_flight=>"pending",
+        Ok(cache) if cache.checked_at.is_some_and(|at|at.elapsed()<Duration::from_secs(60))&&cache.enabled==Some(false)&&cache.failure.is_none()&&cache.requires_approval=>"requires_approval",
         Ok(cache) if cache.checked_at.is_some_and(|at|at.elapsed()<Duration::from_secs(60))&&cache.enabled.is_some()&&cache.failure.is_none()=>"known",_=>"unknown"}
 }
 pub(crate) fn invalidate_startup(c:&Context){
-    if let Ok(mut cache)=c.startup_cache.lock(){cache.enabled=None;cache.failure=None;cache.checked_at=None;}
+    if let Ok(mut cache)=c.startup_cache.lock(){cache.enabled=None;cache.failure=None;cache.checked_at=None;cache.requires_approval=false;}
 }
 fn check_startup_with(c:&Context,query:impl FnOnce()->Result<bool,OperationError>)->Result<bool,OperationError>{
     {
         let mut cache=c.startup_cache.lock().map_err(|_|OperationError::new("startup","login_task_status_failed",true))?;
         if cache.in_flight{return Err(OperationError::new("startup","operation_busy",true));}
-        cache.in_flight=true;cache.enabled=None;cache.failure=None;cache.checked_at=None;
+        cache.in_flight=true;cache.enabled=None;cache.failure=None;cache.checked_at=None;cache.requires_approval=false;
     }
     let result=query();
     let mut cache=c.startup_cache.lock().map_err(|_|OperationError::new("startup","login_task_status_failed",true))?;
@@ -92,6 +94,16 @@ fn startup_readback(value:&Value)->anyhow::Result<bool>{
     let enabled=value["enabled"].as_bool().ok_or_else(||anyhow::anyhow!("Invalid startup status"))?;
     let registered=value["registered"].as_bool().ok_or_else(||anyhow::anyhow!("Invalid startup registration"))?;
     anyhow::ensure!(!enabled||registered,"Unregistered startup cannot be enabled");Ok(enabled)
+}
+fn startup_observe(c:&Context,value:&Value)->anyhow::Result<bool>{
+    let enabled=startup_readback(value)?;
+    let approval=match value.get("requiresApproval") {
+        None=>false,
+        Some(value)=>value.as_bool().ok_or_else(||anyhow::anyhow!("Invalid startup approval status"))?,
+    };
+    anyhow::ensure!(!approval || (!enabled && value["registered"]==true),"Invalid startup approval state");
+    c.startup_cache.lock().map_err(|_|anyhow::anyhow!("Startup cache unavailable"))?.requires_approval=approval;
+    Ok(enabled)
 }
 fn connectivity_status(c:&Context)->Value {
     pocket_desktop_runtime::connectivity::ConnectivityManager::new(storage::control(&c.state).join("connectivity"),c.bin.clone()).map(|m|json!(m.status())).unwrap_or(Value::Null)
@@ -283,8 +295,11 @@ pub async fn check_updates(context:State<'_,Context>,app:tauri::AppHandle)->Resu
     let c=context.inner().clone();tauri::async_runtime::spawn_blocking(move||{
         core_preflight(&c)?;let root=storage::local_app_data().map_err(|e|fail("updates",e))?.join("CodexPocket");
         pocket_desktop_runtime::updates::check_and_stage(&root,&c.state).map_err(|e|fail("updates",e))?;
-        pocket_desktop_runtime::manager_update::retry(&c.state).map_err(|e|fail("updates",e))?;
-        pocket_desktop_runtime::manager_update::reconcile(&root,&c.state).map_err(|e|fail("updates",e))?;
+        #[cfg(windows)]
+        {
+            pocket_desktop_runtime::manager_update::retry(&c.state).map_err(|e|fail("updates",e))?;
+            pocket_desktop_runtime::manager_update::reconcile(&root,&c.state).map_err(|e|fail("updates",e))?;
+        }
         Ok(pocket_desktop_runtime::updates::public_status(&c.state))
     }).await.map_err(join_error)?
     }
@@ -469,7 +484,7 @@ pub async fn check_startup(context:State<'_,Context>)->Result<bool,OperationErro
     tauri::async_runtime::spawn_blocking(move||{
         let _guard=c.operation.try_lock().map_err(|_|OperationError::new("startup","operation_busy",true))?;
         preflight(&c)?;
-        check_startup_with(&c,||startup(&c,"Status").and_then(|v|startup_readback(&v)).map_err(|e|{
+        check_startup_with(&c,||startup(&c,"Status").and_then(|v|startup_observe(&c,&v)).map_err(|e|{
             let mut error=fail("startup",e);error.code="login_task_status_failed".into();
             error.message="登录任务状态暂时无法读取。手动连接可以继续；请在偏好设置中重试核验登录任务。".into();error
         }))
@@ -482,11 +497,20 @@ pub async fn set_startup(context:State<'_,Context>,enabled:bool)->Result<(),Oper
         let _guard=c.operation.try_lock().map_err(|_|OperationError::new("desktop","operation_busy",true))?;preflight(&c)?;
         check_startup_with(&c,||{
             startup(&c,if enabled{"Enable"}else{"Disable"}).and_then(|v|{
-                let actual=startup_readback(&v)?;
-                anyhow::ensure!(actual==enabled,"Startup readback differs from requested state");Ok(actual)
+                let actual=startup_observe(&c,&v)?;
+                anyhow::ensure!(actual==enabled || (enabled && v["requiresApproval"]==true),"Startup readback differs from requested state");Ok(actual)
             }).map_err(|e|fail("startup",e))
         })?;Ok(())
     }).await.map_err(join_error)?
+}
+#[tauri::command]
+pub async fn open_login_settings()->Result<(),OperationError>{
+    #[cfg(target_os="macos")]
+    return tauri::async_runtime::spawn_blocking(||{
+        pocket_desktop_runtime::macos::login("OpenSettings").map(|_|()).map_err(|e|fail("startup",e))
+    }).await.map_err(join_error)?;
+    #[cfg(not(target_os="macos"))]
+    Err(OperationError::new("startup","unsupported_platform",false))
 }
 #[tauri::command]
 pub async fn assistant_storage_read(context:State<'_,Context>)->Result<Value,OperationError>{
@@ -546,7 +570,7 @@ fn diagnostics(report:&Value,now:u64)->Value {
         "listenerReady":r["listenerReady"]==true,"outerConnected":r["outerConnected"]==true,"innerHandshake":r["innerHandshake"]==true,
         "activeSessions":r["activeSessions"].as_u64().unwrap_or(0),
         "failure":if r["failure"].is_object(){json!({"stage":choices(&r["failure"]["stage"],&["lan_bind","mdns_start","mdns_service","mdns_register","mdns_announce","mdns_monitor","network_inventory"]),"code":choices(&r["failure"]["code"],&["listener_bind_failed","discovery_bind_failed","discovery_multicast_failed","discovery_queue_full","discovery_stopped","discovery_invalid_service","discovery_announcement_unconfirmed","discovery_failed","network_inventory_failed"]),"osCode":r["failure"]["osCode"].as_i64()})}else{Value::Null}})).collect();
-    json!({"schema":3,"version":env!("CARGO_PKG_VERSION"),"exportedAt":now,"remoteEnabled":report["desired"],"supervisor":supervisor,"connection":connection,"installation":installation,"issues":report["issues"],"operationFailures":crate::operation_failures::public_history(&report["operationFailures"]),"updates":report["updates"],"assistantReadiness":{"ready":report["assistantReadiness"]["ready"]==true,"runtimeReady":report["assistantReadiness"]["runtimeReady"]==true},"runtimeReadiness":pocket_desktop_runtime::diagnostics::public_readiness(&report["runtimeReadiness"]),"runtimeCount":report["processes"].as_array().map(Vec::len).unwrap_or(0),"pairedDevices":report["devices"].as_array().map(Vec::len).unwrap_or(0),"startup":report["startup"],"startupStatus":choices(&report["startupStatus"],&["pending","known","unknown"]),"routeStatus":routes,
+    json!({"schema":3,"version":env!("CARGO_PKG_VERSION"),"exportedAt":now,"remoteEnabled":report["desired"],"supervisor":supervisor,"connection":connection,"installation":installation,"issues":report["issues"],"operationFailures":crate::operation_failures::public_history(&report["operationFailures"]),"updates":report["updates"],"assistantReadiness":{"ready":report["assistantReadiness"]["ready"]==true,"runtimeReady":report["assistantReadiness"]["runtimeReady"]==true},"runtimeReadiness":pocket_desktop_runtime::diagnostics::public_readiness(&report["runtimeReadiness"]),"runtimeCount":report["processes"].as_array().map(Vec::len).unwrap_or(0),"pairedDevices":report["devices"].as_array().map(Vec::len).unwrap_or(0),"startup":report["startup"],"startupStatus":choices(&report["startupStatus"],&["pending","known","unknown","requires_approval"]),"routeStatus":routes,
         "routePolicy":choices(&report["routes"]["policy"],&["automatic","lan","public"]),
         "tunnel":{"phase":choices(&report["connectivity"]["phase"],&["starting","stopped","stopping","failed","waiting_network","tunnel_connected"]),"enabled":report["connectivity"]["enabled"]==true,"mode":choices(&report["connectivity"]["mode"],&["off","quick","fixed"]),"hasPublicAddress":report["connectivity"]["publicUrl"].as_str().is_some_and(|s|!s.is_empty()),"updatedAt":report["connectivity"]["updatedAt"].as_u64()}})
 }
@@ -632,6 +656,23 @@ mod tests {
         let state=crate::test_support::tempdir();let c=Context::new(state.path().into(),state.path().into());
         check_startup_with(&c,||Ok(true)).unwrap();assert_eq!(startup_cache_status(&c),"known");
         invalidate_startup(&c);assert_eq!(startup_cached(&c).unwrap(),None);assert_eq!(startup_cache_status(&c),"unknown");
+    }
+    #[test]
+    fn login_approval_is_fresh_evidence_without_claiming_enabled_or_retrying_registration(){
+        let state=crate::test_support::tempdir();let c=Context::new(state.path().into(),state.path().into());
+        let pending=json!({"enabled":false,"registered":true,"requiresApproval":true});
+        assert!(!check_startup_with(&c,||startup_observe(&c,&pending).map_err(|e|fail("startup",e))).unwrap());
+        assert_eq!(startup_cache_status(&c),"requires_approval");
+        assert_eq!(startup_cached(&c).unwrap(),Some(false));
+        c.startup_cache.lock().unwrap().checked_at=Some(Instant::now()-Duration::from_secs(61));
+        assert_eq!(startup_cache_status(&c),"unknown");assert_eq!(startup_cached(&c).unwrap(),None);
+        let enabled=json!({"enabled":true,"registered":true,"requiresApproval":false});
+        assert!(check_startup_with(&c,||startup_observe(&c,&enabled).map_err(|e|fail("startup",e))).unwrap());
+        assert_eq!(startup_cache_status(&c),"known");
+        for invalid in [json!({"enabled":true,"registered":true,"requiresApproval":true}),json!({"enabled":false,"registered":false,"requiresApproval":true}),json!({"enabled":false,"registered":true,"requiresApproval":"yes"})] {
+            assert!(startup_observe(&c,&invalid).is_err());
+        }
+        invalidate_startup(&c);assert!(!c.startup_cache.lock().unwrap().requires_approval);
     }
     #[test]
     fn optional_task_scheduler_status_failure_does_not_block_manual_enable(){

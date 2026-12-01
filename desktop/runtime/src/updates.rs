@@ -353,7 +353,11 @@ pub fn public_status(state: &Path) -> Value {
                 }
             }
             let restart_requested=crate::local_update::restart_requested(state,&s);
-            serde_json::json!({"restartRequested":restart_requested,"automatic":settings(state).map(|v|v.automatic).unwrap_or(false),"phase":s.phase,"operationId":s.operation_id,"updatedAt":s.updated_at,"version":s.version,"generation":s.generation,"downloadedBytes":s.downloaded_bytes,"totalBytes":s.total_bytes,"failure":s.failure.filter(|reason|!matches!(reason.as_str(), "cold_launch_pending" | "cold_rollback_pending")),"check":feed_check(state),"manager":crate::manager_update::public_status(state),"coordinator":crate::local_update::public_status(state,&s.operation_id)})
+            #[cfg(windows)]
+            let manager=crate::manager_update::public_status(state);
+            #[cfg(not(windows))]
+            let manager=Value::Null;
+            serde_json::json!({"restartRequested":restart_requested,"automatic":settings(state).map(|v|v.automatic).unwrap_or(false),"phase":s.phase,"operationId":s.operation_id,"updatedAt":s.updated_at,"version":s.version,"generation":s.generation,"downloadedBytes":s.downloaded_bytes,"totalBytes":s.total_bytes,"failure":s.failure.filter(|reason|!matches!(reason.as_str(), "cold_launch_pending" | "cold_rollback_pending")),"check":feed_check(state),"manager":manager,"coordinator":crate::local_update::public_status(state,&s.operation_id)})
         }
         Err(_) => {
             serde_json::json!({"phase":"failed","failure":"update_state_invalid","automatic":false})
@@ -853,6 +857,7 @@ pub fn check_and_stage(root: &Path, state: &Path) -> Result<()> {
             ensure!(copied==package.bytes,"Package download length mismatch");
             staged.as_file().sync_all()?;
             crate::package_update::stage(root,&candidate,staged.path())?;
+            #[cfg(windows)]
             crate::manager_update::retain_package(state,&candidate,staged.path())?;
             status.downloaded_bytes=copied;
         }else{stage_with(root, &candidate, |file, path| {
@@ -1165,6 +1170,7 @@ pub fn tick(root: &Path, state: &Path) -> Result<()> {
     if let Some(h) = upgrade::read_status(state)? {
         finish_handoff(root, state, &h)?;
     }
+    #[cfg(windows)]
     crate::manager_update::reconcile(root,state)?;
     let s = read_status(state)?;
     if matches!(s.phase.as_str(), "cold_starting" | "restarting_legacy" | "waiting_cold_start") { return Ok(()) }

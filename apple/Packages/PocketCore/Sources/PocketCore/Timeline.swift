@@ -55,9 +55,11 @@ public struct Timeline: Codable, Sendable {
     public var activeTurn: String?
     public var completedTurns: Set<String> = []
     public var cursor: EventCursor?
+    public var observedTurns: Set<String>?
     public init() {}
 
     public mutating func snapshot(_ turns: [JSON], older: Bool = false) {
+        if !older { activeTurn = nil; completedTurns = []; observedTurns = [] }
         let incoming = turns.flatMap { turn in turn["items"].array.map { TimelineItem(turnID: turn["id"].string, raw: $0, complete: turn["status"].string != "inProgress") } }
         if older { let keys = Set(items.map(\.id)); items = incoming.filter { !keys.contains($0.id) } + items }
         else { items = incoming }
@@ -82,15 +84,18 @@ public struct Timeline: Codable, Sendable {
     public mutating func apply(_ event: JSON) {
         let method = event["method"].string, p = event["params"]
         let turn = p["turnId"].optionalString ?? p["turn"]["id"].string
+        if !turn.isEmpty { observedTurns = (observedTurns ?? []).union([turn]) }
         if method == "turn/started", !completedTurns.contains(turn) { activeTurn = turn }
         if method == "turn/completed" { completedTurns.insert(turn); if activeTurn == turn { activeTurn = nil }; for i in items.indices where items[i].turnID == turn { items[i].complete = true }; return }
         if method == "item/started" || method == "item/completed" {
             let item = TimelineItem(turnID: turn, raw: p["item"], complete: method == "item/completed")
-            if let index = items.firstIndex(where: { $0.id == item.id }) { items[index] = item } else { items.append(item) }
+            if let index = items.firstIndex(where: { $0.id == item.id }) {
+                if method == "item/completed" { items[index] = item }
+            } else if !completedTurns.contains(turn) || method == "item/completed" { items.append(item) }
             return
         }
         let deltaTypes = ["item/agentMessage/delta": "agentMessage", "item/plan/delta": "plan", "item/commandExecution/outputDelta": "commandExecution", "item/reasoning/summaryTextDelta": "reasoning"]
-        guard let kind = deltaTypes[method], !p["itemId"].string.isEmpty else { return }
+        guard let kind = deltaTypes[method], !p["itemId"].string.isEmpty, !completedTurns.contains(turn) else { return }
         if !items.contains(where: { $0.turnID == turn && $0.itemID == p["itemId"].string }) {
             items.append(TimelineItem(turnID: turn, raw: ["id": p["itemId"], "type": .string(kind)], complete: false))
         }

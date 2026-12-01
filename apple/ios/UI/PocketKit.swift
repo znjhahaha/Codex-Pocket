@@ -24,8 +24,7 @@ extension UIColor {
 
 struct PocketButtonStyle: ButtonStyle {
     var primary = false
-    @Environment(\.accessibilityReduceMotion) private var reduce
-    @Environment(\.colorSchemeContrast) private var contrast
+    private var motion = PocketMotionPolicy()
     @Environment(\.isEnabled) private var enabled
     func makeBody(configuration: Configuration) -> some View {
         configuration.label.font(.body.weight(.semibold)).padding(.horizontal, 16).padding(.vertical, 11)
@@ -33,8 +32,8 @@ struct PocketButtonStyle: ButtonStyle {
             .foregroundStyle(primary ? PColor.surface : PColor.ink)
             .background(primary ? PColor.ink : PColor.fill, in: Capsule())
             .opacity(enabled ? 1 : 0.45)
-            .scaleEffect(configuration.isPressed && !reduce && contrast != .increased && !ProcessInfo.processInfo.isLowPowerModeEnabled ? 0.96 : 1)
-            .animation(reduce ? nil : .spring(response: 0.27, dampingFraction: 0.7), value: configuration.isPressed)
+            .scaleEffect(configuration.isPressed && motion.allowed ? 0.96 : 1)
+            .animation(motion.animation(configuration.isPressed ? PocketMotion.press : PocketMotion.release), value: configuration.isPressed)
     }
 }
 
@@ -58,10 +57,10 @@ struct PRow: View {
     var chevron = true
     var body: some View {
         HStack(spacing: 12) {
-            if let icon { Image(systemName: icon).font(.body).foregroundStyle(PColor.muted).frame(width: 22) }
+            if let icon { Image(pocket: icon).resizable().scaledToFit().foregroundStyle(PColor.muted).frame(width: 22, height: 22).accessibilityHidden(true) }
             VStack(alignment: .leading, spacing: 4) { Text(title).foregroundStyle(PColor.ink); if let subtitle, !subtitle.isEmpty { Text(subtitle).font(.footnote).foregroundStyle(PColor.muted).lineLimit(2) } }
             Spacer(minLength: 4)
-            if chevron { Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(PColor.muted) }
+            if chevron { Image(pocket: "chevron.right").resizable().scaledToFit().frame(width: 14, height: 14).foregroundStyle(PColor.muted).accessibilityHidden(true) }
         }.padding(16).frame(minHeight: 52).contentShape(Rectangle())
     }
 }
@@ -74,7 +73,7 @@ struct PocketEmpty: View {
     let title: String
     let detail: String
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) { Image(systemName: icon).font(.system(size: 36, weight: .light)).foregroundStyle(PColor.accent); Text(title).font(.title2.weight(.semibold)); Text(detail).font(.body).foregroundStyle(PColor.muted).fixedSize(horizontal: false, vertical: true) }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 28)
+        VStack(alignment: .leading, spacing: 14) { Image(pocket: icon).resizable().scaledToFit().frame(width: 36, height: 36).foregroundStyle(PColor.accent).accessibilityHidden(true); Text(title).font(.title2.weight(.semibold)); Text(detail).font(.body).foregroundStyle(PColor.muted).fixedSize(horizontal: false, vertical: true) }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 28)
     }
 }
 struct PocketMark: View {
@@ -97,23 +96,30 @@ struct PocketMark: View {
 
 struct AssistantFace: View {
     var lively = false
-    @Environment(\.accessibilityReduceMotion) private var reduce
-    @Environment(\.colorSchemeContrast) private var contrast
+    private var motion = PocketMotionPolicy()
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !lively || reduce || contrast == .increased || ProcessInfo.processInfo.isLowPowerModeEnabled)) { context in
-            let phase = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 5)
-            let eye: CGFloat = lively && !reduce && contrast != .increased && !ProcessInfo.processInfo.isLowPowerModeEnabled && phase > 4.8 ? 1 : 5
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !lively || !motion.allowed)) { context in
+            let phase = lively && motion.allowed ? context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 6) / 6 : 1
+            let blink = [0.32, 0.84, 0.9].map { smooth(1 - abs(phase - $0) / 0.028) }.max() ?? 0
+            let glance = 0.8 * (window(phase, 0.5, 0.56) - window(phase, 0.68, 0.74))
             ZStack {
-                RoundedRectangle(cornerRadius: 18).fill(PColor.accentSoft)
-                Path { p in p.move(to: CGPoint(x: 13, y: 43)); p.addLine(to: CGPoint(x: 12, y: 51)); p.addLine(to: CGPoint(x: 23, y: 44)) }.fill(PColor.accentSoft)
-                HStack(spacing: 12) { Capsule().frame(width: 5, height: eye); Capsule().frame(width: 5, height: eye) }.foregroundStyle(PColor.accent)
-            }.frame(width: 48, height: 44)
+                Image("Pocket.AssistantHead").renderingMode(.template).resizable().scaledToFit().foregroundStyle(PColor.accent)
+                Canvas { drawing, size in
+                    let scale = size.width / 24
+                    drawing.scaleBy(x: scale, y: scale)
+                    var eyes = Path(); let half = 0.15 + (1.15 - 0.15) * (1 - blink)
+                    for x in [9.5, 14.5] { eyes.move(to: CGPoint(x: x + glance, y: 10.9 - half)); eyes.addLine(to: CGPoint(x: x + glance, y: 10.9 + half)) }
+                    drawing.stroke(eyes, with: .color(PColor.accent), style: StrokeStyle(lineWidth: 1.65, lineCap: .round))
+                }
+            }.frame(width: 48, height: 48)
         }.accessibilityHidden(true)
     }
+    private func smooth(_ value: Double) -> Double { let t = min(1, max(0, value)); return t * t * (3 - 2 * t) }
+    private func window(_ t: Double, _ a: Double, _ b: Double) -> Double { smooth((t - a) / (b - a)) }
 }
 struct QuietWorking: View {
-    @Environment(\.accessibilityReduceMotion) private var reduce
-    var body: some View { if reduce || ProcessInfo.processInfo.isLowPowerModeEnabled { Image(systemName: "ellipsis").foregroundStyle(PColor.muted) } else { ProgressView().controlSize(.small).tint(PColor.muted) } }
+    private var motion = PocketMotionPolicy()
+    var body: some View { if !motion.allowed { Image(pocket: "ellipsis").foregroundStyle(PColor.muted) } else { ProgressView().controlSize(.small).tint(PColor.muted) } }
 }
 extension View {
     func pocketScreen() -> some View { self.background(PColor.background).foregroundStyle(PColor.ink).tint(PColor.accent) }

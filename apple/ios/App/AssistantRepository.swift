@@ -28,16 +28,18 @@ extension PocketModel {
     }
     func sendAssistant(workspace: Chat? = nil, task: String? = nil) async throws {
         guard canSendAssistant, let computer, let store else { throw PocketError.unavailable("先连接电脑，准备好助理后就可以交办事情。") }
-        let text = assistantDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let originalDraft = assistantDraft
+        let text = originalDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, text.utf8.count <= 65_536 else { throw PocketError.unavailable("请输入消息，最多 64 KiB。") }
         let scope = assistantScope
         var params: JSON = ["runtimeId": .string(assistant.runtime), "conversationId": .string(assistant.conversation), "message": .string(StashText.wire(text, notes: notes))]
         if let workspace { params = params.merging(["threadId": .string(workspace.key.thread), "sourceRuntimeId": .string(workspace.runtimeID), "sourceConfigStoreId": .string(workspace.key.store)]) }
         if let task { params["taskId"] = .string(task) }
-        let entry = OutboxEntry(computer: computer.id, scope: scope, action: WireAction("assistant/send", params), draft: text)
+        let revision = assistantDraftRevision
+        let entry = OutboxEntry(computer: computer.id, scope: scope, action: WireAction("assistant/send", params), draft: originalDraft, draftRevision: revision)
         await saveDrafts(); try await store.enqueue(entry)
-        try await store.consumeDraft(scope: scope, sent: text)
-        if assistantScope == scope, assistantDraft.trimmingCharacters(in: .whitespacesAndNewlines) == text { updateAssistantDraft("") }
+        try await store.consumeDraft(scope: scope, sent: originalDraft, revision: revision)
+        if assistantScope == scope, assistantDraftRevision == revision, assistantDraft.trimmingCharacters(in: .whitespacesAndNewlines) == text { updateAssistantDraft("") }
         try await refreshOutbox()
         if online { try await drainAssistant() }
     }
@@ -57,6 +59,7 @@ extension PocketModel {
     func chooseAssistantConversation(_ id: String) async throws {
         await saveDrafts(); assistant.selectedConversation = id; assistant.messages = []; assistant.streamText = ""; assistant.streamCursor = nil
         assistantDraft = try await store?.get(String.self, bucket: "draft", key: assistantScope) ?? ""
+        assistantDraftRevision = try await store?.get(UInt64.self, bucket: "draftRevision", key: assistantScope) ?? 0
         try await loadAssistant()
     }
     func newAssistantConversation(folder: String? = nil) async throws {
