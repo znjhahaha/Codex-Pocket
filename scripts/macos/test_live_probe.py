@@ -20,7 +20,7 @@ class LiveProbeTests(unittest.TestCase):
                 probe.artifact_identity({**info, key: "unexpected"})
 
     def test_environment_drops_credentials_and_ambient_paths(self):
-        with patch.dict("os.environ", {"OPENAI_API_KEY": "secret", "HOME": "/Users/other", "CODEX_HOME": "/existing", "NODE_OPTIONS": "injected", "HTTPS_PROXY": "secret"}):
+        with patch.dict("os.environ", {"OPENAI_API_KEY": "secret", "HOME": "/Users/other", "CODEX_HOME": "/existing", "NODE_OPTIONS": "injected", "HTTPS_PROXY": "secret", "MAC_CHROMIUM_TMPDIR": "/Users/other/private"}):
             env = probe.isolated_environment(PurePosixPath("/private/tmp/cp-live-fixture"))
         self.assertNotIn("secret", json.dumps(env))
         self.assertNotIn("/Users/other", json.dumps(env))
@@ -28,6 +28,7 @@ class LiveProbeTests(unittest.TestCase):
         self.assertEqual(env["CODEX_HOME"], "/private/tmp/cp-live-fixture/home/codex")
         self.assertEqual(env["CODEX_ELECTRON_USER_DATA_PATH"], "/private/tmp/cp-live-fixture/user-data")
         self.assertEqual(env["CFFIXED_USER_HOME"], "/private/tmp/cp-live-fixture/home")
+        self.assertEqual(env["MAC_CHROMIUM_TMPDIR"], "/private/tmp/cp-live-fixture/tmp")
         self.assertNotIn("CODEX_APP_SERVER_USE_LOCAL_DAEMON", env)
 
     def test_credential_and_network_denials_are_not_disabled_for_app(self):
@@ -110,6 +111,35 @@ class LiveProbeTests(unittest.TestCase):
             self.assertIn("desktop_network_requirements_failed", result["markers"])
             self.assertNotIn("secret", json.dumps(result))
             self.assertNotIn("private", json.dumps(result))
+
+    def test_singleton_exit_reports_source_meaning_without_claiming_lock_owner(self):
+        result = probe.startup_diagnostics([
+            b'Failed to create socket directory. /Users/private/name\n',
+            b'Failed to create a ProcessSingleton for your profile directory. token=secret'], 21)
+        self.assertEqual(result["exitCodeMeaning"], "chromium_profile_in_use_or_singleton_creation_failed")
+        self.assertIn("singleton_socket_directory_failed", result["markers"])
+        self.assertIn("singleton_creation_failed", result["markers"])
+        self.assertNotIn("secret", json.dumps(result))
+        self.assertNotIn("/Users", json.dumps(result))
+        unknown = probe.startup_diagnostics([], 21)
+        self.assertEqual(unknown["reason"], "no_recognized_startup_marker")
+        self.assertEqual(unknown["markers"], [])
+        self.assertIsNone(probe.startup_diagnostics([], 1)["exitCodeMeaning"])
+
+    def test_path_report_retains_mismatches_and_only_fixed_classifications(self):
+        values = {key: False for key in probe.PATH_BOOLEAN_KEYS}
+        values.update({key: "tmp_alias" for key in probe.PATH_LOCATION_KEYS})
+        values["rawHome"] = "/Users/private/secret"
+        with patch.object(probe, "command", return_value=Mock(returncode=0, stdout=json.dumps(values).encode())):
+            report = probe.path_diagnostics(["sandbox-exec"], "guard", PurePosixPath("/private/tmp/fixture"), {})
+        self.assertEqual(report["status"], "observed")
+        self.assertFalse(report["foundationHomeIsolated"])
+        self.assertEqual(report["foundationHomeLocation"], "tmp_alias")
+        self.assertNotIn("secret", json.dumps(report))
+        for invalid in [{**values, "foundationHomeLocation": "/Users/private"},
+                        {**values, "homeEnvironmentMatches": 1}, {}]:
+            with patch.object(probe, "command", return_value=Mock(returncode=0, stdout=json.dumps(invalid).encode())):
+                self.assertEqual(probe.path_diagnostics([], "guard", PurePosixPath("/private/tmp/fixture"), {}), {"status": "unavailable"})
 
     def test_capture_closes_without_waiting_for_an_inherited_pipe_owner(self):
         import os

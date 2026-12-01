@@ -21,35 +21,51 @@ Upload **only `result.json`** from that output directory, including on a nonzero
 
 ## What runs
 
-1. Build the existing agent library test binary with publisher `2DC432GLL2` pinned and a small native isolation checker. Check the runner's GUI-session readiness without reading window titles or accounts.
+1. Build the existing agent library test binary with publisher `2DC432GLL2` pinned and a small native isolation checker. Run the checker's synthetic path-classification self-test. Check the runner's GUI-session readiness without reading window titles or accounts.
 2. Mount the official DMG read-only, copy `ChatGPT.app` to a private `/private/tmp` tree, detach, and verify the copied app's deep/strict Apple signature, publisher, bundle identifier and Gatekeeper assessment. Require version `26.1120.50957`, build `30866`; another build stops for source review. No signature, quarantine or system policy is altered.
 3. Inspect the inert ASAR text for the known follower message names and socket-path helper. This is a bounded source observation; native code and dynamically constructed names remain unknown.
-4. Launch the verified executable with empty `HOME`, `CFFIXED_USER_HOME`, `CODEX_HOME`, `CODEX_ELECTRON_USER_DATA_PATH`, user-data/config/cache/temp directories, and an environment allowlist. The shipped bootstrap explicitly overwrites `--user-data-dir`; its observed environment override now also selects the owned scratch profile. The inherited Seatbelt profile denies existing home directories, user preferences, Keychain/account service lookup, and outbound IP traffic. Before launch, check that an owned marker in the runner home is unreadable, scratch data is readable, and credential-service ports are unreachable. If isolation cannot be verified, stop. An independent Foundation check under that same profile reports only whether its home, Application Support and temporary-directory strings select scratch, plus GUI-session availability. It opens none of those directories. An unavailable diagnostic does not silently become a successful path check.
+4. Launch the verified executable with empty home/user-data/config/cache/temp directories and an environment allowlist. `CODEX_ELECTRON_USER_DATA_PATH` selects the later JavaScript profile; `MAC_CHROMIUM_TMPDIR` selects Chromium's native scratch temp directory before that bootstrap. `HOME`, `CFFIXED_USER_HOME`, `CODEX_HOME` and `TMPDIR` remain set to scratch. The inherited Seatbelt profile denies existing home directories, user preferences, Keychain/account service lookup, and outbound IP traffic. Before launch, check that an owned marker in the runner home is unreadable, scratch data is readable, and credential-service ports are unreachable. If isolation cannot be verified, stop. Independent native checks before and inside the sandbox compare Foundation paths and environment values without opening those directories or emitting path strings.
 5. Wait at most 45 seconds for the explicit isolated socket. The existing macOS adapter verifies socket ownership, kernel peer UID/PID/birth, the signed bundle image, and inode/identity readback. The peer must be the exact unreaped child the harness launched. No legacy endpoint fallback or unrelated desktop is eligible.
 6. Use the production `Channel::initialize` with its production framing and request. Wait at most five seconds, decline client-discovery requests, and close. No account request, catalog process, owner/follow message, conversation creation/change, approval, model request, sign-in, consent interaction, or terms acceptance is performed. Stop and reap only the owned direct child; never terminate by process name or kill a process group. OS-created helpers remain confined to the disposable runner, which must be destroyed after the job.
 
 The app may need network access, consent, a GUI session or sign-in before exposing IPC. Those restrictions are retained; the harness does not repair them or authenticate an account.
 
-## Next experiment after the first real launch
+## Correct the native temp directory after exit 21
 
-Run 46642084267 at `e4a0b82` verified signature, Gatekeeper and isolation, with `guiSession: true`. The app exited before creating the selected socket, and its process was stopped. Output was discarded in that revision, so **the cause is unresolved**. That result establishes neither follower incompatibility nor a login requirement.
+Run 46646222632 at `b14f270` verified signature, Gatekeeper, isolation and cleanup. The app exited before the socket with natural exit code **21**, no signal, zero stdout bytes and 443 stderr bytes (complete, no recognized markers). The three Foundation path comparisons were false; the GUI session was visible inside the sandbox. The private output was deleted, so its exact diagnostic cannot be recovered from `result.json`.
+
+Chromium's primary source defines 21 as `CHROME_RESULT_CODE_PROFILE_IN_USE`. `AcquireProcessSingleton` returns it for both an existing owner and `LOCK_ERROR`; it therefore does not establish that another process owns this empty profile. The lock setup creates a private temporary socket directory through `ScopedTempDir` → `CreateNewTempDirectory` → `GetTempDir`. On macOS, `GetTempDir` uses **`MAC_CHROMIUM_TMPDIR`** before falling back to `NSTemporaryDirectory()`. Setting only `TMPDIR` does not select the first branch.
+
+The shipped executable imports `_ChromeMain`. Its `Codex Framework` contains the native singleton failure strings and `MAC_CHROMIUM_TMPDIR`, corroborating this source route. The next experiment supplies that supported override as `<scratch>/tmp`, already allowed by the unchanged sandbox. A failed native temp-directory creation is the hypothesis this isolates; exit 21 alone does not identify which singleton step failed. No lock is removed, other owner contacted by the harness, permission broadened, or alternate RPC enabled.
 
 Dispatch this revision with a new output directory, for example:
 
 ```bash
 POCKET_MACOS_LIVE_PROBE=1 \
-POCKET_MACOS_LIVE_OUTPUT="$PWD/.local/macos-live-probe-diagnostics" \
+POCKET_MACOS_LIVE_OUTPUT="$PWD/.local/macos-live-probe-singleton" \
 bash scripts/macos/live-probe.sh
 ```
 
-This keeps the proven denials unchanged and adds the source-observed profile override. Compare these fields:
+Compare these fields:
 
-- `pathChecks`: native Foundation path selection and GUI-session availability under the launch sandbox. False means that native default still selects somewhere outside the expected scratch path; it does not grant access there.
-- `launch.stateBeforeCleanup`, `exitCode`, `signal`, `signalNumber`: natural process state captured before the harness terminates it. A later cleanup signal is never reported as an app crash.
-- `launch.markers`: fixed observations such as `filesystem_permission_denied`, `startup_policy_read_failed`, `desktop_network_requirements_failed`, `dynamic_library_load_failed`, or `chromium_fatal_reported`. Marker presence identifies a reported failure family, not its full cause. No matched log line is copied.
+- `pathChecksBeforeSandbox` and `pathChecks`: the same native checker and allowlisted environment, before and inside the launch sandbox. The existing three `foundation*Isolated` booleans retain their exact-string semantics. **False alone does not distinguish a `/tmp` spelling alias from another location.** New `foundation*Location` values are `expected`, `tmp_alias`, `other`, or `unavailable`. They are lexical comparisons, not filesystem identity claims.
+- `homeEnvironmentMatches`, `fixedHomeEnvironmentMatches`, `tempEnvironmentMatches`, `chromiumTempEnvironmentMatches`: whether the native checker received each exact scratch override. Together with `setugid`, these separate environment loss or credential-taint handling from native path selection. No environment values are emitted. Apple's published CoreFoundation source ignores `CFFIXED_USER_HOME` when `issetugid()` is true; a false Foundation comparison alone does not establish that condition on this runner.
+- `launch.stateBeforeCleanup`, `exitCode`, `exitCodeMeaning`, `signal`, `signalNumber`: natural process state captured before harness cleanup. The fixed meaning for code 21 includes both profile-use and singleton-creation failure.
+- `launch.markers`: now also recognizes `singleton_socket_directory_failed` and `singleton_creation_failed`. These distinguish Chromium's native startup messages from the already recognized JavaScript policy/bootstrap messages. No matched log line is copied.
 - `launch.capture`: captured byte counts, truncation and EOF for each stream. `captureFailed` and `no_recognized_startup_marker` retain uncertainty; truncated captures cannot rule out a later diagnostic. Inherited output descriptors are closed after a bounded drain, without killing their other owners.
 
-If the profile blocks native startup, retain that as a harness limitation. The macOS owner must use the specific captured marker/path-check combination to justify any later narrow scratch-only allowance. No new filesystem, preference, credential-service or network allowance is made in this revision. If the app reaches a socket, the existing authenticated initialize experiment runs unchanged. If it remains alive without a socket, the remaining question is endpoint availability/UI readiness; no login cause is assumed.
+If native startup advances, the existing authenticated initializer remains the next gate. If code 21 persists with the socket-directory marker and a matching Chromium temp override, return that specific contradiction to the macOS owner; do not add broad allowances. Other singleton failures require their own evidence. An app that stays alive without a socket leaves endpoint/UI readiness unresolved. No sign-in cause follows from these results.
+
+### Primary and shipped evidence
+
+Chromium source snapshot: `21016a2e055da4d21cc0a1031f0513f9c5243244` (upstream reference, not a claimed exact Owl source revision):
+
+- [Result-code definitions](https://chromium.googlesource.com/chromium/src/+/21016a2e055da4d21cc0a1031f0513f9c5243244/chrome/common/chrome_result_codes.h) and [the base value 5](https://chromium.googlesource.com/chromium/src/+/21016a2e055da4d21cc0a1031f0513f9c5243244/content/public/common/result_codes.h).
+- [AcquireProcessSingleton](https://chromium.googlesource.com/chromium/src/+/21016a2e055da4d21cc0a1031f0513f9c5243244/chrome/app/chrome_main_delegate.cc), lines 592–644; [socket-directory creation](https://chromium.googlesource.com/chromium/src/+/21016a2e055da4d21cc0a1031f0513f9c5243244/chrome/browser/process_singleton_posix.cc), lines 1041–1048.
+- [Native macOS temp selection](https://chromium.googlesource.com/chromium/src/+/21016a2e055da4d21cc0a1031f0513f9c5243244/base/files/file_util_apple.mm), lines 29–50; [temporary-directory caller](https://chromium.googlesource.com/chromium/src/+/21016a2e055da4d21cc0a1031f0513f9c5243244/base/files/file_util_posix.cc), lines 1271–1279.
+- [Apple's published CoreFoundation implementation](https://github.com/apple-oss-distributions/CF/blob/main/CFPlatform.c): `_CFCopyHomeDirURLForUser`. This is historical source; the new checker measures the actual runner behavior.
+
+In the pinned app's `Contents/Frameworks/Codex Framework.framework/Versions/158.0.8127.89/Codex Framework`, ordinary read-only byte inspection found `MAC_CHROMIUM_TMPDIR` at file offset `0xfa07dd7`, the socket-directory failure string at `0xf9e14e1`, and the singleton-creation failure string at `0xea3febe`. These are static observations, not a trace of the failed run. REA opened the Mach-O; native decompilation was unavailable on this Windows host, and the session was closed. Local upstream source copies are under `.local/apple-desktop-probe/exit21-primary`.
 
 ## Interpret the result
 
@@ -85,7 +101,7 @@ The follow-up trace establishes a different internal route in the shipped source
 | `app-server-host.js` | Receives `bootstrap`, `open-connection`, `admit` and renderer messages on `process.parentPort`, with transferred ports and generation checks |
 | `app-server-host.js` and bootstrap chunk 824 | Optional Unix `app-server-control.sock` WebSocket **client** requires `CODEX_APP_SERVER_USE_LOCAL_DAEMON=1` and a compatible installed daemon. This is not the observed external follower server; the probe never enables it |
 
-Module 92272's current and legacy socket helpers are referenced by the Node permission allowlist in chunk 35; that caller does not open a listener. The two `net.createServer` sites inspected in chunk 916 belong to computer-use approval and browser-use pipes, not the old follower service. Native addon inventory includes device/HID/serial bindings, SQLite, PTY and Objective-C bridging. The observed linked Owl binding is for update policies. No external follower listener or replacement inventory contract was established from those routes; native framework internals remain unexamined. Renderer port transfer and generation checks are retained, not bypassed or emulated.
+Module 92272's current and legacy socket helpers are referenced by the Node permission allowlist in chunk 35; that caller does not open a listener. The two `net.createServer` sites inspected in chunk 916 belong to computer-use approval and browser-use pipes, not the old follower service. Native addon inventory includes device/HID/serial bindings, SQLite, PTY and Objective-C bridging. The observed linked Owl binding is for update policies. No external follower listener or replacement inventory contract was established from those routes; native follower-protocol implementation remains untraced. Renderer port transfer and generation checks are retained, not bypassed or emulated.
 
 Focused REA analysis parsed the policy, bootstrap and preload sources without parse failures (retained evidence `ev_616d4056e46e5ab1cf3760f00045887b5fb4649562baddd37c02c921a09afa0c`). Its application graph is partial because sources outside that selection and semantic unknowns remain; direct reads of the referenced callers provide the route details above. No shipped JavaScript was executed on Windows.
 
@@ -96,4 +112,4 @@ cargo test --locked -p pocket-agent --lib native::desktop_ipc::
 python3 -m unittest discover -s scripts/macos -p test_live_probe.py -v
 ```
 
-Windows: the earlier 11 Rust adapter/probe tests remain applicable because Rust is unchanged. This diagnostic revision passed 11 Python harness tests, including actual dual-pipe overflow/draining, bounded cleanup when a writer remains open, fixed-marker redaction and natural signal/exit reporting. Shell syntax and scoped diff checks passed. The original native guard/profile passed CI 46642084267; the new Foundation path checker, profile override and captured launch need the next macOS run. No production Pocket or Codex state was changed on Windows.
+Windows: **13 Python harness tests passed**, including the scratch-only native temp override, singleton-code/marker classification, path-report validation/redaction, actual dual-pipe overflow/draining and bounded cleanup. The earlier 11 Rust adapter/probe tests remain applicable because Rust is unchanged. The baseline native Foundation checker ran in CI 46646222632. Its new classifications/self-test and the corrected native launch require the next macOS run. No production Pocket or Codex state was changed on Windows.

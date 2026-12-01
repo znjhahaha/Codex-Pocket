@@ -29,6 +29,8 @@ CAPTURE_BYTES = 64 * 1024  # Per stream, regardless of how much the app emits.
 # Markers are observations, not causal verdicts. Match bounded text but emit
 # only these fixed codes; never serialize a line, path, exception or token.
 STARTUP_MARKERS = {
+    "singleton_socket_directory_failed": (b"failed to create socket directory.",),
+    "singleton_creation_failed": (b"failed to create a processsingleton for your profile directory.",),
     "desktop_network_requirements_failed": (b"desktop network requirements prevented startup",),
     "desktop_main_bootstrap_failed": (b"desktop bootstrap failed to start the main app",),
     "second_instance_exit_reported": (b"exiting second desktop instance",),
@@ -52,6 +54,9 @@ def startup_diagnostics(streams, returncode):
     names = {4: "SIGILL", 5: "SIGTRAP", 6: "SIGABRT", 9: "SIGKILL", 10: "SIGBUS", 11: "SIGSEGV", 13: "SIGPIPE", 15: "SIGTERM"}
     return {"stateBeforeCleanup": "running" if returncode is None else "exited",
             "exitCode": returncode if returncode is not None and returncode >= 0 else None,
+            # Chromium uses 21 for both PROFILE_IN_USE and LOCK_ERROR. It does
+            # not establish that another process owns this fresh profile.
+            "exitCodeMeaning": "chromium_profile_in_use_or_singleton_creation_failed" if returncode == 21 else None,
             "signal": None if returncode is None or returncode >= 0 else names.get(-returncode, "other_signal"),
             "signalNumber": -returncode if returncode is not None and returncode < 0 else None,
             "markers": markers, "reason": "markers_observed" if markers else "no_recognized_startup_marker"}
@@ -225,8 +230,32 @@ def isolated_environment(root):
             "CFFIXED_USER_HOME": str(home), "CODEX_HOME": str(home / "codex"),
             # Shipped bootstrap module 57492 overwrites the command-line path.
             "CODEX_ELECTRON_USER_DATA_PATH": str(root / "user-data"),
+            # Chromium GetTempDir on macOS checks this before Foundation's
+            # NSTemporaryDirectory, whose exact path differed from TMPDIR in CI.
+            "MAC_CHROMIUM_TMPDIR": str(root / "tmp"),
             "TMPDIR": str(root / "tmp"), "XDG_CONFIG_HOME": str(home / "config"),
             "XDG_CACHE_HOME": str(home / "cache"), "LANG": "en_US.UTF-8"}
+
+
+PATH_BOOLEAN_KEYS = ("foundationHomeIsolated", "foundationAppSupportIsolated", "foundationTempIsolated",
+                     "guiSessionInsideSandbox", "homeEnvironmentMatches", "fixedHomeEnvironmentMatches",
+                     "tempEnvironmentMatches", "chromiumTempEnvironmentMatches", "setugid")
+PATH_LOCATION_KEYS = ("foundationHomeLocation", "foundationAppSupportLocation", "foundationTempLocation")
+
+
+def path_diagnostics(prefix, guard, root, env):
+    # Native code emits booleans and fixed classifications, never path strings.
+    # Preserve the previous exact-match booleans so the two CI runs compare.
+    try:
+        result = command(prefix + [str(guard), "--paths", str(root / "home"), str(root / "tmp")], env=env, capture=True)
+        if result.returncode == 0:
+            values = json.loads(result.stdout)
+            if (all(type(values.get(key)) is bool for key in PATH_BOOLEAN_KEYS)
+                    and all(values.get(key) in ("expected", "tmp_alias", "other", "unavailable") for key in PATH_LOCATION_KEYS)):
+                return {"status": "observed", **{key: values[key] for key in PATH_BOOLEAN_KEYS + PATH_LOCATION_KEYS}}
+    except (Gate, ValueError):
+        pass
+    return {"status": "unavailable"}
 
 
 def stop_owned(child):
@@ -274,6 +303,7 @@ def build_tools(root):
     guard = root / "guard"
     require(["xcrun", "clang", "-x", "objective-c", "-Wall", "-Wextra", "-Werror", "scripts/macos/live_probe_guard.c",
              "-framework", "ApplicationServices", "-framework", "Foundation", "-o", str(guard)], "isolation_guard_build_failed")
+    require([str(guard), "--self-test"], "path_classifier_test_failed")
     return executable, guard
 
 
@@ -319,16 +349,8 @@ def run(report, root):
     report["isolation"] = "verified"
     # Independent path resolution under the exact launch boundary; no user
     # accounts, existing files, credentials or window titles are inspected.
-    report["pathChecks"] = {"status": "unavailable"}
-    try:
-        paths = command(sandbox + [str(guard), "--paths", str(root / "home"), str(root / "tmp")], env=env, capture=True)
-        if paths.returncode == 0:
-            values = json.loads(paths.stdout)
-            keys = ("foundationHomeIsolated", "foundationAppSupportIsolated", "foundationTempIsolated", "guiSessionInsideSandbox")
-            if all(type(values.get(key)) is bool for key in keys):
-                report["pathChecks"] = {"status": "observed", **{key: values[key] for key in keys}}
-    except (Gate, ValueError):
-        pass
+    report["pathChecksBeforeSandbox"] = path_diagnostics([], guard, root, env)
+    report["pathChecks"] = path_diagnostics(sandbox, guard, root, env)
     child = None
     capture = None
     try:
