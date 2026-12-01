@@ -4,6 +4,7 @@
 #include <mach/mach.h>
 #include <stdio.h>
 #include <string.h>
+#import <Foundation/Foundation.h>
 
 static int gui_session(void) {
     CFDictionaryRef session = CGSessionCopyCurrentDictionary();
@@ -13,7 +14,28 @@ static int gui_session(void) {
     CFRelease(session);
     return result;
 }
+static NSString *without_trailing_slash(NSString *path) {
+    while (path.length > 1 && [path hasSuffix:@"/"]) {
+        path = [path substringToIndex:path.length - 1];
+    }
+    return path;
+}
 int main(int argc, char **argv) {
+    if (argc == 4 && strcmp(argv[1], "--paths") == 0) {
+        @autoreleasepool {
+            NSString *home = [NSString stringWithUTF8String:argv[2]];
+            NSString *temporary = [NSString stringWithUTF8String:argv[3]];
+            NSString *support = [NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory, NSUserDomainMask, YES) firstObject];
+            // String comparison only. Do not resolve symlinks or open a path
+            // outside the owned scratch tree just to diagnose an OS default.
+            BOOL home_ok = [without_trailing_slash(NSHomeDirectory()) isEqualToString:home];
+            BOOL support_ok = [without_trailing_slash(support) isEqualToString:[home stringByAppendingPathComponent:@"Library/Application Support"]];
+            BOOL temp_ok = [without_trailing_slash(NSTemporaryDirectory()) isEqualToString:temporary];
+            printf("{\"foundationHomeIsolated\":%s,\"foundationAppSupportIsolated\":%s,\"foundationTempIsolated\":%s,\"guiSessionInsideSandbox\":%s}\n",
+                   home_ok ? "true" : "false", support_ok ? "true" : "false", temp_ok ? "true" : "false", gui_session() ? "true" : "false");
+        }
+        return 0;
+    }
     if (argc == 2 && strcmp(argv[1], "--gui") == 0) {
         printf("{\"guiSession\":%s}\n", gui_session() ? "true" : "false");
         return 0;

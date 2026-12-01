@@ -2,21 +2,51 @@
 
 Date: 2026-12-01. Shared worktree: `C:\Users\82206\.codex\worktrees\apple-port\codex2`.
 
-Current live-probe checkpoint follows the recovery correction integrated in `b957b0a`; shared HEAD was `ed38f69` at review. Implementation and validation are incomplete. No Mac, Apple signing account, or live macOS Codex desktop was available to this owner. The coordinator owns committing/pushing `codex/apple-port`, CI, and independent review. This owner created no descendants and made no commits or pushes.
+Current launch-diagnostic checkpoint is based on `f1864c9`, following the live probe at `e4a0b82`. Implementation and validation are incomplete. No Mac, Apple signing account, or live macOS Codex desktop was available to this owner. The coordinator owns committing/pushing `codex/apple-port`, CI, and independent review. This owner created no descendants and made no commits or pushes.
+
+## Next discriminating launch experiment
+
+Mac CI 46642084267 at `e4a0b82` returned `launched_app_exited_before_socket`, with signature, Gatekeeper and isolation verified, `guiSession: true`, and owned-child cleanup confirmed. Evidence: `.local/apple-ci/macos-live-e4a0b82/result.json`. Because that revision discarded stdout/stderr and the natural exit code, it cannot distinguish a harness constraint from an application failure; it proves neither follower incompatibility nor a login requirement.
+
+The next run keeps the proven Seatbelt profile unchanged. It adds `CODEX_ELECTRON_USER_DATA_PATH` pointing at the already private scratch profile: shipped bootstrap module 45226 loads module 57492, which explicitly overwrites the CLI `--user-data-dir` using this environment override or the OS Application Support default. `CFFIXED_USER_HOME` remains set; a new native Foundation check reports whether home/Application Support/temp resolve to expected scratch strings and whether the GUI session remains visible under the same profile. No real user path is opened by that diagnostic. No denial was relaxed and no daemon/protocol switch was enabled.
+
+The launched app's two output pipes are continuously drained, with at most 64 KiB per stream retained in mode-0600 scratch files. A local classifier emits only fixed failure-family markers, capture counts/truncation/EOF, natural pre-cleanup exit code or signal, and capture health. No log lines, account data, paths or arbitrary errors leave scratch. Captures are deleted after classification; a bounded reader shutdown handles inherited pipe descriptors without terminating their other owners. Missing markers and truncated captures preserve uncertainty.
+
+Further static tracing found the app's internal route: preload transfers renderer MessagePorts through `codex_desktop:connect-app-host` and `codex_desktop:connect-app-server-manager`; the main handler validates sender/current generation, uses module 29232's structured-clone RPC over a native MessagePort, and module 12887 launches `app-server-host.js` via module 37390's `utilityProcess.fork`. The utility receives `bootstrap`, `open-connection`, `admit` and renderer ports through `process.parentPort`. The optional `app-server-control.sock` path is a gated WebSocket client, not evidence of an external follower listener. The inspected socket-helper caller is a permission allowlist; chunk 916's two `net.createServer` sites are browser/computer-use pipes. No supported external follower inventory contract was established, so the production adapter and live initialize request remain unchanged. Exact module/caller evidence is in `scripts/macos/LIVE-PROBE.md`. Focused REA source evidence: `ev_616d4056e46e5ab1cf3760f00045887b5fb4649562baddd37c02c921a09afa0c`; selected sources parsed, broader semantics remain partial.
+
+Coordinator invocation (new output directory):
+
+```bash
+POCKET_MACOS_LIVE_PROBE=1 \
+POCKET_MACOS_LIVE_OUTPUT="$PWD/.local/macos-live-probe-diagnostics" \
+bash scripts/macos/live-probe.sh
+```
+
+Retain only `result.json`, including nonzero exit. Compare `pathChecks` and `launch` before proposing further allowances or protocol changes. A network-policy marker identifies the app's pre-UI policy stage, not a sign-in requirement. Permission markers without a specific cause do not authorize broad sandbox exceptions. If a socket appears, the existing exact-child authenticated initialize probe proceeds. Mac runtime execution of this revision remains the coordinator's next action.
+
+Windows checks: 11 Python tests passed, including real dual-pipe overflow/draining, inherited-pipe bounded shutdown, output removal/redaction, source-evidenced profile override, and natural exit/signal reporting. Shell syntax and scoped diff checks passed. No Rust was changed; the earlier 11 Rust adapter tests remain applicable. No local test process remains running.
+
+Exact ready files for this diagnostic correction (all other earlier probe files are unchanged):
+
+- `scripts/macos/live_probe.py`
+- `scripts/macos/live_probe_guard.c`
+- `scripts/macos/test_live_probe.py`
+- `scripts/macos/LIVE-PROBE.md`
+- `apple/macos/IMPLEMENTATION-REPORT.md`
 
 ## Bounded signed-desktop live probe
 
 Invoke `POCKET_MACOS_LIVE_PROBE=1 bash scripts/macos/live-probe.sh` on a disposable GitHub-hosted macOS runner. `scripts/macos/LIVE-PROBE.md` defines inputs, output, exit codes, isolation, cleanup and the owner/condition for each remaining gate. The coordinator owns workflow dispatch; no shared CI file was edited.
 
-The probe uses the production macOS socket authentication and `Channel::initialize`, pinned to the exact owned child and explicit isolated socket. Signature, publisher, Gatekeeper, version `26.1120.50957` and build `30866` are checked before launch. The app receives empty state, an environment allowlist and a checked Seatbelt boundary excluding existing homes, credentials/account services and outbound IP traffic. App output and arbitrary wire/error payloads are discarded. Only sanitized `result.json` is retained. The harness stops only its direct child; the runner must then be disposed of. It performs no account/sign-in/consent interaction or model/conversation mutation.
+The probe uses the production macOS socket authentication and `Channel::initialize`, pinned to the exact owned child and explicit isolated socket. Signature, publisher, Gatekeeper, version `26.1120.50957` and build `30866` are checked before launch. The app receives empty state, an environment allowlist and a checked Seatbelt boundary excluding existing homes, credentials/account services and outbound IP traffic. Bounded private startup output is classified and deleted as described above; arbitrary wire/error payloads are not reported. Only sanitized `result.json` is retained. The harness stops only its direct child; the runner must then be disposed of. It performs no account/sign-in/consent interaction or model/conversation mutation.
 
 Source finding: an inert scan of all 10,730 packaged JS/MJS/CJS/JSON files in the accepted Mac ASAR found the module 92272 socket helper, but none of Pocket's `thread-owner-discovery`, `thread-stream-following-changed` or `thread-stream-state-changed` literals. Native code and dynamically constructed names remain outside that finding. The attempted REA AST analysis reached its 60-second per-source deadline on the large bootstrap; partial evidence `ev_c38a2ded310e4f0ae9603d3e5786e80358407de2a6f6cc4ab0b032febc202873` is not treated as complete protocol evidence. Direct artifact reads establish the bounded literal/path finding.
 
 No replacement read-only inventory contract was established. The live probe sends only Pocket's actual initialize request and negative client-discovery replies. It reports timeout, disconnect, rejection or malformed response distinctly; even accepted initialize remains `inventory_contract_unverified`, with nonzero acceptance exit 2. It does not manufacture a thread or claim same-conversation compatibility. The macOS owner needs the actual server's read-only inventory/owner contract before extending this probe; an account/UI requirement must be observed by a Mac operator with consent, not inferred from a missing socket.
 
-Local evidence: 11 Windows Rust adapter/probe tests passed (`.local/macos-live-probe-windows.log`); eight Python harness tests passed. They exercise the exact initialize frame, refusal to take discovery ownership, no follow-up work, timeout without retry, rejection redaction, build pinning, empty environment, source parsing and owned-child cleanup. Native checker compilation, Seatbelt enforcement, GUI launch, kernel peer verification and the ignored live test still require the coordinator's Mac CI invocation. No lockfiles or production Windows Pocket/Codex state changed.
+Earlier local evidence: 11 Windows Rust adapter/probe tests passed (`.local/macos-live-probe-windows.log`); eight original Python harness tests passed. They exercise the exact initialize frame, refusal to take discovery ownership, no follow-up work, timeout without retry, rejection redaction, build pinning, empty environment, source parsing and owned-child cleanup. CI 46642084267 then verified native guard compilation, signature/Gatekeeper and Seatbelt checks, but the app exited before the socket, so kernel peer verification and live initialize did not run. The new diagnostic checks are listed above. No lockfiles or production Windows Pocket/Codex state changed.
 
-Exact ready files:
+Files in the earlier live-probe checkpoint (already integrated):
 
 - `crates/agent/src/native/desktop_ipc.rs`
 - `crates/agent/src/native/desktop_macos.rs`
@@ -158,7 +188,7 @@ Run `bash apple/macos/inspect-codex.sh` on macOS. It downloads the exact officia
 
 ### Exact files for the earlier implementation checkpoint
 
-`CHECKPOINT-FILES.txt` retains the earlier implementation checkpoint's paths, now committed by the coordinator. For the current live probe, use the nine ready files listed at the start of this report. No staging, commit, or push was performed by this owner.
+`CHECKPOINT-FILES.txt` retains the earlier implementation checkpoint's paths, now committed by the coordinator. For the current launch diagnostics, use the five ready files listed at the start of this report. No staging, commit, or push was performed by this owner.
 
 ## Remaining gates and ownership
 

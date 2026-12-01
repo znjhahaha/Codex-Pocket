@@ -1,6 +1,8 @@
 """Signed desktop compatibility evidence on a disposable macOS runner only.
 
-Output is an allowlisted report. App output and wire payloads are never logged.
+Output is an allowlisted report. App output is retained briefly in bounded
+private scratch files, classified without quoting it, and deleted. Wire
+payloads are never logged.
 The Rust ignored test reuses Pocket's actual socket verifier and initializer.
 """
 import json
@@ -13,6 +15,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 VERSION = "26.1120.50957"
@@ -21,6 +24,106 @@ URL = "https://persistent.oaistatic.com/codex-app-prod/ChatGPT.dmg"
 REQUIREMENT = '=anchor apple generic and identifier "com.openai.codex" and certificate leaf[subject.OU] = "2DC432GLL2"'
 TEST = "native::desktop_ipc::probe::signed_desktop_read_only"
 LEGACY_NAMES = ("thread-owner-discovery", "thread-stream-following-changed", "thread-stream-state-changed")
+CAPTURE_BYTES = 64 * 1024  # Per stream, regardless of how much the app emits.
+
+# Markers are observations, not causal verdicts. Match bounded text but emit
+# only these fixed codes; never serialize a line, path, exception or token.
+STARTUP_MARKERS = {
+    "desktop_network_requirements_failed": (b"desktop network requirements prevented startup",),
+    "desktop_main_bootstrap_failed": (b"desktop bootstrap failed to start the main app",),
+    "second_instance_exit_reported": (b"exiting second desktop instance",),
+    "startup_policy_read_failed": (b"desktop startup policy read failed",),
+    "node_network_permissions_failed": (b"owl did not activate the required node network permissions",),
+    "owl_shell_required": (b"codex requires the owl app shell",),
+    "filesystem_permission_denied": (b"operation not permitted", b"permission denied", b"eacces", b"eperm"),
+    "dynamic_library_load_failed": (b"library not loaded:", b"symbol not found:", b"dyld: library not loaded"),
+    "application_javascript_error": (b"a javascript error occurred in the main process", b"uncaught exception"),
+    "sandbox_initialization_failed": (b"sandbox_init failed", b"sandbox initialization failed"),
+    "sandbox_launcher_reported_error": (b"sandbox-exec: ",),
+    "chromium_fatal_reported": (b":fatal:", b"check failed:"),
+    "window_server_connection_failed": (b"failed to connect to windowserver", b"cannot connect to window server"),
+    "keychain_access_failed": (b"errsecinteractionnotallowed", b"keychain access denied", b"failed to access keychain"),
+}
+
+
+def startup_diagnostics(streams, returncode):
+    data = b"\n".join(streams).lower()
+    markers = [code for code, needles in STARTUP_MARKERS.items() if any(needle in data for needle in needles)]
+    names = {4: "SIGILL", 5: "SIGTRAP", 6: "SIGABRT", 9: "SIGKILL", 10: "SIGBUS", 11: "SIGSEGV", 13: "SIGPIPE", 15: "SIGTERM"}
+    return {"stateBeforeCleanup": "running" if returncode is None else "exited",
+            "exitCode": returncode if returncode is not None and returncode >= 0 else None,
+            "signal": None if returncode is None or returncode >= 0 else names.get(-returncode, "other_signal"),
+            "signalNumber": -returncode if returncode is not None and returncode < 0 else None,
+            "markers": markers, "reason": "markers_observed" if markers else "no_recognized_startup_marker"}
+
+
+class PrivateLaunchCapture:
+    """Drain both pipes without backpressure; retain at most 64 KiB per stream.
+
+    The reader owns its descriptors. A stop event bounds inherited-pipe waits
+    after the launched child exits; descendants are never killed for logging.
+    """
+    def __init__(self, child, root):
+        self.entries = []
+        self.stop = threading.Event()
+        self.failed = False
+        for name, pipe in [("stdout", child.stdout), ("stderr", child.stderr)]:
+            path = root / (name + ".private")
+            file = path.open("xb")
+            os.chmod(path, 0o600)
+            entry = {"name": name, "pipe": pipe, "file": file, "path": path, "bytes": 0, "truncated": False, "eof": False}
+            os.set_blocking(pipe.fileno(), False)
+            self.entries.append(entry)
+        self.thread = threading.Thread(target=self._drain, daemon=True)
+        self.thread.start()
+
+    def _drain(self):
+        try:
+            while not all(entry["eof"] for entry in self.entries) and not self.stop.is_set():
+                progress = False
+                for entry in self.entries:
+                    if entry["eof"]:
+                        continue
+                    try:
+                        data = os.read(entry["pipe"].fileno(), 8192)
+                    except (BlockingIOError, InterruptedError):
+                        continue
+                    progress = True
+                    if not data:
+                        entry["eof"] = True
+                        continue
+                    keep = data[:max(0, CAPTURE_BYTES - entry["bytes"])]
+                    entry["file"].write(keep)
+                    entry["bytes"] += len(keep)
+                    entry["truncated"] |= len(keep) < len(data)
+                if not progress:
+                    self.stop.wait(0.02)
+        except (OSError, ValueError):
+            self.failed = True
+        finally:
+            for entry in self.entries:
+                for handle in (entry["file"], entry["pipe"]):
+                    try:
+                        handle.close()
+                    except OSError:
+                        self.failed = True
+
+    def finish(self, returncode):
+        # Allow buffered exit diagnostics to drain, without waiting for helper
+        # processes that may retain their inherited stdout/stderr descriptors.
+        self.thread.join(timeout=0.3)
+        self.stop.set()
+        self.thread.join(timeout=1)
+        if self.thread.is_alive():
+            raise Gate("private_capture_cleanup_incomplete")
+        content = []
+        summary = {}
+        for entry in self.entries:
+            with entry["path"].open("rb") as file:
+                content.append(file.read(CAPTURE_BYTES))
+            summary[entry["name"]] = {"capturedBytes": entry["bytes"], "truncated": entry["truncated"], "eof": entry["eof"]}
+            entry["path"].unlink()
+        return {**startup_diagnostics(content, returncode), "capture": summary, "captureFailed": self.failed}
 
 
 class Gate(Exception):
@@ -59,6 +162,7 @@ def source_evidence(asar):
     found = dict.fromkeys(LEGACY_NAMES, False)
     socket_helper = False
     examined = 0
+    routes = dict.fromkeys(["explicitUserDataOverride", "startupPolicyReader", "rendererManagerPort", "rendererAppHostPort", "managerUtilityProcess", "optionalDaemonClient"], False)
     with open(asar, "rb") as source:
         header = source.read(16)
         if len(header) != 16:
@@ -87,8 +191,14 @@ def source_evidence(asar):
             for name in found:
                 found[name] |= name.encode() in data
             socket_helper |= b"Codex IPC directory is not owned by the current user" in data and b"ipc.sock" in data
+            routes["explicitUserDataOverride"] |= b'CODEX_ELECTRON_USER_DATA_PATH' in data and b'setPath("userData"' in data
+            routes["startupPolicyReader"] |= b'Desktop startup policy read failed' in data and b'initializeNodeNetworkPermissions' in data
+            routes["rendererManagerPort"] |= b'codex_desktop:connect-app-server-manager' in data and b'ipcRenderer.postMessage' in data
+            routes["rendererAppHostPort"] |= b'codex_desktop:connect-app-host' in data and b'ipcRenderer.postMessage' in data
+            routes["managerUtilityProcess"] |= b'App server utility started' in data and b'MessageChannelMain' in data and b'open-connection' in data
+            routes["optionalDaemonClient"] |= b'CODEX_APP_SERVER_USE_LOCAL_DAEMON' in data and b'app-server-control.sock' in data
     return {"packagedTextFilesExamined": examined, "socketPathHelperPresent": socket_helper,
-            "legacyFollowerLiterals": found, "replacementInventoryContract": "unverified"}
+            "legacyFollowerLiterals": found, "routeEvidence": routes, "replacementInventoryContract": "unverified"}
 
 
 def sandbox_profile(root):
@@ -113,6 +223,8 @@ def isolated_environment(root):
     home = root / "home"
     return {"PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "HOME": str(home),
             "CFFIXED_USER_HOME": str(home), "CODEX_HOME": str(home / "codex"),
+            # Shipped bootstrap module 57492 overwrites the command-line path.
+            "CODEX_ELECTRON_USER_DATA_PATH": str(root / "user-data"),
             "TMPDIR": str(root / "tmp"), "XDG_CONFIG_HOME": str(home / "config"),
             "XDG_CACHE_HOME": str(home / "cache"), "LANG": "en_US.UTF-8"}
 
@@ -160,8 +272,8 @@ def build_tools(root):
     if not executable:
         raise Gate("probe_build_artifact_missing")
     guard = root / "guard"
-    require(["xcrun", "clang", "-Wall", "-Wextra", "-Werror", "scripts/macos/live_probe_guard.c",
-             "-framework", "ApplicationServices", "-o", str(guard)], "isolation_guard_build_failed")
+    require(["xcrun", "clang", "-x", "objective-c", "-Wall", "-Wextra", "-Werror", "scripts/macos/live_probe_guard.c",
+             "-framework", "ApplicationServices", "-framework", "Foundation", "-o", str(guard)], "isolation_guard_build_failed")
     return executable, guard
 
 
@@ -205,11 +317,25 @@ def run(report, root):
             raise Gate("runner_home_boundary_unsupported")
         require(sandbox + [str(guard), denied.name, str(profile)], "isolation_unavailable", env=env)
     report["isolation"] = "verified"
+    # Independent path resolution under the exact launch boundary; no user
+    # accounts, existing files, credentials or window titles are inspected.
+    report["pathChecks"] = {"status": "unavailable"}
+    try:
+        paths = command(sandbox + [str(guard), "--paths", str(root / "home"), str(root / "tmp")], env=env, capture=True)
+        if paths.returncode == 0:
+            values = json.loads(paths.stdout)
+            keys = ("foundationHomeIsolated", "foundationAppSupportIsolated", "foundationTempIsolated", "guiSessionInsideSandbox")
+            if all(type(values.get(key)) is bool for key in keys):
+                report["pathChecks"] = {"status": "observed", **{key: values[key] for key in keys}}
+    except (Gate, ValueError):
+        pass
     child = None
+    capture = None
     try:
         child = subprocess.Popen(sandbox + [str(app / "Contents/MacOS/ChatGPT"), "--user-data-dir=" + str(root / "user-data")],
-                                 cwd=root, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                 stderr=subprocess.DEVNULL, start_new_session=True)
+                                 cwd=root, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                 stderr=subprocess.PIPE, start_new_session=True)
+        capture = PrivateLaunchCapture(child, root)
         deadline = time.monotonic() + 45
         while not socket.is_socket():
             if child.poll() is not None:
@@ -225,7 +351,10 @@ def run(report, root):
         raise Gate(report["adapter"]["status"])
     finally:
         if child is not None:
+            natural_returncode = child.poll()
             report["launchedProcessStopped"] = stop_owned(child)
+            if capture is not None:
+                report["launch"] = capture.finish(natural_returncode)
             if not report["launchedProcessStopped"]:
                 raise Gate("cleanup_incomplete")
 
@@ -272,7 +401,7 @@ def main():
         print(json.dumps(report, sort_keys=True))
     # Evidence collection does not pass the follower acceptance gate. This
     # version has no source-evidenced read-only inventory contract to exercise.
-    return 2 if report["status"] != "cleanup_incomplete" else 1
+    return 1 if report["status"] in ("cleanup_incomplete", "private_capture_cleanup_incomplete") else 2
 
 
 if __name__ == "__main__":

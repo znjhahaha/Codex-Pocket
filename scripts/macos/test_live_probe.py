@@ -2,6 +2,7 @@ import json
 from pathlib import Path, PurePosixPath
 import struct
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
@@ -25,6 +26,9 @@ class LiveProbeTests(unittest.TestCase):
         self.assertNotIn("/Users/other", json.dumps(env))
         self.assertNotIn("NODE_OPTIONS", env)
         self.assertEqual(env["CODEX_HOME"], "/private/tmp/cp-live-fixture/home/codex")
+        self.assertEqual(env["CODEX_ELECTRON_USER_DATA_PATH"], "/private/tmp/cp-live-fixture/user-data")
+        self.assertEqual(env["CFFIXED_USER_HOME"], "/private/tmp/cp-live-fixture/home")
+        self.assertNotIn("CODEX_APP_SERVER_USE_LOCAL_DAEMON", env)
 
     def test_credential_and_network_denials_are_not_disabled_for_app(self):
         profile = probe.sandbox_profile(PurePosixPath("/private/tmp/cp-live-fixture"))
@@ -68,10 +72,68 @@ class LiveProbeTests(unittest.TestCase):
         child.wait.side_effect = subprocess.TimeoutExpired("owned", 8)
         self.assertFalse(probe.stop_owned(child))
 
+    def test_startup_report_only_emits_fixed_markers_and_real_exit_status(self):
+        raw = b'Desktop startup policy read failed /Users/private/name token=secret\nEACCES at /private/sensitive\n'
+        result = probe.startup_diagnostics([raw, b'Authorization: Bearer another-secret'], 1)
+        self.assertEqual(result["exitCode"], 1)
+        self.assertIsNone(result["signal"])
+        self.assertEqual(result["markers"], ["startup_policy_read_failed", "filesystem_permission_denied"])
+        self.assertNotIn("secret", json.dumps(result))
+        self.assertNotIn("/Users", json.dumps(result))
+        crash = probe.startup_diagnostics([b'private crash path'], -6)
+        self.assertEqual(crash["signal"], "SIGABRT")
+        self.assertEqual(crash["signalNumber"], 6)
+        self.assertIsNone(crash["exitCode"])
+        self.assertEqual(crash["reason"], "no_recognized_startup_marker")
+        running = probe.startup_diagnostics([], None)
+        self.assertEqual(running["stateBeforeCleanup"], "running")
+        self.assertIsNone(running["signal"], "harness termination must not become a native crash")
+
+    def test_capture_drains_both_streams_caps_private_files_and_removes_them(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            script = 'import os; os.write(1,b"secret"*50000); os.write(2,b"Desktop network requirements prevented startup\\n"+b"private"*50000)'
+            child = subprocess.Popen([sys.executable, "-c", script], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            capture = probe.PrivateLaunchCapture(child, root)
+            try:
+                child.wait(timeout=10)
+            finally:
+                probe.stop_owned(child)
+            result = capture.finish(child.returncode)
+            self.assertEqual(result["exitCode"], 0)
+            self.assertFalse(result["captureFailed"])
+            for stream in ("stdout", "stderr"):
+                self.assertEqual(result["capture"][stream]["capturedBytes"], probe.CAPTURE_BYTES)
+                self.assertTrue(result["capture"][stream]["truncated"])
+                self.assertTrue(result["capture"][stream]["eof"])
+                self.assertFalse((root / (stream + ".private")).exists())
+            self.assertIn("desktop_network_requirements_failed", result["markers"])
+            self.assertNotIn("secret", json.dumps(result))
+            self.assertNotIn("private", json.dumps(result))
+
+    def test_capture_closes_without_waiting_for_an_inherited_pipe_owner(self):
+        import os
+        with tempfile.TemporaryDirectory() as directory:
+            readers, writers = [], []
+            for _ in range(2):
+                reader, writer = os.pipe()
+                readers.append(os.fdopen(reader, "rb"))
+                writers.append(writer)
+            child = Mock(stdout=readers[0], stderr=readers[1])
+            capture = probe.PrivateLaunchCapture(child, Path(directory))
+            try:
+                result = capture.finish(None)
+                self.assertFalse(result["captureFailed"])
+                self.assertFalse(result["capture"]["stdout"]["eof"])
+                self.assertTrue(all(reader.closed for reader in readers))
+            finally:
+                for writer in writers:
+                    os.close(writer)
+
     def test_packaged_source_read_is_inert_and_checks_all_text_extensions(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "fixture.asar"
-            bodies = [b'throw Error("must not execute"); thread-owner-discovery',
+            bodies = [b'throw Error("must not execute"); thread-owner-discovery; CODEX_ELECTRON_USER_DATA_PATH; setPath("userData"',
                       b'Codex IPC directory is not owned by the current user; ipc.sock',
                       b'thread-stream-state-changed']
             entries = {}
@@ -87,6 +149,8 @@ class LiveProbeTests(unittest.TestCase):
             self.assertTrue(evidence["legacyFollowerLiterals"]["thread-owner-discovery"])
             self.assertFalse(evidence["legacyFollowerLiterals"]["thread-stream-following-changed"])
             self.assertEqual(evidence["replacementInventoryContract"], "unverified")
+            self.assertTrue(evidence["routeEvidence"]["explicitUserDataOverride"])
+            self.assertFalse(evidence["routeEvidence"]["rendererManagerPort"])
             path.write_bytes(b"truncated")
             with self.assertRaises(probe.Gate):
                 probe.source_evidence(path)
