@@ -28,6 +28,16 @@ public struct AssistantState: Codable, Sendable {
     public var ready: Bool { raw["ready"].bool && raw["enabled"].bool && !raw["paused"].bool && raw["fresh"] != false }
     public var known: Bool { !identity.isEmpty && !conversation.isEmpty }
     public var accepting: Bool { ready && raw["acceptingMessages"] != false }
+    public var preparationStatus: String { raw["preparationStatus"].optionalString ?? raw["preparation"]["status"].string }
+    public var needsAutomaticPreparation: Bool {
+        !ready && failure == nil && raw["fresh"] == true && raw["paused"] != true && raw["dispatchInFlight"] != true &&
+            (preparationStatus == "idle" || (preparationStatus.isEmpty && raw["enabled"] == false))
+    }
+    public func arrivalLine(elapsed: TimeInterval) -> String? {
+        guard !ready, failure == nil, raw["paused"] != true else { return nil }
+        if elapsed >= 30 { return "电脑上的助理暂时没有响应" }
+        return elapsed >= 6 ? "稍等一下" : nil
+    }
     public var operations: [JSON] { raw["operations"].array.filter { $0["conversationId"].isNull || $0["conversationId"].string == conversation } }
     public var questions: [JSON] { operations.filter { $0["phase"].string == "Waiting" && !$0["suspended"].bool && !$0["question"].isNull } }
     public var running: Bool { operations.contains { ["Running", "Waiting"].contains($0["phase"].string) && !$0["suspended"].bool } }
@@ -97,7 +107,7 @@ public enum AssistantSchedule {
         return ["name": .string(name), "from_ms": .integer(Int64(from.timeIntervalSince1970 * 1000)), "until_ms": .integer(Int64(until.timeIntervalSince1970 * 1000)), "initial_offset_seconds": .integer(Int64(zone.secondsFromGMT(for: from))), "transitions": .array(transitions)]
     }
     public static func spec(prompt: String, kind: String, date: Date, zone: String, interval: Int, now: Date = Date()) throws -> JSON {
-        guard !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw PocketError.unavailable("请填写要做的事。") }
+        guard !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, prompt.utf8.count <= 65_536, !prompt.contains("\0") else { throw PocketError.unavailable("请填写要做的事，最多 64 KiB。") }
         var calendar = Calendar(identifier: .gregorian); calendar.timeZone = TimeZone(identifier: zone) ?? .current
         let parts = calendar.dateComponents([.hour, .minute, .weekday], from: date)
         let payload: JSON

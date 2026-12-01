@@ -7,6 +7,7 @@ struct AssistantView: View {
     @State private var overview = false
     @State private var follow = true
     @State private var references = false
+    @State private var arrivalStarted = Date()
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
@@ -17,7 +18,6 @@ struct AssistantView: View {
                         Text(greeting).font(.largeTitle.weight(.semibold))
                         Text("有什么想做的，交给我吧。").font(.title3).foregroundStyle(PColor.muted)
                         ForEach(["帮我理清今天要做的事", "接着推进项目，做完后告诉我", "把这个想法整理成计划"], id: \.self) { prompt in Button { model.updateAssistantDraft(prompt) } label: { PSection { PRow(title: prompt, icon: "arrow.up.left", chevron: false) } } }
-                        if !model.assistant.known { Button("准备助理") { model.run("assistant-prepare") { _ = try await model.assistantAction("assistant/prepare") } }.buttonStyle(PocketButtonStyle(primary: true)).disabled(!model.online) }
                     }
                     if !model.assistant.nextBefore.isNull { Button("更早的消息") { model.run("assistant-history") { try await model.loadAssistant(older: true) } }.buttonStyle(PocketButtonStyle()) }
                     ForEach(model.assistant.messages) { message in
@@ -44,6 +44,13 @@ struct AssistantView: View {
                         PSection { VStack(alignment: .leading, spacing: 10) { Text("这条消息尚未开始").font(.headline); Button("接着处理") { model.run("handoff:" + operation["id"].string) { _ = try await model.assistantAction("assistant/resume", fields: ["operationId": operation["id"]]) } }.buttonStyle(PocketButtonStyle()) }.padding() }
                     }
                     if let failure = model.assistant.failure { PSection { VStack(alignment: .leading, spacing: 12) { Text(failure); Button("完成后重新准备") { model.run("prepare") { _ = try await model.assistantAction("assistant/prepare") } }.buttonStyle(PocketButtonStyle()) }.padding() } }
+                    if model.computer != nil, !model.assistant.ready, model.assistant.failure == nil, model.assistant.raw["paused"] != true {
+                        TimelineView(.periodic(from: arrivalStarted, by: 1)) { clock in
+                            if let line = model.assistant.arrivalLine(elapsed: clock.date.timeIntervalSince(arrivalStarted)) {
+                                HStack { QuietWorking(); Text(line).font(.footnote).foregroundStyle(PColor.muted) }
+                            }
+                        }
+                    }
                     if model.assistant.running && model.assistant.streamText.isEmpty { HStack { QuietWorking(); Text("正在想办法").font(.footnote).foregroundStyle(PColor.muted) } }
                     Color.clear.frame(height: 1).id("assistant-bottom").onAppear { follow = true }.onDisappear { follow = false }
                 }.padding(20).frame(maxWidth: 760)
@@ -69,7 +76,15 @@ struct AssistantView: View {
         }.navigationBarTitleDisplayMode(.inline)
             .sheet(isPresented: $overview) { NavigationStack { AssistantOverviewView() } }
             .sheet(isPresented: $references) { NavigationStack { NoteReferencePicker { note in model.updateAssistantDraft(model.assistantDraft + " " + note.marker); references = false } } }
-            .task { if model.online { do { try await model.loadAssistant() } catch {} } }
+            .task(id: "\(model.computer?.id ?? ""):\(model.online):\(model.tab)") {
+                guard model.tab == 2 else { return }
+                arrivalStarted = Date()
+                if model.online { model.arriveAtAssistant() }
+            }
+            .onChange(of: model.assistant.needsAutomaticPreparation) { _, needed in
+                if needed, model.tab == 2 { model.arriveAtAssistant() }
+            }
+            .onChange(of: model.assistant.ready) { _, ready in if !ready { arrivalStarted = Date() } }
     }
     private var greeting: String { let hour = Calendar.current.component(.hour, from: Date()); return hour < 11 ? "早上好" : hour < 17 ? "下午好" : "晚上好" }
 }
@@ -127,13 +142,15 @@ struct AssistantTasksView: View {
     }
 }
 func statusLabel(_ status: String) -> String {
-    ["queued": "已排队", "running": "正在处理", "waiting_user": "待你处理", "done": "已完成", "failed": "没能完成", "paused": "已暂停", "completed": "已完成"][status] ?? status
+    ["queued": "已排队", "running": "正在处理", "waiting_user": "待你处理", "done": "已完成", "failed": "没能完成", "paused": "已暂停", "completed": "已完成", "unknown": "结果尚未确定"][status] ?? status
 }
 struct AssistantTaskView: View {
     @EnvironmentObject private var model: PocketModel
     let taskID: String
     @State private var discard = false
     @State private var merge = false
+    @State private var context: AssistantContext?
+    private var current: Bool { context?.matches(computer: model.computer?.id, state: model.assistant, generation: model.generation) == true }
     var task: JSON { model.assistant.raw["tasks"].array.first { $0["id"].string == taskID } ?? [:] }
     var body: some View {
         PocketPage {
@@ -153,10 +170,16 @@ struct AssistantTaskView: View {
                 if !operation["result"].string.isEmpty { MarkdownView(text: operation["result"].string) }
                 if !operation["question"].isNull && operation["phase"].string == "Waiting" { AssistantQuestionView(operation: operation) }
             }
+            if !task["id"].string.isEmpty, let context {
+                TaskMemoryControls(taskID: taskID, context: context)
+                TaskFollowupComposer(task: task, context: context)
+                    .id(AssistantTaskActions.scope(task: task, context: context, fallbackConversation: model.assistant.conversation))
+            }
         }.navigationTitle("任务").navigationBarTitleDisplayMode(.inline)
+            .task { context = try? model.assistantContext() }
             .confirmationDialog("将这项工作的改动合并到项目？", isPresented: $merge) { Button("合并") { act("assistant/v2/task/merge") } }
             .confirmationDialog("丢弃此任务的独立工作区？", isPresented: $discard) { Button("丢弃", role: .destructive) { act("assistant/v2/task/discard_worktree") } }
     }
-    private func taskButton(_ title: String, _ method: String) -> some View { Button(title) { act(method) }.buttonStyle(PocketButtonStyle()) }
-    private func act(_ method: String) { model.run(method + taskID) { _ = try await model.assistantAction(method, fields: ["taskId": .string(taskID)]) } }
+    private func taskButton(_ title: String, _ method: String) -> some View { Button(title) { act(method) }.buttonStyle(PocketButtonStyle()).disabled(!current || !model.online) }
+    private func act(_ method: String) { guard let context else { return }; model.run(method + taskID) { _ = try await model.assistantAction(method, fields: ["taskId": .string(taskID)], context: context) } }
 }

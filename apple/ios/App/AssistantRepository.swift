@@ -6,13 +6,13 @@ import WidgetKit
 extension PocketModel {
     func loadAssistant(older: Bool = false) async throws {
         guard !assistantLoading else { return }; assistantLoading = true; defer { assistantLoading = false }
-        let conversation = assistant.selectedConversation
+        let conversation = assistant.selectedConversation, owner = computer?.id, link = generation
         var params: JSON = ["after": 0, "limit": 50, "models": true]
         if let conversation { params["conversationId"] = .string(conversation) }
         if older { guard !assistant.nextBefore.isNull else { return }; params["before"] = assistant.nextBefore }
         do {
             let raw = try await read("assistant/read", params, timeout: 8_000)
-            guard assistant.selectedConversation == conversation else { return }
+            guard assistant.selectedConversation == conversation, computer?.id == owner, generation == link else { throw PocketError.staleConnection }
             assistant.read(raw, older: older); lastAssistantFailure = nil
             if let computer, let store { try await store.put(assistant, bucket: "assistant", key: computer.id) }
             if !older { try await resumeRecentHandoff() }
@@ -21,9 +21,20 @@ extension PocketModel {
             throw error
         }
     }
-    func assistantAction(_ method: String, fields: [String: JSON] = [:], scope: String? = nil) async throws -> JSON {
+    func assistantAction(_ method: String, fields: [String: JSON] = [:], scope: String? = nil, context: AssistantContext? = nil) async throws -> JSON {
+        let context = try context ?? assistantContext()
+        try checkAssistantContext(context)
         guard !assistant.runtime.isEmpty || method == "assistant/prepare" else { throw PocketError.unavailable("请先准备电脑上的助理。") }
-        let reply = try await mutate(Payloads.assistant(method, runtime: assistant.runtime, fields: fields), scope: scope ?? "assistant-control:\(computer?.id ?? "")")
+        let action: WireAction
+        if method == "assistant/prepare" {
+            guard fields.keys.allSatisfy({ $0 == "folder" }) else { throw PocketError.protocolFailure("assistant_preparation_fields") }
+            action = WireAction(method, context.preparation.params.merging(fields))
+        } else { action = Payloads.assistant(method, runtime: context.runtime, fields: fields) }
+        let reply = try await mutateAssistant(action, scope: scope ?? "assistant-control:\(context.computer)", context: context)
+        // Preparation can adopt a new runtime; it still cannot cross computers or connections.
+        if method == "assistant/prepare" {
+            guard computer?.id == context.computer, generation == context.generation else { throw PocketError.staleConnection }
+        } else { try checkAssistantContext(context) }
         try await loadAssistant(); return reply
     }
     func sendAssistant(workspace: Chat? = nil, task: String? = nil) async throws {
@@ -45,13 +56,21 @@ extension PocketModel {
         if online { try await drainAssistant() }
     }
     func drainAssistant() async throws {
-        guard online, !draining, let store, let computer else { return }
+        guard online, !draining, let store, let computer, let client = connection else { return }
+        let link = generation
         draining = true; defer { draining = false }
         for entry in try await store.outbox(computer: computer.id) where entry.state == .waiting && entry.method == "assistant/send" {
+            guard generation == link, self.computer?.id == computer.id, connection === client else { throw PocketError.staleConnection }
             let params = entry.params
             let snapshot = try await read("assistant/read", ["after": 0, "limit": 1, "conversationId": params["conversationId"]])
+            guard generation == link, self.computer?.id == computer.id, connection === client else { throw PocketError.staleConnection }
             var target = AssistantState(); target.read(snapshot)
             guard target.accepting, target.runtime == params["runtimeId"].string, target.conversation == params["conversationId"].string else { continue }
+            if let scope = params["scopeId"].optionalString, target.identity != scope { continue }
+            if let taskID = params["taskId"].optionalString {
+                guard let task = snapshot["tasks"].array.first(where: { $0["id"].string == taskID }), task["reconciliation_required"] == false,
+                      AssistantTaskActions.conversation(task, fallback: target.conversation) == params["conversationId"].string else { continue }
+            }
             if outbox.contains(where: { $0.scope == entry.scope && $0.state.unresolved }) { continue }
             _ = try await dispatch(entry.id)
         }
@@ -85,7 +104,8 @@ extension PocketModel {
             guard Admission.resumeHandoff(operation, lastMessage: page["messages"].array.last, now: Int64(Date().timeIntervalSince1970 * 1000)),
                   !resumedHandoffs.contains(operation["id"].string) else { continue }
             resumedHandoffs.insert(operation["id"].string)
-            _ = try await mutate(Payloads.assistant("assistant/resume", runtime: assistant.runtime, fields: ["operationId": operation["id"]]), scope: "assistant-handoff:\(operation["id"].string)")
+            let context = try assistantContext()
+            _ = try await mutateAssistant(Payloads.assistant("assistant/resume", runtime: context.runtime, fields: ["operationId": operation["id"]]), scope: "assistant-handoff:\(operation["id"].string)", context: context)
         }
     }
     func downloadArtifact(_ artifact: JSON) async throws -> URL {
