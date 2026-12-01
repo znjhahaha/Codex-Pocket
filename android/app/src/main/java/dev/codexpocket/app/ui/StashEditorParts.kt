@@ -45,6 +45,7 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -126,7 +127,11 @@ internal fun StashWordsField(value: TextFieldValue, onValue: (TextFieldValue) ->
     val motion = rememberPocketMotion()
     val haptics = rememberPocketHaptics()
     val scope = rememberCoroutineScope()
-    val styling = remember(c) { StashMarkdownStyle(c.inkMuted, c.accent, c.sunken, drawn = true) }
+    val side = 18.dp
+    // The words start a fixed way past the box, in the units the box is drawn in, whatever the text size is set to.
+    val density = LocalDensity.current
+    val styling = remember(c, density) { with(density) { StashMarkdownStyle(c.inkMuted, c.accent, c.sunken, drawn = true,
+        boxRoom = (side + 8.dp).toSp(), dotRoom = 14.dp.toSp()) } }
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
     val shown by rememberUpdatedState(value)
     val change by rememberUpdatedState(onValue)
@@ -142,7 +147,6 @@ internal fun StashWordsField(value: TextFieldValue, onValue: (TextFieldValue) ->
     val path = remember { Path() }
     val segment = remember { Path() }
     val measure = remember { PathMeasure() }
-    val side = 18.dp
     BasicTextField(value, { next -> stashGuard(last[0], stashContinueList(last[0], next)).let { kept -> last[0] = kept; onValue(kept) } }, modifier
         .drawBehind {
             val result = layout ?: return@drawBehind

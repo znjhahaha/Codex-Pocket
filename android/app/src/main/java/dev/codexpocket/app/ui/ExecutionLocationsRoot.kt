@@ -19,6 +19,8 @@ import dev.codexpocket.wire.*
 internal val LocalExecutionLocationPicker = staticCompositionLocalOf<(() -> Unit)?> { null }
 /** The selected location, for screens that say whose data they show. */
 internal val LocalExecutionLocation = staticCompositionLocalOf<ExecutionTarget?> { null }
+/** Set while this phone is the location and has nothing to run yet: opens the page where it is downloaded. */
+internal val LocalThisPhoneSetup = compositionLocalOf<(() -> Unit)?> { null }
 
 @Composable
 internal fun ExecutionLocationsRoot(locations: ExecutionLocations) {
@@ -45,11 +47,16 @@ internal fun ExecutionLocationsRoot(locations: ExecutionLocations) {
     val shownCatalog = catalog.copy(selectedId = target.id.takeIf { id -> catalog.targets.any { it.id == id } })
     // Shown once after installing, and again whenever it is asked for from settings.
     val tutorial = rememberPocketTutorial()
+    // This phone as the location, with nothing downloaded to run: say so with the way to get it, instead of "not connected".
+    val phoneEnvironment = if (target.kind == ExecutionTargetKind.ThisPhone) locations.thisPhone.preparation.collectAsStateWithLifecycle().value else null
+    val phoneNeedsSetup = phoneEnvironment?.let { it.required || it.failed || it.paused } == true
     PocketTheme(state.theme) { PocketTutorialHost(tutorial) { PocketOverlayHost {
         CompositionLocalProvider(LocalExecutionLocationPicker provides { choosing = true }, LocalExecutionLocation provides target,
-            LocalPocketTutorial provides tutorial) {
+            LocalPocketTutorial provides tutorial, LocalThisPhoneSetup provides (if (phoneNeedsSetup) ({ thisPhone = true }) else null)) {
             pages.SaveableStateProvider(target.id) { PocketRoot(state, repository) }
         }
+        // A newer version that was fetched in the background is offered here, whatever page is open.
+        (androidx.compose.ui.platform.LocalContext.current.applicationContext as? dev.codexpocket.app.PocketApplication)?.let { AppUpdatePrompt(it.updater) }
         if (choosing) PocketSheet("执行位置", { choosing = false }, subtitle = "项目、对话与用量跟随所选位置") {
             ExecutionLocationChoices(shownCatalog, state.online, { id -> locations.select(id); choosing = false },
                 { locations.addComputer(); choosing = false }, { choosing = false; addingSsh = true },
@@ -71,6 +78,11 @@ internal fun ExecutionLocationsRoot(locations: ExecutionLocations) {
                 onFetchModels = locations.thisPhone::discoverProviderModels,
                 onSignOut = locations.thisPhone::signOut,
                 projects = projects, onImport = locations.thisPhone::importProject, onExport = locations.thisPhone::exportProject)
+        }
+        // Opened and found with nothing to run: the page that downloads it comes up by itself, once for each time it is chosen.
+        var askedForEnvironment by rememberSaveable(target.id) { mutableStateOf(false) }
+        LaunchedEffect(target.id, phoneEnvironment?.required) {
+            if (!askedForEnvironment && phoneEnvironment?.required == true) { askedForEnvironment = true; choosing = false; thisPhone = true }
         }
         // Codex on this phone can do nothing until it has an account or a service to use; say so once instead of failing in a conversation.
         var askedForAccess by rememberSaveable { mutableStateOf(false) }
@@ -104,7 +116,11 @@ internal fun ExecutionLocationChoices(catalog: ExecutionTargetDirectory, current
                 shape = PocketOval, color = if (selected) Pocket.colors.accentSoft else Pocket.colors.sunken) {
                 Row(Modifier.clickable { onSelect(target.id) }.padding(horizontal = 20.dp, vertical = 16.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    PIcon(if (target.kind == ExecutionTargetKind.LinuxSsh) PocketIcons.Terminal else PocketIcons.Computer, null)
+                    PIcon(when (target.kind) {
+                        ExecutionTargetKind.LinuxSsh -> PocketIcons.Terminal
+                        ExecutionTargetKind.ThisPhone -> PocketIcons.Smartphone
+                        ExecutionTargetKind.Computer -> PocketIcons.Computer
+                    }, null)
                     Column(Modifier.weight(1f)) {
                         PText(target.label, style = Pocket.type.titleSmall)
                         PText(when (target.kind) {

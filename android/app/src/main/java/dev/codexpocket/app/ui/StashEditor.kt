@@ -50,6 +50,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.sp
 import dev.codexpocket.app.data.*
 import kotlinx.coroutines.delay
@@ -571,10 +572,16 @@ internal fun stashRemoveImage(value: TextFieldValue, path: String): TextFieldVal
 /** Styles Markdown as it is typed. The text itself is never changed, so offsets map one to one. */
 internal class StashMarkdownStyle(private val muted: Color, private val accent: Color, private val code: Color,
     /** The field draws a to-do's box and a list's dot itself; the characters that say so are then kept out of sight. */
-    private val drawn: Boolean = false) : VisualTransformation {
-    // Kept out of sight, and of one width whatever the box holds, so the words of every to-do start in the same place.
-    private val hidden = SpanStyle(color = Color.Transparent, fontFamily = FontFamily.Monospace, fontSize = 7.5.sp)
-    private val hiddenDot = SpanStyle(color = Color.Transparent, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
+    private val drawn: Boolean = false,
+    /** The room a drawn box, and a drawn dot, take up ahead of the words, as text sizes. */
+    private val boxRoom: TextUnit = 26.sp, private val dotRoom: TextUnit = 14.sp) : VisualTransformation {
+    /**
+     * Kept out of sight, and as wide as [room] whatever the characters are and whatever font the phone draws them in.
+     * The characters themselves are next to nothing (1sp); the room is the spacing between them. A font's own widths
+     * are not to be relied on: where "monospace" is narrow the words used to start under the box.
+     */
+    private fun hidden(room: TextUnit, characters: Int) = SpanStyle(color = Color.Transparent, fontFamily = FontFamily.Monospace, fontSize = 1.sp,
+        letterSpacing = (room.value / characters.coerceAtLeast(1) - .6f).coerceAtLeast(0f).sp)
     private val remind = StashText.remindPattern
     private val bold = Regex("""\*\*(?=\S)(.+?)(?<=\S)\*\*""")
     private val strike = Regex("""~~(?=\S)(.+?)(?<=\S)~~""")
@@ -604,11 +611,12 @@ internal class StashMarkdownStyle(private val muted: Color, private val accent: 
                 drawn && StashText.taskPattern.matches(line) -> {
                     val box = StashText.taskPattern.find(line)!!.groups[2]!!.range.first
                     val words = offset + if (box + 2 < line.length) box + 3 else box + 2
-                    addStyle(hidden, offset + line.length - trimmed.length, words.coerceAtMost(end))
+                    val from = offset + line.length - trimmed.length
+                    addStyle(hidden(boxRoom, words.coerceAtMost(end) - from), from, words.coerceAtMost(end))
                     if (line[box] != ' ' && words < end) addStyle(SpanStyle(color = muted, textDecoration = TextDecoration.LineThrough), words, end)
                 }
                 drawn && (trimmed.startsWith("- ") || trimmed.startsWith("* ") || trimmed.startsWith("+ ")) ->
-                    addStyle(hiddenDot, offset + line.length - trimmed.length, offset + line.length - trimmed.length + 2)
+                    addStyle(hidden(dotRoom, 2), offset + line.length - trimmed.length, offset + line.length - trimmed.length + 2)
                 trimmed.startsWith("- [x] ") || trimmed.startsWith("- [X] ") -> {
                     addStyle(SpanStyle(color = muted, textDecoration = TextDecoration.LineThrough), offset + line.indexOf('-') + 6, end)
                     addStyle(SpanStyle(color = accent), offset + line.indexOf('-'), offset + line.indexOf('-') + 5)

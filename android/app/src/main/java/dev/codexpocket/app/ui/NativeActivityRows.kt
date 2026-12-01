@@ -182,6 +182,7 @@ internal fun summaryIcon(s: ActivitySummary) = when {
     s.web > 0 -> PocketIcons.Globe
     s.images > 0 -> PocketIcons.Image
     s.agents > 0 -> PocketIcons.RobotOutline
+    s.computer > 0 -> PocketIcons.Computer
     s.tools > 0 -> PocketIcons.Wrench
     else -> PocketIcons.Sparkle
 }
@@ -191,6 +192,8 @@ private fun traceLabel(summary: ActivitySummary, confirmed: Boolean): String {
     val onlyEditCommands = summary.commands > 0 && summary.files > 0 && summary.failed == 0 &&
         summary.tools + summary.agents + summary.web + summary.images + summary.reads + summary.searches + summary.lists + summary.skills == 0
     if (onlyEditCommands) return if (confirmed) "编辑了文件运行了命令" else "文件修改与命令执行"
+    // The way Codex heads a run on the computer's screen: with the step it got to.
+    if (summary.onlyComputer && summary.computerTitle.isNotBlank()) return summary.computerTitle
     return listOfNotNull(
     summary.reasoning.takeIf { it > 0 && summary.commands + summary.files + summary.tools + summary.agents + summary.web + summary.images +
         summary.reads + summary.searches + summary.lists + summary.skills == 0 }
@@ -203,6 +206,7 @@ private fun traceLabel(summary: ActivitySummary, confirmed: Boolean): String {
     summary.files.takeIf { it > 0 }?.let { stringResource(R.string.v04_trace_sum_files, it) },
     summary.web.takeIf { it > 0 }?.let { stringResource(R.string.v04_trace_sum_web) },
     summary.images.takeIf { it > 0 }?.let { stringResource(R.string.v04_trace_sum_images, it) },
+    summary.computer.takeIf { it > 0 }?.let { "操作电脑 $it 步" },
     summary.tools.takeIf { it > 0 }?.let { stringResource(R.string.v04_trace_sum_tools, it) },
     summary.agents.takeIf { it > 0 }?.let { stringResource(R.string.v04_trace_sum_agents, it) },
     summary.failed.takeIf { it > 0 }?.let { stringResource(R.string.v04_trace_sum_failed, it) },
@@ -297,7 +301,9 @@ private fun NativeToolRow(item: TimelineItem, scope: String, completedTurn: Bool
         val appAction = remember(item, state, value?.kind) {
             if (value?.kind == ActivityKind.Tool) NativeActivityPresentation.codexAppLabel(item, state) else null
         }
-        val (verb, subject) = appAction?.let { it.text to "" } ?: traceSentence(item, value, state)
+        val computer = value?.computer
+        val (verb, subject) = appAction?.let { it.text to "" } ?: computer?.let { NativeActivityPresentation.computerLabel(it, state) to "" }
+            ?: traceSentence(item, value, state)
         // A finished thought with no recorded text has nothing to open; Codex shows it as a plain label.
         val empty = value?.kind == ActivityKind.Reasoning && value.output.text.isBlank() && !running
         val image = value?.kind == ActivityKind.Image
@@ -305,7 +311,7 @@ private fun NativeToolRow(item: TimelineItem, scope: String, completedTurn: Bool
             modifier = Modifier.testTag("activity-toggle:${item.key}").semantics { stateDescription = "$status · $expansionState" }) {
             // The robot glyph remains recognisable even while its native call is running.
             if (value?.kind == ActivityKind.Agents) TraceGlyph(PocketIcons.RobotOutline)
-            else StatusGlyph(running, appAction?.icon?.let(::codexAppIcon) ?: kindIcon(value?.kind, value?.webAction))
+            else StatusGlyph(running, appAction?.icon?.let(::codexAppIcon) ?: computer?.let(::computerIcon) ?: kindIcon(value?.kind, value?.webAction))
             ActivityTextFlow(running,item.liveStarted,Modifier.weight(1f,fill=false)) {
             PText(verb, Modifier.then(if (subject.isBlank()) Modifier.weight(1f, fill = false) else Modifier),
                 style = Pocket.type.body, fontSize = 14.sp, color = if (appAction != null && state == ActivityStatus.Failed) c.danger else toneText(),
@@ -373,6 +379,9 @@ internal fun kindIcon(kind: ActivityKind?, web: WebAction? = null) = when (kind)
     ActivityKind.Image -> PocketIcons.Image
     else -> PocketIcons.Wrench
 }
+
+/** The two marks Codex gives a step on the computer: the pointer in its frame for one taken in a browser, the screen for the rest. */
+internal fun computerIcon(step: ComputerStep) = if (step.browser) PocketIcons.PointerFrame else PocketIcons.Computer
 
 internal fun codexAppIcon(icon: CodexAppActivityIcon) = when (icon) {
     CodexAppActivityIcon.Chat -> PocketIcons.ChatBubbleOutline
@@ -567,9 +576,9 @@ private fun ActivityDetail(item: TimelineItem, value: PresentedActivity, scope: 
         val hasBlocks = value.outputBlocks.isNotEmpty()
         val hasOutput = value.output.text.isNotBlank() && !hasBlocks
         val commandError = if (command != null) item.raw.obj("error").agentString("message") else ""
-        if (showCommand || (command?.cwd?.isNotBlank() == true) || hasOutput || hasBlocks || commandError.isNotBlank()) {
+        if (showCommand || (command?.cwd?.isNotBlank() == true) || hasOutput || hasBlocks || commandError.isNotBlank() || value.computer?.code?.isNotBlank() == true) {
             var wrap by androidx.compose.runtime.saveable.rememberSaveable(scope, item.key) { mutableStateOf(true) }
-            ToolResultFrame(if (command != null) "Shell" else value.title.ifBlank { "工具输出" },
+            ToolResultFrame(if (command != null) "Shell" else if (value.computer != null) "电脑操控" else value.title.ifBlank { "工具输出" },
                 nativeActivityDetailText(item), wrap, { wrap = !wrap }) {
                     if (showCommand) SelectionContainer {
                         PText(buildAnnotatedString {
@@ -590,6 +599,11 @@ private fun ActivityDetail(item: TimelineItem, value: PresentedActivity, scope: 
                     }
                     if (value.command == null && value.subtitle.isNotBlank() && value.kind != ActivityKind.Web) PText(value.subtitle,
                         style = Pocket.type.bodySmall, color = c.inkMuted)
+                    // What was run on the computer, as it was written; the title is already the row above.
+                    value.computer?.code?.trim()?.takeIf(String::isNotEmpty)?.let { code -> SelectionContainer {
+                        PText(code, Modifier.fillMaxWidth().then(if (wrap) Modifier else Modifier.horizontalScroll(rememberScrollState())).testTag("computer-code:${item.key}"),
+                            softWrap = wrap, fontFamily = FontFamily.Monospace, style = Pocket.type.bodySmall, color = c.ink)
+                    } }
                     if (hasOutput) {
                         if (value.kind == ActivityKind.Agents) PText(if (value.title == "spawnAgent") "任务" else "消息",
                             style = Pocket.type.caption, color = c.inkMuted)

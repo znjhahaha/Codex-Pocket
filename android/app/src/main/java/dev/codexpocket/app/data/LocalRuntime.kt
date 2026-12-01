@@ -124,7 +124,10 @@ internal class LocalRuntime(private val context: Context,
     val account = accountState.asStateFlow()
     private val projectState = MutableStateFlow(LocalProjects())
     val projects = projectState.asStateFlow()
-    private val linux: PhoneLinuxEnvironment by lazy { PhoneLinuxEnvironment(layout, context.assets) { environmentProgress.value = it } }
+    /** Set when Codex was asked to start here and nothing was downloaded to run; cleared once there is. */
+    @Volatile private var nothingToRun = false
+    // Until there is something to run, every step of fetching it (and a pause or a failure on the way) is still "required".
+    private val linux: PhoneLinuxEnvironment by lazy { PhoneLinuxEnvironment(layout, context.assets) { environmentProgress.value = it?.copy(required = nothingToRun) } }
     private val environmentProgress: MutableStateFlow<PhoneLinuxProgress?> = MutableStateFlow(linux.preview())
     val preparation = environmentProgress.asStateFlow()
     val available: Boolean get() = layout.available || (layout.bootstrapAvailable && linux.downloadable)
@@ -162,6 +165,7 @@ internal class LocalRuntime(private val context: Context,
     private fun prepareEnvironment(allowDownload: Boolean = false) {
         try {
             linux.prepare(allowDownload)
+            nothingToRun = false
             layout.prepare(LocalRuntimeLayout.pem(systemTrustRoots()), providers.active())
         }
         catch (cancelled: CancellationException) { throw cancelled }
@@ -170,10 +174,17 @@ internal class LocalRuntime(private val context: Context,
                 "local_environment_space" -> "手机空间不足，请腾出空间后重试"
                 "local_environment_missing" -> "安装包缺少此手机的 Linux 工具环境"
                 "local_environment_invalid" -> "Linux 环境未完成安装，原有目录已保留"
-                "local_environment_download_required" -> "请点击在此手机上运行，下载手机环境"
+                "local_environment_download_required" -> "在此手机上运行前，需要先下载 Codex 和 Linux 工具"
                 else -> "Linux 工具环境准备失败，请重试"
             }
-            if (environmentProgress.value?.failed != true) environmentProgress.value = PhoneLinuxProgress(message, failed = true)
+            // Nothing to run yet is not a failure: it is the download that has not been asked for, and is said as that.
+            if ((error as? WireException)?.code == "local_environment_download_required") {
+                nothingToRun = true
+                val current = environmentProgress.value
+                if (current == null || current.pending) environmentProgress.value =
+                    (linux.preview() ?: PhoneLinuxProgress(message, pending = true)).copy(message = message, required = true)
+            }
+            else if (environmentProgress.value?.failed != true) environmentProgress.value = PhoneLinuxProgress(message, failed = true)
             throw error
         }
     }

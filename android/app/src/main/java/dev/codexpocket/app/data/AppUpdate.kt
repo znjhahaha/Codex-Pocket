@@ -2,6 +2,7 @@ package dev.codexpocket.app.data
 
 import android.content.Context
 import android.content.pm.PackageManager
+import android.net.ConnectivityManager
 import android.os.Build
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -100,9 +101,17 @@ sealed interface AppUpdateState {
 /**
  * Looks for a newer version among the releases on GitHub, downloads its APK and checks it before it is offered to the
  * system installer. Nothing is installed without the user: the last step is the system's own install screen.
+ *
+ * The look that nobody asked for goes one step further when [automatic] is on: it fetches the package too, on a network
+ * that costs nothing, and then has one thing to say ([offer]): it is here, install it?
  */
-class AppUpdater(private val context: Context, private val installed: String, private val client: OkHttpClient = defaultClient(),
-    private val clock: () -> Long = System::currentTimeMillis) {
+class AppUpdater(private val context: Context, private val installed: String, client: OkHttpClient? = null,
+    private val clock: () -> Long = System::currentTimeMillis,
+    /** Whether fetching now costs the user nothing; a download nobody asked for waits for such a network. */
+    private val unmetered: () -> Boolean = { runCatching { context.getSystemService(ConnectivityManager::class.java)?.isActiveNetworkMetered == false }.getOrDefault(false) }) {
+    // Made when something is first asked of the network: an updater that is only watched (the offer at the root of
+    // every screen) costs no connection pool and no reading of the system's certificates.
+    private val client by lazy { client ?: defaultClient() }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val preferences = context.getSharedPreferences("app-update", Context.MODE_PRIVATE)
     private val _state = MutableStateFlow<AppUpdateState>(AppUpdateState.Idle)
@@ -110,12 +119,34 @@ class AppUpdater(private val context: Context, private val installed: String, pr
     /** The newer version last seen, kept so the way in to updating can show there is one before anything is asked. */
     private val _known = MutableStateFlow(preferences.getString(KNOWN, null)?.takeIf { AppReleases.newer(it, installed) })
     val known: StateFlow<String?> = _known.asStateFlow()
+    private val _automatic = MutableStateFlow(preferences.getBoolean(AUTOMATIC, true))
+    /** Whether a newer version is fetched as soon as it is seen, so all that is left to ask is whether to install it. */
+    val automatic: StateFlow<Boolean> = _automatic.asStateFlow()
+    private val _offer = MutableStateFlow<AppUpdateState.Ready?>(null)
+    /** A version that was fetched without being asked for and has not been offered yet. It is offered once. */
+    val offer: StateFlow<AppUpdateState.Ready?> = _offer.asStateFlow()
+    /** Reads a downloaded file as a package of this app. A test has no such package to give and puts its own reading here. */
+    internal var verify: (AppRelease, File) -> AppUpdateState.Ready? = ::inspect
     private var job: Job? = null
+
+    fun setAutomatic(value: Boolean) { preferences.edit().putBoolean(AUTOMATIC, value).apply(); _automatic.value = value }
+
+    /** The offer was answered, either way: this version is not brought up again by itself. */
+    fun answerOffer() {
+        _offer.value?.let { preferences.edit().putString(OFFERED, it.release.version).apply() }
+        _offer.value = null
+    }
+    private fun offer(ready: AppUpdateState.Ready) {
+        if (preferences.getString(OFFERED, null) != ready.release.version) _offer.value = ready
+    }
 
     /** Once a day at most, and never over something the user is in the middle of. */
     fun checkQuietly() {
-        if (_state.value !is AppUpdateState.Idle && _state.value !is AppUpdateState.Current) return
-        if (clock() - preferences.getLong(CHECKED, 0) < DAY) return
+        val state = _state.value
+        if (state !is AppUpdateState.Idle && state !is AppUpdateState.Current && state !is AppUpdateState.Available) return
+        // A version that is known but not on the phone yet is tried again sooner: the network it waited for may be here.
+        val waiting = _automatic.value && _known.value?.let { !file(it).isFile } == true
+        if (clock() - preferences.getLong(CHECKED, 0) < if (waiting) HOUR else DAY) return
         check(quiet = true)
     }
 
@@ -129,7 +160,12 @@ class AppUpdater(private val context: Context, private val installed: String, pr
                 preferences.edit().putLong(CHECKED, clock()).apply()
                 if (release != null && AppReleases.newer(release.version, installed)) {
                     preferences.edit().putString(KNOWN, release.version).apply(); _known.value = release.version
-                    _state.value = ready(release) ?: AppUpdateState.Available(release)
+                    val ready = ready(release)
+                    _state.value = ready ?: AppUpdateState.Available(release)
+                    if (quiet) {
+                        if (ready != null) offer(ready)
+                        else if (_automatic.value && release.apk != null && unmetered()) fetch(release, quiet = true)
+                    }
                 } else {
                     preferences.edit().remove(KNOWN).apply(); _known.value = null
                     _state.value = AppUpdateState.Current(clock())
@@ -145,10 +181,21 @@ class AppUpdater(private val context: Context, private val installed: String, pr
             is AppUpdateState.Failed -> current.release ?: return
             else -> return
         }
-        val url = release.apk ?: run { _state.value = AppUpdateState.Failed(release, "这个版本没有提供安装包，可以打开发布页看看"); return }
+        if (release.apk == null) { _state.value = AppUpdateState.Failed(release, "这个版本没有提供安装包，可以打开发布页看看"); return }
         if (job?.isActive == true) return
         _state.value = AppUpdateState.Downloading(release, 0, release.size)
-        job = scope.launch {
+        job = scope.launch { fetch(release, quiet = false) }
+    }
+
+    /**
+     * Brings the package of [release] down and checks it. A download the user asked for says what went wrong; one that
+     * was started for them goes back to "there is a newer version" and is tried again another time.
+     */
+    private suspend fun fetch(release: AppRelease, quiet: Boolean) {
+        val url = release.apk ?: return
+        fun failed(reason: String) { _state.value = if (quiet) AppUpdateState.Available(release) else AppUpdateState.Failed(release, reason) }
+        _state.value = AppUpdateState.Downloading(release, 0, release.size)
+        run {
             val target = file(release)
             val partial = File(target.parentFile, target.name + ".part")
             try {
@@ -166,7 +213,7 @@ class AppUpdater(private val context: Context, private val installed: String, pr
                     body.byteStream().use { source -> partial.outputStream().use { sink ->
                         val buffer = ByteArray(128 * 1024)
                         while (true) {
-                            ensureActive()
+                            currentCoroutineContext().ensureActive()
                             val read = source.read(buffer)
                             if (read < 0) break
                             sink.write(buffer, 0, read); digest.update(buffer, 0, read); received += read
@@ -175,12 +222,15 @@ class AppUpdater(private val context: Context, private val installed: String, pr
                         }
                     } }
                     val actual = digest.digest().joinToString("") { "%02x".format(it) }
-                    if (expected != null && expected != actual) { partial.delete(); _state.value = AppUpdateState.Failed(release, "下载的安装包和发布的校验值对不上，没有保留"); return@launch }
+                    if (expected != null && expected != actual) { partial.delete(); failed("下载的安装包和发布的校验值对不上，没有保留"); return }
                 }
                 if (!partial.renameTo(target)) { target.delete(); if (!partial.renameTo(target)) throw java.io.IOException("rename") }
-                _state.value = ready(release) ?: AppUpdateState.Failed(release, "下载的文件不是这个应用的安装包，没有保留").also { target.delete() }
+                val ready = ready(release)
+                if (ready == null) { target.delete(); failed("下载的文件不是这个应用的安装包，没有保留"); return }
+                _state.value = ready
+                if (quiet) offer(ready)
             } catch (cancelled: CancellationException) { partial.delete(); throw cancelled }
-            catch (_: Exception) { partial.delete(); _state.value = AppUpdateState.Failed(release, "下载中断了，可以再试一次，或者从发布页下载") }
+            catch (_: Exception) { partial.delete(); failed("下载中断了，可以再试一次，或者从发布页下载") }
         }
     }
 
@@ -191,11 +241,13 @@ class AppUpdater(private val context: Context, private val installed: String, pr
         if (release != null) _state.value = AppUpdateState.Available(release)
     }
 
-    private fun file(release: AppRelease) = File(context.cacheDir, "update/codex-pocket-${release.version.filter { it.isLetterOrDigit() || it in ".-" }}.apk")
+    private fun file(release: AppRelease) = file(release.version)
+    private fun file(version: String) = File(context.cacheDir, "update/codex-pocket-${version.filter { it.isLetterOrDigit() || it in ".-" }}.apk")
 
     /** A download already on the phone that is this release's APK for this app, with what installing it means. */
-    private fun ready(release: AppRelease): AppUpdateState.Ready? {
-        val file = file(release).takeIf { it.isFile && it.length() > 0 } ?: return null
+    private fun ready(release: AppRelease): AppUpdateState.Ready? = file(release).takeIf { it.isFile && it.length() > 0 }?.let { verify(release, it) }
+
+    private fun inspect(release: AppRelease, file: File): AppUpdateState.Ready? {
         val manager = context.packageManager
         @Suppress("DEPRECATION")
         val archive = runCatching {
@@ -226,6 +278,9 @@ class AppUpdater(private val context: Context, private val installed: String, pr
     companion object {
         private const val KNOWN = "known"
         private const val CHECKED = "checked"
+        private const val AUTOMATIC = "automatic"
+        private const val OFFERED = "offered"
+        private const val HOUR = 60L * 60 * 1000
         private const val DAY = 24L * 60 * 60 * 1000
         private const val MAX_BYTES = 400L * 1024 * 1024
         private fun defaultClient() = OkHttpClient.Builder().connectTimeout(12, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS).build()

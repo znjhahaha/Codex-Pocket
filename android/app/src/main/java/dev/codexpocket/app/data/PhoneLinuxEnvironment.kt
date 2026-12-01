@@ -15,7 +15,9 @@ import kotlinx.serialization.json.*
 
 internal data class PhoneLinuxProgress(val message: String, val fraction: Float? = null, val failed: Boolean = false,
     val downloadedBytes: Long? = null, val totalBytes: Long? = null, val paused: Boolean = false,
-    val cancel: (() -> Unit)? = null, val pending: Boolean = false) {
+    val cancel: (() -> Unit)? = null, val pending: Boolean = false,
+    /** Codex cannot start here until this has been downloaded: the location was opened and found nothing to run. */
+    val required: Boolean = false) {
     val active: Boolean get() = !failed && !paused && !pending
 }
 

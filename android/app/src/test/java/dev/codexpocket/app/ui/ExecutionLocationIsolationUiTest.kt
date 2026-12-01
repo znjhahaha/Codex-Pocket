@@ -150,6 +150,36 @@ class ExecutionLocationIsolationUiTest {
         screenshot("phone-activation-complete")
     }
 
+    @Test fun thisPhoneWithNothingToRunYetBringsUpTheDownloadByItselfInsteadOfOnlySayingNotConnected() = fixture { locations, _, _ ->
+        runBlocking { locations.select("phone").join() }
+        frames()
+        compose.onNodeWithTag("this-phone-environment").assertDoesNotExist()
+        // What the runtime says once it was asked to start and found nothing downloaded to run.
+        val field = locations.thisPhone.javaClass.getDeclaredField("environmentProgress").apply { isAccessible = true }
+        @Suppress("UNCHECKED_CAST")
+        val progress = field.get(locations.thisPhone) as kotlinx.coroutines.flow.MutableStateFlow<PhoneLinuxProgress?>
+        val needed = PhoneLinuxProgress("需要先下载 Codex 和 Linux 工具，才能在此手机上运行", totalBytes = 64L * 1024 * 1024, pending = true, required = true)
+        progress.value = needed
+        frames()
+        compose.onNodeWithTag("this-phone-environment").assertExists()
+        // This test's package has no runtime at all, which the page's own look at the account then reports; a package that
+        // has one keeps saying what is needed.
+        progress.value = needed
+        frames()
+        compose.onNodeWithTag("this-phone-environment-message", useUnmergedTree = true).assertExists()
+        compose.onNodeWithTag("this-phone-stop").assertDoesNotExist()
+        compose.onNodeWithTag("this-phone-download-size", useUnmergedTree = true).assertTextEquals("下载大小 64.0 MB")
+        compose.onNodeWithTag("this-phone-environment-retry").assertTextContains("下载并安装").assertIsEnabled()
+        screenshot("phone-needs-environment")
+        // Closed, it stays closed: it came up once for this choice of the location.
+        compose.onNodeWithContentDescription("关闭").performClick()
+        frames()
+        compose.onNodeWithTag("this-phone-environment").assertDoesNotExist()
+        progress.value = progress.value!!.copy(message = "需要先下载 Codex 和 Linux 工具")
+        frames()
+        compose.onNodeWithTag("this-phone-environment").assertDoesNotExist()
+    }
+
     @Test fun locationSwitchesRestoreTheirOwnPageAndNeverReuseAnotherLocationsSearch() = fixture { locations, _, _ ->
         compose.onNodeWithTag("home-tab-devices").performClick()
         frames()

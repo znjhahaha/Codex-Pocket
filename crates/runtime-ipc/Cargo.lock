@@ -215,7 +215,7 @@ dependencies = [
 
 [[package]]
 name = "pocket-runtime-ipc"
-version = "0.7.1-rc.20261201.89"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "pocket-core",

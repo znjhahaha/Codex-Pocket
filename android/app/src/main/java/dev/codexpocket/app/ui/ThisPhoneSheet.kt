@@ -4,11 +4,17 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
@@ -56,10 +62,11 @@ internal fun ThisPhoneSheet(added: Boolean, account: LocalAccount, progress: Str
                 return@Column
             }
             if (environment?.failed == true || environment?.paused == true || environment?.pending == true) {
-                PButton(if (environment.pending) "下载手机环境" else if (environment.paused) "继续下载" else "重试", onStart,
+                PButton(if (environment.pending) "下载并安装" else if (environment.paused) "继续下载" else "重试", onStart,
                     Modifier.fillMaxWidth().testTag("this-phone-environment-retry"), enabled = progress == null)
             }
-            if (environment?.active == true) return@Column
+            // With nothing to run yet there is no account to read and no service to choose: the download is the page.
+            if (environment?.active == true || environment?.required == true) return@Column
             ThisPhoneProviders(access, applying, onUseProvider, onSaveProvider, onRemoveProvider, onFetchModels) {
                 when (account) {
                     LocalAccount.Unknown, LocalAccount.Checking -> PocketProgressStatus("正在读取登录状态", Modifier.testTag("this-phone-checking"))
@@ -106,22 +113,39 @@ internal fun ThisPhoneSheet(added: Boolean, account: LocalAccount, progress: Str
     }
 }
 
+/**
+ * What this phone still has to fetch before Codex can run on it, and the fetching as it goes: the arrow keeps dropping
+ * onto its tray inside a ring that fills with what has come down, the step being taken is named under it, and the
+ * numbers roll. Waiting to be asked, paused or failed, the same picture stands still.
+ */
 @Composable
 private fun PhoneEnvironmentStatus(environment: PhoneLinuxProgress) {
-    Column(Modifier.fillMaxWidth().testTag("this-phone-environment"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        PText(environment.message, style = Pocket.type.bodySmall,
-            color = if (environment.failed) Pocket.colors.danger else Pocket.colors.inkMuted)
-        environment.totalBytes?.let { total ->
-            val bytes = environment.downloadedBytes
-            PText(if (bytes == null) "下载大小 ${phoneEnvironmentBytes(total)}" else "${phoneEnvironmentBytes(bytes)} / ${phoneEnvironmentBytes(total)}",
-                Modifier.testTag("this-phone-download-size"), style = Pocket.type.bodySmall)
+    val c = Pocket.colors
+    val total = environment.totalBytes
+    val bytes = environment.downloadedBytes
+    // What has come down so far stays on the ring while the download is paused or has stopped.
+    val kept = if (total != null && total > 0 && bytes != null) (bytes.toFloat() / total).coerceIn(0f, 1f) else 0f
+    val fraction = if (environment.active) environment.fraction?.takeIf { it.isFinite() }?.coerceIn(0f, 1f) else kept
+    val tint = if (environment.failed) c.danger else c.accent
+    Column(Modifier.fillMaxWidth().clip(PocketRadii.card).background(c.sunken).padding(horizontal = 16.dp, vertical = 18.dp).testTag("this-phone-environment"),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Box(Modifier.size(84.dp).then(if (environment.active) Modifier.testTag("this-phone-download-progress").semantics {
+            progressBarRangeInfo = fraction?.let { ProgressBarRangeInfo(it, 0f..1f) } ?: ProgressBarRangeInfo.Indeterminate
+        } else Modifier), contentAlignment = Alignment.Center) {
+            // A step that cannot say how far it is (checking what came down) turns; the others fill.
+            if (fraction == null) PSpinner(Modifier.fillMaxSize().padding(2.dp), 4.dp, tint)
+            else PRing(fraction, Modifier.fillMaxSize().padding(2.dp), stroke = 4.dp, color = tint)
+            PLoopGlyph(IconGlyphs.Download, environment.active, Modifier.size(30.dp), tint = if (environment.failed) c.danger else c.ink, millis = 1300)
         }
-        if (environment.active) {
-            PLinearProgress(environment.fraction, Modifier.fillMaxWidth().testTag("this-phone-download-progress"))
-            environment.cancel?.let { cancel ->
-                PTextAction("暂停下载", cancel, Modifier.testTag("this-phone-download-pause"))
-            }
-        }
+        if (environment.active && fraction != null) PRollingNumber((fraction * 100).toDouble(), "${(fraction * 100).toInt()}%",
+            Modifier.testTag("this-phone-download-percent"), style = Pocket.type.titleLarge) { "${it.toInt()}%" }
+        PSwapText(environment.message, Modifier.testTag("this-phone-environment-message"), style = Pocket.type.bodySmall,
+            color = if (environment.failed) c.danger else c.inkMuted, maxLines = 2, contentAlignment = Alignment.Center)
+        if (total != null) PText(if (bytes == null) "下载大小 ${phoneEnvironmentBytes(total)}" else "${phoneEnvironmentBytes(bytes)} / ${phoneEnvironmentBytes(total)}",
+            Modifier.testTag("this-phone-download-size"), style = Pocket.type.caption, color = c.inkMuted)
+        if (environment.pending) PText("只需要下载一次；以后更新应用，装好的环境和项目都会留着。", style = Pocket.type.caption, color = c.inkFaint,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        if (environment.active) environment.cancel?.let { cancel -> PTextAction("暂停下载", cancel, Modifier.testTag("this-phone-download-pause"), tint = c.inkMuted) }
     }
 }
 

@@ -19,6 +19,8 @@ internal object ToolGlyphs {
     private const val Leaf = "M12 7a4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3"
     private const val Pencil = "M15 4.5l4.5 4.5M4.5 15.5l12-12a2.5 2.5 0 0 1 3.5 3.5l-12 12-4.5 1z"
     private const val Folder = "M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2z"
+    private const val FrameCorners = "M3.5 8V6A2.5 2.5 0 0 1 6 3.5h2M13 3.5h2A2.5 2.5 0 0 1 17.5 6v2M3.5 13v2A2.5 2.5 0 0 0 6 17.5h2"
+    private const val Pointer = "M11 11l9.5 3.6-4.1 1.8-1.8 4.1z"
     private const val Wrench = "M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"
 
     /** Thinking: the star turns a quarter, which leaves it as it was, and draws breath as it goes. */
@@ -66,9 +68,19 @@ internal object ToolGlyphs {
         rotate(-30f * (pull(t * 2f) + pull(t * 2f - 1f))) { path(Wrench) }
     }
 
+    /** Working the screen: the pointer goes in to its target, presses twice, and comes back to where it rests. */
+    val Pointing = MotionGlyph { t ->
+        path(FrameCorners)
+        val reach = window(t, .06f, .34f) * (1f - window(t, .74f, 1f))
+        fun press(at: Float): Float = pulse(window(t, at, at + .16f))
+        val pressed = maxOf(press(.36f), press(.54f))
+        move(-3.2f * reach, -3.2f * reach) { scale(1f - .14f * pressed, 11f, 11f) { path(Pointer) } }
+        if (pressed > 0f) circle(7.8f, 7.8f, 1.2f + 1.6f * pressed, pressed * .7f)
+    }
+
     /** The loop for each icon name that has one of its own. */
     val byName: Map<String, MotionGlyph> = linkedMapOf("Sparkle" to Thinking, "BookOpen" to Read, "Edit" to Write, "Search" to Search,
-        "Folder" to Listing, "Wrench" to Turning)
+        "Folder" to Listing, "Wrench" to Turning, "PointerFrame" to Pointing)
 
     /** What [icon] does while its tool runs, or null when it can only be moved as a whole. */
     fun working(icon: ImageVector): MotionGlyph? = byName[icon.name] ?: IconGlyphs.byName[icon.name]

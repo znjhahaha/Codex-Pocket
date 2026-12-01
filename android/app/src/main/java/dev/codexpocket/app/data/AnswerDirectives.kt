@@ -8,12 +8,14 @@ data class AnswerContent(val text: String, val files: List<MentionedFile>)
  * show them as raw text, so strip them outside code fences and keep cited files for chips.
  */
 object AnswerDirectives {
-    private val directive = Regex(""":{1,3}codex-([a-z0-9-]+)\{([^}\n]*)\}""")
+    // `::browser-complete{title="..."}` is what Codex ends a turn in the browser with; the desktop hides it too.
+    private val directive = Regex(""":{1,3}codex-([a-z0-9-]+)\{([^}\n]*)\}|::browser-complete\{title="(?:\\.|[^"\\\n])*"\}""")
+    private const val BROWSER = "::browser-complete{"
     private val attribute = Regex("""([A-Za-z_][\w-]*)\s*=\s*"([^"]*)"""")
     private val imageExtensions = setOf("png", "jpg", "jpeg", "gif", "webp", "bmp", "svg", "heic")
 
     fun parse(text: String): AnswerContent {
-        if (!text.contains("codex-")) return AnswerContent(text, emptyList())
+        if (!text.contains("codex-") && !text.contains(BROWSER)) return AnswerContent(text, emptyList())
         val files = mutableListOf<MentionedFile>()
         val seen = mutableSetOf<String>()
         var fence: String? = null
@@ -24,7 +26,7 @@ object AnswerDirectives {
                 if (fence == null) fence = marker else if (marker.startsWith(fence!!)) fence = null
                 return@mapNotNull line
             }
-            if (fence != null || !line.contains("codex-")) return@mapNotNull line
+            if (fence != null || (!line.contains("codex-") && !line.contains(BROWSER))) return@mapNotNull line
             var found = false
             val stripped = directive.replace(line) { match ->
                 found = true

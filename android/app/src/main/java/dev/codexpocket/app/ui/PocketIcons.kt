@@ -28,6 +28,8 @@ internal object PocketIcons {
     val ChatBubbleOutline: ImageVector by lazy { icon("ChatBubbleOutline", "M7 4.5h10a3 3 0 0 1 3 3v7a3 3 0 0 1-3 3H10l-5.5 3V7.5a3 3 0 0 1 3-3", "M8.5 9h7M8.5 13h4.5") }
     val NotificationsNone: ImageVector by lazy { icon("NotificationsNone", "M7 10a5 5 0 0 1 10 0v5l1.5 2H5.5L7 15z", "M10 20h4M12 3v2") }
     val Devices: ImageVector by lazy { icon("Devices", "M12.5 16H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v2M8 16v4M5.5 20h6", "M16 10h4a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-4a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1M17.5 18.5h1") }
+    /** A pointer inside the corners of a frame: Codex acting on the computer's screen. */
+    val PointerFrame: ImageVector by lazy { icon("PointerFrame", "M3.5 8V6A2.5 2.5 0 0 1 6 3.5h2M13 3.5h2A2.5 2.5 0 0 1 17.5 6v2M3.5 13v2A2.5 2.5 0 0 0 6 17.5h2", "M11 11l9.5 3.6-4.1 1.8-1.8 4.1z") }
     val Computer: ImageVector by lazy { icon("Computer", "M6 4.5h12a2.5 2.5 0 0 1 2.5 2.5v8a2.5 2.5 0 0 1-2.5 2.5H6A2.5 2.5 0 0 1 3.5 15V7A2.5 2.5 0 0 1 6 4.5z", "M3.5 13.5h17M12 17.5v3M8.5 20.5h7") }
     val PhoneAndroid: ImageVector by lazy { icon("PhoneAndroid", "M8 3.5h8A2.5 2.5 0 0 1 18.5 6v12a2.5 2.5 0 0 1-2.5 2.5H8A2.5 2.5 0 0 1 5.5 18V6A2.5 2.5 0 0 1 8 3.5z", "M10 6h4M11 18h2") }
     val Add: ImageVector by lazy { icon("Add", "M12 5v14M5 12h14") }

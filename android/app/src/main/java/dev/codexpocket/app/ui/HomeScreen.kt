@@ -244,7 +244,8 @@ private fun HomeSyncState(s: PocketState, onRetry: () -> Unit) {
             s.directoryError != null -> s.directoryError
             restoring -> "正在恢复连接 · 已保留本机记录"
             !s.online -> when (locationKind) {
-                ExecutionTargetKind.ThisPhone -> "此手机的 Codex 未连接，显示已缓存的会话"
+                ExecutionTargetKind.ThisPhone -> if (LocalThisPhoneSetup.current != null) "此手机还没有装好运行环境，装好后就能在这里运行 Codex"
+                    else "此手机的 Codex 未连接，显示已缓存的会话"
                 ExecutionTargetKind.LinuxSsh -> "SSH 主机离线，显示已缓存的会话"
                 ExecutionTargetKind.Computer, null -> stringResource(R.string.v03_home_cached)
             }
@@ -252,6 +253,9 @@ private fun HomeSyncState(s: PocketState, onRetry: () -> Unit) {
         },
             Modifier.weight(1f), style = Pocket.type.bodySmall, color = Pocket.colors.inkMuted)
         if (s.online && s.directoryError != null) PocketTextButton(onRetry, enabled = !s.directoryRefreshing) { PText(stringResource(R.string.v03_home_retry)) }
+        else if (!s.online && !restoring && s.directoryError == null) LocalThisPhoneSetup.current?.let { setup ->
+            PocketTextButton(setup, Modifier.testTag("home-this-phone-setup")) { PText("去安装") }
+        }
     }
 }
 @Composable

@@ -20,6 +20,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -183,9 +184,13 @@ internal fun StashUndoBar(count: Int, onUndo: () -> Unit, modifier: Modifier = M
 }
 
 /**
- * One to-do of a note on the list. The whole line takes the tap; the box only shows it. A long press is the card's own
- * (it starts choosing several), and while several are being chosen a tap chooses the card too.
+ * One to-do of a note on the list. Only the box ticks it (with a finger's room around it); a tap on the words is a tap
+ * on the card and opens the note, the way a tap anywhere else on it does. A long press is the card's own (it starts
+ * choosing several), and while several are being chosen a tap on the box chooses the card too.
  */
+/** How far past its box, on either side, a to-do's tick takes a tap. */
+private val StashTaskReach = 10.dp
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun StashTaskRow(note: Int, task: StashTask, now: Long, selecting: Boolean, onToggle: () -> Unit, onCard: () -> Unit, onLongClick: () -> Unit) {
@@ -193,16 +198,26 @@ private fun StashTaskRow(note: Int, task: StashTask, now: Long, selecting: Boole
     val motion = rememberPocketMotion()
     val haptics = rememberPocketHaptics()
     val ink by animateColorAsState(if (task.done) c.inkFaint else c.ink, PocketMotion.color<Color>().orSnap(motion), label = "task-ink")
-    Row(Modifier.fillMaxWidth().heightIn(min = 34.dp).clip(RoundedCornerShape(8.dp))
-        .combinedClickable(role = Role.Checkbox, onLongClick = onLongClick, onLongClickLabel = "选择", onClick = {
-            if (selecting) onCard() else { haptics.perform(if (task.done) PocketHaptic.ToggleOff else PocketHaptic.ToggleOn); onToggle() }
-        })
-        .semantics { toggleableState = if (task.done) ToggleableState.On else ToggleableState.Off }
-        .testTag("stash-task-$note-${task.line}"), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-        PCheck(task.done, null, box = 18.dp, touch = 20.dp)
-        PText(task.text, Modifier.weight(1f), style = Pocket.type.body.copy(textDecoration = if (task.done) TextDecoration.LineThrough else null),
+    Row(Modifier.fillMaxWidth().heightIn(min = 34.dp).height(IntrinsicSize.Min).testTag("stash-task-row-$note-${task.line}"), verticalAlignment = Alignment.CenterVertically) {
+        // The box stands where it always stood, at the edge of the words above it; the room around it reaches into the
+        // card's own margin on one side and up to the words on the other.
+        Box(Modifier.fillMaxHeight()
+            .layout { measurable, constraints ->
+                val reach = StashTaskReach.roundToPx()
+                val placeable = measurable.measure(constraints)
+                layout(placeable.width - reach, placeable.height) { placeable.place(-reach, 0) }
+            }
+            .width(18.dp + StashTaskReach * 2).clip(RoundedCornerShape(10.dp))
+            .combinedClickable(role = Role.Checkbox, onLongClick = onLongClick, onLongClickLabel = "选择", onClick = {
+                if (selecting) onCard() else { haptics.perform(if (task.done) PocketHaptic.ToggleOff else PocketHaptic.ToggleOn); onToggle() }
+            })
+            .semantics { toggleableState = if (task.done) ToggleableState.On else ToggleableState.Off; contentDescription = task.text }
+            .testTag("stash-task-$note-${task.line}"), contentAlignment = Alignment.Center) {
+            PCheck(task.done, null, box = 18.dp, touch = 20.dp)
+        }
+        PText(task.text, Modifier.weight(1f).padding(start = 1.dp), style = Pocket.type.body.copy(textDecoration = if (task.done) TextDecoration.LineThrough else null),
             color = ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        task.due?.takeIf { !task.done }?.let { due -> StashDue(due, now, Modifier.testTag("stash-task-due-$note-${task.line}")) }
+        task.due?.takeIf { !task.done }?.let { due -> StashDue(due, now, Modifier.padding(start = 9.dp).testTag("stash-task-due-$note-${task.line}")) }
     }
 }
 

@@ -29,9 +29,21 @@ data class PresentedActivity(
     val agents: List<ActivityAgent> = emptyList(),
     val webAction: WebAction = WebAction.Other,
     val outputBlocks: List<ToolOutputBlock> = emptyList(),
+    val computer: ComputerStep? = null,
 )
+/**
+ * One step of Codex working the computer's screen (the bundled computer-use plugin's `cua_repl`). [title] is what the
+ * model called the step for the reader, the line Codex itself shows; [browser] is what the step's result says of
+ * itself: it was taken in a browser Codex is connected to, not on the desktop at large.
+ */
+data class ComputerStep(val title: String, val browser: Boolean, val code: String)
 data class ActivitySummary(val commands: Int = 0, val files: Int = 0, val tools: Int = 0, val agents: Int = 0, val commentary: Int = 0, val reasoning: Int = 0, val failed: Int = 0,
-    val web: Int = 0, val images: Int = 0, val reads: Int = 0, val searches: Int = 0, val lists: Int = 0, val skills: Int = 0)
+    val web: Int = 0, val images: Int = 0, val reads: Int = 0, val searches: Int = 0, val lists: Int = 0, val skills: Int = 0,
+    /** Steps on the computer's screen, and the title of the latest one that has a title. */
+    val computer: Int = 0, val computerTitle: String = "") {
+    /** Nothing but steps on the computer's screen (thoughts and remarks aside): Codex heads such a run with its latest step. */
+    val onlyComputer: Boolean get() = computer > 0 && commands + files + tools + agents + web + images + reads + searches + lists + skills == 0
+}
 
 internal enum class CodexAppActivityIcon { Chat, Folder, Attachment, Terminal, Edit, Archive, Pin, Delete, Refresh, Settings, Wait }
 internal data class CodexAppActivityLabel(val text: String, val icon: CodexAppActivityIcon)
@@ -151,7 +163,9 @@ object NativeActivityPresentation {
                     // Legacy cache and incremental plain text remain human text, never raw.toString().
                     if (item.text.isNotBlank() && item.type != "functionCallOutput" && blocks.isEmpty()) yield(item.text)
                 }
-                PresentedActivity(item.key, ActivityKind.Tool, state,
+                val computer = computerStep(item)
+                if (computer != null) PresentedActivity(item.key, ActivityKind.Tool, state, computer.title, output = bounded(text), outputBlocks = blocks, computer = computer)
+                else PresentedActivity(item.key, ActivityKind.Tool, state,
                     raw.obj("appContext").string("actionName").ifBlank { raw.string("tool", raw.string("name")) },
                     raw.obj("appContext").string("appName").ifBlank { raw.string("server", raw.string("namespace")) }, bounded(text), outputBlocks = blocks)
             }
@@ -208,7 +222,9 @@ object NativeActivityPresentation {
                 "reasoning" -> result.copy(reasoning = result.reasoning + 1)
                 "webSearch" -> result.copy(web = result.web + 1)
                 "imageView", "imageGeneration" -> result.copy(images = result.images + 1)
-                else -> result.copy(tools = result.tools + 1)
+                else -> computerStep(item)?.let { step ->
+                    result.copy(computer = result.computer + 1, computerTitle = step.title.ifBlank { result.computerTitle })
+                } ?: result.copy(tools = result.tools + 1)
             }
             if (state(item) == ActivityStatus.Failed) result = result.copy(failed = result.failed + 1)
         }
@@ -217,6 +233,41 @@ object NativeActivityPresentation {
         return result.copy(files = nativeFiles.values.sum() + latestDiff.entries.sumOf { (turn, diff) ->
             if (turn in nativeFiles) 0 else activityFiles(diff).size
         })
+    }
+
+    /**
+     * A call of the computer-use plugin's `cua_repl`, known by its server or its plugin and never by what it was given.
+     * Its `title` is written by the model for the reader and is the only argument that is ever shown as a label.
+     */
+    fun computerStep(item: TimelineItem): ComputerStep? {
+        if (item.type !in setOf("mcpToolCall", "dynamicToolCall", "functionCallOutput")) return null
+        val raw = item.raw
+        val server = raw.string("server").ifBlank { raw.string("namespace") }.removePrefix("mcp__")
+        val plugin = raw.string("pluginId")
+        if (server != "cua_repl" && !plugin.startsWith("unified-computer-use@") && !plugin.startsWith("computer-use@")) return null
+        val arguments = when (val given = raw["arguments"]) {
+            is JsonObject -> given
+            is JsonPrimitive -> if (given.isString) runCatching { Json.parseToJsonElement(given.content) as? JsonObject }.getOrNull() else null
+            else -> null
+        } ?: JsonObject(emptyMap())
+        val code = arguments.string("code")
+        val title = arguments.string("title").lineSequence().map(String::trim).firstOrNull(String::isNotEmpty).orEmpty().take(80)
+        // The surface a step ran on is said by its result (`codex/browserUse`, `codex/toolSurface.kind`), never guessed from its code.
+        val meta = raw.obj("result").obj("_meta")
+        val browser = (meta["codex/browserUse"] as? JsonPrimitive)?.booleanOrNull == true || meta.obj("codex/toolSurface").string("kind") == "browserUse"
+        return ComputerStep(title, browser, code)
+    }
+
+    /** What a step on the computer is called when the model gave it no title. */
+    fun computerLabel(step: ComputerStep, state: ActivityStatus): String {
+        if (step.title.isNotBlank()) return step.title
+        val action = if (step.browser) "使用浏览器" else "使用电脑"
+        return when (state) {
+            ActivityStatus.Running -> "正在$action"
+            ActivityStatus.Completed -> "已$action"
+            ActivityStatus.Waiting -> "等待$action"
+            else -> action
+        }
     }
 
     /** Only an identified native Codex app call gets an action label; app display metadata is not identity. */

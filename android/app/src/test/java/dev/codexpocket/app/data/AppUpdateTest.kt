@@ -97,4 +97,61 @@ class AppUpdateTest {
         offline.check()
         assertTrue(settled(offline) is AppUpdateState.Failed)
     }
+
+    @Test fun theDailyLookFetchesANewerVersionByItselfAndOffersItOnce() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        context.getSharedPreferences("app-update", android.content.Context.MODE_PRIVATE).edit().clear().commit()
+        java.io.File(context.cacheDir, "update").deleteRecursively()
+        val apk = ByteArray(2048) { 7 }
+        val sums = java.security.MessageDigest.getInstance("SHA-256").digest(apk).joinToString("") { "%02x".format(it) } + "  codex-pocket-0.7.1-rc.20261201.89.apk"
+        var downloads = 0
+        var fails = false
+        val http = client { url -> when {
+            url == AppReleases.LATEST -> 200 to release().toByteArray()
+            url.endsWith("SHA256SUMS.txt") -> 200 to sums.toByteArray()
+            url.endsWith(".apk") -> { downloads++; if (fails) 500 to ByteArray(0) else 200 to apk }
+            else -> 404 to ByteArray(0)
+        } }
+        var now = 10L * 24 * 60 * 60 * 1000
+        var wifi = false
+        fun updater() = AppUpdater(context, "0.7.1-rc.20261130.88", http, { now }, { wifi }).also { made ->
+            made.verify = { release, file -> AppUpdateState.Ready(release, file) }
+        }
+        // On a network that is paid for nothing is fetched: the newer version is only known.
+        val metered = updater()
+        metered.checkQuietly()
+        assertTrue(settled(metered) is AppUpdateState.Available)
+        assertEquals(0, downloads); assertNull(metered.offer.value)
+        // It is tried again within the hour only once that hour has passed, and a download that fails says nothing.
+        wifi = true; fails = true
+        metered.checkQuietly()
+        assertEquals("Not again so soon", 0, downloads)
+        now += 61L * 60 * 1000
+        metered.checkQuietly()
+        runBlocking { withTimeout(10_000) { while (downloads == 0 || metered.state.value !is AppUpdateState.Available) kotlinx.coroutines.delay(10) } }
+        assertNull(metered.offer.value)
+        // On Wi-Fi it comes down, is checked, and is offered.
+        fails = false; now += 61L * 60 * 1000
+        metered.checkQuietly()
+        val ready = runBlocking { withTimeout(10_000) { metered.state.first { it is AppUpdateState.Ready } } } as AppUpdateState.Ready
+        assertTrue(ready.file.isFile)
+        assertEquals("0.7.1-rc.20261201.89", runBlocking { withTimeout(10_000) { metered.offer.first { it != null } } }!!.release.version)
+        // Answered either way, this version is not brought up again, by this look or the next process's.
+        metered.answerOffer()
+        assertNull(metered.offer.value)
+        val later = updater()
+        now += 25L * 60 * 60 * 1000
+        later.checkQuietly()
+        assertTrue(settled(later) is AppUpdateState.Ready)
+        assertNull(later.offer.value)
+        // With fetching by itself turned off the look only looks.
+        java.io.File(context.cacheDir, "update").deleteRecursively()
+        val manual = updater().also { it.setAutomatic(false) }
+        val before = downloads
+        now += 25L * 60 * 60 * 1000
+        manual.checkQuietly()
+        assertTrue(settled(manual) is AppUpdateState.Available)
+        assertEquals(before, downloads)
+        manual.setAutomatic(true)
+    }
 }

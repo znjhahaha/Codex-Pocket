@@ -111,7 +111,7 @@
 - **Android `APK`**：安装到 Android 9（API 28）及以上手机；升级直接覆盖安装，自动保留已有配对记录与本地草稿。
 - **Windows 便携 ZIP / 源码归档 / SHA-256 清单**：随 Release 一并提供。
 
-> 最新正式版为 **0.7.1**（Release 标签 `v0.7.1-rc.20261201.89`，Android `versionCode 89`）；手机端可在 设置 › 关于 › 检查更新 里直接下载安装新版本，正式对外版本请以 [Releases](https://github.com/znjhahaha/Codex-Pocket/releases) 中已公开发布的版本为准。Windows 安装器暂未购买商用 Authenticode 代码签名证书，首次运行系统可能提示未知发布者；项目全部源码与构建脚本均已公开，也支持自行源码编译。
+> 最新正式版为 **1.0.0**（Release 标签 `v1.0.0`，Android `versionCode 90`）；手机端可在 设置 › 关于 › 检查更新 里直接下载安装新版本，正式对外版本请以 [Releases](https://github.com/znjhahaha/Codex-Pocket/releases) 中已公开发布的版本为准。Windows 安装器暂未购买商用 Authenticode 代码签名证书，首次运行系统可能提示未知发布者；项目全部源码与构建脚本均已公开，也支持自行源码编译。
 
 ---
 

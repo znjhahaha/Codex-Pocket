@@ -315,6 +315,30 @@ class StashHomeUiTest {
         compose.onNodeWithTag("stash-body").assertTextContains("- [x] 买牛奶\n- [ ] ")
     }
 
+    @Test fun onlyTheBoxOfAToDoTicksItAndItsWordsOpenTheNoteLikeTheRestOfTheCard() {
+        val stash = fresh()
+        val note = runBlocking { stash.store.save(stash.store.draft().copy(body = "- [ ] 买牛奶\n- [ ] 取快递"))!! }
+        val opened = mutableListOf<Int>()
+        show { CompositionLocalProvider(LocalHomeSearchCoordinator provides HomeSearchCoordinator(), LocalStash provides stash) {
+            StashHome(stash, PocketState(), { opened += it }, {})
+        } }
+        compose.waitUntil(5_000) { exists("stash-task-${note.id}-0") }
+        // The words of a to-do are the card: a tap on them opens the note and ticks nothing.
+        compose.onNodeWithText("买牛奶", useUnmergedTree = true).performClick()
+        compose.runOnIdle { assertEquals(listOf(note.id), opened) }
+        assertEquals("- [ ] 买牛奶\n- [ ] 取快递", stash.store.note(note.id)?.body)
+        // The box has a finger's room of its own and stays clear of where the words begin.
+        val box = compose.onNodeWithTag("stash-task-${note.id}-0").fetchSemanticsNode().boundsInRoot
+        val words = compose.onNodeWithText("买牛奶", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val density = compose.activity.resources.displayMetrics.density
+        assertTrue("The box takes a tap ${box.width / density}dp wide", box.width >= 36 * density)
+        capture("stash-todo-box-room")
+        assertTrue("The tick's room ends where the words start: $box, $words", box.right <= words.left + density)
+        compose.onNodeWithTag("stash-task-${note.id}-0").performClick()
+        compose.waitUntil(5_000) { stash.store.note(note.id)?.body == "- [x] 买牛奶\n- [ ] 取快递" }
+        compose.runOnIdle { assertEquals("Ticking opens nothing", listOf(note.id), opened) }
+    }
+
     @Test fun aLongPressOnAToDoChoosesItsCardSoAListCanBeDeleted() {
         val stash = fresh()
         val (list, other) = runBlocking { listOf("- [ ] 买牛奶\n- [ ] 取快递", "想法").map { words -> stash.store.save(stash.store.draft().copy(body = words))!! } }

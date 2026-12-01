@@ -34,5 +34,9 @@ class AnswerDirectivesTest {
         assertEquals("", AnswerDirectives.parse(dup).text)
         val plain = "普通回答，含 {braces} 与 :colon"
         assertSame(plain, AnswerDirectives.parse(plain).text)
+        // What Codex ends a turn in the browser with is the desktop's to act on, not words of the answer.
+        assertEquals("刚查完。\n\n结果在下面。", AnswerDirectives.parse("刚查完。\n::browser-complete{title=\"Checked {current} eligibility\"}\n\n结果在下面。").text)
+        val fenced = "```\n::browser-complete{title=\"x\"}\n```"
+        assertEquals(fenced, AnswerDirectives.parse(fenced).text)
     }
 }
