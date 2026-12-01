@@ -104,6 +104,7 @@ fn pinned_peer_keeps_working_after_signaling_route_closes() {
             false,
         )
         .unwrap();
+    assert_eq!(peer.active_route_kind().as_deref(), Some("p2p"));
     assert_eq!(
         serde_json::from_str::<Value>(&hello).unwrap()["computerId"],
         "host"

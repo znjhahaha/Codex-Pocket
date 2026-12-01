@@ -36,6 +36,7 @@ impl Drop for Pump {
 pub struct Opened {
     pub stream: Stream,
     pub pump: Pump,
+    pub route_kind: String,
 }
 fn transport(code: &str) -> PocketWireError {
     PocketWireError::Transport { code: code.into() }
@@ -104,7 +105,9 @@ impl ServerCertVerifier for PinVerifier {
 pub async fn open(config: &Config) -> Result<Opened> {
     if let Some(target) = &config.ssh {
         let (outer, pump) = crate::ssh::tunnel(target).await?;
-        return pinned(config, outer, pump).await;
+        let mut opened = pinned(config, outer, pump).await?;
+        opened.route_kind = "ssh".into();
+        return Ok(opened);
     }
     let candidates = config.candidates();
     if candidates.is_empty() {
@@ -118,7 +121,10 @@ pub async fn open(config: &Config) -> Result<Opened> {
         )
         .await
         {
-            Ok(Ok(value)) => return Ok(value),
+            Ok(Ok(mut value)) => {
+                value.route_kind = route.kind;
+                return Ok(value);
+            }
             Ok(Err(error)) => failure = error,
             Err(_) => failure = transport("timeout"),
         }
@@ -215,6 +221,7 @@ pub async fn pinned(config: &Config, outer: Stream, pump: Pump) -> Result<Opened
         Ok(tls) => Ok(Opened {
             stream: Box::new(tls),
             pump,
+            route_kind: String::new(),
         }),
         Err(_) => Err(transport("tls_handshake")),
     }

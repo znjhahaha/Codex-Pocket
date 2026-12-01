@@ -5,6 +5,7 @@ struct SettingsView: View {
     @EnvironmentObject private var model: PocketModel
     @AppStorage("appearance") private var appearance = "system"
     @AppStorage("p2p-stun") private var stun = true
+    @AppStorage("p2p-enabled") private var direct = true
     @State private var pairing = false
     @State private var tutorial = false
     @State private var forget: PairedComputer?
@@ -20,7 +21,11 @@ struct SettingsView: View {
                 Button { pairing = true } label: { PRow(title: "连接电脑或 SSH 主机", icon: "plus") }
             }
             PSection("连接") {
-                Button { model.run("p2p") { try await model.migrateP2P(useStun: stun) } } label: { PRow(title: "尝试点对点连接", subtitle: "验证成功后切换，失败时保留当前连接", icon: "point.3.connected.trianglepath.dotted") }.disabled(!model.online || model.computer?.config["ssh"].isNull == false)
+                Toggle("自动尝试点对点连接", isOn: $direct).padding()
+                if let route = model.activeRoute {
+                    PRow(title: route == "p2p" ? "点对点连接" : route == "lan" ? "局域网连接" : route == "ssh" ? "SSH 连接" : "公网连接", icon: "link", chevron: false)
+                }
+                Button { model.run("p2p") { try await model.migrateP2P(useStun: stun) } } label: { PRow(title: "尝试点对点连接", subtitle: "验证成功后切换，失败时保留当前连接", icon: "point.3.connected.trianglepath.dotted") }.disabled(!model.online || model.migratingRoute || model.activeRoute == "p2p" || !model.capabilities.contains("p2p.v1") || model.computer?.config["ssh"].isNull == false)
                 Toggle("允许 STUN 辅助连接", isOn: $stun).padding()
             }
             PSection("通知") {
@@ -53,27 +58,5 @@ struct SettingsView: View {
                     if model.capabilities.contains("push.apns.v1") { do { pushConfigured = try await model.read("push/status")["configured"].bool } catch { pushConfigured = false } } else { pushConfigured = false }
                 }
             }
-    }
-}
-
-extension PocketModel {
-    func migrateP2P(useStun: Bool) async throws {
-        guard online, let old = connection, let paired = computer, paired.config["ssh"].isNull else { throw PocketError.unavailable("请先通过电脑配对连接。") }
-        guard await old.availableP2P() else { throw PocketError.unavailable("此构建暂未包含点对点连接组件。") }
-        let ticket = generation, candidate = WireConnection()
-        do {
-            let hello = try await candidate.connectP2P(config: paired.config, signaling: old, credentials: paired.hello, generation: ticket, useStun: useStun)
-            try paired.verifyHello(hello)
-            guard generation == ticket, connection === old else { throw PocketError.staleConnection }
-            // Admission includes authenticated identity and a successful sync before dropping the signaling route.
-            let baseline = try await candidate.request(method: "sync", params: ["cursors": .object(cursors.mapValues(\.json))], commandID: nil)
-            guard baseline["snapshotRequired"].array.isEmpty else { throw PocketError.unavailable("对话正在更新，请稍后再切换连接。") }
-            guard generation == ticket, connection === old else { throw PocketError.staleConnection }
-            try persistRouteDirectory(hello, computerID: paired.id)
-            connection = candidate
-            for event in baseline["events"].array { try await consumeEvent(event) }
-            approvals = baseline["pendingRequests"].array.compactMap(PendingApproval.init)
-            await old.disconnect()
-        } catch { if connection === candidate { connection = old }; await candidate.disconnect(); throw error }
     }
 }

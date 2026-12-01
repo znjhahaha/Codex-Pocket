@@ -84,6 +84,7 @@ struct Write {
     bytes: usize,
 }
 struct Session {
+    route_kind: String,
     pending: Mutex<HashMap<String, Pending>>,
     writes: mpsc::Sender<Write>,
     events: tokio::sync::Mutex<mpsc::Receiver<String>>,
@@ -157,7 +158,8 @@ impl PocketClient {
         if self.cancelled.load(Ordering::SeqCst) || self.started.swap(true, Ordering::SeqCst) {
             return Err(transport_error("closed"));
         }
-        let (opened, hello) = p2p::open(&config, signaling, credentials, generation, use_stun)?;
+        let (mut opened, hello) = p2p::open(&config, signaling, credentials, generation, use_stun)?;
+        opened.route_kind = "p2p".into();
         self.install(opened)?;
         match self.request("hello".into(), hello.to_string(), None, 10_000) {
             Ok(result) => Ok(result),
@@ -170,6 +172,12 @@ impl PocketClient {
 
     pub fn p2p_available(&self) -> bool {
         pocket_p2p::available()
+    }
+
+    pub fn active_route_kind(&self) -> Option<String> {
+        self.session.lock().unwrap().as_ref()
+            .filter(|session| !session.closed.load(Ordering::SeqCst))
+            .map(|session| session.route_kind.clone())
     }
 
     pub fn request(
@@ -198,6 +206,7 @@ impl PocketClient {
         let (event_tx, event_rx) = mpsc::channel(64);
         let (stop, _) = watch::channel(false);
         let session = Arc::new(Session {
+            route_kind: opened.route_kind.clone(),
             pending: Mutex::new(HashMap::new()),
             writes,
             events: tokio::sync::Mutex::new(event_rx),

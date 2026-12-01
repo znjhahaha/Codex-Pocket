@@ -5,11 +5,13 @@ import PocketWire
 /// The generated synchronous client is thread safe. Polling and requests use separate detached tasks.
 final class WireConnection: PocketTransport, @unchecked Sendable {
     private let client = PocketClient()
+    private let activity = TransportActivity()
     func connect(config: JSON) async throws {
         let encoded = try config.encoded(), client = client
         try await Task.detached(priority: .userInitiated) { try client.connect(configJson: encoded) }.value
     }
     func request(method: String, params: JSON, commandID: String?, timeout: UInt32 = 15_000) async throws -> JSON {
+        try activity.begin(); defer { activity.end() }
         let encoded = try params.encoded(), client = client
         do {
             let result = try await Task.detached(priority: .userInitiated) {
@@ -31,6 +33,12 @@ final class WireConnection: PocketTransport, @unchecked Sendable {
         return try result.map { try JSON(text: $0) }
     }
     func disconnect() async { let client = client; await Task.detached { client.disconnect() }.value }
+    func retire() async {
+        activity.retire()
+        while !activity.idle { try? await Task.sleep(for: .milliseconds(50)) }
+        await disconnect()
+    }
+    func routeKind() async -> String? { let client = client; return await Task.detached { client.activeRouteKind() }.value }
     func availableP2P() async -> Bool { let client = client; return await Task.detached { client.p2pAvailable() }.value }
     func connectP2P(config: JSON, signaling: WireConnection, credentials: JSON, generation: UInt64, useStun: Bool) async throws -> JSON {
         let config = try config.encoded(), credentials = try credentials.encoded(), client = client, signal = signaling.client

@@ -29,6 +29,7 @@ try client.connect(configJson: String) // JSON ConnectionConfig from Android Mod
 try client.request(method: String, paramsJson: String, commandId: String?, timeoutMs: UInt32) -> String // result JSON only
 try client.nextEvent(timeoutMs: UInt32) -> String? // notification JSON; nil = timeout
 client.disconnect()
+client.activeRouteKind() -> String? // lan, relay, cloudflare, ssh, p2p; nil after disconnect
 ```
 
 `PocketWireError`: `InvalidInput(code: String)`, `Transport(code: String)`, `Protocol(code: String)`, `Rejected(code: String)`, `Uncertain(commandId: String)`. Error strings contain safe fixed codes only. `Uncertain` preserves journal, never sends again automatically. Constructor does no network. connect validates configured routes and inner certificate pin; callers then perform `pair` or `hello` exactly as Android. Configuration never includes a model API key. Any adapter change must update this contract and its consumer in the same integration.
@@ -36,6 +37,8 @@ client.disconnect()
 `configJson`: `relayUrl`, `room`, `phoneToken`, `certificateSha256`, optional `routes`, `computerId`, `policy` (`automatic`, `lan`, `public`). Route and pairing formats are existing wire v1. iOS keeps QR metadata and returned device token separately in Keychain.
 
 P2P: `p2pAvailable()` checks the adapter; `connectP2p(configJson:signaling:credentialsJson:generation:useStun:)` negotiates over an authenticated existing `PocketClient`, applies the same pin and hello, and returns the new hello result. Keep the old connection until this succeeds. The native static adapter is part of the iOS XCFramework.
+
+iPhone automatically attempts direct negotiation only from an authenticated public route advertising `p2p.v1`, respecting the LAN-only policy and user preference. Candidate admission checks hello and synchronization before switching. The old route retires after its outstanding requests finish; uncertain writes are never replayed. Polling survives a deliberate route switch. Real device network changes remain an acceptance scenario.
 
 SSH: `probeSshHost(host:port:)` obtains a SHA256 fingerprint without authenticating. Confirm the identity before `inspectSshHost(targetJson:)` or `prepareSshHost(targetJson:bundleDirectory:)`. Target JSON is `{version:1,host,port,username,hostKey,authentication,backendPort}`; authentication is `{kind:"password",value}` or `{kind:"private_key",pem,passphrase}`. `inspectSshHost` returns `{architecture,home}`. Preparation verifies the pinned signed Linux bundle before upload and returns the pairing JSON. Save the actual loopback port from this pairing, since an existing healthy host retains its own port. Add `ssh: target` to connection config to carry the pinned TLS stream over SSH.
 

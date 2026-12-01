@@ -24,6 +24,7 @@ fn peer(
 #[test]
 fn invalid_routes_are_rejected_without_connecting() {
     let client = PocketClient::new();
+    assert_eq!(client.active_route_kind(), None);
     let config = json!({"relayUrl":"ws://public.invalid","room":"a","phoneToken":"secret","certificateSha256":"0".repeat(64)});
     assert!(matches!(
         client.connect(config.to_string()),
@@ -47,6 +48,7 @@ fn real_tls_request_and_notification() {
     });
     let client = PocketClient::new();
     client.connect(config).unwrap();
+    assert_eq!(client.active_route_kind().as_deref(), Some("lan"));
     let reply: Value = serde_json::from_str(
         &client
             .request("hello".into(), "{}".into(), None, 5000)
@@ -57,6 +59,7 @@ fn real_tls_request_and_notification() {
     let event: Value = serde_json::from_str(&client.next_event(5000).unwrap().unwrap()).unwrap();
     assert_eq!(event["params"]["sequence"], 1);
     client.disconnect();
+    assert_eq!(client.active_route_kind(), None);
     peer.join().unwrap();
 }
 

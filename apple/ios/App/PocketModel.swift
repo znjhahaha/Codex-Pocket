@@ -46,6 +46,10 @@ final class PocketModel: ObservableObject {
     var access: [String: JSON] = [:]
     var connectionTask: Task<Void, Never>?
     var pollingTask: Task<Void, Never>?
+    var directTask: Task<Void, Never>?
+    var nextDirectAttempt = Date.distantPast
+    @Published var activeRoute: String?
+    @Published var migratingRoute = false
     var draftTask: Task<Void, Never>?
     var assistantDraftTask: Task<Void, Never>?
     var bufferedEvents: [JSON] = []
@@ -193,6 +197,7 @@ final class PocketModel: ObservableObject {
         edit?.requiresStatus = true
         generation &+= 1; connectionTask?.cancel(); connectionTask = nil; pollingTask?.cancel(); pollingTask = nil
         let old = connection; connection = nil; online = false; approvals = []; access = [:]
+        activeRoute = nil
         await old?.disconnect()
     }
     func startConnection() {
@@ -214,6 +219,8 @@ final class PocketModel: ObservableObject {
                 runtimes = hello["runtimes"].array.map(Runtime.init)
                 capabilities = Set(hello["capabilities"].array.map(\.string)); access = [:]
                 try await synchronize(); online = true; connectingSince = nil; attempts = 0
+                activeRoute = await client.routeKind(); nextDirectAttempt = .distantPast
+                guard generation == ticket, connection === client, foreground else { throw CancellationError() }
                 pollingTask?.cancel()
                 pollingTask = Task { [weak self] in await self?.poll(ticket: ticket) }
                 while generation == ticket, foreground, !Task.isCancelled {
@@ -228,7 +235,7 @@ final class PocketModel: ObservableObject {
             } catch is CancellationError { await client.disconnect(); return }
             catch {
                 if generation != ticket { await client.disconnect(); return }
-                online = false; access = [:]; approvals = []; connectingSince = connectingSince ?? Date()
+                online = false; activeRoute = nil; access = [:]; approvals = []; connectingSince = connectingSince ?? Date()
                 pollingTask?.cancel(); pollingTask = nil
                 await connection?.disconnect()
             }
@@ -258,8 +265,9 @@ final class PocketModel: ObservableObject {
                 if selected != nil, !historyLoading, tick % 3 == 0 { try await refreshSelected() }
                 if let token = notificationToken { try await registerPush(token) }
                 if pendingPush != nil { try await routePendingPush() }
+                considerDirectRoute()
             } catch is CancellationError { return }
-            catch PocketError.staleConnection { return }
+            catch PocketError.staleConnection { if generation != ticket { return } }
             catch { /* The foreground connection keeps reading; a delayed reply is not an alarm. */ }
             tick += 1
             do { try await Task.sleep(for: .seconds(2)) } catch { return }
