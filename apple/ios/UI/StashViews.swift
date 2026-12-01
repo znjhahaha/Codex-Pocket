@@ -77,6 +77,7 @@ struct StashHomeView: View {
     }
     private func capture() { let text = quick; model.run("stash-capture") { _ = try await model.createNote(text, todo: todo || todoOnly); if quick == text { quick = "" } } }
     private func card(_ note: StashNote) -> some View {
+        GroupBox {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .top) {
                 if !selectedIDs.isEmpty { Image(systemName: selectedIDs.contains(note.id) ? "checkmark.circle.fill" : "circle").foregroundStyle(PColor.accent) }
@@ -97,8 +98,8 @@ struct StashHomeView: View {
             }
             if !note.attachments.isEmpty { HStack { ForEach(note.attachments.prefix(3)) { attachment in Label(attachment.name, systemImage: attachment.image ? "photo" : attachment.audio ? "waveform" : "doc").font(.caption).lineLimit(1) } }.foregroundStyle(PColor.muted) }
             if !note.tags.isEmpty { Text(note.tags.map { "#" + $0 }.joined(separator: "  ")).font(.caption).foregroundStyle(PColor.accent) }
-        }.padding(16).frame(maxWidth: .infinity, alignment: .leading).background(PColor.surface, in: RoundedRectangle(cornerRadius: 18)).overlay(RoundedRectangle(cornerRadius: 18).stroke(selectedIDs.contains(note.id) ? PColor.accent : PColor.line, lineWidth: 0.8))
-            .contentShape(RoundedRectangle(cornerRadius: 18)).onTapGesture { if selectedIDs.isEmpty { editing = note.id } else { toggleSelection(note.id) } }
+        }.frame(maxWidth: .infinity, alignment: .leading)
+        }.contentShape(Rectangle()).onTapGesture { if selectedIDs.isEmpty { editing = note.id } else { toggleSelection(note.id) } }
             .onLongPressGesture { toggleSelection(note.id) }
             .contextMenu {
                 Button(note.pinned ? "取消置顶" : "置顶", systemImage: "pin") { var next = note; next.pinned.toggle(); model.run { try await model.saveNote(next) } }
