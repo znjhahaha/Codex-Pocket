@@ -81,10 +81,106 @@ public struct StashInsertionAnchor: Sendable {
         if offset < prefix { rebased = offset }
         else if offset >= old.count - suffix { rebased = new.count - (old.count - offset) }
         else { rebased = new.count - suffix }
-        var safe = max(0, min(new.count, rebased))
-        while safe > 0, Range(NSRange(location: safe, length: 0), in: current) == nil { safe -= 1 }
+        let safe = Self.boundary(in: current, offset: rebased, forward: false)
         let index = String.Index(utf16Offset: safe, in: current)
         var result = current; result.insert(contentsOf: words, at: index)
-        return (result, safe + words.utf16.count)
+        return (result, Self.boundary(in: result, offset: safe + words.utf16.count, forward: true))
+    }
+    private static func boundary(in text: String, offset: Int, forward: Bool) -> Int {
+        let wanted = max(0, min(text.utf16.count, offset))
+        var position = 0
+        for character in text {
+            let next = position + String(character).utf16.count
+            if wanted < next { return wanted == position || !forward ? position : next }
+            position = next
+        }
+        return position
+    }
+}
+
+/// Consecutive prose stays in one native text view, including blank paragraphs.
+/// Task fields expose their words while retaining their marker and reminder.
+public struct StashEditorField: Identifiable, Hashable, Sendable {
+    public enum Kind: String, Hashable, Sendable { case prose, task, attachment }
+    public let kind: Kind
+    public let firstLine: Int
+    public let rawRange: NSRange
+    public let contentRange: NSRange
+    public let text: String
+    public let prefix: String
+    public let suffix: String
+    public var id: String { "\(kind.rawValue):\(firstLine)" }
+    public func contains(_ offset: Int) -> Bool { offset >= rawRange.location && offset <= NSMaxRange(rawRange) }
+    public func localSelection(_ selection: NSRange) -> NSRange {
+        let start = max(0, min(text.utf16.count, selection.location - contentRange.location))
+        let end = max(start, min(text.utf16.count, NSMaxRange(selection) - contentRange.location))
+        return NSRange(location: start, length: end - start)
+    }
+}
+
+public enum StashEditorText {
+    public struct Edit: Sendable {
+        public let body: String
+        public let selection: NSRange
+    }
+    public static func fields(_ body: String) -> [StashEditorField] {
+        let lines = body.components(separatedBy: "\n")
+        let tasks = Dictionary(uniqueKeysWithValues: StashText.tasks(body).map { ($0.line, $0) })
+        func isAttachment(_ line: String) -> Bool {
+            guard let attachment = StashText.attachments(line).first else { return false }
+            let marker = "\(attachment.image ? "!" : "")[\(attachment.name)](\(attachment.path))"
+            return line.trimmingCharacters(in: .whitespaces) == marker
+        }
+        var result: [StashEditorField] = [], line = 0, offset = 0
+        while line < lines.count {
+            let first = line, start = offset
+            if let task = tasks[line] {
+                let raw = lines[line]
+                let prefixRange = raw.range(of: #"^\s*[-*+] \[[ xX]\] ?"#, options: .regularExpression)!
+                let prefix = String(raw[..<prefixRange.upperBound])
+                let suffix = (raw as NSString).substring(from: prefix.utf16.count + task.words.utf16.count)
+                result.append(.init(kind: .task, firstLine: line, rawRange: NSRange(location: start, length: raw.utf16.count),
+                                    contentRange: NSRange(location: start + prefix.utf16.count, length: task.words.utf16.count), text: task.words, prefix: prefix, suffix: suffix))
+                offset += raw.utf16.count + 1; line += 1
+            } else if isAttachment(lines[line]) {
+                let raw = lines[line], range = NSRange(location: start, length: lines[line].utf16.count)
+                result.append(.init(kind: .attachment, firstLine: line, rawRange: range, contentRange: range, text: raw, prefix: "", suffix: ""))
+                offset += raw.utf16.count + 1; line += 1
+            } else {
+                repeat { offset += lines[line].utf16.count + 1; line += 1 }
+                while line < lines.count && tasks[line] == nil && !isAttachment(lines[line])
+                let text = lines[first..<line].joined(separator: "\n"), range = NSRange(location: start, length: offset - start - 1)
+                result.append(.init(kind: .prose, firstLine: first, rawRange: range, contentRange: range, text: text, prefix: "", suffix: ""))
+            }
+        }
+        return result
+    }
+
+    /// Atomically maps the native value and selection back into the document.
+    /// New task prefixes and the first task's reminder are counted in the caret.
+    public static func edit(_ body: String, field: StashEditorField, text: String, selection: NSRange) -> Edit {
+        let changed: String
+        let local: NSRange
+        if field.kind == .task, field.text.isEmpty, text == "\n", selection == NSRange(location: 1, length: 0) {
+            changed = ""; local = NSRange(location: 0, length: 0)
+        } else if field.kind == .task {
+            let parts = text.components(separatedBy: "\n")
+            let prefix = field.prefix.hasSuffix(" ") ? field.prefix : field.prefix + " "
+            let continuation = prefix.replacingOccurrences(of: #"\[[ xX]\]"#, with: "[ ]", options: .regularExpression)
+            changed = prefix + parts[0] + field.suffix + parts.dropFirst().map { "\n" + continuation + $0 }.joined()
+            func map(_ value: Int) -> Int {
+                let offset = max(0, min(text.utf16.count, value))
+                let breaks = (text as NSString).substring(to: offset).filter { $0 == "\n" }.count
+                return prefix.utf16.count + offset + breaks * continuation.utf16.count + (breaks > 0 ? field.suffix.utf16.count : 0)
+            }
+            let start = map(selection.location), end = map(NSMaxRange(selection))
+            local = NSRange(location: start, length: max(0, end - start))
+        } else {
+            changed = text
+            let start = max(0, min(text.utf16.count, selection.location)), end = max(start, min(text.utf16.count, NSMaxRange(selection)))
+            local = NSRange(location: start, length: end - start)
+        }
+        let next = (body as NSString).replacingCharacters(in: field.rawRange, with: changed)
+        return Edit(body: next, selection: NSRange(location: field.rawRange.location + local.location, length: local.length))
     }
 }

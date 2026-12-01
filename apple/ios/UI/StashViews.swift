@@ -144,42 +144,39 @@ struct StashEditorView: View {
     @StateObject private var audio = NoteAudio()
     @StateObject private var dictation = StashDictation()
     @State private var insertion: StashInsertionAnchor?
+    @State private var inputFocus: StashInputFocus?
     @State private var savingRecordings = false
     @State private var saveTask: Task<Void, Never>?
     private var note: StashNote? { model.notes.first { $0.id == noteID } }
     private var lines: [String] { bodyText.components(separatedBy: "\n") }
     private var tasks: [StashTask] { StashText.tasks(bodyText) }
+    private var fields: [StashEditorField] { StashEditorText.fields(bodyText) }
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 if editingMarkdown {
-                    StashTextInput(text: $bodyText, placeholder: "编辑 Markdown", monospaced: true) { offset in
-                        insertion = StashInsertionAnchor(text: bodyText, utf16Offset: offset)
-                    }.frame(minHeight: 380)
+                    StashTextInput(text: bodyText, placeholder: "编辑 Markdown", fieldID: "markdown", monospaced: true, focus: inputFocus,
+                        edit: { text, selection in bodyText = text; rememberSelection(selection); inputFocus = nil },
+                        selection: { rememberSelection($0); inputFocus = nil }).frame(minHeight: 380)
                 }
                 else {
-                    ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
-                        if let attachment = StashText.attachments(line).first, line.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix("](\(attachment.path))") {
+                    ForEach(fields) { field in
+                        if field.kind == .attachment, let attachment = StashText.attachments(field.text).first {
                             StashAttachmentView(attachment: attachment) { url in preview = url }
-                        } else if let task = tasks.first(where: { $0.line == index }) {
+                        } else if field.kind == .task, let task = tasks.first(where: { $0.line == field.firstLine }) {
                             HStack(alignment: .top, spacing: 6) {
-                                Button { bodyText = StashText.toggle(bodyText, line: index) } label: { Image(systemName: task.done ? "checkmark.square.fill" : "square").frame(width: 44, height: 44) }.foregroundStyle(PColor.accent)
-                                StashTextInput(text: Binding(get: { task.words }, set: { words in
-                                    let parts = words.components(separatedBy: "\n")
-                                    let first = "- [\(task.done ? "x" : " ")] " + (parts.first ?? "") + dueSuffix(task.due)
-                                    replaceLine(index, with: ([first] + parts.dropFirst().map { "- [ ] " + $0 }).joined(separator: "\n"))
-                                }), placeholder: "待办") { offset in rememberCaret(line: index, offset: offset, task: true) }
-                                    .padding(.vertical, 11)
-                                Menu { Button("提醒我") { remindLine = index; remindDate = task.due ?? Date().addingTimeInterval(3600); reminding = true }; if task.due != nil { Button("取消提醒") { bodyText = StashText.remind(bodyText, line: index, at: nil) } } } label: { Image(systemName: task.due == nil ? "ellipsis" : "bell").frame(width: 44, height: 44) }
+                                Button { bodyText = StashText.toggle(bodyText, line: field.firstLine) } label: { Image(systemName: task.done ? "checkmark.square.fill" : "square").frame(width: 44, height: 44) }.foregroundStyle(PColor.accent)
+                                fieldInput(field, placeholder: "待办").padding(.vertical, 11)
+                                Menu { Button("提醒我") { remindLine = field.firstLine; remindDate = task.due ?? Date().addingTimeInterval(3600); reminding = true }; if task.due != nil { Button("取消提醒") { bodyText = StashText.remind(bodyText, line: field.firstLine, at: nil) } } } label: { Image(systemName: task.due == nil ? "ellipsis" : "bell").frame(width: 44, height: 44) }
                             }
                         } else {
-                            StashTextInput(text: Binding(get: { lines.indices.contains(index) ? lines[index] : "" }, set: { replaceLine(index, with: $0) }), placeholder: index == 0 ? "写下你的想法…" : "继续写…") { offset in rememberCaret(line: index, offset: offset) }
-                                .overlay(alignment: .topLeading) { if line.isEmpty { Text(index == 0 ? "写下你的想法…" : "继续写…").foregroundStyle(PColor.muted).allowsHitTesting(false) } }
+                            fieldInput(field, placeholder: field.firstLine == 0 ? "写下你的想法…" : "继续写…")
+                                .overlay(alignment: .topLeading) { if field.text.isEmpty { Text(field.firstLine == 0 ? "写下你的想法…" : "继续写…").foregroundStyle(PColor.muted).allowsHitTesting(false) } }
                                 .padding(.vertical, 5)
                         }
                     }
                     if lines.last?.isEmpty != true {
-                        Button("继续写…") { bodyText += "\n"; insertion = StashInsertionAnchor(text: bodyText, utf16Offset: bodyText.utf16.count) }
+                        Button("继续写…") { bodyText += "\n"; focusSelection(NSRange(location: bodyText.utf16.count, length: 0)) }
                             .font(.body).foregroundStyle(PColor.muted).frame(minHeight: 44)
                     }
                 }
@@ -207,10 +204,13 @@ struct StashEditorView: View {
                             if dictation.listening || dictation.starting { dictation.stop() }
                             else { Task { await dictation.start { words in insertDictation(words) } } }
                         }.disabled(audio.recording || audio.starting)
-                        Button("添加待办", systemImage: "checklist") { bodyText += (bodyText.isEmpty ? "" : "\n") + "- [ ] " }
+                        Button("添加待办", systemImage: "checklist") { bodyText += (bodyText.isEmpty ? "" : "\n") + "- [ ] "; focusSelection(NSRange(location: bodyText.utf16.count, length: 0)) }
                         Button("提醒我", systemImage: "bell") { remindLine = nil; reminding = true }
                         Button("交给助理", systemImage: "bubble.left") { saveTask?.cancel(); model.run { try await persist(); model.updateAssistantDraft("[Stash #\(noteID)]"); model.tab = 2 } }
-                        Button(editingMarkdown ? "阅读编辑" : "编辑 Markdown", systemImage: "textformat") { editingMarkdown.toggle() }
+                        Button(editingMarkdown ? "阅读编辑" : "编辑 Markdown", systemImage: "textformat") {
+                            let offset = insertion?.inserting("", into: bodyText).utf16Offset ?? bodyText.utf16.count
+                            editingMarkdown.toggle(); focusSelection(NSRange(location: offset, length: 0))
+                        }
                         ShareLink(item: bodyText) { Label("分享文字", systemImage: "square.and.arrow.up") }
                     } label: { Image(systemName: "ellipsis") }.accessibilityLabel("灵感工具")
                 }
@@ -253,19 +253,37 @@ struct StashEditorView: View {
             } }.buttonStyle(PocketButtonStyle(primary: true)) }.padding().navigationTitle("提醒我").navigationBarTitleDisplayMode(.inline) } }
             .quickLookPreview($preview)
     }
-    private func replaceLine(_ index: Int, with text: String) { var next = lines; guard next.indices.contains(index) else { return }; next[index] = text; bodyText = next.joined(separator: "\n") }
-    private func rememberCaret(line index: Int, offset: Int, task: Bool = false) {
-        guard lines.indices.contains(index) else { return }
-        let prefix = lines.prefix(index).reduce(0) { $0 + $1.utf16.count + 1 }
-        let taskPrefix = task ? (lines[index].range(of: #"^\s*[-*+] \[[ xX]\] ?"#, options: .regularExpression).map { String(lines[index][..<$0.upperBound]).utf16.count } ?? 0) : 0
-        insertion = StashInsertionAnchor(text: bodyText, utf16Offset: prefix + taskPrefix + offset)
+    private func fieldInput(_ field: StashEditorField, placeholder: String) -> some View {
+        StashTextInput(text: field.text, placeholder: placeholder, fieldID: field.id, focus: inputFocus,
+            edit: { text, selection in
+                // Resolve the current range because preceding fields may have changed.
+                guard let current = fields.first(where: { $0.id == field.id }) else { return }
+                let result = StashEditorText.edit(bodyText, field: current, text: text, selection: selection)
+                bodyText = result.body; rememberSelection(result.selection)
+                let target = fields.first { $0.kind != .attachment && $0.contains(result.selection.location) }
+                if target?.id != field.id || target?.text != text { focusSelection(result.selection) }
+                else { inputFocus = nil }
+            }, selection: { selection in
+                guard let current = fields.first(where: { $0.id == field.id }) else { return }
+                rememberSelection(NSRange(location: current.contentRange.location + selection.location, length: selection.length))
+                inputFocus = nil
+            })
+    }
+    private func rememberSelection(_ selection: NSRange) {
+        insertion = StashInsertionAnchor(text: bodyText, utf16Offset: selection.location)
+    }
+    private func focusSelection(_ selection: NSRange) {
+        rememberSelection(selection)
+        if editingMarkdown { inputFocus = StashInputFocus(fieldID: "markdown", selection: selection) }
+        else if let field = fields.first(where: { $0.kind != .attachment && $0.contains(selection.location) }) {
+            inputFocus = StashInputFocus(fieldID: field.id, selection: field.localSelection(selection))
+        } else { inputFocus = nil }
     }
     private func insertDictation(_ words: String) {
         let anchor = insertion ?? StashInsertionAnchor(text: bodyText, utf16Offset: bodyText.utf16.count)
         let result = anchor.inserting(words, into: bodyText)
-        bodyText = result.text; insertion = StashInsertionAnchor(text: result.text, utf16Offset: result.utf16Offset)
+        bodyText = result.text; focusSelection(NSRange(location: result.utf16Offset, length: 0))
     }
-    private func dueSuffix(_ date: Date?) -> String { guard let date else { return "" }; let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd HH:mm"; return " ⏰ " + f.string(from: date) }
     private func persist() async throws {
         guard var next = note else { return }; next.body = bodyText; next.updated = Date(); if StashText.onlyTasks(bodyText) { next.done = StashText.tasks(bodyText).allSatisfy(\.done) }; try await model.saveNote(next)
     }

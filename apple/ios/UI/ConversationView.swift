@@ -10,6 +10,8 @@ struct ConversationView: View {
     @State private var references = false
     @State private var rename = false
     @State private var name = ""
+    @State private var children = false
+    @State private var workspace = false
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
@@ -39,14 +41,7 @@ struct ConversationView: View {
             .navigationTitle(model.selected?.title ?? "对话").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Menu {
-                        Button("模型与思考", systemImage: "slider.horizontal.3") { controls = true }
-                        if model.supports("thread/name/set") { Button("重命名", systemImage: "pencil") { name = model.selected?.title ?? ""; rename = true } }
-                        if let chat = model.selected, model.supports(chat.archived ? "thread/unarchive" : "thread/archive") { Button(chat.archived ? "取消归档" : "归档", systemImage: "archivebox") { model.run("archive") { try await model.archive(chat) } } }
-                        NavigationLink { SubagentsView() } label: { Label("子任务", systemImage: "person.2") }
-                        NavigationLink { WorkspaceView() } label: { Label("项目文件", systemImage: "folder") }
-                    } label: { Image(pocket: "ellipsis").resizable().scaledToFit().frame(width: 22, height: 22).frame(width: 44, height: 44).contentShape(Rectangle()) }
-                        .accessibilityLabel("对话菜单").accessibilityIdentifier("conversation-menu")
+                    PocketActionMenu(title: "对话菜单", identifier: "conversation-menu", actions: menuActions).frame(width: 44, height: 44)
                 }
             }
             .sheet(isPresented: $controls) { NavigationStack { ConversationControls() } }
@@ -55,6 +50,18 @@ struct ConversationView: View {
             .fileImporter(isPresented: $importing, allowedContentTypes: [.image, .plainText, .sourceCode, .json, .commaSeparatedText], allowsMultipleSelection: true) { result in model.run("attachment") { for url in try result.get() { try await model.addInputAttachment(url: url) } } }
             .onDisappear { Task { await model.saveDrafts() } }
             .toolbar(.hidden, for: .tabBar)
+            .navigationDestination(isPresented: $children) { SubagentsView() }
+            .navigationDestination(isPresented: $workspace) { WorkspaceView() }
+    }
+    private var menuActions: [PocketMenuAction] {
+        var actions = [PocketMenuAction("模型与思考", icon: "slider.horizontal.3") { controls = true }]
+        if model.supports("thread/name/set") { actions.append(PocketMenuAction("重命名", icon: "pencil") { name = model.selected?.title ?? ""; rename = true }) }
+        if let chat = model.selected, model.supports(chat.archived ? "thread/unarchive" : "thread/archive") {
+            actions.append(PocketMenuAction(chat.archived ? "取消归档" : "归档", icon: "archivebox") { model.run("archive") { try await model.archive(chat) } })
+        }
+        actions.append(PocketMenuAction("子任务", icon: "person.2") { children = true })
+        actions.append(PocketMenuAction("项目文件", icon: "folder") { workspace = true })
+        return actions
     }
     private var composer: some View {
         VStack(spacing: 8) {

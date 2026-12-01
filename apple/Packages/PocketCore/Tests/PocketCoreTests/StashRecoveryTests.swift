@@ -109,4 +109,71 @@ final class StashRecoveryTests: XCTestCase {
         XCTAssertEqual(result.text, "before heard after")
         XCTAssertEqual(result.utf16Offset, 13)
     }
+
+    func testInsertionDoesNotSplitCombiningCharacter() {
+        let text = "Cafe\u{301} noir"
+        let result = StashInsertionAnchor(text: text, utf16Offset: 4).inserting("X", into: text)
+        XCTAssertEqual(result.text, "CafXe\u{301} noir")
+        XCTAssertEqual(result.text.replacingOccurrences(of: "X", with: ""), text)
+        XCTAssertEqual(result.utf16Offset, 4)
+    }
+
+    func testInsertionDoesNotSplitEmojiModifierOrZWJSequence() {
+        let text = "A👩🏽‍💻B"
+        for offset in [2, 3, 4, 5, 6, 7] {
+            let result = StashInsertionAnchor(text: text, utf16Offset: offset).inserting("X", into: text)
+            XCTAssertEqual(result.text, "AX👩🏽‍💻B", "UTF-16 offset \(offset)")
+            XCTAssertEqual(result.utf16Offset, 2)
+        }
+    }
+
+    func testCaretAfterInsertionDoesNotRestInsideNewCombinedCharacter() {
+        let text = "\u{301} tail"
+        let result = StashInsertionAnchor(text: text, utf16Offset: 0).inserting("e", into: text)
+        XCTAssertEqual(result.text, "e\u{301} tail")
+        XCTAssertEqual(result.utf16Offset, 2)
+    }
+
+    func testProseEnterKeepsOneFieldAndTheSuffixAtItsCaret() {
+        let before = "alpha omega\nsecond paragraph\n- [ ] todo"
+        let field = StashEditorText.fields(before)[0]
+        let edit = StashEditorText.edit(before, field: field, text: "alpha \nomega\nsecond paragraph", selection: NSRange(location: 7, length: 0))
+        let after = StashEditorText.fields(edit.body)
+        XCTAssertEqual(after[0].id, field.id)
+        XCTAssertEqual(after[0].text, "alpha \nomega\nsecond paragraph")
+        XCTAssertEqual(edit.selection.location, 7)
+        XCTAssertEqual(after.count, 2)
+        XCTAssertEqual(after[1].text, "todo")
+    }
+
+    func testTaskContinuationTargetsNewWordsAndRetainsFirstReminder() {
+        let before = "intro\n* [x] alpha omega ⏰ 2026-12-01 09:00\nlast paragraph"
+        let field = StashEditorText.fields(before)[1]
+        let edit = StashEditorText.edit(before, field: field, text: "alpha \nomega", selection: NSRange(location: 7, length: 0))
+        XCTAssertEqual(edit.body, "intro\n* [x] alpha  ⏰ 2026-12-01 09:00\n* [ ] omega\nlast paragraph")
+        let fields = StashEditorText.fields(edit.body)
+        let target = fields.first { $0.contains(edit.selection.location) }
+        XCTAssertEqual(target?.text, "omega")
+        XCTAssertEqual(target?.localSelection(edit.selection), NSRange(location: 0, length: 0))
+        XCTAssertEqual(StashText.tasks(edit.body).map(\.done), [true, false])
+        XCTAssertNotNil(StashText.tasks(edit.body)[0].due)
+        XCTAssertNil(StashText.tasks(edit.body)[1].due)
+    }
+
+    func testTaskContinuationMapsPastedMultilineCaretAndSelectedSuffix() {
+        let before = "- [ ] one"
+        let field = StashEditorText.fields(before)[0]
+        let edit = StashEditorText.edit(before, field: field, text: "one\ntwo\nthree", selection: NSRange(location: 8, length: 5))
+        XCTAssertEqual(edit.body, "- [ ] one\n- [ ] two\n- [ ] three")
+        let target = StashEditorText.fields(edit.body).last!
+        XCTAssertEqual(target.localSelection(edit.selection), NSRange(location: 0, length: 5))
+    }
+
+    func testEnterOnEmptyTaskExitsListAtProseCaret() {
+        let before = "- [ ] "
+        let edit = StashEditorText.edit(before, field: StashEditorText.fields(before)[0], text: "\n", selection: NSRange(location: 1, length: 0))
+        XCTAssertEqual(edit.body, "")
+        XCTAssertEqual(edit.selection, NSRange(location: 0, length: 0))
+        XCTAssertEqual(StashEditorText.fields(edit.body)[0].kind, .prose)
+    }
 }

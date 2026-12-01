@@ -1,0 +1,84 @@
+import XCTest
+
+final class StashEditingUITests: XCTestCase {
+    override func setUpWithError() throws { continueAfterFailure = false }
+
+    private func launch() -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-testing", "--ui-fixture", "stash", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        XCTAssertTrue(app.textFields["stash-quick-input"].waitForExistence(timeout: 10))
+        return app
+    }
+
+    private func create(_ text: String, title: String, app: XCUIApplication) {
+        let quick = app.textFields["stash-quick-input"]
+        quick.tap(); quick.typeText(text)
+        app.buttons["stash-save"].tap()
+        let saved = app.staticTexts[title].firstMatch
+        XCTAssertTrue(saved.waitForExistence(timeout: 5)); saved.tap()
+        XCTAssertTrue(app.buttons["灵感工具"].waitForExistence(timeout: 5))
+    }
+
+    private func expect(_ input: XCUIElement, value: String, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertTrue(input.waitForExistence(timeout: 5), file: file, line: line)
+        let expected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", value), object: input)
+        XCTAssertEqual(XCTWaiter.wait(for: [expected], timeout: 5), .completed, file: file, line: line)
+    }
+
+    private func reopenAndCheck(_ title: String, markdown: String, app: XCUIApplication) {
+        // Pop the editor so its local body/focus state is discarded. The inbox is
+        // refreshed from PocketStore by saveNote; reopening must show that value.
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        let saved = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", title.trimmingCharacters(in: .whitespaces))).firstMatch
+        XCTAssertTrue(saved.waitForExistence(timeout: 5)); saved.tap()
+        app.buttons["灵感工具"].tap(); app.buttons["编辑 Markdown"].tap()
+        expect(app.textViews["stash-editor-markdown"], value: markdown)
+    }
+
+    func testEnterMidParagraphKeepsSuffixAndPersistsTypingAfterReturn() {
+        let app = launch()
+        create("alpha omega", title: "alpha omega", app: app)
+        let prose = app.textViews["stash-editor-prose:0"]
+        expect(prose, value: "alpha omega")
+        prose.tap()
+        app.typeKey(.rightArrow, modifierFlags: .command)
+        for _ in 0..<5 { app.typeKey(.leftArrow, modifierFlags: []) }
+        app.typeText("\n")
+        expect(prose, value: "alpha \nomega")
+        // No tap: typing must stay after the new newline, before the old suffix.
+        app.typeText("beta ")
+        expect(prose, value: "alpha \nbeta omega")
+        reopenAndCheck("alpha ", markdown: "alpha \nbeta omega", app: app)
+    }
+
+    func testEnterContinuesTodoAndTransfersFocusToNewWords() {
+        let app = launch()
+        create("[] first", title: "first", app: app)
+        let first = app.textViews["stash-editor-task:0"]
+        expect(first, value: "first"); first.tap()
+        app.typeKey(.rightArrow, modifierFlags: .command)
+        app.typeText("\n")
+        let next = app.textViews["stash-editor-task:1"]
+        expect(next, value: "")
+        // This fails if the preceding row remains first responder after Enter.
+        app.typeText("second")
+        expect(first, value: "first"); expect(next, value: "second")
+        reopenAndCheck("first", markdown: "- [ ] first\n- [ ] second", app: app)
+    }
+
+    func testEnterMidTodoKeepsSuffixOnNewTaskWhileTyping() {
+        let app = launch()
+        create("[] alpha omega", title: "alpha omega", app: app)
+        let first = app.textViews["stash-editor-task:0"]
+        expect(first, value: "alpha omega"); first.tap()
+        app.typeKey(.rightArrow, modifierFlags: .command)
+        for _ in 0..<5 { app.typeKey(.leftArrow, modifierFlags: []) }
+        app.typeText("\n")
+        let next = app.textViews["stash-editor-task:1"]
+        expect(next, value: "omega")
+        app.typeText("beta ")
+        expect(first, value: "alpha "); expect(next, value: "beta omega")
+        reopenAndCheck("alpha ", markdown: "- [ ] alpha \n- [ ] beta omega", app: app)
+    }
+}

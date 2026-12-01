@@ -116,23 +116,44 @@ import PocketCore
     }
 }
 
-/// UITextView reports the actual caret for prose, task words and full Markdown.
-/// SwiftUI owns the same note body; this view does not maintain a second document.
+struct StashInputFocus: Equatable {
+    let token = UUID()
+    let fieldID: String
+    let selection: NSRange
+}
+
+/// A mount callback lets a newly created task receive the caret after SwiftUI
+/// inserts its native view. An old request cannot reclaim focus on a later render.
+final class StashNativeTextView: UITextView {
+    var mounted: (() -> Void)?
+    override func didMoveToWindow() { super.didMoveToWindow(); if window != nil { mounted?() } }
+}
+
+/// Value and selection travel together: structural edits can move the caret to
+/// another field without interpreting it against the preceding row's text.
 struct StashTextInput: UIViewRepresentable {
-    @Binding var text: String
+    let text: String
     let placeholder: String
+    let fieldID: String
     var monospaced = false
-    let selection: (Int) -> Void
-    func makeUIView(context: Context) -> UITextView {
-        let view = UITextView()
+    var focus: StashInputFocus?
+    let edit: (String, NSRange) -> Void
+    let selection: (NSRange) -> Void
+    func makeUIView(context: Context) -> StashNativeTextView {
+        let view = StashNativeTextView()
         view.delegate = context.coordinator
         view.backgroundColor = .clear; view.isScrollEnabled = false
         view.textContainerInset = .zero; view.textContainer.lineFragmentPadding = 0
         view.adjustsFontForContentSizeCategory = true
         view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let coordinator = context.coordinator
+        view.mounted = { [weak view, weak coordinator] in
+            guard let view else { return }
+            coordinator?.scheduleFocus(view)
+        }
         return view
     }
-    func updateUIView(_ view: UITextView, context: Context) {
+    func updateUIView(_ view: StashNativeTextView, context: Context) {
         context.coordinator.parent = self
         context.coordinator.updating = true
         defer { context.coordinator.updating = false }
@@ -144,26 +165,47 @@ struct StashTextInput: UIViewRepresentable {
         view.textColor = UIColor(PColor.ink)
         view.tintColor = UIColor(PColor.accent)
         view.accessibilityLabel = placeholder
+        view.accessibilityIdentifier = "stash-editor-" + fieldID
+        context.coordinator.scheduleFocus(view)
     }
-    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UITextView, context: Context) -> CGSize? {
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: StashNativeTextView, context: Context) -> CGSize? {
         guard let width = proposal.width else { return nil }
         let measured = uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
         return CGSize(width: width, height: max(28, measured.height))
     }
     func makeCoordinator() -> Coordinator { Coordinator(self) }
-    final class Coordinator: NSObject, UITextViewDelegate {
+    @MainActor final class Coordinator: NSObject, UITextViewDelegate {
         var parent: StashTextInput
         var updating = false
+        private var applied: UUID?
         init(_ parent: StashTextInput) { self.parent = parent }
+        func scheduleFocus(_ textView: UITextView) {
+            guard let target = parent.focus, target.fieldID == parent.fieldID, target.token != applied else { return }
+            DispatchQueue.main.async { [weak self, weak textView] in
+                guard let self, let textView, textView.window != nil,
+                      parent.focus == target, target.token != applied else { return }
+                updating = true
+                defer { updating = false }
+                guard textView.becomeFirstResponder() else { return }
+                let start = min(target.selection.location, textView.text.utf16.count)
+                let end = min(NSMaxRange(target.selection), textView.text.utf16.count)
+                textView.selectedRange = NSRange(location: start, length: max(0, end - start))
+                applied = target.token
+                parent.selection(textView.selectedRange)
+            }
+        }
         func textViewDidChange(_ textView: UITextView) {
             guard !updating else { return }
-            parent.text = textView.text
-            parent.selection(textView.selectedRange.location)
+            parent.edit(textView.text, textView.selectedRange)
         }
         func textViewDidChangeSelection(_ textView: UITextView) {
-            guard !updating, textView.isFirstResponder else { return }
-            parent.selection(textView.selectedRange.location)
+            guard !updating, textView.isFirstResponder, textView.text == parent.text else { return }
+            guard parent.focus == nil || parent.focus?.fieldID == parent.fieldID else { return }
+            parent.selection(textView.selectedRange)
         }
-        func textViewDidBeginEditing(_ textView: UITextView) { parent.selection(textView.selectedRange.location) }
+        func textViewDidBeginEditing(_ textView: UITextView) {
+            guard !updating else { return }
+            parent.selection(textView.selectedRange)
+        }
     }
 }
