@@ -45,7 +45,8 @@ state="$HOME/.local/state/codex-pocket/agent"
 generation={generation}
 case "$1" in
   init) printf '{{}}' > "$state/config.json" ;;
-  health) [ "$(cat "$state/running" 2>/dev/null)" = "$generation" ] || exit 1
+  health) if [ -e "$state/fail-health-once" ]; then rm "$state/fail-health-once"; exit 1; fi
+    [ "$(cat "$state/running" 2>/dev/null)" = "$generation" ] || exit 1
     printf '{{"generation":"%s"}}\\n' "$generation" ;;
   run) {'exit 42' if fails else 'printf "%s" "$generation" > "$state/running"'} ;;
   pair) printf '{{"v":1,"pairingToken":"fixture"}}\\n' > "$state/pairing-qr.json" ;;
@@ -80,14 +81,23 @@ esac
         self.assertEqual(json.loads((self.state / "config.json").read_text())["computerId"], "keep-this-identity")
         self.assertEqual(json.loads(result.stdout)["pairingToken"], "fixture")
 
-    def test_failed_generation_rolls_back_and_reports_it(self):
-        self.agent(self.new, fails=True)
+    def test_existing_stopped_generation_is_recovered_without_replacement(self):
         (self.root / "active").write_text(self.old)
         result = self.install()
-        self.assertEqual(result.returncode, 64, result.stderr)
+        self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual((self.root / "active").read_text().strip(), self.old)
         self.assertEqual((self.state / "running").read_text(), self.old)
-        self.assertFalse((self.state / "pairing-qr.json").exists())
+
+    def test_transient_health_failure_never_downgrades_or_stops_live_host(self):
+        (self.root / "active").write_text(self.old)
+        (self.state / "running").write_text(self.old)
+        (self.state / "fail-health-once").touch()
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.root / "active").read_text().strip(), self.old)
+        calls = self.home / "systemctl-calls"
+        self.assertNotIn("stop", calls.read_text() if calls.exists() else "")
+        self.assertNotIn("restart", calls.read_text() if calls.exists() else "")
 
 
 if __name__ == "__main__":

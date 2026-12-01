@@ -182,7 +182,7 @@ impl Broker {
             .filter(|r| !r["commandId"].as_str().is_some_and(|id| internal.contains(id))).collect())
     }
 
-    #[cfg(all(test, windows))]
+    #[cfg(all(test, any(windows, target_os = "macos")))]
     pub(crate) async fn assistant_source_test_peer(
         &self,
         runtime: &str,

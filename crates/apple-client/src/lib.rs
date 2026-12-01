@@ -241,8 +241,13 @@ impl PocketClient {
         }
         let mut params: Value =
             serde_json::from_str(&params_json).map_err(|_| invalid("invalid_request"))?;
-        if !params.is_object() || params.get("commandId").is_some() {
+        if !params.is_object() {
             return Err(invalid("invalid_request"));
+        }
+        if let Some(selector) = params.get("commandId") {
+            if method != "commands/status" || command_id.is_some() || selector.as_str().is_none_or(|id| id.trim().is_empty() || id.len() > 256) {
+                return Err(invalid("invalid_request"));
+            }
         }
         if command_id.is_none() && requires_id(&method, &params) {
             return Err(invalid("command_id_required"));

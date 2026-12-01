@@ -207,3 +207,21 @@ fn read_failure_keeps_known_codes_and_redacts_arbitrary_codes() {
     client.disconnect();
     peer.join().unwrap();
 }
+
+#[test]
+fn command_status_selector_is_readable_without_resubmitting_mutation() {
+    let (config, peer) = peer(|mut stream| {
+        tokio::task::block_in_place(|| tokio::runtime::Handle::current().block_on(async {
+            let request: Value = read_json(&mut stream).await.unwrap().unwrap();
+            assert_eq!(request["method"], "commands/status");
+            assert_eq!(request["params"]["commandId"], "original-command");
+            write_json(&mut stream, &json!({"id":request["id"],"result":{"status":"accepted"}})).await.unwrap();
+        }));
+    });
+    let client = PocketClient::new();
+    client.connect(config).unwrap();
+    let reply = client.request("commands/status".into(), r#"{"commandId":"original-command"}"#.into(), None, 5000).unwrap();
+    assert_eq!(serde_json::from_str::<Value>(&reply).unwrap()["status"], "accepted");
+    assert!(matches!(client.request("approvals/respond".into(), r#"{"commandId":"injected"}"#.into(), Some("actual-command".into()), 5000), Err(PocketWireError::InvalidInput{..})));
+    client.disconnect(); peer.join().unwrap();
+}

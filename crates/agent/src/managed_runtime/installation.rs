@@ -222,7 +222,13 @@ pub(super) fn binary_for_process(
             false,
         );
     }
-    #[cfg(any(target_os = "linux", target_os = "android", target_os = "macos"))]
+    #[cfg(target_os = "macos")]
+    {
+        let (actual, binary) = pocket_core::native_process::macos::inspect(expected.pid)?;
+        ensure!(actual == *expected && !expected.terminated(), "Selected process changed during discovery");
+        return physical(&binary, false);
+    }
+    #[cfg(any(target_os = "linux", target_os = "android"))]
     {
         let binary = crate::native::native_binary(expected.pid)?;
         ensure!(pocket_core::native_process::NativeProcess::capture(expected.pid)? == *expected

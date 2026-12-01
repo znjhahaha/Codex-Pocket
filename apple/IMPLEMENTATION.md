@@ -57,7 +57,15 @@ Track completion and failures in `apple/ACCEPTANCE.md`; leave unsupported or unt
 ## Current coordinator evidence (2026-12-01)
 
 - Rust Apple client: 8 unit tests and 8 TLS wire integration tests passed on Windows. Separate explicit native DataChannel fixture passed negotiation, pinned TLS, hello and ping after the old signaling route closes.
-- SSH lifecycle: actual installer shell passed isolated healthy-host reuse, fresh start with preserved identity, and failed-generation rollback. Live SSH host/network and Apple libssh2 remain untested.
+- SSH lifecycle: pairing preserves the installed generation, including transient failed health reads, and can recover that same stopped generation. Four actual-shell fixtures passed. Pairing no longer attempts an upgrade or rollback; host upgrades need their own explicit release operation. Live SSH host/network and Apple libssh2 remain untested.
 - Signed resource staging: 7 Python tests passed, including bad key/hash/path and stale release version rejection; both existing signed architectures staged successfully.
-- Push: 17 Node tests and 2 integrated broker registration tests passed; 7 Rust provider tests passed before integration.
+- Push: 17 Node tests, 2 integrated broker registration tests and 7 Rust provider tests passed.
 - Swift bindings regenerated for SSH and P2P. Xcode compiler, simulator, physical devices and signing results are not yet available.
+
+## CI and independent review
+
+- Branch pushed with authorization: `codex/apple-port`, checkpoint `f92b858`, compatibility correction `44acab4`.
+- First Apple CI (`46624975284`): Swift core compiled; one incorrect tag test expectation and linked macOS fixture path failed. The expectation was aligned with the existing Android literal boundary rule and fixture paths were corrected without changing storage security.
+- Second Apple CI (`46626148950`): all 19 Swift core tests and native wire/P2P checks passed. macOS test compilation exposed two cfg/visibility defects; iOS static CMake export exposed an omitted MbedTLS export set. Fixes are in the next checkpoint.
+- Windows CI on `44acab4` passed. Android's unchanged `createRenameAndFirstSendKeepNativeIdentity` passed on `f92b858`, then expected 3 native writes but observed 2 on `44acab4`; the original scope has no Android source edits. Keep this intermittent failure visible until a later candidate passes.
+- Independent review found and reproduced blocked `commands/status` selectors and unintended SSH downgrade after one failed health read. Both have regression tests; receipt selectors now remain reads and pairing never switches an installed generation.
