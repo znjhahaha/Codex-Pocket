@@ -119,10 +119,14 @@ jobs:
           restore-keys: apple-native-${{ runner.arch }}-${{ steps.build-tools.outputs.xcode }}-rust193-
       - name: Signed Linux resource tests
         run: .local/apple-python/bin/python -m unittest discover -s scripts/apple -p 'test_*.py'
-      - name: iPhone domain, native transport, simulator tests
+      - name: iPhone domain and native transport build
         run: |
           export PATH="$PWD/.local/apple-python/bin:$PATH"
-          bash scripts/apple/test-ios.sh
+          bash scripts/apple/test-ios.sh build
+      - name: iOS 26 app and interface tests
+        run: bash scripts/apple/test-ios.sh test
+      - name: iOS 18 same-binary compatibility
+        run: bash scripts/apple/test-ios.sh compat
       - name: Retain compiled native dependencies
         if: always() && steps.native-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684

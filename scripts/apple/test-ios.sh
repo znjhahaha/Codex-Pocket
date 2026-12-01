@@ -2,6 +2,10 @@
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$root"
+phase="${1:-all}"
+case "$phase" in all|build|test|compat) ;; *) echo 'Usage: test-ios.sh [all|build|test|compat]' >&2; exit 2;; esac
+
+if [[ "$phase" == all || "$phase" == build ]]; then
 # Parse every app/extension/test source before the expensive native build. The
 # domain package is compiled below; this catches UI syntax errors immediately.
 sources=()
@@ -11,6 +15,7 @@ swift test --package-path apple/Packages/PocketCore
 python3 scripts/apple/stage-linux-runtime.py
 bash scripts/apple/build-transport.sh
 xcodegen generate --spec apple/project.yml
+fi
 select_device() {
   xcrun simctl list devices available -j | python3 -c '
 import json,sys
@@ -21,6 +26,7 @@ device = next((d for d in devices if d["name"] == "iPhone 16"), devices[0])
 print(device["udid"])
 ' "$1"
 }
+if [[ "$phase" == all || "$phase" == test ]]; then
 device=$(select_device "${POCKET_IOS_SIMULATOR_RUNTIME:-26.2}")
 xcrun simctl bootstatus "$device" -b
 open -a Simulator
@@ -29,11 +35,13 @@ xcodebuild -project apple/CodexPocket.xcodeproj -scheme CodexPocket \
   -parallel-testing-enabled NO \
   -derivedDataPath .local/apple-derived CODE_SIGNING_ALLOWED=NO \
   -resultBundlePath .local/apple-tests.xcresult test
+fi
 
 # The same SDK-built app must still run at the supported iOS 18 floor.
 # Keep this focused on app behavior and native chrome rather than rerunning
 # every domain and editor scenario already exercised above.
-if [ -n "${POCKET_IOS_COMPAT_RUNTIME:-}" ]; then
+if [[ ( "$phase" == all || "$phase" == compat ) && -n "${POCKET_IOS_COMPAT_RUNTIME:-}" ]]; then
+  device=$(select_device "${POCKET_IOS_SIMULATOR_RUNTIME:-26.2}")
   xcrun simctl shutdown "$device"
   compatibility=$(select_device "$POCKET_IOS_COMPAT_RUNTIME")
   xcrun simctl bootstatus "$compatibility" -b

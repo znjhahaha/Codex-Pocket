@@ -58,43 +58,43 @@ struct ScheduleEditor: View {
     private var current: Bool { context?.matches(computer: model.computer?.id, state: model.assistant, generation: model.generation) == true }
     var body: some View {
         PocketForm {
-            PSection("要做的事") { TextEditor(text: $draft.prompt).focused($editingPrompt).frame(minHeight: 120).padding(10).accessibilityIdentifier("schedule-prompt") }
+            PSection("要做的事") { TextEditor(text: $draft.prompt).focused($editingPrompt).frame(minHeight: 120).accessibilityIdentifier("schedule-prompt") }
             PSection("执行范围") {
                 if let existing {
-                    Text(existing["spec"]["directory"].string).textSelection(.enabled).padding()
-                    Text(existing["spec"]["writes"].bool ? "保留原有工作区与写入授权。" : "保留原有项目与只读范围。").font(.footnote).foregroundStyle(PColor.muted).padding()
+                    Text(existing["spec"]["directory"].string).textSelection(.enabled)
+                    Text(existing["spec"]["writes"].bool ? "保留原有工作区与写入授权。" : "保留原有项目与只读范围。").font(.footnote).foregroundStyle(PColor.muted)
                 } else {
                     Picker("工作区", selection: $projectID) {
                         Text("助理自己的工作区").tag("")
                         ForEach(model.assistantWorkspaces) { chat in Text(chat.title).tag(chat.id) }
-                    }.padding().accessibilityIdentifier("schedule-workspace")
+                    }.accessibilityIdentifier("schedule-workspace")
                     if projectID.isEmpty {
-                        Text("可以在助理自己的工作区创建和修改文件。访问外部项目需要已有授权。").font(.footnote).foregroundStyle(PColor.muted).padding()
+                        Text("可以在助理自己的工作区创建和修改文件。访问外部项目需要已有授权。").font(.footnote).foregroundStyle(PColor.muted)
                     } else {
                         Text(projectError ?? (checking ? "正在读取项目权限" : proof?.writable == true ? "项目已有写入权限" : "按只读范围处理")).font(.footnote).foregroundStyle(PColor.muted).padding(.horizontal)
                         Button("重新读取权限") { verifyProject() }.padding(.horizontal).disabled(checking)
                         Toggle("使用此项目已有的写入权限", isOn: Binding(get: { draft.writes }, set: { if $0 { confirmWrites = true } else { draft.writes = false } }))
-                            .padding().disabled(proof?.writable != true || !current || checking)
+                            .disabled(proof?.writable != true || !current || checking)
                     }
                 }
             }
             PSection("时间") {
                 if let existing, draft.retainsOneShot(existing), draft.date <= Date() {
-                    Text("保留原定时间；修改内容或错过策略不会把这项安排改到未来。").font(.footnote).foregroundStyle(PColor.muted).padding().accessibilityIdentifier("schedule-retains-expired-time")
+                    Text("保留原定时间；修改内容或错过策略不会把这项安排改到未来。").font(.footnote).foregroundStyle(PColor.muted).accessibilityIdentifier("schedule-retains-expired-time")
                 }
-                Picker("重复", selection: $draft.kind) { Text("一次").tag("Once"); Text("每天").tag("Daily"); Text("每周").tag("Weekly"); Text("间隔").tag("Interval") }.padding()
+                Picker("重复", selection: $draft.kind) { Text("一次").tag("Once"); Text("每天").tag("Daily"); Text("每周").tag("Weekly"); Text("间隔").tag("Interval") }
                 if draft.kind == "Interval" {
-                    Stepper("每 \(draft.interval) 分钟", value: $draft.interval, in: 1...527040).padding()
+                    Stepper("每 \(draft.interval) 分钟", value: $draft.interval, in: 1...527040)
                     if let existing, existing["spec"]["kind"]["Interval"]["every_ms"].int % 60_000 != 0,
                        draft.interval == AssistantScheduleDraft(existing: existing).interval {
                         Text("保留原间隔：\(existing["spec"]["kind"]["Interval"]["every_ms"].int / 1000) 秒；调整分钟数后更换间隔。").font(.footnote).foregroundStyle(PColor.muted).padding(.horizontal)
                     }
                 }
-                else { DatePicker("时间", selection: $draft.date, displayedComponents: draft.kind == "Once" ? [.date, .hourAndMinute] : [.hourAndMinute]).environment(\.timeZone, TimeZone(identifier: draft.zone) ?? .current).padding() }
-                if draft.kind == "Weekly" { Picker("星期", selection: $draft.weekday) { ForEach(Array(["周一", "周二", "周三", "周四", "周五", "周六", "周日"].enumerated()), id: \.offset) { index, name in Text(name).tag(index) } }.padding() }
-                Picker("时区", selection: $draft.zone) { ForEach(Array(Set(TimeZone.knownTimeZoneIdentifiers + [draft.zone])).sorted(), id: \.self) { Text($0).tag($0) } }.padding()
-                if existing != nil { Picker("错过执行时", selection: $draft.missedPolicy) { Text("跳过并记录").tag("skip"); Text("补执行一次").tag("run_once") }.padding().accessibilityIdentifier("schedule-missed-policy") }
-                else { Text("错过后默认跳过并记录；创建后可修改。").font(.footnote).foregroundStyle(PColor.muted).padding() }
+                else { DatePicker("时间", selection: $draft.date, displayedComponents: draft.kind == "Once" ? [.date, .hourAndMinute] : [.hourAndMinute]).environment(\.timeZone, TimeZone(identifier: draft.zone) ?? .current) }
+                if draft.kind == "Weekly" { Picker("星期", selection: $draft.weekday) { ForEach(Array(["周一", "周二", "周三", "周四", "周五", "周六", "周日"].enumerated()), id: \.offset) { index, name in Text(name).tag(index) } } }
+                Picker("时区", selection: $draft.zone) { ForEach(Array(Set(TimeZone.knownTimeZoneIdentifiers + [draft.zone])).sorted(), id: \.self) { Text($0).tag($0) } }
+                if existing != nil { Picker("错过执行时", selection: $draft.missedPolicy) { Text("跳过并记录").tag("skip"); Text("补执行一次").tag("run_once") }.accessibilityIdentifier("schedule-missed-policy") }
+                else { Text("错过后默认跳过并记录；创建后可修改。").font(.footnote).foregroundStyle(PColor.muted) }
             }
             Button(existing == nil ? "创建安排" : "保存安排") {
                 guard let context else { return }; let submitted = draft, selected = project

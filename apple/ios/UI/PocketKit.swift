@@ -80,7 +80,7 @@ struct PRow: View {
 }
 struct PocketPage<Content: View>: View {
     @ViewBuilder var content: Content
-    var body: some View { ScrollView { VStack(alignment: .leading, spacing: 22) { content }.padding(20).frame(maxWidth: 760) }.background(PColor.background) }
+    var body: some View { ScrollView { VStack(alignment: .leading, spacing: 22) { content }.padding(20).frame(maxWidth: 760) }.environment(\.pocketForm, false).background(PColor.background) }
 }
 struct PocketEmpty: View {
     let icon: String
