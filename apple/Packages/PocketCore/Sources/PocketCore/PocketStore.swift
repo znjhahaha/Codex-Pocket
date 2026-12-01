@@ -52,6 +52,13 @@ public actor PocketStore {
         guard sqlite3_exec(handle, schema, nil, nil, nil) == SQLITE_OK else { sqlite3_close(handle); database = nil; throw PocketError.storage("schema") }
     }
     deinit { if let database { sqlite3_close(database) } }
+    // Tests close every owned connection before removing a fixture directory.
+    // Unlinking a live WAL database violates SQLite's file-identity contract.
+    func close() throws {
+        guard let handle = database else { return }
+        guard sqlite3_close(handle) == SQLITE_OK else { throw PocketError.storage("close") }
+        database = nil
+    }
     private func statement(_ sql: String, _ args: [String] = []) throws -> OpaquePointer {
         var result: OpaquePointer?
         guard sqlite3_prepare_v2(database, sql, -1, &result, nil) == SQLITE_OK, let result else { throw PocketError.storage("prepare") }

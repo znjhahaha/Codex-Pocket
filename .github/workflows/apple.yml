@@ -1,6 +1,11 @@
 name: Apple port
 on:
   workflow_dispatch:
+    inputs:
+      live_desktop:
+        description: Probe the signed Mac desktop on an isolated disposable runner
+        type: boolean
+        default: false
   push:
     branches: ['codex/apple-port']
   pull_request:
@@ -9,6 +14,7 @@ permissions:
   contents: read
 jobs:
   protocols:
+    if: inputs.live_desktop != true
     concurrency:
       group: apple-macos-${{ github.ref }}
       cancel-in-progress: false
@@ -77,6 +83,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
   iphone:
+    if: inputs.live_desktop != true
     concurrency:
       group: apple-iphone-${{ github.ref }}
       cancel-in-progress: false
@@ -147,7 +154,7 @@ jobs:
   desktop-evidence:
     # The verified artifact/version is retained in CODEX-DESKTOP-EVIDENCE.json.
     # Refresh that external evidence explicitly, rather than on every UI edit.
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && inputs.live_desktop != true
     runs-on: macos-15
     timeout-minutes: 15
     steps:
@@ -164,3 +171,28 @@ jobs:
             .local/codex-macos-probe/*.json
           if-no-files-found: ignore
           retention-days: 7
+  live-desktop:
+    if: github.event_name == 'workflow_dispatch' && inputs.live_desktop == true
+    runs-on: macos-15
+    timeout-minutes: 25
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/.local/apple-target
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Prepare native probe toolchain
+        run: |
+          rustup toolchain install 1.93.1 --profile minimal
+          rustup override set 1.93.1
+      - name: Observe authenticated desktop initialization
+        run: POCKET_MACOS_LIVE_PROBE=1 bash scripts/macos/live-probe.sh
+      - name: Retain classified result
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: macos-live-desktop-result
+          path: .local/macos-live-probe/result.json
+          if-no-files-found: error
+          retention-days: 14

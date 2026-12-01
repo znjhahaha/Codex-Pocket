@@ -5,9 +5,16 @@ use std::os::unix::fs::{FileTypeExt, MetadataExt};
 use std::os::fd::AsFd;
 
 pub(super) async fn connect() -> Result<(NamedPipeClient, NativeProcess, String, PathBuf)> {
+    connect_expected(None).await
+}
+
+// Probe-only binding is an additional constraint, never a production fallback.
+pub(super) async fn connect_expected(expected: Option<&NativeProcess>) -> Result<(NamedPipeClient, NativeProcess, String, PathBuf)> {
     let explicit=std::env::var_os("POCKET_CODEX_IPC_SOCKET");
-    let home=std::env::var_os("CODEX_HOME").map(PathBuf::from)
-        .unwrap_or(pocket_core::macos::home()?.join(".codex"));
+    let home=match std::env::var_os("CODEX_HOME") {
+        Some(home)=>PathBuf::from(home),
+        None=>pocket_core::macos::home()?.join(".codex"),
+    };
     let ipc=home.join("ipc");
     let canonical=match ipc.canonicalize() {
         Ok(path)=>Some(path),
@@ -46,6 +53,7 @@ pub(super) async fn connect() -> Result<(NamedPipeClient, NativeProcess, String,
         // Never fall back after an authentication failure or send an initialize
         // frame to an arbitrary same-user service.
         let identity=pocket_core::native_process::macos::socket_peer(pipe.as_fd())?;
+        ensure!(expected.is_none_or(|p|p==&identity),"macos_desktop_probe_peer_mismatch");
         let (identity,version,cli)=tokio::task::spawn_blocking(move||->Result<_>{
             let app=pocket_core::macos::codex_app()?;
             let (actual,image)=pocket_core::native_process::macos::inspect(identity.pid)?;

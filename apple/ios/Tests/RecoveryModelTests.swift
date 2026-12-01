@@ -1,11 +1,10 @@
 import XCTest
-import PocketCore
+@testable import PocketCore
 @testable import CodexPocket
 
 final class RecoveryModelTests: XCTestCase {
     @MainActor func testReceiptBetweenAtomicReadAndPublicationCannotResurrectSentDraft() async throws {
-        let (model, store, root) = try fixture()
-        defer { model.draftTask?.cancel(); try? FileManager.default.removeItem(at: root) }
+        let (model, store) = try fixture()
         let scope = model.selected!.id
         try await store.saveDraft("sent", scope: scope, revision: 7)
         let ticket = model.beginDraftRestoration(scope: scope)
@@ -19,8 +18,7 @@ final class RecoveryModelTests: XCTestCase {
         XCTAssertEqual(after, DraftSnapshot(revision: 8))
     }
     @MainActor func testTypingDuringRestoreSurvivesReceiptAndRebasesAboveStoredRevision() async throws {
-        let (model, store, root) = try fixture()
-        defer { model.draftTask?.cancel(); try? FileManager.default.removeItem(at: root) }
+        let (model, store) = try fixture()
         let scope = model.selected!.id
         try await store.saveDraft("old", scope: scope, revision: 7)
         let ticket = model.beginDraftRestoration(scope: scope)
@@ -34,8 +32,7 @@ final class RecoveryModelTests: XCTestCase {
         XCTAssertEqual(kept.text, "new typing"); XCTAssertEqual(kept.revision, model.draftRevision)
     }
     @MainActor func testAssistantReceiptBeforePublicationRejectsOldSnapshot() async throws {
-        let (model, store, root) = try fixture()
-        defer { model.assistantDraftTask?.cancel(); try? FileManager.default.removeItem(at: root) }
+        let (model, store) = try fixture()
         let scope = model.assistantScope
         try await store.saveDraft("assistant send", scope: scope, revision: 3)
         let ticket = model.beginDraftRestoration(scope: scope, assistant: true)
@@ -44,18 +41,28 @@ final class RecoveryModelTests: XCTestCase {
         model.publishDraft(snapshot, ticket: ticket)
         XCTAssertEqual(model.assistantDraft, ""); XCTAssertEqual(model.assistantDraftRevision, 4)
     }
-    @MainActor private func fixture() throws -> (PocketModel, PocketStore, URL) {
+    @MainActor private func fixture() throws -> (PocketModel, PocketStore) {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let store = try PocketStore(root: root), model = PocketModel()
         let raw: JSON = ["v": 1, "expiresAt": 200, "relayUrl": "wss://relay.example", "room": "room", "phoneToken": "secret", "certificateSha256": .string(String(repeating: "a", count: 64)), "pairingToken": "once"]
         model.store = store
         model.computer = try PairedComputer(code: PairingCode(text: raw.encoded(), now: 100), reply: ["computerId": "c", "deviceId": "d", "deviceSecret": "credential"])
         model.selected = Chat(key: ThreadKey(computer: "c", store: "s", thread: "thread"), runtimeID: "r", raw: [:])
-        return (model, store, root)
+        addTeardownBlock {
+            let tasks = await MainActor.run {
+                let tasks = [model.draftTask, model.assistantDraftTask].compactMap { $0 }
+                for task in tasks { task.cancel() }
+                return tasks
+            }
+            for task in tasks { await task.value }
+            await MainActor.run { model.store = nil }
+            try await store.close()
+            try FileManager.default.removeItem(at: root)
+        }
+        return (model, store)
     }
     @MainActor func testAcceptedReceiptClearsDisplayedDraftAndPersistedDraft() async throws {
-        let (model, store, root) = try fixture()
-        defer { model.draftTask?.cancel(); try? FileManager.default.removeItem(at: root) }
+        let (model, store) = try fixture()
         let scope = model.selected!.id
         model.draft = "sent"; model.draftRevision = 4
         try await store.saveDraft("sent", scope: scope, revision: 4)
@@ -67,8 +74,7 @@ final class RecoveryModelTests: XCTestCase {
         XCTAssertNil(saved)
     }
     @MainActor func testReceiptPreservesSameTextTypedAgainInComposer() async throws {
-        let (model, store, root) = try fixture()
-        defer { model.draftTask?.cancel(); try? FileManager.default.removeItem(at: root) }
+        let (model, store) = try fixture()
         let scope = model.selected!.id
         model.draft = "again"; model.draftRevision = 5
         try await store.saveDraft("again", scope: scope, revision: 5)
@@ -77,8 +83,7 @@ final class RecoveryModelTests: XCTestCase {
         XCTAssertEqual(model.draft, "again"); XCTAssertEqual(model.draftRevision, 5)
     }
     @MainActor func testReceiptClearsMatchingAssistantDraftWithoutTouchingConversationDraft() async throws {
-        let (model, store, root) = try fixture()
-        defer { model.assistantDraftTask?.cancel(); try? FileManager.default.removeItem(at: root) }
+        let (model, store) = try fixture()
         model.draft = "other conversation"; model.assistantDraft = " assistant message \n"; model.assistantDraftRevision = 3
         let scope = model.assistantScope
         try await store.saveDraft(model.assistantDraft, scope: scope, revision: 3)
@@ -87,8 +92,7 @@ final class RecoveryModelTests: XCTestCase {
         XCTAssertEqual(model.assistantDraft, ""); XCTAssertEqual(model.draft, "other conversation")
     }
     @MainActor func testQueuedEventIncludedInSnapshotDoesNotAppendTwice() async throws {
-        let (model, _, root) = try fixture()
-        defer { try? FileManager.default.removeItem(at: root) }
+        let (model, _) = try fixture()
         model.cursors["r"] = EventCursor(epoch: "epoch", sequence: 10)
         model.timeline.snapshot([["id": "turn", "status": "inProgress", "items": [["id": "item", "type": "agentMessage", "text": "Hello world"]]]])
         model.timeline.cursor = EventCursor(epoch: "epoch", sequence: 12)

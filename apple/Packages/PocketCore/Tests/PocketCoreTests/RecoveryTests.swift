@@ -4,8 +4,8 @@ import XCTest
 final class RecoveryTests: XCTestCase {
     func testDraftSnapshotReadsTextAndRevisionFromOneStoreState() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
         let reader = try PocketStore(root: root), writer = try PocketStore(root: root)
+        removeAfterClosing(reader, writer, root: root)
         try await writer.saveDraft("sent", scope: "thread", revision: 7)
         let before = try await reader.readDraft(scope: "thread")
         try await writer.consumeDraft(scope: "thread", sent: "sent", revision: 7)
@@ -70,8 +70,8 @@ final class RecoveryTests: XCTestCase {
     }
     func testAcceptedDraftDoesNotDeleteSameTextTypedAgainAtNewRevision() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
         let store = try PocketStore(root: root)
+        removeAfterClosing(store, root: root)
         try await store.saveDraft("same text", scope: "thread", revision: 2)
         try await store.consumeDraft(scope: "thread", sent: "same text", revision: 1)
         let kept = try await store.get(String.self, bucket: "draft", key: "thread")
@@ -83,8 +83,8 @@ final class RecoveryTests: XCTestCase {
     }
     func testFinishedEditorCannotBeRestoredByDelayedSave() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
         let store = try PocketStore(root: root)
+        removeAfterClosing(store, root: root)
         try await store.saveEdit(edit, scope: "thread")
         try await store.finishEdit(scope: "thread", token: "token")
         try await store.saveEdit(edit, scope: "thread")
@@ -104,8 +104,8 @@ final class RecoveryTests: XCTestCase {
     }
     func testGlobalUncertaintyIsCheckedInsideAtomicClaim() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
         let store = try PocketStore(root: root)
+        removeAfterClosing(store, root: root)
         let global = OutboxEntry(computer: "c", scope: "global", action: WireAction("runtime/ensure"))
         let send = OutboxEntry(computer: "c", scope: "thread", action: WireAction("codex/request"))
         try await store.enqueue(global); try await store.enqueue(send)

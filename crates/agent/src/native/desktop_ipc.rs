@@ -11,6 +11,9 @@ use tokio::net::UnixStream as NamedPipeClient;
 #[cfg(target_os = "macos")]
 #[path = "desktop_macos.rs"]
 mod macos;
+#[cfg(test)]
+#[path = "desktop_probe.rs"]
+mod probe;
 
 const MAX_FRAME: usize = 64 * 1024 * 1024;
 const STREAM_VERSION: u64 = 13;
@@ -138,11 +141,21 @@ fn apply_patch(state:&mut Value,p:&Value)->Result<()> {
     Ok(())
 }
 
-struct Channel {
-    pipe:NamedPipeClient, client:String, owner:String, thread:String,
+struct Channel<T = NamedPipeClient> {
+    pipe:T, client:String, owner:String, thread:String,
     snapshot:Snapshot, snapshot_valid:bool,
 }
-impl Channel {
+impl<T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin> Channel<T> {
+    fn new(pipe:T, thread:String)->Self {
+        Self{pipe,client:"initializing-client".into(),owner:String::new(),thread,
+            snapshot:Snapshot{revision:0,state:Value::Null},snapshot_valid:false}
+    }
+    async fn initialize(&mut self)->Result<()> {
+        let init=self.request("initialize",0,json!({"clientType":"codex-pocket"}),false).await?;
+        self.client=init["result"]["clientId"].as_str().filter(|id|!id.is_empty())
+            .context("Missing client ID")?.into();
+        Ok(())
+    }
     async fn write(&mut self, value:&Value)->Result<()> {
         let bytes=serde_json::to_vec(value)?;ensure!(bytes.len()<=MAX_FRAME,"Desktop IPC frame too large");
         self.pipe.write_u32_le(bytes.len() as u32).await?;self.pipe.write_all(&bytes).await?;Ok(())
@@ -240,9 +253,8 @@ impl Client {
         };
         #[cfg(target_os = "macos")]
         let (pipe,native_process,version,catalog_binary) = macos::connect().await?;
-        let mut channel=Channel{pipe,client:"initializing-client".into(),owner:String::new(),thread:thread.into(),snapshot:Snapshot{revision:0,state:Value::Null},snapshot_valid:false};
-        let init=channel.request("initialize",0,json!({"clientType":"codex-pocket"}),false).await?;
-        channel.client=init["result"]["clientId"].as_str().context("Missing client ID")?.into();
+        let mut channel=Channel::new(pipe,thread.into());
+        channel.initialize().await?;
         channel.owner=channel.owner().await?;channel.fresh().await?;
         ensure!(loaded(&channel.snapshot.state),"Desktop thread is not loaded");
         // Only this profile's native transcript can establish the profile binding.

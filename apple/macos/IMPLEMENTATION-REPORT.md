@@ -2,7 +2,31 @@
 
 Date: 2026-12-01. Shared worktree: `C:\Users\82206\.codex\worktrees\apple-port\codex2`.
 
-Current correction is based on integrated commit `7a4db06`. Implementation and validation are incomplete. No Mac, Apple signing account, or live macOS Codex desktop was available to this owner. The coordinator owns committing/pushing `codex/apple-port`, CI, and independent review. This owner created no descendants and made no commits or pushes.
+Current live-probe checkpoint follows the recovery correction integrated in `b957b0a`; shared HEAD was `ed38f69` at review. Implementation and validation are incomplete. No Mac, Apple signing account, or live macOS Codex desktop was available to this owner. The coordinator owns committing/pushing `codex/apple-port`, CI, and independent review. This owner created no descendants and made no commits or pushes.
+
+## Bounded signed-desktop live probe
+
+Invoke `POCKET_MACOS_LIVE_PROBE=1 bash scripts/macos/live-probe.sh` on a disposable GitHub-hosted macOS runner. `scripts/macos/LIVE-PROBE.md` defines inputs, output, exit codes, isolation, cleanup and the owner/condition for each remaining gate. The coordinator owns workflow dispatch; no shared CI file was edited.
+
+The probe uses the production macOS socket authentication and `Channel::initialize`, pinned to the exact owned child and explicit isolated socket. Signature, publisher, Gatekeeper, version `26.1120.50957` and build `30866` are checked before launch. The app receives empty state, an environment allowlist and a checked Seatbelt boundary excluding existing homes, credentials/account services and outbound IP traffic. App output and arbitrary wire/error payloads are discarded. Only sanitized `result.json` is retained. The harness stops only its direct child; the runner must then be disposed of. It performs no account/sign-in/consent interaction or model/conversation mutation.
+
+Source finding: an inert scan of all 10,730 packaged JS/MJS/CJS/JSON files in the accepted Mac ASAR found the module 92272 socket helper, but none of Pocket's `thread-owner-discovery`, `thread-stream-following-changed` or `thread-stream-state-changed` literals. Native code and dynamically constructed names remain outside that finding. The attempted REA AST analysis reached its 60-second per-source deadline on the large bootstrap; partial evidence `ev_c38a2ded310e4f0ae9603d3e5786e80358407de2a6f6cc4ab0b032febc202873` is not treated as complete protocol evidence. Direct artifact reads establish the bounded literal/path finding.
+
+No replacement read-only inventory contract was established. The live probe sends only Pocket's actual initialize request and negative client-discovery replies. It reports timeout, disconnect, rejection or malformed response distinctly; even accepted initialize remains `inventory_contract_unverified`, with nonzero acceptance exit 2. It does not manufacture a thread or claim same-conversation compatibility. The macOS owner needs the actual server's read-only inventory/owner contract before extending this probe; an account/UI requirement must be observed by a Mac operator with consent, not inferred from a missing socket.
+
+Local evidence: 11 Windows Rust adapter/probe tests passed (`.local/macos-live-probe-windows.log`); eight Python harness tests passed. They exercise the exact initialize frame, refusal to take discovery ownership, no follow-up work, timeout without retry, rejection redaction, build pinning, empty environment, source parsing and owned-child cleanup. Native checker compilation, Seatbelt enforcement, GUI launch, kernel peer verification and the ignored live test still require the coordinator's Mac CI invocation. No lockfiles or production Windows Pocket/Codex state changed.
+
+Exact ready files:
+
+- `crates/agent/src/native/desktop_ipc.rs`
+- `crates/agent/src/native/desktop_macos.rs`
+- `crates/agent/src/native/desktop_probe.rs`
+- `scripts/macos/live-probe.sh`
+- `scripts/macos/live_probe.py`
+- `scripts/macos/live_probe_guard.c`
+- `scripts/macos/test_live_probe.py`
+- `scripts/macos/LIVE-PROBE.md`
+- `apple/macos/IMPLEMENTATION-REPORT.md`
 
 ## Recovery fixture correction after CI 46633877390
 
@@ -22,12 +46,12 @@ cargo test --locked --manifest-path desktop/Cargo.toml -p pocket-desktop-runtime
 
 Result: **30 passed, 0 failed, 8 existing opt-in tests ignored**, including all six reported resume cases. Log: `.local/macos-native-recovery-windows.log`. No test process remains running. No dependency or lockfile changes were needed.
 
-Ready files for the coordinator's next commit:
+Files in the recovery correction subsequently integrated in `b957b0a`:
 
 - `desktop/runtime/src/native_update_recovery_tests.rs`
 - `apple/macos/IMPLEMENTATION-REPORT.md`
 
-Native confirmation remains with the coordinator: run the existing `bash scripts/macos/check.sh` after committing this correction. Its runtime library suite already includes these tests. CI 46636140065 at `7a4db06` does not contain this patch. This owner did not change CI scripts, workflows, signing requirements, or another owner's files.
+The existing `bash scripts/macos/check.sh` includes these runtime library tests. CI 46636140065 at `7a4db06` preceded this correction. This owner did not change CI scripts, workflows, signing requirements, or another owner's files.
 
 ## Earlier implementation integration state (`66254cf`)
 
@@ -134,11 +158,11 @@ Run `bash apple/macos/inspect-codex.sh` on macOS. It downloads the exact officia
 
 ### Exact files for the earlier implementation checkpoint
 
-`CHECKPOINT-FILES.txt` retains the earlier implementation checkpoint's paths, now committed by the coordinator. For the current recovery correction, use the two ready files listed at the start of this report. No staging, commit, or push was performed by this owner.
+`CHECKPOINT-FILES.txt` retains the earlier implementation checkpoint's paths, now committed by the coordinator. For the current live probe, use the nine ready files listed at the start of this report. No staging, commit, or push was performed by this owner.
 
 ## Remaining gates and ownership
 
-1. **Coordinator:** commit the current recovery fixture correction and run `scripts/macos/check.sh` in real macOS CI. Confirm all six previously failing resume cases pass; return any remaining failures to this owner.
+1. **Coordinator:** dispatch the bounded opt-in live probe on a disposable macOS runner and retain its sanitized `result.json` on nonzero exit. The normal `scripts/macos/check.sh` continues to cover the recovery correction integrated in `b957b0a`; return native failures to this owner.
 2. **macOS owner after CI:** repair the next native compile/test failures and complete/update this evidence record. Windows regression and browser approval guidance have passed at this checkpoint; Swift execution and actual system approval still require macOS.
 3. **Mac with installed Codex:** artifact publisher/path verification passed in CI 46633877390; validate the private protocol against a running app. Verify owner discovery, same-thread history, send, interrupt, approvals, and reconnect without CLI substitution or uncertain-write replay.
 4. **Signed installation:** verify Keychain access by the agent/manager across upgrades, login approval/disable/readback, App Translocation and Application Support paths, actual networking/LAN permission/firewall behavior, and native P2P library loading.
