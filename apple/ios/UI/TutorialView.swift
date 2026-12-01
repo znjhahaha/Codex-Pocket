@@ -23,17 +23,11 @@ struct TutorialView: View {
                                 .aspectRatio(1.4, contentMode: .fit).accessibilityHidden(true)
                             Text(chapter.1).font(.largeTitle.weight(.semibold)).accessibilityAddTraits(.isHeader)
                             Text(chapter.2).font(.title3).foregroundStyle(PColor.muted).lineSpacing(6)
-                        }.padding(28)
+                        }.padding(28).padding(.bottom, 24)
                     }.tag(index)
                 }
-            }.tabViewStyle(.page(indexDisplayMode: .never))
-            HStack(spacing: 0) {
-                ForEach(chapters.indices, id: \.self) { index in
-                    Button { withAnimation(motion.animation(PocketMotion.follow)) { page = index } } label: {
-                        Capsule().fill(page == index ? PColor.accent : PColor.line).frame(width: page == index ? 18 : 6, height: 6).frame(width: 44, height: 44).contentShape(Rectangle())
-                    }.accessibilityLabel("第 \(index + 1) 页，\(chapters[index].1)").accessibilityValue(page == index ? "当前页" : "")
-                }
-            }
+            }.tabViewStyle(.page(indexDisplayMode: .always))
+                .indexViewStyle(.page(backgroundDisplayMode: .always))
             Button(page == chapters.count - 1 ? "开始使用" : "继续") { if page == chapters.count - 1 { dismiss() } else { withAnimation(motion.animation(PocketMotion.page)) { page += 1 } } }.buttonStyle(PocketButtonStyle(primary: true)).padding(.bottom, 24)
         }.pocketScreen()
     }

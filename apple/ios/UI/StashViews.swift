@@ -78,27 +78,27 @@ struct StashHomeView: View {
     private func capture() { let text = quick; model.run("stash-capture") { _ = try await model.createNote(text, todo: todo || todoOnly); if quick == text { quick = "" } } }
     private func card(_ note: StashNote) -> some View {
         GroupBox {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .top) {
-                if !selectedIDs.isEmpty { Image(systemName: selectedIDs.contains(note.id) ? "checkmark.circle.fill" : "circle").foregroundStyle(PColor.accent) }
-                Text(note.title).font(.headline).foregroundStyle(PColor.ink).frame(maxWidth: .infinity, alignment: .leading)
-                if note.pinned { Image(systemName: "pin.fill").font(.caption).foregroundStyle(PColor.muted) }
-                if !StashText.onlyTasks(note.body) { Button { if !selectedIDs.isEmpty { toggleSelection(note.id) } else { var next = note; next.done.toggle(); model.run { try await model.saveNote(next) } } } label: { Image(systemName: note.done ? "checkmark.circle.fill" : "circle").frame(width: 44, height: 44) }.buttonStyle(.plain).foregroundStyle(PColor.muted).onLongPressGesture { toggleSelection(note.id) } }
-            }
-            if note.tasks.isEmpty, !StashText.preview(note.body).isEmpty { Text(StashText.preview(note.body)).font(.subheadline).foregroundStyle(PColor.muted).lineLimit(3) }
-            else {
-                ForEach(note.tasks.prefix(5)) { task in
-                    HStack(spacing: 5) {
-                        Button { if !selectedIDs.isEmpty { toggleSelection(note.id) } else { var next = note; next.toggle(line: task.line); model.run { try await model.saveNote(next) } } } label: { Image(systemName: task.done ? "checkmark.square.fill" : "square").foregroundStyle(task.done ? PColor.accent : PColor.muted).frame(width: 44, height: 44) }.buttonStyle(.plain).accessibilityLabel(task.done ? "取消完成：\(task.words)" : "完成：\(task.words)").onLongPressGesture { toggleSelection(note.id) }
-                        Text(task.words).strikethrough(task.done).font(.subheadline).foregroundStyle(task.done ? PColor.muted : PColor.ink).lineLimit(2)
-                        Spacer(minLength: 0)
-                        if task.due != nil { Image(systemName: "bell").font(.caption).foregroundStyle(PColor.muted) }
-                    }.padding(.leading, -10)
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .top) {
+                    if !selectedIDs.isEmpty { Image(systemName: selectedIDs.contains(note.id) ? "checkmark.circle.fill" : "circle").foregroundStyle(PColor.accent) }
+                    Text(note.title).font(.headline).foregroundStyle(PColor.ink).frame(maxWidth: .infinity, alignment: .leading)
+                    if note.pinned { Image(systemName: "pin.fill").font(.caption).foregroundStyle(PColor.muted) }
+                    if !StashText.onlyTasks(note.body) { Button { if !selectedIDs.isEmpty { toggleSelection(note.id) } else { var next = note; next.done.toggle(); model.run { try await model.saveNote(next) } } } label: { Image(systemName: note.done ? "checkmark.circle.fill" : "circle").frame(width: 44, height: 44) }.buttonStyle(.plain).foregroundStyle(PColor.muted).onLongPressGesture { toggleSelection(note.id) } }
                 }
-            }
-            if !note.attachments.isEmpty { HStack { ForEach(note.attachments.prefix(3)) { attachment in Label(attachment.name, systemImage: attachment.image ? "photo" : attachment.audio ? "waveform" : "doc").font(.caption).lineLimit(1) } }.foregroundStyle(PColor.muted) }
-            if !note.tags.isEmpty { Text(note.tags.map { "#" + $0 }.joined(separator: "  ")).font(.caption).foregroundStyle(PColor.accent) }
-        }.frame(maxWidth: .infinity, alignment: .leading)
+                if note.tasks.isEmpty, !StashText.preview(note.body).isEmpty { Text(StashText.preview(note.body)).font(.subheadline).foregroundStyle(PColor.muted).lineLimit(3) }
+                else {
+                    ForEach(note.tasks.prefix(5)) { task in
+                        HStack(spacing: 5) {
+                            Button { if !selectedIDs.isEmpty { toggleSelection(note.id) } else { var next = note; next.toggle(line: task.line); model.run { try await model.saveNote(next) } } } label: { Image(systemName: task.done ? "checkmark.square.fill" : "square").foregroundStyle(task.done ? PColor.accent : PColor.muted).frame(width: 44, height: 44) }.buttonStyle(.plain).accessibilityLabel(task.done ? "取消完成：\(task.words)" : "完成：\(task.words)").onLongPressGesture { toggleSelection(note.id) }
+                            Text(task.words).strikethrough(task.done).font(.subheadline).foregroundStyle(task.done ? PColor.muted : PColor.ink).lineLimit(2)
+                            Spacer(minLength: 0)
+                            if task.due != nil { Image(systemName: "bell").font(.caption).foregroundStyle(PColor.muted) }
+                        }.padding(.leading, -10)
+                    }
+                }
+                if !note.attachments.isEmpty { HStack { ForEach(note.attachments.prefix(3)) { attachment in Label(attachment.name, systemImage: attachment.image ? "photo" : attachment.audio ? "waveform" : "doc").font(.caption).lineLimit(1) } }.foregroundStyle(PColor.muted) }
+                if !note.tags.isEmpty { Text(note.tags.map { "#" + $0 }.joined(separator: "  ")).font(.caption).foregroundStyle(PColor.accent) }
+            }.frame(maxWidth: .infinity, alignment: .leading)
         }.contentShape(Rectangle()).onTapGesture { if selectedIDs.isEmpty { editing = note.id } else { toggleSelection(note.id) } }
             .onLongPressGesture { toggleSelection(note.id) }
             .contextMenu {

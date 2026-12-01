@@ -116,16 +116,15 @@ struct AssistantOverviewView: View {
     @EnvironmentObject private var model: PocketModel
     @Environment(\.dismiss) private var dismiss
     var body: some View {
-        PocketPage {
+        PocketForm {
             HStack(spacing: 18) { AssistantFace(lively: model.assistant.ready); VStack(alignment: .leading) { Text("你的助理").font(.title2.weight(.semibold)); Text(model.assistant.mood).foregroundStyle(PColor.muted) } }.padding(.vertical, 16)
             PSection {
-                NavigationLink { AssistantTasksView() } label: { PRow(title: "工作与计划", subtitle: "\(model.assistant.raw["tasks"].array.count) 项", icon: "checklist") }
-                Divider().padding(.leading, 50)
-                NavigationLink { AssistantSchedulesView() } label: { PRow(title: "定时事项", icon: "calendar.badge.clock") }
-                NavigationLink { AssistantArtifactsView() } label: { PRow(title: "文件与成果", icon: "doc.on.doc") }
-                NavigationLink { AssistantMemoryView() } label: { PRow(title: "记忆", icon: "sparkles") }
-                NavigationLink { AssistantHistoryView() } label: { PRow(title: "对话历史", icon: "clock") }
-                NavigationLink { AssistantSettingsView() } label: { PRow(title: "助理设置", icon: "slider.horizontal.3") }
+                NavigationLink { AssistantTasksView() } label: { PRow(title: "工作与计划", subtitle: "\(model.assistant.raw["tasks"].array.count) 项", icon: "checklist", chevron: false) }
+                NavigationLink { AssistantSchedulesView() } label: { PRow(title: "定时事项", icon: "calendar.badge.clock", chevron: false) }
+                NavigationLink { AssistantArtifactsView() } label: { PRow(title: "文件与成果", icon: "doc.on.doc", chevron: false) }
+                NavigationLink { AssistantMemoryView() } label: { PRow(title: "记忆", icon: "sparkles", chevron: false) }
+                NavigationLink { AssistantHistoryView() } label: { PRow(title: "对话历史", icon: "clock", chevron: false) }
+                NavigationLink { AssistantSettingsView() } label: { PRow(title: "助理设置", icon: "slider.horizontal.3", chevron: false) }
             }
         }.navigationTitle("助理").navigationBarTitleDisplayMode(.inline).toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
     }
