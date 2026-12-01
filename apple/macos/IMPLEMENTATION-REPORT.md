@@ -2,27 +2,29 @@
 
 Date: 2026-12-01. Shared worktree: `C:\Users\82206\.codex\worktrees\apple-port\codex2`.
 
-Current diagnostic correction follows the live probe at `0dc2d5a` (CI 46650461713); the shared branch was `01decb6` during this work. The coordinator owns committing/pushing, macOS dispatch and independent review. No Mac was available to this owner. This owner created no descendants and made no commits or pushes.
+Current diagnostic correction follows the live probe at `57af1a6` (CI 46654092129); the shared branch was `e6c96b0` during this work. The coordinator owns committing/pushing, macOS dispatch and independent review. No Mac was available to this owner. This owner created no descendants and made no commits or pushes.
 
-## Preserve the actual startup error after SIGTRAP
+## Attribute the crash after the warning-only excerpt
 
-CI 46650461713 at `0dc2d5a` changed exit 21 to **SIGTRAP (5)** after the Chromium scratch-temp correction. Stderr had 2,099 bytes, no truncation, no fixed marker match; stdout was empty. Signature, Gatekeeper, isolation and cleanup passed. Both path probes report home/support `tmp_alias`, temp `other`, all environment matches true, `setugid` false and GUI true. The exact-string false booleans do not represent isolation failure. Evidence: `.local/apple-ci/macos-live-0dc2d5a/result.json`.
+CI 46654092129 at `57af1a6` again ended with **SIGTRAP (5)**. Its 2,218-byte stderr excerpt shows Keychain `paramErr -50`, unavailable login encryption, backupd XPC errors, a missing Dock dictionary and a Crashpad `mach_vm_read` warning. Signature, Gatekeeper, isolation and cleanup passed. Both path probes still report home/support `tmp_alias`, temp `other`, matching overrides, `setugid` false and GUI true. These path aliases are not isolation failures. Evidence: `.local/apple-ci/macos-live-57af1a6/result.json`.
 
-The old fixed-marker-only report discarded the useful error text. This correction retains `launch.startupOutput.stdout` and `.stderr`, each with `text` and `truncated`. Redaction runs across the captured stream before the 8 KiB excerpt bound; longer output keeps the beginning and end. Messages, function/service/exception names and source basename/line survive. Paths (including spaces), URLs/emails, credential fields/flags, private keys and token-like values are redacted; terminal control sequences are removed. Raw capture remains private and capped at 64 KiB per stream, then deleted. The actual prior stderr is no longer available; no cause is invented from its size.
+Primary source distinguishes those warnings from the fatal cause: trust-store lookup returns after its error, login-database initialization returns failure, Dock lookup returns `nil`, and Crashpad's memory reader returns an empty mapping. No visible line establishes the SIGTRAP cause. The credential regex also consumed one source filename and its whole message; source basename/line protection now precedes credential matching, with a regression for `keychain_password_mac.mm:<line>`. Native timestamps and the OS error domain remain readable while actual passwords still redact.
 
-Primary Chromium source confirms ARM64 `ImmediateCrash` emits a SIGTRAP-producing instruction and fatal checks flush diagnostics before invoking it. The shipped framework contains Mach-port rendezvous/bootstrap and sandbox-initialization failure strings. Those are candidate routes, not a trace of this crash. `scripts/macos/LIVE-PROBE.md` records pinned primary source links and shipped offsets. The next run must identify the failing function/message before any launch or sandbox correction. Launch method, environment, native guard, all denials, production adapter and protocol are unchanged in this revision.
+The new evidence channel reads the app's own scratch Crashpad dump after a natural signal exit. It waits at most eight seconds, scans only scratch home/user-data/tmp with bounded entries/candidates and no symlink traversal, then binds PID, process creation time and main executable to this launch. It reports exception code/flags, fault module basename/offset and sanitized module-vector crash messages (`__crash_info`/dyld). It skips generic annotation dictionaries and memory streams. A private copy supports one offline LLDB backtrace under the original sandbox, with init files and embedded symbol scripts disabled; it never attaches to or relaunches a process. LLDB has a 30-second bound, captured/redacted output, and owned-process cleanup. Raw dumps are never uploaded and are removed with scratch.
+
+Missing or unparseable dumps and failed/blocked unwinding are explicit results. The remaining dependency is an owned fatal annotation or frame, not permission to read runner crash directories or unlock Keychain. A safe scratch-path correction can follow that evidence; a required denied service must be recorded as an isolation blocker. Supported-contract absence still needs server/protocol evidence. No guessed RPC, CLI substitution or app-launch/denial changes were made. Tauri architecture is unchanged. Primary references and exact evidence interpretation are in `scripts/macos/LIVE-PROBE.md`.
 
 Coordinator invocation (new output directory):
 
 ```bash
 POCKET_MACOS_LIVE_PROBE=1 \
-POCKET_MACOS_LIVE_OUTPUT="$PWD/.local/macos-live-probe-error-excerpt" \
+POCKET_MACOS_LIVE_OUTPUT="$PWD/.local/macos-live-probe-crash" \
 bash scripts/macos/live-probe.sh
 ```
 
-Retain only `result.json`, including nonzero exit. Read `launch.startupOutput.stderr.text` and its truncation flag, then the independent `launch.capture.stderr` counts/EOF. The prior 2,099-byte error fits in this excerpt. Return the named failure to this owner; a credential/home/network denial remains enforced. Follower compatibility is still unverified because no authenticated endpoint was reached.
+Retain only `result.json`, including nonzero exit. Read the corrected `launch.startupOutput.stderr`, then `crash.crashAnnotations` and `crash.backtrace`. Return the fatal message/frame or exact missing-evidence status to this owner. Follower compatibility remains unverified because no authenticated endpoint has been reached.
 
-Validation: **18 Python tests passed**. A real subprocess emits an unknown native error with no marker match; the resulting report retains its message/function/source line and removes credentials and path prefixes before deleting the private file. Tests cover path/URL/email/credential/token/key redaction, multiline values, function/service/exception preservation, UTF-8 byte bounds, head/tail retention and terminal-control removal. Existing capture overflow/drain, bounded cleanup and isolation tests pass. The native guard/self-test passed the real CI run and did not change; Rust is unchanged. Scoped diff check passed; no local tests remain running.
+Validation: **26 Python tests passed**. Added tests cover the source-filename and C++-symbol redaction regressions, minidump identity/time/executable binding, malformed offsets, ignoring unrelated memory streams, annotation redaction, symlink exclusion, private-copy removal, missing dumps and cleanup-failure propagation. Existing actual-subprocess capture, redaction, timeout, environment and denial tests pass. Native guard and Rust are unchanged. Real dump capture and LLDB unwind await macOS CI; synthetic dumps establish parser behavior only. No local tests remain running.
 
 Exact ready files:
 

@@ -1,4 +1,5 @@
 import json
+import io
 from pathlib import Path, PurePosixPath
 import struct
 import subprocess
@@ -10,7 +11,139 @@ from unittest.mock import Mock, patch
 import live_probe as probe
 
 
+def crash_fixture(pid=42, started=1000, executable="/private/tmp/fixture/ChatGPT.app/Contents/MacOS/ChatGPT"):
+    # Standard minidump directory + exception/module/misc streams and Crashpad
+    # module-list annotations. An unrelated credential stream must be ignored.
+    data = bytearray(32 + 5 * 12)
+    streams = []
+    def blob(value):
+        offset = len(data); data.extend(value); return offset
+    def string(value, encoding="utf-8"):
+        body = value.encode(encoding); return blob(struct.pack("<I", len(body)) + body)
+    def stream(kind, body):
+        streams.append((kind, len(body), blob(body)))
+    name = string(executable, "utf-16le")
+    module = bytearray(108)
+    struct.pack_into("<QIIII", module, 0, 0x1000, 0x1000, 0, 0, name)
+    stream(4, struct.pack("<I", 1) + module)
+    stream(15, struct.pack("<IIIIII", 24, 3, pid, started, 0, 0))
+    exception = bytearray(168)
+    struct.pack_into("<I", exception, 8, 6)
+    struct.pack_into("<Q", exception, 24, 0x1120)
+    stream(6, exception)
+    message = string("Native assertion in /Users/runner/src/session_service.mm:73 token=private-secret")
+    annotations = blob(struct.pack("<II", 1, message))
+    module_info = blob(struct.pack("<III", 1, 8, annotations))
+    modules_info = blob(struct.pack("<IIII", 1, 0, 12, module_info))
+    info = bytearray(52)
+    struct.pack_into("<I", info, 0, 1)
+    struct.pack_into("<II", info, 44, 16, modules_info)
+    stream(0x43500001, info)
+    stream(0x9999, b"unrelated memory API_KEY=unrelated-secret")
+    struct.pack_into("<4sIIIIIQ", data, 0, b"MDMP", 0xA793, len(streams), 32, 0, started + 1, 0)
+    for index, row in enumerate(streams):
+        struct.pack_into("<III", data, 32 + index * 12, *row)
+    return bytes(data)
+
+
 class LiveProbeTests(unittest.TestCase):
+    def test_crash_summary_binds_owned_process_and_reads_only_crash_annotations(self):
+        report = probe.minidump_summary(io.BytesIO(crash_fixture()), 42, 1000,
+                                       "/private/tmp/fixture/ChatGPT.app/Contents/MacOS/ChatGPT")
+        self.assertEqual(report["status"], "matched_launched_process")
+        self.assertEqual(report["exceptionCode"], 6)
+        self.assertEqual(report["faultModule"], "ChatGPT")
+        self.assertEqual(report["faultModuleOffset"], "0x120")
+        self.assertIn("session_service.mm:73", report["crashAnnotations"]["text"])
+        for forbidden in ["private-secret", "unrelated-secret", "/Users", "API_KEY"]:
+            self.assertNotIn(forbidden, json.dumps(report))
+
+    def test_crash_summary_rejects_helper_old_process_and_invalid_ranges(self):
+        for fixture in [crash_fixture(pid=99), crash_fixture(started=900),
+                        crash_fixture(executable="/private/tmp/fixture/Helper.app/Contents/MacOS/Helper")]:
+            with self.assertRaises(probe.Gate):
+                probe.minidump_summary(io.BytesIO(fixture), 42, 1000,
+                                      "/private/tmp/fixture/ChatGPT.app/Contents/MacOS/ChatGPT")
+        broken = bytearray(crash_fixture())
+        struct.pack_into("<I", broken, 40, len(broken) + 10)
+        for fixture in [b"MDMP", bytes(broken)]:
+            with self.assertRaises(probe.Gate):
+                probe.minidump_summary(io.BytesIO(fixture), 42, 1000,
+                                      "/private/tmp/fixture/ChatGPT.app/Contents/MacOS/ChatGPT")
+
+    def test_crash_scan_excludes_app_and_outside_profile_and_preserves_denials(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for relative in ["home/Library/Application Support/Codex/Crashpad/pending", "ChatGPT.app", "other"]:
+                folder = root / relative; folder.mkdir(parents=True)
+                (folder / "fixture.dmp").write_bytes(b"MDMP")
+            candidates, limited = probe.crash_candidates(root)
+            self.assertFalse(limited)
+            self.assertEqual(len(candidates), 1)
+            self.assertTrue(candidates[0].is_relative_to(root / "home"))
+            args = probe.crash_backtrace_command(["sandbox-exec", "-f", "isolation.sb"], "/usr/bin/lldb",
+                                                candidates[0], root / "ChatGPT.app/Contents/MacOS/ChatGPT")
+            self.assertEqual(args[:3], ["sandbox-exec", "-f", "isolation.sb"])
+            self.assertIn("--no-lldbinit", args)
+            self.assertIn("settings set target.load-script-from-symbol-file false", args)
+            self.assertIn("thread backtrace all -c 12", args)
+            self.assertNotIn("run", args)
+            self.assertNotIn("attach", args)
+
+    def test_crash_scan_does_not_follow_symlink_to_other_data(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "outside").mkdir(); (root / "outside/foreign.dmp").write_bytes(b"MDMP")
+            (root / "home").mkdir()
+            try:
+                (root / "home/link").symlink_to(root / "outside", target_is_directory=True)
+                (root / "home/link.dmp").symlink_to(root / "outside/foreign.dmp")
+            except OSError:
+                self.skipTest("host does not permit symlink fixture")
+            self.assertEqual(probe.crash_candidates(root), ([], False))
+
+    def test_crash_collection_copies_matched_dump_for_offline_analysis_then_deletes_it(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            app = root / "ChatGPT.app"
+            folder = root / "home/Library/Application Support/Codex/Crashpad/pending"
+            folder.mkdir(parents=True)
+            (folder / "fixture.dmp").write_bytes(crash_fixture(executable=str(app / "Contents/MacOS/ChatGPT")))
+            def backtrace(root, snapshot, *_):
+                self.assertEqual(snapshot.read_bytes()[:4], b"MDMP")
+                return {"status": "completed", "output": {"text": "safe frame"}}
+            with patch.object(probe, "crash_backtrace", side_effect=backtrace):
+                report = probe.crash_evidence(root, 42, 1000, app, ["sandbox"], {})
+            self.assertEqual(report["backtrace"]["status"], "completed")
+            self.assertFalse((root / "owned-crash.dmp").exists())
+            self.assertNotIn(str(root), json.dumps(report))
+            with patch.object(probe, "crash_backtrace", side_effect=probe.Gate("cleanup_incomplete")):
+                with self.assertRaisesRegex(probe.Gate, "cleanup_incomplete"):
+                    probe.crash_evidence(root, 42, 1000, app, ["sandbox"], {})
+
+    def test_missing_crash_dump_is_explicit_and_never_opens_system_reports(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(probe.time, "monotonic", side_effect=[0, 9]):
+            root = Path(directory)
+            with patch.object(probe, "crash_backtrace") as analyze:
+                report = probe.crash_evidence(root, 42, 1000, root / "ChatGPT.app", ["sandbox"], {})
+            self.assertEqual(report["status"], "no_matching_scratch_dump")
+            self.assertEqual(report["candidates"], 0)
+            analyze.assert_not_called()
+
+    def test_offline_analyzer_output_is_bounded_redacted_and_cleaned(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            script = 'print("frame #0: KeychainPassword::GetPassword() at /Users/runner/src/keychain_password_mac.mm:98 token=private-secret")'
+            with patch.object(probe, "command", return_value=Mock(returncode=0, stdout=str(root / "lldb").encode())), \
+                    patch.object(probe, "crash_backtrace_command", return_value=[sys.executable, "-c", script]):
+                report = probe.crash_backtrace(root, root / "fixture.dmp", root / "ChatGPT.app", ["sandbox"], None)
+            self.assertEqual(report["status"], "completed")
+            text = report["output"]["stdout"]["text"]
+            self.assertIn("KeychainPassword::GetPassword()", text)
+            self.assertIn("keychain_password_mac.mm:98", text)
+            self.assertNotIn("private-secret", text)
+            self.assertNotIn("/Users", text)
+            self.assertFalse((root / "stdout.private").exists())
     def test_changed_official_build_requires_source_review_before_launch(self):
         info = {"CFBundleIdentifier": "com.openai.codex", "CFBundleExecutable": "ChatGPT",
                 "CFBundleShortVersionString": "26.1120.50957", "CFBundleVersion": "30866"}
@@ -187,6 +320,18 @@ bootstrap_check_in failed: unknown service (1102)
             self.assertIn(useful, text)
         self.assertNotIn("/Users", text)
         self.assertNotIn("private file", text)
+
+    def test_sensitive_source_filename_does_not_consume_native_error_message(self):
+        raw = (b'[5362:23617:1201/131752.933:ERROR:components/os_crypt/async/browser/keychain_password_mac.mm:98] '
+               b'Keychain query failed: -50; password=actual-secret\n'
+               b'[5362:23620:1201/131752.933:ERROR:trust_store_mac.cc:732] '
+               b'SecItemCopyMatching error: Error Domain=NSOSStatusErrorDomain Code=-50\n')
+        text = probe.sanitized_startup_excerpt(raw)["text"]
+        self.assertIn("keychain_password_mac.mm:98] Keychain query failed: -50", text)
+        self.assertIn("1201/131752.933:ERROR:", text)
+        self.assertIn("Domain=NSOSStatusErrorDomain Code=-50", text)
+        self.assertNotIn("actual-secret", text)
+        self.assertNotIn("components/os_crypt", text)
 
     def test_excerpt_redacts_before_byte_truncation_and_retains_both_ends(self):
         raw = ("first native failure\n" + "ordinary diagnostic line\n" * 500

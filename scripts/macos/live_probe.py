@@ -12,6 +12,7 @@ import plistlib
 import re
 import shutil
 import signal
+import stat
 import struct
 import subprocess
 import sys
@@ -81,11 +82,25 @@ def sanitized_startup_excerpt(raw):
                   "<redacted-key>", text)
     text = re.sub(r"(?i)\b[a-z][a-z0-9+.-]*://[^\s<>\"']+|\bwww\.[^\s<>\"']+", "<redacted-url>", text)
     text = re.sub(r"(?i)\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", "<redacted-email>", text)
+    # A source such as keychain_password_mac.mm:98 is not a credential field.
+    # Protect only basename/line before field redaction, never its directories.
+    sources = []
+    def source(match):
+        sources.append(match["name"] + match["line"])
+        return "[[SOURCE_" + str(len(sources) - 1) + "]]"
+    location = r"(?P<name>[A-Za-z_][\w.-]*\.(?:cc|cpp|cxx|c|hpp|h|mm|m|rs|swift|mjs|cjs|js|py))(?P<line>:\d+(?::\d+)?|\(\d+\))"
+    text = re.sub(r"(?<!\w)(?:[A-Za-z]:[\\/]|/|~[/\\])(?:[^\n\"'<>|()\[\]:]*[\\/])?" + location, source, text)
+    text = re.sub(r"(?<![\w.])(?:[\w.-]+[\\/])*" + location, source, text)
+    timestamps = []
+    def timestamp(match):
+        timestamps.append(match[0])
+        return "[[TIME_" + str(len(timestamps) - 1) + "]]"
+    text = re.sub(r"(?<=:)\d{4}/\d{6}\.\d{3,6}(?=:)", timestamp, text)
     # Quoted values may span lines. An unquoted credential consumes the rest
     # of its line, including cookies and multiple adjacent credential fields.
     sensitive = re.compile(r"token|secret|password|passwd|api[_-]?key|credential|authorization|cookie|authentication|session|username|^key$", re.I)
     parts, end = [], 0
-    for field in re.finditer(r"(?<![\w.-])[\"']?([A-Za-z_][\w.-]*)[\"']?[ \t]*[:=][ \t]*", text):
+    for field in re.finditer(r"(?<![\w.-])[\"']?([A-Za-z_][\w.-]*)[\"']?[ \t]*(?::(?!:)|=)[ \t]*", text):
         if field.start() < end or not sensitive.search(field[1]):
             continue
         value = re.match(r'''"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\n]*''', text[field.end():])
@@ -98,14 +113,6 @@ def sanitized_startup_excerpt(raw):
     text = re.sub(r"\b(?:sk-(?:proj-)?|gh[pousr]_|github_pat_|AKIA)[A-Za-z0-9_-]+", "<redacted-token>", text)
     text = re.sub(r"\beyJ[A-Za-z0-9_-]*\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+", "<redacted-token>", text)
 
-    # Protect source basenames/line numbers while stripping directory names.
-    sources = []
-    def source(match):
-        sources.append(match["name"] + match["line"])
-        return "[[SOURCE_" + str(len(sources) - 1) + "]]"
-    location = r"(?P<name>[A-Za-z_][\w.-]*\.(?:cc|cpp|cxx|c|hpp|h|mm|m|rs|swift|mjs|cjs|js|py))(?P<line>:\d+(?::\d+)?|\(\d+\))"
-    text = re.sub(r"(?<!\w)(?:[A-Za-z]:[\\/]|/|~[/\\])(?:[^\n\"'<>|()\[\]:]*[\\/])?" + location, source, text)
-    text = re.sub(r"(?<![\w.])(?:[\w.-]+[\\/])*" + location, source, text)
     functions = []
     def function(match):
         functions.append(match[0])
@@ -122,6 +129,7 @@ def sanitized_startup_excerpt(raw):
         before, after = match.string[:match.start()], match.string[match.end():]
         if (before.endswith("::") or re.match(r"::|\(|[ \t]+\+[ \t]*\d", after)
                 or match[0].endswith(("Exception", "Error"))
+                or re.fullmatch(r"Domain=[A-Za-z]+Domain", match[0])
                 or (match[0].isalpha() and (before.endswith(".") or after.startswith(".")))):
             return match[0]
         return "<redacted-token>"
@@ -130,6 +138,8 @@ def sanitized_startup_excerpt(raw):
         text = text.replace("[[SOURCE_" + str(index) + "]]", value)
     for index, value in enumerate(functions):
         text = text.replace("[[FUNCTION_" + str(index) + "]]", value)
+    for index, value in enumerate(timestamps):
+        text = text.replace("[[TIME_" + str(index) + "]]", value)
     encoded = text.encode("utf-8")
     if len(encoded) <= EXCERPT_BYTES:
         return {"text": text, "truncated": False}
@@ -355,6 +365,210 @@ def stop_owned(child):
         return False
 
 
+def minidump_summary(file, pid, started, executable):
+    """Read selected Crashpad streams, never arbitrary memory or account maps.
+
+    Layouts: crashpad compat/non_win/dbghelp.h and minidump_extensions.h.
+    PID, creation time and main executable must all match this owned launch.
+    """
+    file.seek(0, 2)
+    length = file.tell()
+    if not 32 <= length <= 512 * 1024 * 1024:
+        raise Gate("crash_dump_invalid")
+    def read(offset, size):
+        if not 0 <= offset <= length or not 0 <= size <= length - offset:
+            raise Gate("crash_dump_invalid")
+        file.seek(offset)
+        data = file.read(size)
+        if len(data) != size:
+            raise Gate("crash_dump_invalid")
+        return data
+    def unpack(fmt, offset):
+        return struct.unpack(fmt, read(offset, struct.calcsize(fmt)))
+    def string(offset, encoding):
+        size, = unpack("<I", offset)
+        if size > 8192:
+            raise Gate("crash_dump_invalid")
+        return read(offset + 4, size).decode(encoding, errors="replace")
+    def descriptor(offset, minimum):
+        size, rva = unpack("<II", offset)
+        if not minimum <= size <= 1024 * 1024:
+            raise Gate("crash_dump_invalid")
+        read(rva, size)
+        return rva, size
+    magic, version, count, directory = unpack("<4sIII", 0)
+    if magic != b"MDMP" or version & 0xffff != 0xa793 or count > 128:
+        raise Gate("crash_dump_invalid")
+    streams = {}
+    for index in range(count):
+        kind, size, rva = unpack("<III", directory + index * 12)
+        if kind in (4, 6, 15, 0x43500001):
+            if kind in streams or size > 1024 * 1024:
+                raise Gate("crash_dump_invalid")
+            read(rva, size)
+            streams[kind] = (rva, size)
+    if any(kind not in streams for kind in (4, 6, 15)):
+        raise Gate("crash_dump_binding_unavailable")
+    misc, size = streams[15]
+    if size < 24:
+        raise Gate("crash_dump_invalid")
+    _, flags, found_pid, created = unpack("<IIII", misc)
+    if flags & 3 != 3 or found_pid != pid or not int(started) - 2 <= created <= int(started) + 10:
+        raise Gate("crash_dump_other_process")
+    modules_rva, size = streams[4]
+    count, = unpack("<I", modules_rva)
+    if not 1 <= count <= 2048 or 4 + count * 108 > size:
+        raise Gate("crash_dump_invalid")
+    modules = []
+    for index in range(count):
+        base, extent, _, _, name_rva = unpack("<QIIII", modules_rva + 4 + index * 108)
+        modules.append((base, extent, string(name_rva, "utf-16le")))
+    def tmp_alias(path):
+        return "/private" + path if path.startswith("/tmp/") else path
+    if tmp_alias(modules[0][2]) != tmp_alias(str(executable)):
+        raise Gate("crash_dump_other_process")
+    exception, size = streams[6]
+    if size < 168:
+        raise Gate("crash_dump_invalid")
+    code, flags = unpack("<II", exception + 8)
+    address, = unpack("<Q", exception + 24)
+    result = {"status": "matched_launched_process", "exceptionCode": code, "exceptionFlags": flags,
+              "faultModule": None, "faultModuleOffset": None}
+    for base, extent, name in modules:
+        if base <= address < base + extent:
+            result.update(faultModule=sanitized_startup_excerpt(name.rsplit("/", 1)[-1].encode())["text"],
+                          faultModuleOffset=hex(address - base))
+            break
+    annotations = []
+    if 0x43500001 in streams:
+        info, size = streams[0x43500001]
+        if size < 52 or unpack("<I", info)[0] < 1:
+            raise Gate("crash_dump_invalid")
+        list_size, _ = unpack("<II", info + 44)
+        if list_size:
+            links, size = descriptor(info + 44, 4)
+            count, = unpack("<I", links)
+            if count > len(modules) or 4 + count * 12 > size:
+                raise Gate("crash_dump_invalid")
+            for index in range(count):
+                link = links + 4 + index * 12
+                if unpack("<I", link)[0] >= len(modules):
+                    raise Gate("crash_dump_invalid")
+                module_info, _ = descriptor(link + 4, 12)
+                if unpack("<I", module_info)[0] < 1:
+                    continue
+                if unpack("<I", module_info + 4)[0] == 0:
+                    continue
+                values, size = descriptor(module_info + 4, 4)
+                count_values, = unpack("<I", values)
+                if count_values > 16 or 4 + count_values * 4 > size:
+                    raise Gate("crash_dump_invalid")
+                for number in range(count_values):
+                    annotations.append(string(unpack("<I", values + 4 + number * 4)[0], "utf-8"))
+                    if sum(len(value) for value in annotations) > CAPTURE_BYTES:
+                        raise Gate("crash_dump_annotation_limit")
+    result["crashAnnotations"] = sanitized_startup_excerpt("\n".join(annotations).encode())
+    return result
+
+
+def crash_candidates(root):
+    """Only newly created profile trees; no real DiagnosticReports directory."""
+    candidates, examined = [], 0
+    for name in ("home", "user-data", "tmp"):
+        start = root / name
+        if start.is_symlink():
+            continue
+        for directory, children, files in os.walk(start, followlinks=False):
+            children[:] = [name for name in children if not (Path(directory) / name).is_symlink()]
+            examined += len(children) + len(files)
+            if examined > 4096:
+                return candidates, True
+            for name in files:
+                path = Path(directory) / name
+                if path.suffix == ".dmp" and not path.is_symlink():
+                    if len(candidates) == 16:
+                        return candidates, True
+                    candidates.append(path)
+    return candidates, False
+
+
+def crash_backtrace_command(sandbox, lldb, dump, executable):
+    return sandbox + [lldb, "--no-lldbinit", "--batch",
+                      "-O", "settings set target.load-script-from-symbol-file false",
+                      "--core", str(dump), "--file", str(executable),
+                      "-o", "thread backtrace all -c 12"]
+
+
+def crash_evidence(root, pid, started, app, sandbox, env):
+    # Crashpad can finish after the main process exits. Wait only for this
+    # launch's scratch dump; no system crash directory or live debugger attach.
+    deadline = time.monotonic() + 8
+    failures = set()
+    while True:
+        candidates, limited = crash_candidates(root)
+        for path in candidates:
+            try:
+                # Never traverse an app-created symlink, including parents.
+                if any(parent.is_symlink() for parent in [path, *path.parents] if parent.is_relative_to(root)):
+                    continue
+                with os.fdopen(os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)), "rb") as file:
+                    if not stat.S_ISREG(os.fstat(file.fileno()).st_mode):
+                        continue
+                    summary = minidump_summary(file, pid, started, app / "Contents/MacOS/ChatGPT")
+            except (OSError, Gate) as error:
+                failures.add(str(error) if isinstance(error, Gate) else "crash_dump_unreadable")
+                continue
+            # Keep the accepted bytes in owned scratch for offline LLDB so a
+            # Crashpad pending/completed rename cannot invalidate its input.
+            snapshot = root / "owned-crash.dmp"
+            try:
+                with os.fdopen(os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)), "rb") as source:
+                    minidump_summary(source, pid, started, app / "Contents/MacOS/ChatGPT")
+                    source.seek(0)
+                    with snapshot.open("xb") as dest:
+                        shutil.copyfileobj(source, dest, 1024 * 1024)
+                summary["backtrace"] = crash_backtrace(root, snapshot, app, sandbox, env)
+            except Gate as error:
+                if str(error) in ("cleanup_incomplete", "private_capture_cleanup_incomplete"):
+                    raise
+                summary["backtrace"] = {"status": "unavailable"}
+            except OSError:
+                summary["backtrace"] = {"status": "unavailable"}
+            finally:
+                snapshot.unlink(missing_ok=True)
+            summary["scanLimited"] = limited
+            return summary
+        if time.monotonic() >= deadline:
+            return {"status": "no_matching_scratch_dump", "candidates": len(candidates),
+                    "scanLimited": limited, "failures": sorted(failures)}
+        time.sleep(0.5)
+
+
+def crash_backtrace(root, dump, app, sandbox, env):
+    lldb = command(["xcrun", "--find", "lldb"], env=env, capture=True)
+    if lldb.returncode:
+        return {"status": "tool_unavailable"}
+    binary = lldb.stdout.decode().strip()
+    if not Path(binary).is_absolute() or Path(binary).name != "lldb":
+        return {"status": "tool_unavailable"}
+    child = subprocess.Popen(crash_backtrace_command(sandbox, binary, dump, app / "Contents/MacOS/ChatGPT"),
+                             cwd=root, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    capture = PrivateLaunchCapture(child, root)
+    status = "completed"
+    try:
+        child.wait(timeout=30)
+        if child.returncode:
+            status = "tool_failed"
+    except subprocess.TimeoutExpired:
+        status = "timed_out"
+    finally:
+        stopped = stop_owned(child)
+        result = capture.finish(child.poll())
+    if not stopped:
+        raise Gate("cleanup_incomplete")
+    return {"status": status, "output": result["startupOutput"], "capture": result["capture"]}
+
+
 def adapter_status(value):
     # Reject arbitrary probe output before copying anything into CI artifacts.
     allowed = {"peer_verification_failed", "peer_verification_timeout", "initialize_rejected", "initialize_protocol_mismatch", "initialize_unconfirmed", "inventory_contract_unverified"}
@@ -435,6 +649,7 @@ def run(report, root):
     child = None
     capture = None
     try:
+        started = time.time()
         child = subprocess.Popen(sandbox + [str(app / "Contents/MacOS/ChatGPT"), "--user-data-dir=" + str(root / "user-data")],
                                  cwd=root, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                  stderr=subprocess.PIPE, start_new_session=True)
@@ -460,6 +675,8 @@ def run(report, root):
                 report["launch"] = capture.finish(natural_returncode)
             if not report["launchedProcessStopped"]:
                 raise Gate("cleanup_incomplete")
+            if natural_returncode is not None and natural_returncode < 0:
+                report["crash"] = crash_evidence(root, child.pid, started, app, sandbox, env)
 
 
 def main():
@@ -495,7 +712,8 @@ def main():
                 require(["hdiutil", "detach", str(mount), "-quiet"], "cleanup_incomplete")
             except Gate:
                 report["status"] = "cleanup_incomplete"
-        if not mount.is_mount() and report.get("launchedProcessStopped") is not False:
+        if (not mount.is_mount() and report.get("launchedProcessStopped") is not False
+                and report["status"] not in ("cleanup_incomplete", "private_capture_cleanup_incomplete")):
             try:
                 shutil.rmtree(root)
             except OSError:

@@ -15,7 +15,7 @@ Optional inputs:
 | `POCKET_CODEX_DMG` | Existing official DMG, still verified before launch; otherwise downloads the official HTTPS endpoint |
 | `POCKET_MACOS_LIVE_OUTPUT` | New report directory; default `.local/macos-live-probe`. It must not exist |
 
-Upload **only `result.json`** from that output directory, including on a nonzero exit. Alongside status, path classifications and exit/signal, `launch.startupOutput.stdout` and `.stderr` contain bounded sanitized startup excerpts. Each has `text` and `truncated`. Raw pipes remain capped at 64 KiB per stream; redaction runs before an 8 KiB excerpt limit retains the beginning and end. Messages, function/exception/service names and source-file basename/line remain useful; directory paths, URLs, emails, credential fields, key material and token-like values are redacted. Terminal controls are removed. The private files are deleted after this report is assembled. Never upload the scratch tree or wire payloads.
+Upload **only `result.json`** from that output directory, including on a nonzero exit. `launch.startupOutput` contains sanitized startup output; after a natural signal exit, `crash` contains any matching scratch crash evidence. Text excerpts have `text` and `truncated`. Raw pipes remain capped at 64 KiB per stream; redaction runs before an 8 KiB excerpt limit retains the beginning and end. Messages, function/exception/service names and source-file basename/line remain useful; directory paths, URLs, emails, credential fields, key material and token-like values are redacted. Terminal controls are removed. Raw output and dumps are deleted with scratch. Never upload the scratch tree, dumps or wire payloads.
 
 **Exit 2 means an acceptance gate remains open**, including a successful initialize with no verified inventory contract. Exit 1 means cleanup was not confirmed. The Rust test's success means it collected evidence; it does not mean desktop compatibility passed. Do not turn the nonzero acceptance result into a reported success. A rerun needs a new output directory.
 
@@ -28,33 +28,49 @@ Upload **only `result.json`** from that output directory, including on a nonzero
 5. Wait at most 45 seconds for the explicit isolated socket. The existing macOS adapter verifies socket ownership, kernel peer UID/PID/birth, the signed bundle image, and inode/identity readback. The peer must be the exact unreaped child the harness launched. No legacy endpoint fallback or unrelated desktop is eligible.
 6. Use the production `Channel::initialize` with its production framing and request. Wait at most five seconds, decline client-discovery requests, and close. No account request, catalog process, owner/follow message, conversation creation/change, approval, model request, sign-in, consent interaction, or terms acceptance is performed. Stop and reap only the owned direct child; never terminate by process name or kill a process group. OS-created helpers remain confined to the disposable runner, which must be destroyed after the job.
 
-The app may need network access, consent, a GUI session or sign-in before exposing IPC. Those restrictions are retained; the harness does not repair them or authenticate an account.
+After a natural signal exit, allow up to eight seconds for the app's own Crashpad writer. Search only scratch `home`, `user-data` and `tmp`, without following symlinks (at most 4,096 entries and 16 dump candidates). Match the minidump PID, process creation time and main executable to the launched app before reporting its exception and module annotations. Run at most one offline LLDB backtrace under the same sandbox; it loads the matched dump, never attaches or launches the app. No runner DiagnosticReports, real homes or account data are read.
 
-## Capture the actual native failure after SIGTRAP
+## Locate the fatal frame after the warning-only excerpt
 
-Run 46650461713 at `0dc2d5a` changed the previous exit 21 to **SIGTRAP (5)**. The app produced 2,099 stderr bytes without truncation and no stdout; the fixed marker list matched nothing. Those raw bytes were deleted, so the actual failing message is unavailable in that old report. Signature, Gatekeeper, isolation and cleanup passed.
+Run 46654092129 at `57af1a6` again ended with SIGTRAP, with 2,218 stderr bytes and no stdout. The excerpt now shows Keychain `paramErr -50`, login encryption unavailable, backupd XPC errors, a missing Dock dictionary and a final Crashpad memory-read warning. Signature, Gatekeeper, isolation and cleanup passed. These lines do not identify the fatal frame:
+
+- Chromium's `trust_store_mac.cc` logs the failing `SecItemCopyMatching` and returns from certificate enumeration.
+- `LoginDatabaseAsyncHelper::Initialize` logs encryption unavailable and returns failure; the line itself is not a fatal check.
+- `DockPlistFromUserDefaults` logs the dictionary error and returns `nil`.
+- Crashpad's `ProcessMemoryMac::ReadMapped` logs a warning when `mach_vm_read` fails and returns an empty result. It is a snapshot-reader failure, not the crashing app's assertion.
+
+The redactor also mistook a credential-related source basename for a credential key. Source basename/line protection now runs before credential-field matching. Native log timestamps and `Domain=NSOSStatusErrorDomain` survive. A regression recreates the destructive ordering with `keychain_password_mac.mm:<line>` while still removing a real password on that same line.
 
 Before and inside the sandbox, home and Application Support are `tmp_alias`; all environment matches are true, `setugid` is false and GUI visibility is true. These results explain the earlier false exact-string comparisons. They are **not isolation failures**. Foundation temp remains `other`; Chromium retains the explicit scratch temp override. No path check triggers a fallback or grants access.
 
-The next revision changes diagnostics only: it retains sanitized text even when `launch.markers` is empty. Dispatch once with a new output directory:
+The next experiment adds postmortem evidence, preserving launch and denials. Dispatch with a new output directory:
 
 ```bash
 POCKET_MACOS_LIVE_PROBE=1 \
-POCKET_MACOS_LIVE_OUTPUT="$PWD/.local/macos-live-probe-error-excerpt" \
+POCKET_MACOS_LIVE_OUTPUT="$PWD/.local/macos-live-probe-crash" \
 bash scripts/macos/live-probe.sh
 ```
 
-Read `launch.startupOutput.stderr.text` first, then its `truncated` flag and `launch.capture.stderr` (the independent raw-capture bound/EOF). The 2,099-byte previous failure fits within the excerpt budget. The synthetic subprocess test proves an unknown native error, function and source line survive without a marker match. `no_recognized_startup_marker` describes only the marker list, not whether the excerpt contains a usable cause.
+Read the corrected `launch.startupOutput.stderr`, then `crash`:
 
-Chromium's ARM64 `ImmediateCrash()` emits `brk #0`, producing SIGTRAP; fatal checks flush their diagnostic before invoking it. Native Mach-port bootstrap checks can use that path, but SIGTRAP does not select one failure. The shipped framework contains `mach_port_rendezvous_mac.cc` at file offset `0xfa080ba`, `bootstrap_check_in ` at `0xfa080d6`, and `Failed to initialize sandbox` at `0xebac36e`. These corroborate candidate native routes, not the failed run's cause. The next excerpt must identify the failing message/function before changing launch or sandbox behavior.
+- `matched_launched_process` reports the Mach exception code/flags, fault module basename and offset, and sanitized `crashAnnotations`. The parser reads only module, exception, process-identity and Crashpad module-vector streams; it does not serialize memory or generic annotation dictionaries. Crashpad's macOS vector holds `__crash_info` messages and dyld errors, which can reveal a cause missing from stderr.
+- `backtrace` reports the result of Apple's installed LLDB reading a private snapshot of that same dump. `.lldbinit` and embedded symbol scripts are disabled. `thread backtrace all -c 12` provides bounded frames under the original home/credential/network denials. Output uses the same bounded redactor; a 30-second timeout stops only the owned LLDB process. Tool completion alone is not proof of successful unwinding; inspect the output.
+- `no_matching_scratch_dump` reports candidate count, bound/parse failures and whether the scan limit was reached. No fallback reads system or runner crash directories. This leaves a concrete dependency: the macOS owner needs an owned dump or crash-frame capture under the approved isolation. It does not establish that the follower protocol is absent.
+
+The next decision uses a fatal annotation or faulting frame. If it identifies a safe scratch-path defect, fix that path. If the verified app requires a denied credential/service operation, record the isolation blocker and the required authorized environment; do not remove the denial. If startup reaches the authenticated socket, run the existing initializer unchanged. A supported-contract negative result requires actual protocol/server evidence, not these startup warnings.
+
+Chromium's ARM64 `ImmediateCrash()` emits `brk #0`, producing SIGTRAP; fatal checks flush their diagnostic before invoking it. Native Mach-port bootstrap checks can use that path, but SIGTRAP does not select one failure. The shipped framework contains `mach_port_rendezvous_mac.cc` at file offset `0xfa080ba`, `bootstrap_check_in ` at `0xfa080d6`, and `Failed to initialize sandbox` at `0xebac36e`. These corroborate candidate native routes, not the failed run's cause.
 
 Primary source at the existing pinned upstream revision:
 
 - [ARM64 trap sequence](https://chromium.googlesource.com/chromium/src/+/21016a2e055da4d21cc0a1031f0513f9c5243244/base/immediate_crash.h), lines 88–94.
 - [Fatal check flush and crash](https://chromium.googlesource.com/chromium/src/+/21016a2e055da4d21cc0a1031f0513f9c5243244/base/check.cc), lines 349–365.
 - [Mach-port rendezvous check](https://chromium.googlesource.com/chromium/src/+/21016a2e055da4d21cc0a1031f0513f9c5243244/base/apple/mach_port_rendezvous_mac.cc), lines 153–160.
+- Warning-return paths: [trust store](https://chromium.googlesource.com/chromium/src/+/21016a2e055da4d21cc0a1031f0513f9c5243244/net/cert/internal/trust_store_mac.cc), lines 724–734; [login database](https://chromium.googlesource.com/chromium/src/+/21016a2e055da4d21cc0a1031f0513f9c5243244/components/password_manager/core/browser/password_store/login_database_async_helper.cc), lines 111–123; [Dock preferences](https://chromium.googlesource.com/chromium/src/+/21016a2e055da4d21cc0a1031f0513f9c5243244/chrome/browser/mac/dock.mm), lines 164–171.
+- Crashpad revision `162f40954627d34612791965fbe12112c19d615b`: [memory-read warning](https://chromium.googlesource.com/crashpad/crashpad/+/162f40954627d34612791965fbe12112c19d615b/util/process/process_memory_mac.cc), [macOS crash-message vectors](https://chromium.googlesource.com/crashpad/crashpad/+/162f40954627d34612791965fbe12112c19d615b/snapshot/mac/mach_o_image_annotations_reader.cc), and [module annotation layout](https://chromium.googlesource.com/crashpad/crashpad/+/162f40954627d34612791965fbe12112c19d615b/minidump/minidump_extensions.h). The minidump parser follows these structures; source copies are in `.local/apple-desktop-probe/crash-primary`.
+- LLDB [core-file/no-init/before-file options](https://github.com/llvm/llvm-project/blob/main/lldb/tools/driver/Options.td) and [symbol-script setting](https://github.com/llvm/llvm-project/blob/main/lldb/source/Target/TargetProperties.td). These are standard offline-debugger controls; no debugger launch or attach is requested.
 
-No launch environment, native guard, signature/peer requirement or home/credential/network denial changes in this revision. A failure at a denied operation remains evidence of the harness boundary; no bypass is added. The coordinator dispatches and returns the sanitized report to the macOS owner for the named failure. A screenshot is authorized if a live isolated window later supplies useful evidence; this early-exit revision uses the already observed stderr channel.
+No app-launch environment, native guard, signature/peer requirement or home/credential/network denial changes in this revision. The coordinator dispatches and returns the sanitized report to the macOS owner. Native initialization and the supported follower contract remain separate open gates; stderr warnings cannot close either one.
 
 ## Previous native temp correction
 
@@ -130,4 +146,4 @@ cargo test --locked -p pocket-agent --lib native::desktop_ipc::
 python3 -m unittest discover -s scripts/macos -p test_live_probe.py -v
 ```
 
-Windows: **18 Python harness tests passed**, including a real subprocess with unknown startup text, retention of native function/service/exception/source-line information, redaction of credentials/paths/URLs/token-like values, terminal-control removal, UTF-8 limits and head/tail retention after redaction. Existing capture-drain, cleanup, path classification, environment and denial tests pass. The native guard/self-test ran successfully in CI 46650461713 and is unchanged. Rust is unchanged; no broader regression suite was repeated. The new report excerpt needs the next real macOS run.
+Windows: **26 Python harness tests passed**, including source-filename/credential ordering, C++ symbol preservation, minidump identity/time/executable binding, malformed offsets, exclusion of unrelated memory streams, crash-annotation redaction, symlink exclusion, private dump-copy removal, missing-dump classification and cleanup-failure propagation. Existing actual subprocess capture, excerpt, environment and denial tests pass. The native guard and Rust adapter are unchanged. Real Crashpad capture and LLDB unwinding require the next macOS run; a synthetic minidump does not prove native crash attribution.
