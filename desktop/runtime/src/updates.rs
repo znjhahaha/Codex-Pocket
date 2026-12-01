@@ -1182,7 +1182,7 @@ pub fn tick(root: &Path, state: &Path) -> Result<()> {
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod tests {
     use super::*;
     use serde_json::json;

@@ -17,6 +17,10 @@ const OPEN: i32 = 1;
 const END: i32 = 4;
 const ERROR: i32 = 5;
 type Callback = unsafe extern "C" fn(*mut c_void, u64, u64, i32, *const c_char, *const c_char);
+#[cfg(not(feature="static-link"))]
+mod ffi;
+#[cfg(feature="static-link")]
+#[path="ffi_static.rs"]
 mod ffi;
 use ffi::*;
 pub use ffi::available;

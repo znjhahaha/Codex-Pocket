@@ -32,9 +32,11 @@ export function RuntimeReadinessPanel({readiness,now}:{readiness?:RuntimeReadine
 }
 const updateLabels:Record<string,string>={idle:'尚未检查',checking:'正在核验更新',current:'已是当前版本',downloading:'正在下载签名更新',staged:'下载已核验',waiting_idle:'等待任务空闲',waiting_cold_start:'等待后台切换',restarting_legacy:'正在核对旧后台任务',switching:'正在保存状态并切换',cold_starting:'正在核验新版后台启动',succeeded:'更新已完成',rolled_back:'已恢复之前的后台',failed:'更新需要处理',unavailable:'更新来源尚未配置'};
 export function UpdatesPanel({status,busy,onCheck,onRestart,onAutomatic,runningVersion,installedVersion}:{status?:UpdateState;busy:boolean;onCheck:()=>void;onRestart?:(operationId:string)=>void;onAutomatic:(enabled:boolean)=>void;runningVersion?:string;installedVersion?:string}) {
+
  const waitReason=status?.waitReason||status?.coordinator?.reason;
  const coordinatorNotice=installerCoordinatorNotice(status);
  const noticeRef=useRestartNoticeReceipt(coordinatorNotice?.restartNotice,status);
+ if(status?.provider==='sparkle')return <section className="section updates-panel" aria-label="签名自动更新"><div className="section-heading"><h2><ArrowDownToLine size={18}/>更新</h2><button className="button" disabled={busy||status.phase==='unavailable'} onClick={onCheck}><RefreshCw size={16}/>检查更新</button></div><p>{status.phase==='unavailable'?'当前构建未配置签名更新来源。':status.runtimePhase==='failed'?'后台切换未完成，请查看安装诊断。':status.runtimePhase==='switching'?'正在保存状态并切换后台，当前 Codex 任务继续运行。':'更新由 macOS 安装窗口显示；完成后自动重新打开 Pocket。'}</p><div className="update-setting"><div><strong>自动检查更新</strong><p>发现新版本时下载并提示安装。</p></div><button role="switch" aria-checked={status.automatic} aria-label="自动检查更新" disabled={busy||status.phase==='unavailable'} className={`toggle ${status.automatic?'on':''}`} onClick={()=>onAutomatic(!status.automatic)}><span/></button></div></section>;
  const verifyingRollback=status?.phase==='cold_starting'&&status.coordinator?.phase==='verifying_rollback';
  const active=!coordinatorNotice?.stopped&&['checking','downloading','switching','restarting_legacy','cold_starting'].includes(status?.phase||'');
  const total=status?.totalBytes||0,downloaded=status?.downloadedBytes||0;

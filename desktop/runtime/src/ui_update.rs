@@ -127,7 +127,7 @@ pub fn resume(root: &Path, state: &Path, pid: u32, created: u64, visible: bool) 
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod tests {
     use super::*;
     use crate::storage;

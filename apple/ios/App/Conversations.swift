@@ -1,0 +1,210 @@
+import Foundation
+import PocketCore
+
+extension PocketModel {
+    func loadChats(more: Bool = false, search: String? = nil, archived: Bool? = nil) async throws {
+        guard let computer else { return }
+        if let search { directoryQuery = search }; if let archived { directoryArchived = archived }
+        let query = directoryQuery, archive = directoryArchived
+        var params: JSON = ["limit": 60, "search": .string(query), "archived": .bool(archive)]
+        if more { guard !nextChats.isNull else { return }; params["cursor"] = nextChats }
+        let reply = try await read("threads/list", params)
+        guard directoryQuery == query, directoryArchived == archive, self.computer?.id == computer.id else { return }
+        let incoming = reply["data"].array.compactMap { raw -> Chat? in
+            let internalIDs = runtimes.flatMap { $0.raw["internalThreadIds"].array.map(\.string) }
+            if internalIDs.contains(raw["id"].string) { return nil }
+            return Chat(computer: computer.id, raw: raw.merging(["archived": .bool(archive)]), runtimes: runtimes)
+        }
+        if more { let ids = Set(chats.map(\.id)); chats += incoming.filter { !ids.contains($0.id) } }
+        else { chats = incoming }
+        nextChats = reply["nextCursor"]
+        if query.isEmpty, !archive, let store { try await store.put(chats, bucket: "chats", key: computer.id) }
+    }
+    func open(_ chat: Chat) async throws {
+        await saveDrafts(); selection &+= 1; let ticket = selection
+        selected = chat; timeline = Timeline(); nextTurns = .null; queue = []; models = []; modes = []; edit = nil; historyLoading = true
+        pendingSettings = false
+        attachmentInputs = []; attachmentNames = []; historyError = nil
+        if let store {
+            let cached = try await store.get(Timeline.self, bucket: "timeline", key: chat.id)
+            guard ticket == selection else { return }
+            timeline = cached ?? Timeline()
+            draft = try await store.get(String.self, bucket: "draft", key: chat.id) ?? ""
+            settings = try await store.get(SendSettings.self, bucket: "settings", key: chat.id) ?? SendSettings()
+            attachmentInputs = try await store.get([JSON].self, bucket: "attachments", key: chat.id) ?? []
+            attachmentNames = try await store.get([String].self, bucket: "attachmentNames", key: chat.id) ?? []
+            if let saved = try await store.get(JSON.self, bucket: "edit", key: chat.id), !saved.isNull {
+                let item = TimelineItem(turnID: saved["turnId"].string, raw: saved["item"])
+                edit = MessageEdit(item: item, text: saved["text"].string, preparation: saved["preparation"], reverted: saved["reverted"].bool, scope: chat.id)
+            }
+        }
+        guard ticket == selection else { return }; historyLoading = false
+        if online { try await refreshSelected() }
+    }
+    func closeChat() async { await saveDrafts(); selection &+= 1; selected = nil; timeline = Timeline(); edit = nil }
+    func refreshSelected() async throws {
+        guard let chat = selected else { return }
+        try await loadHistory()
+        guard selected?.id == chat.id else { return }
+        if supports("threads/takeover"), chat.runtimeID.hasPrefix("history:") {
+            let status = try await read("threads/takeover/status", chat.key.selector)
+            if status["phase"].string == "absent", !outbox.contains(where: { $0.scope == chat.id && $0.state.unresolved }) {
+                _ = try await mutate(WireAction("threads/takeover", chat.key.selector), scope: chat.id)
+            }
+        }
+        if supports("thread/access/read") { try await refreshAccess() }
+        if models.isEmpty { try await loadCatalog() }
+        try await loadQueue()
+    }
+    func loadHistory(older: Bool = false) async throws {
+        guard let chat = selected, !historyLoading else { return }
+        let ticket = selection
+        historyLoading = true; bufferedEvents = []; historyError = nil
+        defer { if selection == ticket { historyLoading = false; bufferedEvents = [] } }
+        do {
+            var params = chat.key.selector.merging(["limit": 30])
+            if older { guard !nextTurns.isNull else { return }; params["cursor"] = nextTurns }
+            let persisted = capabilities.contains("threads/history/read")
+            let reply: JSON
+            if persisted { reply = try await read("threads/history/read", params) }
+            else { reply = try await native("thread/read", ["threadId": .string(chat.key.thread), "includeTurns": true], runtime: chat.runtimeID) }
+            guard selection == ticket, selected?.id == chat.id else { return }
+            guard reply["thread"]["id"].string == chat.key.thread else { throw PocketError.protocolFailure("history_identity") }
+            let turns = persisted ? Array(reply["data"].array.reversed()) : reply["thread"]["turns"].array
+            let previousCount = timeline.items.count, previousCursor = nextTurns
+            var fresh = older ? timeline : Timeline()
+            fresh.snapshot(turns, older: older)
+            if !older {
+                // Keep previously paged turns before the first overlap.
+                if let first = turns.first?["id"].string, let index = timeline.items.firstIndex(where: { $0.turnID == first }) {
+                    fresh.items = Array(timeline.items.prefix(index)) + fresh.items
+                }
+            }
+            let watermark = reply["pocketCursor"]
+            for envelope in bufferedEvents {
+                let eventCursor = envelope["cursor"]
+                if !watermark.isNull, eventCursor["epoch"] == watermark["epoch"], eventCursor["sequence"].int > watermark["sequence"].int { fresh.apply(envelope["event"]) }
+            }
+            // A disk history read has no live cursor; re-read on the next beat rather than double-append deltas.
+            timeline = fresh
+            if older || previousCount == 0 || previousCursor.isNull { nextTurns = reply["nextCursor"] }
+            if let store { try await store.put(fresh, bucket: "timeline", key: chat.id) }
+        } catch {
+            if ticket == selection { historyError = Self.friendly(error) }
+            throw error
+        }
+    }
+    func refreshAccess() async throws {
+        guard let chat = selected else { return }; let ticket = selection
+        let proof = try await read("thread/access/read", ["runtimeId": .string(chat.runtimeID), "threadId": .string(chat.key.thread)])
+        guard selection == ticket else { return }
+        access[chat.id] = proof
+        if proof["phase"].string == "ready", proof["canSend"].bool,
+           let runtime = runtimes.first(where: { $0.id == proof["ownerRuntimeId"].string && $0.storeID == chat.key.store && $0.online && $0.source == proof["mode"].string }) {
+            var updated = chat; updated.runtimeID = runtime.id; updated.raw["conflict"] = false; selected = updated
+            if let i = chats.firstIndex(where: { $0.id == chat.id }) { chats[i] = updated }
+        }
+    }
+    func requireAccess(_ chat: Chat) async throws -> Chat {
+        guard online, selected?.id == chat.id else { throw PocketError.staleConnection }
+        if capabilities.contains("thread/access/read") {
+            try await refreshAccess()
+            guard let owned = selected, let proof = access[chat.id], proof["phase"].string == "ready", proof["canSend"].bool,
+                  proof["ownerRuntimeId"].string == owned.runtimeID,
+                  runtimes.contains(where: { $0.id == owned.runtimeID && $0.online && $0.storeID == owned.key.store && $0.source == proof["mode"].string }) else {
+                throw PocketError.unavailable("电脑还未开放这段会话的控制，请在电脑上确认后继续。")
+            }
+            return owned
+        }
+        guard !chat.conflict, runtimes.contains(where: { $0.id == chat.runtimeID && $0.online && $0.storeID == chat.key.store }) else { throw PocketError.unavailable("会话运行端暂不可用。") }
+        return chat
+    }
+    func loadCatalog() async throws {
+        guard let chat = selected else { return }; let ticket = selection
+        let saved = chat.runtimeID.hasPrefix("history:")
+        func catalog(_ method: String) async throws -> JSON {
+            if saved { return try await read("threads/catalog/read", chat.key.selector.merging(["method": .string(method), "params": [:]])) }
+            return try await native(method, runtime: chat.runtimeID)
+        }
+        if saved ? capabilities.contains("threads/catalog/read") : supports("model/list") {
+            let value = try await catalog("model/list"); guard ticket == selection else { return }
+            models = value["data"].array.map(NativeModel.init)
+        }
+        if saved ? capabilities.contains("threads/catalog/read") : supports("collaborationMode/list") { let value = try await catalog("collaborationMode/list"); guard ticket == selection else { return }; modes = value["data"].array }
+        if capabilities.contains(saved ? "threads/settings/read" : "thread/settings/read") {
+            let raw = try await read(saved ? "threads/settings/read" : "thread/settings/read", saved ? chat.key.selector : ["runtimeId": .string(chat.runtimeID), "threadId": .string(chat.key.thread)])
+            guard ticket == selection, !pendingSettings else { return }
+            guard raw["threadId"].string == chat.key.thread, raw["known"].bool, saved || raw["runtimeId"].string == chat.runtimeID else { return }
+            settings = SendSettings.parse(raw["settings"])
+        }
+    }
+    func loadQueue() async throws {
+        guard let chat = selected, supports("thread/queue/list") else { return }
+        let ticket = selection; var cursor: JSON = .null, seen: Set<JSON> = [], entries: [JSON] = []
+        repeat {
+            var params: JSON = ["threadId": .string(chat.key.thread), "limit": 100]
+            if !cursor.isNull { params["cursor"] = cursor }
+            let value = try await native("thread/queue/list", params, runtime: chat.runtimeID)
+            guard ticket == selection else { return }; entries += value["data"].array; cursor = value["nextCursor"]
+            if !cursor.isNull, !seen.insert(cursor).inserted { throw PocketError.protocolFailure("queue_cursor") }
+        } while !cursor.isNull
+        queue = entries
+    }
+    func updateDraft(_ text: String) {
+        draft = text; draftTask?.cancel()
+        guard let scope = selected?.id, let store else { return }
+        draftTask = Task {
+            do { try await Task.sleep(for: .milliseconds(200)); try await store.put(text, bucket: "draft", key: scope) }
+            catch is CancellationError {} catch { storageError = Self.friendly(error) }
+        }
+    }
+    func updateAssistantDraft(_ text: String) {
+        assistantDraft = text; assistantDraftTask?.cancel(); let scope = assistantScope
+        guard let store else { return }
+        assistantDraftTask = Task {
+            do { try await Task.sleep(for: .milliseconds(200)); try await store.put(text, bucket: "draft", key: scope) }
+            catch is CancellationError {} catch { storageError = Self.friendly(error) }
+        }
+    }
+    func saveDrafts() async {
+        draftTask?.cancel(); assistantDraftTask?.cancel()
+        guard let store else { return }
+        do {
+            if let chat = selected {
+                try await store.put(draft, bucket: "draft", key: chat.id)
+                try await store.put(settings, bucket: "settings", key: chat.id)
+                try await store.put(attachmentInputs, bucket: "attachments", key: chat.id)
+                try await store.put(attachmentNames, bucket: "attachmentNames", key: chat.id)
+            }
+            if assistant.known { try await store.put(assistantDraft, bucket: "draft", key: assistantScope) }
+            try await persistEdit()
+        } catch { storageError = Self.friendly(error) }
+    }
+    func createChat(runtime: Runtime, cwd: String, project: String?) async throws {
+        var params: JSON = [:]
+        if !cwd.isEmpty { params["cwd"] = .string(cwd) }
+        if let project { params["projectId"] = .string(project) }
+        let result = try await mutate(Payloads.native(runtime: runtime.id, method: "thread/start", params: params), scope: "global")
+        let id = result["thread"]["id"].string
+        guard !id.isEmpty else { throw PocketError.protocolFailure("thread_start") }
+        let verified = try await native("thread/read", ["threadId": .string(id), "includeTurns": false], runtime: runtime.id)
+        guard verified["thread"]["id"].string == id, project == nil || verified["thread"]["projectId"].string == project else { throw PocketError.protocolFailure("thread_readback") }
+        let chat = Chat(key: ThreadKey(computer: computer!.id, store: runtime.storeID, thread: id), runtimeID: runtime.id, raw: verified["thread"])
+        chats.insert(chat, at: 0); try await open(chat)
+    }
+    func projects(runtime: Runtime) async throws -> [JSON] {
+        var all: [JSON] = [], cursor: JSON = .null, seen: Set<JSON> = []
+        repeat {
+            var params: JSON = ["limit": 100]; if !cursor.isNull { params["cursor"] = cursor }
+            let value = try await native("project/list", params, runtime: runtime.id)
+            all += value["data"].array; cursor = value["nextCursor"]
+            if !cursor.isNull, !seen.insert(cursor).inserted { throw PocketError.protocolFailure("project_cursor") }
+        } while !cursor.isNull
+        return all
+    }
+    func togglePin(_ chat: Chat) async throws {
+        guard let computer else { return }
+        if !pinned.insert(chat.id).inserted { pinned.remove(chat.id) }
+        try await store?.put(pinned, bucket: "pins", key: computer.id)
+    }
+}

@@ -8,6 +8,9 @@ edition = "2024"
 license = "MIT"
 rust-version = "1.88"
 
+[features]
+static-link = []
+
 [dependencies]
 tokio = { version = "1", features = ["io-util"] }
 libloading = "0.8"

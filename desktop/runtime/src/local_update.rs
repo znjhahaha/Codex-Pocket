@@ -669,7 +669,7 @@ fn run_owned(root: &Path,state: &Path,operation: &str) -> Result<()> {
     }
 }
 
-#[cfg(test)] mod tests {
+#[cfg(all(test, windows))] mod tests {
     use super::*;
     #[test]
     fn terminal_recovery_lets_the_old_local_owner_exit_before_rearming() {
@@ -763,7 +763,7 @@ fn run_owned(root: &Path,state: &Path,operation: &str) -> Result<()> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod cold_activation_tests {
     use super::*;
 

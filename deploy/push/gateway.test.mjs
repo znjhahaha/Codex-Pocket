@@ -8,6 +8,19 @@ import { createGateway, notificationPayload, huaweiSender } from './server.mjs';
 const secret = 's'.repeat(48);
 const deviceId = '2d80c826-16c6-4b3a-ab89-814772753aee';
 const eventId = '74701caf-44a5-4764-8e78-939210eb146c';
+test('APNs registration persists provider and environment through restart and rotation', async t => {
+  const calls=[];
+  const gateway=await fixture(t,{send:async(token,event,registration)=>calls.push({token,event,registration})});
+  const registration={deviceId,token:'ab'.repeat(32),provider:'apns',environment:'sandbox'};
+  assert.equal((await gateway.post('/register',registration)).status,200);
+  await gateway.restart();
+  assert.equal((await gateway.post('/send',{deviceId,eventId})).status,202);
+  assert.equal(calls[0].registration.provider,'apns');
+  assert.equal(calls[0].registration.environment,'sandbox');
+  for(const invalid of [{...registration,environment:'development'},{...registration,token:'not-hex'},{...registration,provider:'other'},{...registration,provider:'huawei'}]) {
+    assert.equal((await gateway.post('/register',invalid)).status,400);
+  }
+});
 async function fixture(t, options = {}) {
   const state = await mkdtemp(join(tmpdir(), 'pocket-push-'));
   let server;

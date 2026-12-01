@@ -1,0 +1,41 @@
+#if DEBUG
+import Foundation
+import PocketCore
+
+extension PocketModel {
+    /// Only the explicit UI-test launch argument enters this path; release builds contain no fixtures.
+    func initializeFixture() async throws {
+        testFixture = true
+        let args = ProcessInfo.processInfo.arguments
+        let index = args.firstIndex(of: "--ui-fixture")!
+        let screen = args.indices.contains(index + 1) ? args[index + 1] : "home"
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("PocketUITests-" + UUID().uuidString)
+        store = try PocketStore(root: root)
+        if screen == "first-run" { return }
+        let code: JSON = ["v": 1, "expiresAt": .integer(Int64(Date().timeIntervalSince1970) + 3600), "relayUrl": "wss://fixture.invalid", "room": "test", "phoneToken": "test-token", "certificateSha256": .string(String(repeating: "a", count: 64)), "pairingToken": "test", "computerName": "我的 Mac"]
+        let pair = try PairedComputer(code: PairingCode(text: code.encoded()), reply: ["computerId": "fixture", "deviceId": "test", "deviceSecret": "test", "computerName": "我的 Mac"])
+        computer = pair; computers = [pair]; online = true
+        let runtime = Runtime(["id": "runtime", "configStoreId": "account", "source": "desktop", "online": true, "capabilities": ["thread/start", "turn/start", "turn/steer", "thread/queue/add", "turn/interrupt", "model/list", "thread/edit/prepare"], "capabilityFields": ["thread/settings/update": ["serviceTier"]]])
+        runtimes = [runtime]
+        let chat = Chat(key: ThreadKey(computer: pair.id, store: runtime.storeID, thread: "thread"), runtimeID: runtime.id, raw: ["id": "thread", "name": "让灵感收件箱更顺手", "preview": "待办的文字打开笔记，只有方框负责勾选。", "cwd": "/Users/pocket/Projects/Pocket"])
+        chats = [chat, Chat(key: ThreadKey(computer: pair.id, store: runtime.storeID, thread: "second"), runtimeID: runtime.id, raw: ["id": "second", "name": "整理本周的项目进展", "preview": "把完成的事、剩下的问题和下一步分别写清楚。", "cwd": "/Users/pocket/Projects/Notes"])]
+        for body in ["- [ ] 试一下新的手机界面\n- [x] 整理项目目录\n#Pocket", "周末去看展\n带上相机，记下喜欢的构图。\n#生活", "把零散的想法变成下一步\n每条笔记只放一个想法，之后再交给助理。 #工作"] { _ = try await createNote(body) }
+        models = [NativeModel(["id": "model", "model": "fixture-model", "displayName": "测试模型", "description": "仅供界面测试", "supportedReasoningEfforts": [["reasoningEffort": "medium"], ["reasoningEffort": "high"]], "defaultReasoningEffort": "medium", "serviceTiers": ["fast"]])]
+        modes = [["mode": "plan"]]; settings = SendSettings(model: "fixture-model", effort: "medium")
+        assistant.read(["enabled": true, "ready": true, "fresh": true, "acceptingMessages": true, "runtimeId": "assistant-runtime", "scopeId": "assistant", "conversationId": "main", "settings": ["personality": "可靠、细心的项目伙伴", "tone": "直接、自然", "timezone": "Asia/Shanghai"], "messages": [["id": "u1", "role": "User", "text": "帮我整理今天的工作，先看 Pocket 的进展。"], ["id": "a1", "role": "Assistant", "text": "今天先把最影响体验的两件事做好。\n\n- 检查消息断线后是否保留\n- 走一遍灵感录入和待办勾选\n\n我会按这个顺序推进，需要你决定时再来问。"]], "tasks": [["id": "task", "prompt": "检查 Pocket 的日常使用流程", "status": "running", "detail": "正在检查消息与草稿"]], "operations": [], "schedules": [], "artifacts": [], "memories": [["id": "m1", "text": "先让日常流程顺手，再增加设置。"]]])
+        if screen == "chat" || screen == "approval" {
+            selected = chat
+            timeline.snapshot([["id": "turn", "status": "completed", "items": [
+                ["id": "u", "type": "userMessage", "content": [["type": "text", "text": "把待办的点击范围改一下，文字点开笔记，方框只负责勾选。"]]],
+                ["id": "r", "type": "reasoning", "summary": [["type": "summary_text", "text": "先检查卡片和复选框各自接收的手势。"]]],
+                ["id": "f", "type": "fileChange", "status": "completed", "changes": [["path": "StashCard.swift", "diff": "@@ -12,2 +12,2 @@\n- onTapGesture { toggleTask() }\n+ onTapGesture { openNote() }"]]],
+                ["id": "a", "type": "agentMessage", "text": "已经分开了两个点击区域。\n\n**方框**勾选待办，**文字**打开笔记。长按仍然选择整张卡片。\n\n```swift\nButton(action: toggleTask) {\n    TaskCheckbox(done: task.done)\n}\n```"]
+            ]]])
+            if screen == "approval", let approval = PendingApproval(wrapper: ["runtimeId": "runtime", "event": ["id": 7, "method": "item/commandExecution/requestApproval", "params": ["threadId": "thread", "command": "swift test", "reason": "运行修改后的领域测试。", "cwd": "/Users/pocket/Projects/Pocket"]]]) { approvals = [approval] }
+        }
+        if screen == "stash" { tab = 1 }
+        if screen == "assistant" { tab = 2 }
+        if screen == "settings" { tab = 3 }
+    }
+}
+#endif

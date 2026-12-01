@@ -278,6 +278,7 @@ dependencies = [
  "dunce",
  "futures-util",
  "libc",
+ "pocket-core",
  "serde_json",
  "sha2",
  "tempfile",
@@ -1324,6 +1325,8 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "fs2",
+ "libc",
+ "security-framework",
  "serde",
  "serde_json",
  "sha2",
@@ -1336,6 +1339,7 @@ dependencies = [
 name = "pocket-network"
 version = "0.6.6"
 dependencies = [
+ "libc",
  "serde",
  "windows-sys 0.61.2",
 ]

@@ -22,9 +22,9 @@ use tokio::{
 
 #[path = "native_host.rs"]
 pub mod host;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 pub mod desktop_ipc;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 pub(crate) mod desktop_catalog;
 
 #[derive(Debug, Clone)]
@@ -50,7 +50,7 @@ enum Outgoing {
 }
 #[derive(Clone)]
 pub struct Rpc {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     desktop_ipc: Option<Arc<desktop_ipc::Client>>,
     tx: mpsc::Sender<Outgoing>,
     response_tx: Option<mpsc::Sender<Outgoing>>,
@@ -201,7 +201,7 @@ impl Rpc {
         method: &str,
         params: Value,
     ) -> std::result::Result<Value, RpcFailure> {
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         if let Some(client)=&self.desktop_ipc {return Box::pin(client.call(id,method,params)).await;}
         if pocket_runtime_ipc::support::key(&id).is_none() {
             return Err(RpcFailure::Native(json!({"message":"Invalid operation ID"})));
@@ -218,7 +218,7 @@ impl Rpc {
             .map_err(|_| RpcFailure::Disconnected)?
     }
     pub async fn respond(&self, id: Value, response: Value) -> std::result::Result<(), RpcFailure> {
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         if let Some(client)=&self.desktop_ipc {return client.respond(id,response).await;}
         let (flushed, receiver)=oneshot::channel();
         self.response_tx.as_ref().unwrap_or(&self.tx)
@@ -231,7 +231,7 @@ impl Rpc {
 
     /// The broker calls this after storing Connected, so replay cannot race registration.
     pub fn activate_events(&self) {
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         if let Some(client)=&self.desktop_ipc {client.activate_events();}
         if let Some(start) = &self.host_event_start { start.notify_one(); }
     }
@@ -283,7 +283,7 @@ fn spawn(
             .await;
     });
     Rpc {
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         desktop_ipc: None,
         tx,
         response_tx: None,
@@ -381,9 +381,9 @@ pub async fn desktop(descriptor: &Path, events: mpsc::Sender<NativeEvent>) -> Re
 pub async fn cli(home: &Path, events: mpsc::Sender<NativeEvent>) -> Result<Connected> {
     let discovery = Discovery::for_home(home)?;
     let mut connection = codex_cli_adapter::connect(&discovery, Limits::default()).await?;
-    #[cfg(any(windows, target_os = "linux", target_os = "android"))]
+    #[cfg(any(windows, target_os = "linux", target_os = "android", target_os = "macos"))]
     let native_process = Some(NativeProcess::capture(connection.peer_process_id()?)?);
-    #[cfg(not(any(windows, target_os = "linux", target_os = "android")))]
+    #[cfg(not(any(windows, target_os = "linux", target_os = "android", target_os = "macos")))]
     let native_process: Option<NativeProcess> = None;
     connection.write(&json!({"id":"pocket-init","method":"initialize","params":{"clientInfo":{"name":"codex_pocket","title":"Codex Pocket","version":"0.1.0"},"capabilities":{"experimentalApi":true}}})).await?;
     let identity = tokio::time::timeout(Duration::from_secs(10), async {
@@ -484,7 +484,11 @@ pub(crate) fn native_binary(pid: u32) -> Result<PathBuf> {
     anyhow::ensure!(pid != 0, "Invalid process identity");
     Ok(std::fs::read_link(format!("/proc/{pid}/exe"))?)
 }
-#[cfg(not(any(windows, target_os = "linux", target_os = "android")))]
+#[cfg(target_os = "macos")]
+pub(crate) fn native_binary(pid: u32) -> Result<PathBuf> {
+    Ok(pocket_core::native_process::macos::inspect(pid)?.1)
+}
+#[cfg(not(any(windows, target_os = "linux", target_os = "android", target_os = "macos")))]
 pub(crate) fn native_binary(_pid: u32) -> Result<PathBuf> {
     bail!("Native executable identity unavailable")
 }

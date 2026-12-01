@@ -212,9 +212,9 @@ mod tests {
         j.to_generation = format!("{:x}", Sha256::digest(manifest));
         let bin = root.path().join("bin").join(&j.to_generation);
         storage::private_dir(&bin).unwrap();
-        std::fs::write(bin.join("windows-manifest.json"), manifest).unwrap();
+        std::fs::write(bin.join(crate::platform::MANIFEST), manifest).unwrap();
         let record = json!({"version":3,"installRoot":root.path(),"stateDirectory":j.state_directory,
-            "bridge":root.path().join("pocket-launcher.exe"),"generation":j.to_generation,"releaseHash":j.to_generation});
+            "bridge":root.path().join(crate::platform::file("pocket-launcher.exe")),"generation":j.to_generation,"releaseHash":j.to_generation});
         storage::atomic(&root.path().join("desktop-install.json"), &record).unwrap();
         save(&mut j, "empty_resuming").unwrap();
         let installation = Installation::open(root.path()).unwrap();

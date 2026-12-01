@@ -18,7 +18,11 @@ pub async fn registered_desktop() -> anyhow::Result<(PathBuf, String)> {
         ensure!(native.is_file(), "Registered native runtime missing");
         Ok((native,value["family"].as_str().context("Package family missing")?.to_owned()))
     }
-    #[cfg(not(windows))] { anyhow::bail!("Registered desktop discovery requires Windows") }
+    #[cfg(target_os = "macos")] {
+        let app = tokio::task::spawn_blocking(pocket_core::macos::codex_app).await??;
+        Ok((app.cli, "com.openai.codex".into()))
+    }
+    #[cfg(not(any(windows, target_os = "macos")))] { anyhow::bail!("Registered desktop discovery unavailable on this platform") }
 }
 fn package(path: &Path) -> Option<(String, Vec<u64>, String)> {
     let name = path.ancestors().find_map(|p| {

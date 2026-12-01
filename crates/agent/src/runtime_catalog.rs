@@ -15,8 +15,10 @@ pub fn installed(homes: &[PathBuf]) -> Value {
         _ => {
             let profile = crate::managed_runtime::discovery::from_environment().ok();
             let cli = crate::managed_runtime::discovery::cli_binary().is_some();
-            let packages = crate::managed_runtime::discovery::registered_codex_packages().ok();
-            let desktop = packages.as_ref().map(|p| !p.is_empty());
+            #[cfg(not(target_os = "macos"))]
+            let desktop = crate::managed_runtime::discovery::registered_codex_packages().ok().map(|p| !p.is_empty());
+            #[cfg(target_os = "macos")]
+            let desktop = pocket_core::macos::codex_app().ok().map(|_| true);
             let found = json!({"nativeInstalled":profile.is_some(),"cliInstalled":cli,"desktopInstalled":desktop});
             *cached = Some((std::time::Instant::now(), found.clone()));
             found

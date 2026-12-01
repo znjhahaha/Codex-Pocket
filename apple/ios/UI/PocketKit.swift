@@ -1,0 +1,120 @@
+import SwiftUI
+import UIKit
+
+enum PColor {
+    static func adaptive(_ light: UInt32, _ dark: UInt32) -> Color {
+        Color(uiColor: UIColor { trait in UIColor(rgb: trait.userInterfaceStyle == .dark ? dark : light) })
+    }
+    static let background = adaptive(0xFAFAFA, 0x19191B)
+    static let surface = adaptive(0xFFFFFF, 0x242426)
+    static let sunken = adaptive(0xF6F6F6, 0x252527)
+    static let fill = adaptive(0xF0F0F0, 0x303033)
+    static let ink = adaptive(0x242426, 0xEEEEF0)
+    static let muted = adaptive(0x67676C, 0xACACB3)
+    static let line = adaptive(0xE3E3E5, 0x39393D)
+    static let accent = adaptive(0x70568D, 0xC5AAE0)
+    static let accentSoft = adaptive(0xEDE8F5, 0x393044)
+    static let positive = adaptive(0x1F7A47, 0x7FD6A2)
+    static let danger = adaptive(0xB3261E, 0xF2B8B5)
+    static let warning = adaptive(0x96600A, 0xEFC06A)
+}
+extension UIColor {
+    convenience init(rgb: UInt32) { self.init(red: CGFloat((rgb >> 16) & 255) / 255, green: CGFloat((rgb >> 8) & 255) / 255, blue: CGFloat(rgb & 255) / 255, alpha: 1) }
+}
+
+struct PocketButtonStyle: ButtonStyle {
+    var primary = false
+    @Environment(\.accessibilityReduceMotion) private var reduce
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.isEnabled) private var enabled
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.font(.body.weight(.semibold)).padding(.horizontal, 16).padding(.vertical, 11)
+            .frame(minHeight: 44)
+            .foregroundStyle(primary ? PColor.surface : PColor.ink)
+            .background(primary ? PColor.ink : PColor.fill, in: Capsule())
+            .opacity(enabled ? 1 : 0.45)
+            .scaleEffect(configuration.isPressed && !reduce && contrast != .increased && !ProcessInfo.processInfo.isLowPowerModeEnabled ? 0.96 : 1)
+            .animation(reduce ? nil : .spring(response: 0.27, dampingFraction: 0.7), value: configuration.isPressed)
+    }
+}
+
+struct PSection<Content: View>: View {
+    var title: String?
+    @ViewBuilder var content: Content
+    init(_ title: String? = nil, @ViewBuilder content: () -> Content) { self.title = title; self.content = content() }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            if let title { Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(PColor.muted).padding(.horizontal, 4) }
+            VStack(alignment: .leading, spacing: 0) { content }.frame(maxWidth: .infinity, alignment: .leading)
+                .background(PColor.surface, in: RoundedRectangle(cornerRadius: 18))
+                .overlay(RoundedRectangle(cornerRadius: 18).stroke(PColor.line, lineWidth: 0.75))
+        }
+    }
+}
+struct PRow: View {
+    let title: String
+    var subtitle: String? = nil
+    var icon: String? = nil
+    var chevron = true
+    var body: some View {
+        HStack(spacing: 12) {
+            if let icon { Image(systemName: icon).font(.body).foregroundStyle(PColor.muted).frame(width: 22) }
+            VStack(alignment: .leading, spacing: 4) { Text(title).foregroundStyle(PColor.ink); if let subtitle, !subtitle.isEmpty { Text(subtitle).font(.footnote).foregroundStyle(PColor.muted).lineLimit(2) } }
+            Spacer(minLength: 4)
+            if chevron { Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(PColor.muted) }
+        }.padding(16).frame(minHeight: 52).contentShape(Rectangle())
+    }
+}
+struct PocketPage<Content: View>: View {
+    @ViewBuilder var content: Content
+    var body: some View { ScrollView { VStack(alignment: .leading, spacing: 22) { content }.padding(20).frame(maxWidth: 760) }.background(PColor.background) }
+}
+struct PocketEmpty: View {
+    let icon: String
+    let title: String
+    let detail: String
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) { Image(systemName: icon).font(.system(size: 36, weight: .light)).foregroundStyle(PColor.accent); Text(title).font(.title2.weight(.semibold)); Text(detail).font(.body).foregroundStyle(PColor.muted).fixedSize(horizontal: false, vertical: true) }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 28)
+    }
+}
+struct PocketMark: View {
+    var size: CGFloat = 60
+    var body: some View {
+        Canvas { context, canvas in
+            let scale = canvas.width / 72
+            context.scaleBy(x: scale, y: scale); context.translateBy(x: -18, y: -18)
+            let tile = Path(roundedRect: CGRect(x: 18, y: 18, width: 72, height: 72), cornerRadius: 19)
+            context.fill(tile, with: .linearGradient(Gradient(colors: [Color(uiColor: UIColor(rgb: 0x2E2547)), Color(uiColor: UIColor(rgb: 0x121017))]), startPoint: CGPoint(x: 20, y: 16), endPoint: CGPoint(x: 88, y: 92)))
+            var pocket = Path(); pocket.move(to: CGPoint(x: 32, y: 37)); pocket.addQuadCurve(to: CGPoint(x: 38, y: 31), control: CGPoint(x: 32, y: 31)); pocket.addLine(to: CGPoint(x: 70, y: 31)); pocket.addQuadCurve(to: CGPoint(x: 76, y: 37), control: CGPoint(x: 76, y: 31)); pocket.addLine(to: CGPoint(x: 76, y: 61)); pocket.addCurve(to: CGPoint(x: 69, y: 72), control1: CGPoint(x: 76, y: 66), control2: CGPoint(x: 73.4, y: 69.6)); pocket.addLine(to: CGPoint(x: 58, y: 78.2)); pocket.addQuadCurve(to: CGPoint(x: 50, y: 78.2), control: CGPoint(x: 54, y: 80.3)); pocket.addLine(to: CGPoint(x: 39, y: 72)); pocket.addCurve(to: CGPoint(x: 32, y: 61), control1: CGPoint(x: 34.6, y: 69.6), control2: CGPoint(x: 32, y: 66)); pocket.closeSubpath()
+            context.fill(pocket, with: .linearGradient(Gradient(colors: [.white, Color(uiColor: UIColor(rgb: 0xE4DDF2))]), startPoint: CGPoint(x: 54, y: 31), endPoint: CGPoint(x: 54, y: 79)))
+            var prompt = Path(); prompt.move(to: CGPoint(x: 44, y: 45)); prompt.addLine(to: CGPoint(x: 53, y: 53.5)); prompt.addLine(to: CGPoint(x: 44, y: 62))
+            context.stroke(prompt, with: .color(Color(uiColor: UIColor(rgb: 0x1B1724))), style: StrokeStyle(lineWidth: 5.2, lineCap: .round, lineJoin: .round))
+            var cursor = Path(); cursor.move(to: CGPoint(x: 57.5, y: 62)); cursor.addLine(to: CGPoint(x: 66, y: 62))
+            context.stroke(cursor, with: .color(Color(uiColor: UIColor(rgb: 0x8257D8))), style: StrokeStyle(lineWidth: 5.2, lineCap: .round))
+        }.frame(width: size, height: size).accessibilityLabel("Codex Pocket")
+    }
+}
+
+struct AssistantFace: View {
+    var lively = false
+    @Environment(\.accessibilityReduceMotion) private var reduce
+    @Environment(\.colorSchemeContrast) private var contrast
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !lively || reduce || contrast == .increased || ProcessInfo.processInfo.isLowPowerModeEnabled)) { context in
+            let phase = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 5)
+            let eye: CGFloat = lively && !reduce && contrast != .increased && !ProcessInfo.processInfo.isLowPowerModeEnabled && phase > 4.8 ? 1 : 5
+            ZStack {
+                RoundedRectangle(cornerRadius: 18).fill(PColor.accentSoft)
+                Path { p in p.move(to: CGPoint(x: 13, y: 43)); p.addLine(to: CGPoint(x: 12, y: 51)); p.addLine(to: CGPoint(x: 23, y: 44)) }.fill(PColor.accentSoft)
+                HStack(spacing: 12) { Capsule().frame(width: 5, height: eye); Capsule().frame(width: 5, height: eye) }.foregroundStyle(PColor.accent)
+            }.frame(width: 48, height: 44)
+        }.accessibilityHidden(true)
+    }
+}
+struct QuietWorking: View {
+    @Environment(\.accessibilityReduceMotion) private var reduce
+    var body: some View { if reduce || ProcessInfo.processInfo.isLowPowerModeEnabled { Image(systemName: "ellipsis").foregroundStyle(PColor.muted) } else { ProgressView().controlSize(.small).tint(PColor.muted) } }
+}
+extension View {
+    func pocketScreen() -> some View { self.background(PColor.background).foregroundStyle(PColor.ink).tint(PColor.accent) }
+}

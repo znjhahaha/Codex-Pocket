@@ -244,6 +244,13 @@ impl JsonRpcConnection<LocalStream> {
             .ok_or_else(|| io::ErrorKind::PermissionDenied.into())
     }
 }
+#[cfg(target_os = "macos")]
+impl JsonRpcConnection<LocalStream> {
+    pub fn peer_process_id(&self) -> io::Result<u32> {
+        use std::os::fd::AsFd;
+        pocket_core::native_process::macos::socket_peer(self.stream.get_ref().as_fd()).map(|p| p.pid)
+    }
+}
 impl<S: AsyncRead + AsyncWrite + Unpin> JsonRpcConnection<S> {
     /// Low-level constructor for an already authenticated, upgraded transport.
     /// Bypasses path/peer validation; normal integrations must use connect.

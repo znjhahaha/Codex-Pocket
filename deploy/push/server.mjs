@@ -3,6 +3,7 @@ import { timingSafeEqual, randomUUID } from 'node:crypto';
 import { mkdir, readFile, open, rename, rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { apnsSender, providerSender, validRegistration } from './apns.mjs';
 
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 const validUuid = value => typeof value === 'string' && uuid.test(value);
@@ -72,7 +73,7 @@ export async function createGateway({ secret, state, send, now = Date.now }) {
   if (!devices || Array.isArray(devices) || typeof devices !== 'object') throw new Error('invalid_registration_store');
   const canonicalDevices = {};
   for (const [id, device] of Object.entries(devices)) {
-    if (!validUuid(id) || !device || !validToken(device.token) || !Number.isFinite(device.expires) || canonicalDevices[id.toLowerCase()]) throw new Error('invalid_registration_store');
+    if (!validUuid(id) || !validRegistration(device) || !Number.isFinite(device.expires) || canonicalDevices[id.toLowerCase()]) throw new Error('invalid_registration_store');
     if (device.expires > now()) canonicalDevices[id.toLowerCase()] = device;
   }
   devices = canonicalDevices;
@@ -139,12 +140,14 @@ export async function createGateway({ secret, state, send, now = Date.now }) {
       let body;
       try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); }
       catch { return reply(400, { error: 'invalid_request' }); }
-      const keys = req.url === '/register' ? ['deviceId', 'token'] : req.url === '/send' ? ['deviceId', 'eventId'] : ['deviceId'];
+      const keys = req.url === '/register' ? ['deviceId', 'token', 'provider', 'environment'] : req.url === '/send' ? ['deviceId', 'eventId'] : ['deviceId'];
       if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some(k => !keys.includes(k)) || !validUuid(body.deviceId)) return reply(400, { error: 'invalid_request' });
       body.deviceId = body.deviceId.toLowerCase();
       if (req.url === '/register') {
-        if (!validToken(body.token)) return reply(400, { error: 'invalid_request' });
-        if (!await updateDevice(body.deviceId, { token: body.token, expires: now() + 30 * day })) return reply(409, { error: 'capacity' });
+        if (!validRegistration(body)) return reply(400, { error: 'invalid_request' });
+        const registration = {token:body.token,provider:body.provider??'huawei',expires:now()+30*day};
+        if (body.environment !== undefined) registration.environment=body.environment;
+        if (!await updateDevice(body.deviceId, registration)) return reply(409, { error: 'capacity' });
         return reply(200, { registered: true });
       }
       if (req.url === '/unregister') { await updateDevice(body.deviceId, null); return reply(200, { revoked: true }); }
@@ -163,7 +166,7 @@ export async function createGateway({ secret, state, send, now = Date.now }) {
       await persistSeen();
       // A concurrent revocation or token rotation wins while disk persistence is in flight.
       if (devices[body.deviceId] !== device || device.expires <= now()) return reply(404, { error: 'device_unavailable' });
-      await send(device.token, body.eventId);
+      await send(device.token, body.eventId, device);
       reservation.status = 'submitted';
       await persistSeen();
       return reply(202, { status: 'submitted' });
@@ -175,7 +178,12 @@ export async function createGateway({ secret, state, send, now = Date.now }) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   try {
-    const sender = huaweiSender({ appId: process.env.HUAWEI_APP_ID, appSecret: process.env.HUAWEI_APP_SECRET });
+    const huawei = process.env.HUAWEI_APP_ID || process.env.HUAWEI_APP_SECRET
+      ? huaweiSender({ appId: process.env.HUAWEI_APP_ID, appSecret: process.env.HUAWEI_APP_SECRET }) : undefined;
+    const apns = process.env.APNS_KEY_FILE || process.env.APNS_KEY_ID || process.env.APNS_TEAM_ID || process.env.APNS_TOPIC
+      ? apnsSender({keyId:process.env.APNS_KEY_ID,teamId:process.env.APNS_TEAM_ID,topic:process.env.APNS_TOPIC,privateKey:await readFile(process.env.APNS_KEY_FILE)}) : undefined;
+    if (!huawei && !apns) throw new Error('No push provider configured');
+    const sender = providerSender({huawei,apns});
     const server = await createGateway({ secret: process.env.POCKET_PUSH_SECRET, state: process.env.POCKET_PUSH_STATE || '/data', send: sender });
     server.listen(Number(process.env.PORT || 8788), process.env.HOST || '127.0.0.1', () => process.stdout.write('Codex Pocket push gateway ready\n'));
   } catch { process.stderr.write('Push gateway configuration or storage is unavailable\n'); process.exitCode = 1; }

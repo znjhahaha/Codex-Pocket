@@ -88,3 +88,23 @@ describe('native management evidence',()=>{
   expect(html).toContain('等待任务空闲');expect(html).toContain('1.2.3');expect(html).toContain('自动下载与更新');expect(html).not.toContain('更新已完成');
  });
 });
+
+
+describe('macOS Sparkle update evidence',()=>{
+ const render=(phase:string,runtimePhase?:string)=>renderToStaticMarkup(<UpdatesPanel status={{provider:'sparkle',phase,runtimePhase,automatic:true,downloadedBytes:0,totalBytes:0}} busy={false} onCheck={()=>{}} onAutomatic={()=>{}}/>);
+ it('keeps signed-app updating separate from the runtime handoff',()=>{
+  const html=render('idle','switching');
+  expect(html).toContain('当前 Codex 任务继续运行');
+  expect(html).not.toContain('重启并更新');expect(html).not.toContain('Windows');
+  expect(html).toContain('自动检查更新');
+ });
+ it('disables updating without a configured signed feed',()=>{
+  const html=render('unavailable');
+  expect(html).toContain('当前构建未配置签名更新来源');
+  expect(html.match(/disabled=""/g)).toHaveLength(2);
+ });
+ it('does not claim a successful handoff when background verification failed',()=>{
+  const html=render('failed','failed');
+  expect(html).toContain('后台切换未完成');expect(html).not.toContain('更新已完成');
+ });
+});

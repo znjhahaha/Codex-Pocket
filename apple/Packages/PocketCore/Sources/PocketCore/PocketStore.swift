@@ -1,0 +1,151 @@
+import Foundation
+import CSQLite
+
+public enum DeliveryState: String, Codable, Sendable { case waiting, submitted, accepted, rejected, unknown, cancelled
+    public var unresolved: Bool { self == .submitted || self == .unknown }
+}
+public struct OutboxEntry: Codable, Identifiable, Sendable {
+    public var id: String
+    public var computer: String
+    public var scope: String
+    public var method: String
+    public var params: JSON
+    public var draft: String
+    public var state: DeliveryState
+    public var created: Date
+    public var result: JSON?
+    public init(computer: String, scope: String, action: WireAction, draft: String = "", id: String = UUID().uuidString) {
+        self.id = id; self.computer = computer; self.scope = scope; method = action.method; params = action.params
+        self.draft = draft; state = .waiting; created = Date()
+    }
+}
+
+/// One SQLite connection per process, serialized by this actor. WAL coordinates app and extensions.
+public actor PocketStore {
+    private var database: OpaquePointer?
+    public let root: URL
+    public init(root: URL) throws {
+        self.root = root
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        var handle: OpaquePointer?
+        guard sqlite3_open_v2(root.appendingPathComponent("pocket.sqlite").path, &handle, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX, nil) == SQLITE_OK else {
+            if let handle { sqlite3_close(handle) }; throw PocketError.storage("open")
+        }
+        database = handle
+        sqlite3_busy_timeout(handle, 5000)
+        let schema = """
+        PRAGMA journal_mode=WAL;
+        PRAGMA synchronous=FULL;
+        CREATE TABLE IF NOT EXISTS records(bucket TEXT NOT NULL, key TEXT NOT NULL, value BLOB NOT NULL, PRIMARY KEY(bucket,key));
+        CREATE TABLE IF NOT EXISTS outbox(id TEXT PRIMARY KEY, computer TEXT NOT NULL, scope TEXT NOT NULL, state TEXT NOT NULL, value BLOB NOT NULL);
+        CREATE INDEX IF NOT EXISTS outbox_scope ON outbox(computer,scope,state);
+        CREATE TABLE IF NOT EXISTS notes(id INTEGER PRIMARY KEY AUTOINCREMENT, value BLOB NOT NULL);
+        PRAGMA user_version=1;
+        """
+        guard sqlite3_exec(handle, schema, nil, nil, nil) == SQLITE_OK else { sqlite3_close(handle); database = nil; throw PocketError.storage("schema") }
+    }
+    deinit { if let database { sqlite3_close(database) } }
+    private func statement(_ sql: String, _ args: [String] = []) throws -> OpaquePointer {
+        var result: OpaquePointer?
+        guard sqlite3_prepare_v2(database, sql, -1, &result, nil) == SQLITE_OK, let result else { throw PocketError.storage("prepare") }
+        for (index, value) in args.enumerated() {
+            let status = value.withCString { sqlite3_bind_text(result, Int32(index + 1), $0, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self)) }
+            if status != SQLITE_OK { sqlite3_finalize(result); throw PocketError.storage("bind") }
+        }
+        return result
+    }
+    private func execute(_ sql: String, _ args: [String] = []) throws {
+        let stmt = try statement(sql, args); defer { sqlite3_finalize(stmt) }
+        guard sqlite3_step(stmt) == SQLITE_DONE else { throw PocketError.storage("write") }
+    }
+    private func rows(_ sql: String, _ args: [String] = []) throws -> [Data] {
+        let stmt = try statement(sql, args); defer { sqlite3_finalize(stmt) }
+        var result: [Data] = []
+        while true {
+            let step = sqlite3_step(stmt)
+            if step == SQLITE_DONE { return result }
+            guard step == SQLITE_ROW, let ptr = sqlite3_column_blob(stmt, 0) else { throw PocketError.storage("read") }
+            result.append(Data(bytes: ptr, count: Int(sqlite3_column_bytes(stmt, 0))))
+        }
+    }
+    private func encode<T: Encodable>(_ value: T) throws -> String { String(decoding: try JSONEncoder().encode(value), as: UTF8.self) }
+    public func put<T: Encodable & Sendable>(_ value: T, bucket: String, key: String) throws {
+        try execute("INSERT INTO records(bucket,key,value) VALUES(?,?,?) ON CONFLICT(bucket,key) DO UPDATE SET value=excluded.value", [bucket, key, encode(value)])
+    }
+    public func get<T: Decodable & Sendable>(_ type: T.Type, bucket: String, key: String) throws -> T? {
+        try rows("SELECT value FROM records WHERE bucket=? AND key=?", [bucket, key]).first.map { try JSONDecoder().decode(type, from: $0) }
+    }
+    public func remove(bucket: String, key: String) throws { try execute("DELETE FROM records WHERE bucket=? AND key=?", [bucket, key]) }
+    public func enqueue(_ entry: OutboxEntry) throws {
+        try execute("INSERT INTO outbox(id,computer,scope,state,value) VALUES(?,?,?,?,?)", [entry.id, entry.computer, entry.scope, entry.state.rawValue, encode(entry)])
+    }
+    public func outbox(computer: String) throws -> [OutboxEntry] {
+        try rows("SELECT value FROM outbox WHERE computer=? ORDER BY rowid", [computer]).map { try JSONDecoder().decode(OutboxEntry.self, from: $0) }
+    }
+    public func entry(_ id: String) throws -> OutboxEntry? {
+        try rows("SELECT value FROM outbox WHERE id=?", [id]).first.map { try JSONDecoder().decode(OutboxEntry.self, from: $0) }
+    }
+    /// Claim commits before the transport sees any bytes. An app crash cannot restore it to waiting.
+    public func claim(_ id: String) throws -> OutboxEntry? {
+        try execute("BEGIN IMMEDIATE")
+        do {
+            guard var entry = try entry(id), entry.state == .waiting else { try execute("COMMIT"); return nil }
+            let blocked = try outbox(computer: entry.computer).contains { $0.id != id && $0.scope == entry.scope && $0.state.unresolved }
+            if blocked { try execute("COMMIT"); return nil }
+            entry.state = .submitted
+            try execute("UPDATE outbox SET state=?,value=? WHERE id=? AND state='waiting'", [entry.state.rawValue, encode(entry), id])
+            try execute("COMMIT"); return entry
+        } catch { try? execute("ROLLBACK"); throw error }
+    }
+    public func settle(_ id: String, state: DeliveryState, result: JSON? = nil) throws {
+        guard var entry = try entry(id) else { throw PocketError.storage("missing_command") }
+        // A late failure must never undo a confirmed result.
+        if entry.state == .accepted || entry.state == .rejected { return }
+        entry.state = state; entry.result = result
+        try execute("UPDATE outbox SET state=?,value=? WHERE id=?", [state.rawValue, encode(entry), id])
+    }
+    public func recoverInterrupted(computer: String) throws {
+        for entry in try outbox(computer: computer) where entry.state == .submitted { try settle(entry.id, state: .unknown) }
+    }
+    public func cancelWaiting(_ id: String) throws {
+        guard let entry = try entry(id), entry.state == .waiting else { throw PocketError.unavailable("这条消息已送出，不能从手机撤回。") }
+        try settle(id, state: .cancelled)
+    }
+    public func consumeDraft(scope: String, sent: String) throws {
+        try execute("BEGIN IMMEDIATE")
+        do {
+            if try get(String.self, bucket: "draft", key: scope) == sent { try remove(bucket: "draft", key: scope) }
+            try execute("COMMIT")
+        } catch { try? execute("ROLLBACK"); throw error }
+    }
+    public func createNote(body: String, now: Date = Date()) throws -> StashNote {
+        try execute("BEGIN IMMEDIATE")
+        do {
+            try execute("INSERT INTO notes(value) VALUES('{}')")
+            let note = StashNote(id: Int(sqlite3_last_insert_rowid(database)), body: body, created: now, updated: now)
+            try execute("UPDATE notes SET value=? WHERE id=?", [encode(note), String(note.id)])
+            try execute("COMMIT"); return note
+        } catch { try? execute("ROLLBACK"); throw error }
+    }
+    public func notes() throws -> [StashNote] { try rows("SELECT value FROM notes ORDER BY id DESC").map { try JSONDecoder().decode(StashNote.self, from: $0) } }
+    public func saveNote(_ note: StashNote) throws { try execute("UPDATE notes SET value=? WHERE id=?", [encode(note), String(note.id)]) }
+    public func deleteNote(_ id: Int) throws { try execute("DELETE FROM notes WHERE id=?", [String(id)]) }
+    public func addAttachment(noteID: Int, name: String, data: Data, isImage: Bool) throws -> String {
+        guard try notes().contains(where: { $0.id == noteID }), data.count <= 50 * 1024 * 1024 else { throw PocketError.storage("attachment") }
+        let ext = URL(fileURLWithPath: name).pathExtension.lowercased().filter { $0.isASCII && ($0.isLetter || $0.isNumber) }
+        let filename = UUID().uuidString.lowercased() + (ext.isEmpty ? "" : "." + String(ext.prefix(10)))
+        let relative = "\(noteID)/\(filename)"
+        let url = try assetURL(relative)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try data.write(to: url, options: .atomic)
+        let label = name.replacingOccurrences(of: "]", with: "").replacingOccurrences(of: "\n", with: " ")
+        return "\(isImage ? "!" : "")[\(label)](\(relative))"
+    }
+    public func assetURL(_ relative: String) throws -> URL {
+        guard relative.range(of: "^[0-9]{1,9}/[A-Za-z0-9._-]{1,80}$", options: .regularExpression) != nil else { throw PocketError.storage("asset_path") }
+        let base = root.appendingPathComponent("Stash", isDirectory: true).standardizedFileURL
+        let url = base.appendingPathComponent(relative).standardizedFileURL
+        guard url.path.hasPrefix(base.path + "/") else { throw PocketError.storage("asset_path") }
+        return url
+    }
+}

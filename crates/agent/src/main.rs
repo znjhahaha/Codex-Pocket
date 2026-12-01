@@ -123,7 +123,11 @@ impl Args {
         self.option("--state")
             .map(PathBuf::from)
             .unwrap_or_else(|| {
-                #[cfg(not(windows))]
+                #[cfg(target_os = "macos")]
+                {
+                    return pocket_core::macos::application_support().expect("macOS account home unavailable").join("CodexPocket/agent");
+                }
+                #[cfg(not(any(windows, target_os = "macos")))]
                 {
                     return std::env::var_os("XDG_STATE_HOME").map(PathBuf::from)
                         .filter(|p| p.is_absolute())

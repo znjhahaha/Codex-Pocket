@@ -24,12 +24,10 @@ use tokio::{
 
 pub fn try_lock(state: &Path) -> Result<Option<File>> {
     storage::private_directory(state)?;
-    let file = OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .read(true)
-        .write(true)
-        .open(state.join("agent.lock"))?;
+    let mut options=OpenOptions::new();
+    options.create(true).truncate(false).read(true).write(true);
+    #[cfg(target_os = "macos")] {use std::os::unix::fs::OpenOptionsExt;options.mode(0o600).custom_flags(libc::O_NOFOLLOW|libc::O_CLOEXEC);}
+    let file=options.open(state.join("agent.lock"))?;
     match fs2::FileExt::try_lock_exclusive(&file) {
         Ok(()) => Ok(Some(file)),
         Err(e)

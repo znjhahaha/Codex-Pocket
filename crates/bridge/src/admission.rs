@@ -9,6 +9,10 @@ use pocket_core::{
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
+fn platform_file(name: &str) -> &str {
+    if cfg!(target_os="macos") { name.strip_suffix(".exe").unwrap_or(name) } else { name }
+}
+
 pub struct Startup {
     pub installation: Installation,
     pub guard: StartupGuard,
@@ -72,7 +76,7 @@ pub fn installed_root(exe: &Path, explicit: Option<&Path>) -> Result<Option<(Pat
         .filter(|g| admission::valid_generation(g))
         .context("admission_generation_invalid")?;
     ensure!(
-        exe.file_name().is_some_and(|n| n == "pocket-bridge.exe"),
+        exe.file_name().is_some_and(|n| n == platform_file("pocket-bridge.exe")),
         "admission_bridge_name_invalid"
     );
     ensure!(
@@ -85,7 +89,7 @@ pub fn installed_root(exe: &Path, explicit: Option<&Path>) -> Result<Option<(Pat
         record["version"] == 3
             && record["installRoot"].as_str().map(Path::new) == Some(root)
             && record["bridge"].as_str().map(Path::new)
-                == Some(root.join("pocket-launcher.exe").as_path()),
+                == Some(root.join(platform_file("pocket-launcher.exe")).as_path()),
         "admission_installation_binding_invalid"
     );
     let state = Path::new(
@@ -95,11 +99,11 @@ pub fn installed_root(exe: &Path, explicit: Option<&Path>) -> Result<Option<(Pat
     );
     admission::validate_path(state)?;
     ensure!(
-        admission::file_sha256(&root.join("pocket-launcher.exe"))?
+        admission::file_sha256(&root.join(platform_file("pocket-launcher.exe")))?
             == record["launcherHash"].as_str().unwrap_or(""),
         "admission_launcher_changed"
     );
-    let manifest = exe.parent().unwrap().join("windows-manifest.json");
+    let manifest = exe.parent().unwrap().join(if cfg!(target_os="macos") {"runtime-manifest.json"} else {"windows-manifest.json"});
     ensure!(
         admission::file_sha256(&manifest)? == generation,
         "admission_generation_changed"
@@ -109,7 +113,7 @@ pub fn installed_root(exe: &Path, explicit: Option<&Path>) -> Result<Option<(Pat
         .as_array()
         .context("admission_manifest_invalid")?
         .iter()
-        .filter(|f| f["path"] == "pocket-bridge.exe")
+        .filter(|f| f["path"] == platform_file("pocket-bridge.exe"))
         .collect();
     ensure!(
         entries.len() == 1

@@ -2,6 +2,13 @@ use pocket_runtime_ipc::{Descriptor, Discovery, HostClient, PROTOCOL, load_descr
 use serde_json::{Value, json};
 use std::path::Path;
 
+fn tempdir() -> tempfile::TempDir {
+    #[cfg(target_os="macos")]
+    return tempfile::tempdir_in(std::fs::canonicalize(std::env::temp_dir()).unwrap()).unwrap();
+    #[cfg(not(target_os="macos"))]
+    tempfile::tempdir().unwrap()
+}
+
 fn descriptor(home: &Path) -> Descriptor {
     Descriptor {
         protocol: PROTOCOL,
@@ -29,7 +36,7 @@ fn write_descriptor(path: &Path, value: &Value) {
 
 #[test]
 fn descriptor_wire_shape_and_configuration_validation_survive_extraction() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = tempdir();
     let path = dir.path().join("host.json");
     let value = serde_json::to_value(descriptor(dir.path())).unwrap();
     assert_eq!(value["runtimeId"], "fixture-runtime");
@@ -39,13 +46,13 @@ fn descriptor_wire_shape_and_configuration_validation_survive_extraction() {
     assert_eq!(loaded.generation, "00000000-0000-0000-0000-000000000001");
     assert_eq!(loaded.protocol, 2);
     assert!(load_descriptor(Path::new("host.json"), dir.path()).is_err());
-    let other = tempfile::tempdir().unwrap();
+    let other = tempdir();
     assert!(load_descriptor(&path, other.path()).is_err());
 }
 
 #[test]
 fn invalid_descriptor_fields_fail_closed_without_echoing_input() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = tempdir();
     let path = dir.path().join("host.json");
     let value = serde_json::to_value(descriptor(dir.path())).unwrap();
     for (field, bad) in [
@@ -70,7 +77,7 @@ fn invalid_descriptor_fields_fail_closed_without_echoing_input() {
 
 #[tokio::test]
 async fn missing_discovery_and_unverifiable_identity_do_not_launch_anything() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = tempdir();
     let path = dir.path().join("host.json");
     assert!(matches!(
         HostClient::discover(&path, dir.path()).await.unwrap(),
@@ -86,10 +93,10 @@ async fn missing_discovery_and_unverifiable_identity_do_not_launch_anything() {
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
 }
 
-#[cfg(windows)]
+#[cfg(any(windows,target_os="macos"))]
 #[tokio::test]
 async fn reused_pid_creation_identity_is_rejected_before_connecting() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = tempdir();
     let identity = pocket_core::native_process::NativeProcess::capture(std::process::id()).unwrap();
     let mut value = descriptor(dir.path());
     value.pid = identity.pid;

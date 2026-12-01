@@ -93,7 +93,12 @@ pub fn interfaces() -> io::Result<Vec<Interface>> {
     Err(io::Error::other("adapter_inventory_changed_during_read"))
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(target_os = "macos")]
+pub use macos::interfaces;
+
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn interfaces() -> io::Result<Vec<Interface>> {
     Err(io::Error::new(io::ErrorKind::Unsupported, "native_adapter_inventory_unavailable"))
 }

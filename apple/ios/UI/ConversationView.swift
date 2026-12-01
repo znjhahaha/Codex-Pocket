@@ -1,0 +1,188 @@
+import SwiftUI
+import UniformTypeIdentifiers
+import PocketCore
+
+struct ConversationView: View {
+    @EnvironmentObject private var model: PocketModel
+    @State private var follow = true
+    @State private var controls = false
+    @State private var importing = false
+    @State private var references = false
+    @State private var rename = false
+    @State private var name = ""
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 22) {
+                    if !model.nextTurns.isNull { Button("更早的消息") { model.run("history") { try await model.loadHistory(older: true) } }.buttonStyle(PocketButtonStyle()) }
+                    if model.timeline.items.isEmpty, !model.historyLoading {
+                        if let failure = model.historyError { Text(failure).foregroundStyle(PColor.muted); Button("重新读取") { model.run("history") { try await model.loadHistory() } } }
+                        else { PocketEmpty(icon: "text.bubble", title: "从这里接着做", detail: "写下想法、问题，或发来一份材料。") }
+                    }
+                    ForEach(model.timeline.items) { item in TimelineRow(item: item).id(item.id) }
+                    if let edit = model.edit, !model.timeline.items.contains(where: { $0.id == edit.item.id }) { InlineEditView().id("message-edit") }
+                    ForEach(model.outbox.filter { $0.scope == model.selected?.id && $0.state.unresolved }) { entry in
+                        VStack(alignment: .leading, spacing: 6) { if !entry.draft.isEmpty { Text(entry.draft) }; Label("正在确认发送结果", systemImage: "clock").font(.footnote).foregroundStyle(PColor.muted) }.padding(14).background(PColor.sunken, in: RoundedRectangle(cornerRadius: 16))
+                    }
+                    ForEach(model.approvals.filter { $0.threadID == model.selected?.key.thread }) { ApprovalView(approval: $0) }
+                    if !model.queue.isEmpty { QueueView() }
+                    if model.timeline.activeTurn != nil { HStack(spacing: 8) { QuietWorking(); Text("正在处理").font(.footnote).foregroundStyle(PColor.muted) } }
+                    Color.clear.frame(height: 1).id("bottom").onAppear { follow = true }.onDisappear { follow = false }
+                }.padding(20).frame(maxWidth: 760)
+            }.background(PColor.background)
+                .onChange(of: model.timeline.items.last?.text) { _, _ in if follow { proxy.scrollTo("bottom", anchor: .bottom) } }
+                .onChange(of: model.timeline.items.count) { old, _ in if follow || old == 0 { proxy.scrollTo("bottom", anchor: .bottom) } }
+                .overlay(alignment: .bottomTrailing) {
+                    if !follow { Button { proxy.scrollTo("bottom", anchor: .bottom); follow = true } label: { Image(systemName: "arrow.down").padding(13).background(.regularMaterial, in: Circle()) }.padding(16).accessibilityLabel("回到最新消息") }
+                }
+        }.safeAreaInset(edge: .bottom, spacing: 0) { composer }
+            .navigationTitle(model.selected?.title ?? "对话").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        Button("模型与思考", systemImage: "slider.horizontal.3") { controls = true }
+                        if model.supports("thread/name/set") { Button("重命名", systemImage: "pencil") { name = model.selected?.title ?? ""; rename = true } }
+                        if let chat = model.selected, model.supports(chat.archived ? "thread/unarchive" : "thread/archive") { Button(chat.archived ? "取消归档" : "归档", systemImage: "archivebox") { model.run("archive") { try await model.archive(chat) } } }
+                        NavigationLink { SubagentsView() } label: { Label("子任务", systemImage: "person.2") }
+                        NavigationLink { WorkspaceView() } label: { Label("项目文件", systemImage: "folder") }
+                    } label: { Image(systemName: "ellipsis") }.accessibilityLabel("对话菜单")
+                }
+            }
+            .sheet(isPresented: $controls) { NavigationStack { ConversationControls() } }
+            .sheet(isPresented: $references) { NavigationStack { NoteReferencePicker { note in model.updateDraft(model.draft + (model.draft.isEmpty ? "" : " ") + note.marker); references = false } } }
+            .alert("重命名", isPresented: $rename) { TextField("名称", text: $name); Button("保存") { if let chat = model.selected { model.run("rename") { try await model.rename(chat, name: name) } } }; Button("取消", role: .cancel) {} }
+            .fileImporter(isPresented: $importing, allowedContentTypes: [.image, .plainText, .sourceCode, .json, .commaSeparatedText], allowsMultipleSelection: true) { result in model.run("attachment") { for url in try result.get() { try await model.addInputAttachment(url: url) } } }
+            .onDisappear { Task { await model.saveDrafts() } }
+    }
+    private var composer: some View {
+        VStack(spacing: 8) {
+            if !model.attachmentNames.isEmpty {
+                ScrollView(.horizontal) { HStack { ForEach(Array(model.attachmentNames.enumerated()), id: \.offset) { index, name in Button { model.attachmentNames.remove(at: index); model.attachmentInputs.remove(at: index) } label: { Label(name, systemImage: "xmark.circle").font(.caption).padding(8).background(PColor.fill, in: Capsule()) } } }.padding(.horizontal)
+            }
+            if model.draft.hasSuffix("#") { NoteSuggestions { note in model.updateDraft(String(model.draft.dropLast()) + note.marker) } }
+            HStack(alignment: .bottom, spacing: 6) {
+                Menu {
+                    Button("附加图片或文本", systemImage: "paperclip") { importing = true }
+                    Button("引用灵感", systemImage: "lightbulb") { references = true }
+                    Button("模型与思考", systemImage: "slider.horizontal.3") { controls = true }
+                } label: { Image(systemName: "plus").frame(width: 44, height: 44) }.accessibilityLabel("添加与设置")
+                ReferenceEditor(text: Binding(get: { model.draft }, set: model.updateDraft), placeholder: "给 Codex 发消息")
+                    .background(PColor.sunken, in: RoundedRectangle(cornerRadius: 18)).accessibilityIdentifier("conversation-composer")
+                VStack(spacing: 2) {
+                    if model.timeline.activeTurn != nil { Button { model.run("stop") { try await model.stopTurn() } } label: { Image(systemName: "stop.fill").frame(width: 44, height: 38) }.accessibilityLabel("停止") }
+                    Button { model.run("send") { try await model.send() } } label: { Image(systemName: model.timeline.activeTurn == nil ? "arrow.up.circle.fill" : "text.badge.plus").font(.system(size: 32)).frame(width: 44, height: 44) }.disabled(!model.canSend || (model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && model.attachmentInputs.isEmpty) || model.busy.contains("send")).accessibilityLabel(model.timeline.activeTurn == nil ? "发送" : "加入队列")
+                }
+            }.padding(.horizontal, 10)
+            if model.timeline.activeTurn != nil, !model.draft.isEmpty { Button("立即引导这一轮") { model.run("send") { try await model.send(steer: true) } }.font(.footnote).disabled(!model.canSend || !model.supports("turn/steer")) }
+        }.padding(.vertical, 8).background(.regularMaterial)
+    }
+}
+
+struct TimelineRow: View {
+    @EnvironmentObject private var model: PocketModel
+    let item: TimelineItem
+    @State private var expanded = false
+    var body: some View {
+        if model.edit?.item.id == item.id { InlineEditView() }
+        else if item.kind == "userMessage" {
+            HStack { Spacer(minLength: 30); VStack(alignment: .leading, spacing: 10) { ReferenceMessage(text: StashText.displayed(item.text)); ForEach(item.media, id: \.["mediaId"]) { RemoteMediaView(media: $0) } }.padding(15).background(PColor.fill, in: RoundedRectangle(cornerRadius: 21)) }
+                .contextMenu { Button("复制", systemImage: "doc.on.doc") { UIPasteboard.general.string = StashText.displayed(item.text) }; if model.supports("thread/edit/prepare") { Button("编辑", systemImage: "pencil") { model.run("prepare-edit") { try await model.prepareEdit(item) } }.disabled(model.timeline.activeTurn != nil) } }
+        } else if item.kind == "agentMessage" || item.kind == "plan" {
+            MarkdownView(text: item.text.replacingOccurrences(of: #"(?m)^::browser-complete\{[^\n]*\}\s*$"#, with: "", options: .regularExpression))
+                .contextMenu { Button("复制", systemImage: "doc.on.doc") { UIPasteboard.general.string = item.text } }
+        } else if !item.text.isEmpty || !item.diff.isEmpty || !item.media.isEmpty || item.kind == "mcpToolCall" {
+            DisclosureGroup(isExpanded: $expanded) {
+                VStack(alignment: .leading, spacing: 10) {
+                    if !item.diff.isEmpty { CodeBlock(text: item.diff, language: "diff") }
+                    else if !item.text.isEmpty { if item.kind == "commandExecution" { CodeBlock(text: item.text, language: "shell") } else { MarkdownView(text: item.text) } }
+                    ForEach(item.media, id: \.["mediaId"]) { RemoteMediaView(media: $0) }
+                }.padding(.top, 10)
+            } label: {
+                HStack(spacing: 9) { if !item.complete { QuietWorking() } else { Image(systemName: item.kind == "fileChange" ? "doc.text" : item.kind == "reasoning" ? "sparkle" : "terminal").font(.footnote) }; Text((item.raw["status"].string == "failed" ? "没成功 · " : "") + item.activityTitle).font(.subheadline) }.foregroundStyle(PColor.muted)
+            }.tint(PColor.muted)
+        }
+    }
+}
+struct InlineEditView: View {
+    @EnvironmentObject private var model: PocketModel
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(model.edit?.reverted == true ? "修改消息后重新发送" : "编辑这条消息").font(.caption).foregroundStyle(PColor.muted)
+            ReferenceEditor(text: Binding(get: { model.edit?.text ?? "" }, set: { model.edit?.text = $0; Task { try? await model.persistEdit() } }), placeholder: "编辑消息", minHeight: 90)
+            HStack { Button("取消") { model.run { try await model.cancelEdit() } }; Spacer(); Button("保存并发送") { model.run("edit-send") { try await model.submitEdit() } }.buttonStyle(PocketButtonStyle(primary: true)).disabled(model.unresolved || model.busy.contains("edit-send")) }
+        }.padding(16).background(PColor.accentSoft, in: RoundedRectangle(cornerRadius: 20))
+    }
+}
+struct ReferenceMessage: View {
+    @EnvironmentObject private var model: PocketModel
+    let text: String
+    @State private var note: StashNote?
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Text(text).textSelection(.enabled)
+            ForEach(StashText.markers(text), id: \.self) { id in
+                if let found = model.notes.first(where: { $0.id == id }) { Button { note = found } label: { Label(found.title, systemImage: "lightbulb").font(.subheadline).padding(8).background(PColor.accentSoft, in: Capsule()) } }
+            }
+        }.sheet(item: $note) { found in NavigationStack { StashEditorView(noteID: found.id) } }
+    }
+}
+
+struct QueueView: View {
+    @EnvironmentObject private var model: PocketModel
+    @State private var editing: JSON?
+    @State private var text = ""
+    var body: some View {
+        PSection("接下来") {
+            ForEach(model.queue, id: \.["id"]) { entry in
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(entry["input"].array.filter { $0["type"].string == "text" }.map { $0["text"].string }.joined(separator: "\n")).lineLimit(4)
+                    HStack {
+                        Button("编辑") { editing = entry; text = entry["input"].array.filter { $0["type"].string == "text" }.map { $0["text"].string }.joined(separator: "\n") }
+                        Menu {
+                            if model.timeline.activeTurn != nil, model.supports("turn/steer") { Button("立即引导") { model.run("queue") { try await model.steerQueued(entry["id"].string) } } }
+                            if model.supports("thread/queue/reorder") { Button("上移") { model.run("queue") { try await model.moveQueued(entry["id"].string, delta: -1) } }; Button("下移") { model.run("queue") { try await model.moveQueued(entry["id"].string, delta: 1) } } }
+                        } label: { Image(systemName: "arrow.up.arrow.down").frame(width: 44, height: 44) }
+                        Spacer(); Button("移除", role: .destructive) { model.run("queue") { try await model.queueAction("thread/queue/delete", id: entry["id"].string) } }
+                    }.font(.footnote)
+                }.padding(16)
+            }
+        }.sheet(isPresented: Binding(get: { editing != nil }, set: { if !$0 { editing = nil } })) {
+            NavigationStack { VStack { TextEditor(text: $text).padding(); Button("保存") { guard let editing else { return }; model.run("queue") { try await model.queueAction("thread/queue/update", id: editing["id"].string, text: text); self.editing = nil } }.buttonStyle(PocketButtonStyle(primary: true)).padding() }.navigationTitle("编辑排队消息") }
+        }
+    }
+}
+
+struct ConversationControls: View {
+    @EnvironmentObject private var model: PocketModel
+    @Environment(\.dismiss) private var dismiss
+    var body: some View {
+        PocketPage {
+            if model.capabilities.contains("thread/access/update"), let chat = model.selected {
+                PSection("会话运行方式") {
+                    let proof = model.access[chat.id] ?? [:]
+                    if !model.capabilities.contains("runtime.desktop.unavailable") { Button { changeMode("desktop", chat: chat) } label: { PRow(title: "跟随桌面", icon: proof["mode"].string == "desktop" ? "checkmark.circle" : "desktopcomputer", chevron: false) } }
+                    Button { changeMode("cli", chat: chat) } label: { PRow(title: "独立 CLI", icon: proof["mode"].string == "cli" ? "checkmark.circle" : "terminal", chevron: false) }
+                }
+            }
+            PSection("模型") {
+                if model.models.isEmpty { Text("电脑尚未提供模型目录。").foregroundStyle(PColor.muted).padding() }
+                ForEach(model.models) { item in Button { model.pendingSettings = true; model.settings.model = item.id; if !item.efforts.contains(model.settings.effort ?? "") { model.settings.effort = item.defaultEffort }; if !item.fast { model.settings.fast = false; model.settings.serviceTierKnown = true } } label: { PRow(title: item.name, subtitle: item.raw["description"].string, icon: model.settings.model == item.id ? "checkmark.circle" : "circle", chevron: false) } }
+            }
+            if let selected = model.models.first(where: { $0.id == model.settings.model }) {
+                PSection("思考强度") { ForEach(selected.efforts, id: \.self) { effort in Button { model.pendingSettings = true; model.settings.effort = effort; model.settings.effortKnown = true } label: { PRow(title: effort, icon: model.settings.effort == effort ? "checkmark.circle" : "circle", chevron: false) } } }
+                PSection {
+                    if model.modes.contains(where: { $0["mode"].string == "plan" }) { Toggle("Plan · 先做计划", isOn: Binding(get: { model.settings.plan }, set: { model.settings.plan = $0; model.settings.modeKnown = true; model.pendingSettings = true })).padding() }
+                    if selected.fast, model.selectedRuntime?.field("serviceTier", method: "thread/settings/update") == true { Toggle("Fast", isOn: Binding(get: { model.settings.fast }, set: { model.settings.fast = $0; model.settings.serviceTierKnown = true; model.pendingSettings = true })).padding() }
+                }
+            }
+        }.navigationTitle("模型与思考").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { Task { await model.saveDrafts() }; dismiss() } } }
+            .task { do { try await model.loadCatalog() } catch { model.error = PocketModel.friendly(error) } }
+    }
+    private func changeMode(_ mode: String, chat: Chat) {
+        model.run("access-mode") {
+            _ = try await model.mutate(WireAction("thread/access/update", ["runtimeId": .string(chat.runtimeID), "threadId": .string(chat.key.thread), "mode": .string(mode)]), scope: chat.id)
+            try await model.refreshAccess()
+        }
+    }
+}

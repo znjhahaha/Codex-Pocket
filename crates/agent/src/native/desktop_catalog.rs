@@ -37,7 +37,7 @@ mod tests {
     fn fixture() -> &'static Path {
         static BIN: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
         BIN.get_or_init(|| {
-            let dir = tempfile::tempdir().unwrap().keep();
+            let dir = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap().keep();
             let binary = dir.join("catalog-fixture.exe");
             let output = std::process::Command::new("rustc").arg("--edition=2024")
                 .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/native/catalog_fixture.rs"))
@@ -48,7 +48,7 @@ mod tests {
     }
     #[tokio::test]
     async fn catalog_child_reuses_same_profile_page_and_preserves_pagination() {
-        let home = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
         let params = json!({"limit":1});
         let first = read(fixture(),home.path(),"model/list",params.clone()).await.unwrap();
         let again = read(fixture(),home.path(),"model/list",params).await.unwrap();
@@ -60,7 +60,7 @@ mod tests {
         assert!(next["nextCursor"].is_null());
         let pid: u32 = std::fs::read_to_string(home.path().join("catalog-pid")).unwrap().parse().unwrap();
         assert!(NativeProcess::capture(pid).map_or(true,|p|p.terminated()),"query child must be reaped");
-        let other = tempfile::tempdir().unwrap();
+        let other = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
         read(fixture(),other.path(),"model/list",json!({"limit":1})).await.unwrap();
         assert!(other.path().join("catalog-methods").is_file(),"profiles cannot share cached results");
         assert!(read(fixture(),home.path(),"thread/resume",json!({"threadId":"t"})).await.is_err());
@@ -75,7 +75,7 @@ mod tests {
     }
     #[tokio::test]
     async fn catalog_child_timeout_reaps_only_its_query_process() {
-        let home=tempfile::tempdir().unwrap();
+        let home=tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
         std::fs::write(home.path().join("catalog-hang"),"").unwrap();
         let profile=crate::managed_runtime::SelectedProfile::new(home.path(),fixture()).unwrap();
         let result=query(&profile,"model/list",json!({}),tokio::time::Instant::now()+Duration::from_secs(1)).await;
@@ -117,10 +117,11 @@ pub(super) async fn read(binary:&Path,home:&Path,method:&str,params:Value)->Resu
 }
 
 async fn query(profile:&crate::managed_runtime::SelectedProfile,method:&str,params:Value,deadline:tokio::time::Instant)->Result<Value> {
-        let mut child=tokio::process::Command::new(profile.native_binary())
-            .arg("app-server").env("CODEX_HOME",profile.config_home()).env_remove("CODEX_CLI_PATH")
-            .creation_flags(0x08000000).kill_on_drop(true)
-            .stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn()?;
+        let mut command=tokio::process::Command::new(profile.native_binary());
+        command.arg("app-server").env("CODEX_HOME",profile.config_home()).env_remove("CODEX_CLI_PATH")
+            .kill_on_drop(true).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null());
+        #[cfg(windows)] command.creation_flags(0x08000000);
+        let mut child=command.spawn()?;
         let mut writer=child.stdin.take().context("Missing catalog input")?;
         let mut reader=BufReader::new(child.stdout.take().context("Missing catalog output")?);
         async fn request(writer:&mut tokio::process::ChildStdin,reader:&mut BufReader<tokio::process::ChildStdout>,id:&str,method:&str,params:Value)->Result<Value> {

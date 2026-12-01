@@ -8,6 +8,8 @@ mod operation_failures;
 mod test_support;
 mod deployment;
 mod firewall;
+#[cfg(target_os = "macos")]
+mod macos;
 use tauri::{Manager,Emitter,menu::{Menu,MenuItem},tray::{TrayIconBuilder,TrayIconEvent,MouseButton}};
 fn show(app:&tauri::AppHandle){
     if let Some(context)=app.try_state::<commands::Context>(){
@@ -22,6 +24,13 @@ fn main(){
       .plugin(tauri_plugin_single_instance::init(|app,args,_|{if !args.iter().any(|a|a=="--background"){show(app)}}))
       .setup(|app|{
         let args:Vec<_>=std::env::args_os().collect();
+        #[cfg(target_os = "macos")]
+        let preparation = pocket_desktop_runtime::macos::prepare();
+        #[cfg(target_os = "macos")]
+        {
+            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+            macos::start_updater();
+        }
         let root=pocket_desktop_runtime::storage::local_app_data()?.join("CodexPocket");
         let explicit=args.iter().position(|a|a=="--state").and_then(|i|args.get(i+1)).map(std::path::PathBuf::from);
         // Even an invalid/redirected installation must open the diagnostic UI.
@@ -39,6 +48,15 @@ fn main(){
             let _=window.set_effects(EffectsBuilder::new().effect(Effect::Acrylic).color((27,43,37,130).into()).build());
         }
         let context=commands::Context::new(state,bin);
+        #[cfg(target_os = "macos")]
+        {
+            if let Err(error) = preparation {
+                *context.preparation_error.lock().unwrap() = Some(commands::fail("installation", error));
+            } else if args.iter().any(|a| a == "--background") {
+                let context = context.clone();
+                tauri::async_runtime::spawn_blocking(move || commands::manual_open(&context));
+            }
+        }
         app.manage(context.clone());
         let open=MenuItem::with_id(app,"open","打开 Codex Pocket",true,None::<&str>)?;
         let codex=MenuItem::with_id(app,"codex","打开 Codex",true,None::<&str>)?;
@@ -54,7 +72,9 @@ fn main(){
             let _=tray.set_tooltip(Some(commands::tray_status(&context)));
             if let Ok(_guard)=context.operation.try_lock(){
                 let visible=application.get_webview_window("main").and_then(|w|w.is_visible().ok()).unwrap_or(false);
+                #[cfg(not(target_os = "macos"))]
                 if pocket_desktop_runtime::ui_update::request(&root,&context.state,visible).unwrap_or(false){application.exit(0);break}
+                #[cfg(target_os = "macos")] let _=visible;
             }
             std::thread::sleep(std::time::Duration::from_secs(5));
         });

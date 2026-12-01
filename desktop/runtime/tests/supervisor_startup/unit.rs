@@ -49,6 +49,7 @@ fn tray_verification_failure_does_not_block_background_or_change_pause() {
     );
 }
 
+#[cfg(windows)]
 #[test]
 fn tray_spawn_failure_is_bounded_and_preserves_os_error() {
     let (_dir, agent, state) = tray_fixture(true);

@@ -119,3 +119,12 @@ Desktop.ini
 !/docs/IMPLEMENTATION-20261117.md
 !/docs/IMPLEMENTATION-20261117-ASSISTANT.md
 !/docs/RC-20261121-STATUS.md
+
+# Apple build products (XcodeGen and the transport script recreate these)
+!/apple/RuntimeBundles/linux-runtime.zip
+/apple/Transport/Generated/
+/apple/Transport/PocketWire.xcframework/
+/apple/ios/Resources/LinuxRuntimes/
+/apple/*.xcodeproj/
+**/.build/
+**/DerivedData/

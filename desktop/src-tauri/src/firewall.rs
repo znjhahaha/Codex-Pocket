@@ -40,6 +40,17 @@ try {
 
 #[tauri::command]
 pub async fn allow_lan_firewall(context:State<'_,Context>)->Result<Value,OperationError>{
+    #[cfg(target_os = "macos")]
+    {
+        let _=context;
+        return tauri::async_runtime::spawn_blocking(||{
+            let mut open=Command::new("/usr/bin/open");open.arg("x-apple.systempreferences:com.apple.preference.security?Firewall");
+            process::run_bounded(open,10).map_err(|e|fail("firewall",e))?;
+            Ok(json!({"configured":false,"openedSettings":true}))
+        }).await.map_err(join_error)?;
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
     let c=context.inner().clone();tauri::async_runtime::spawn_blocking(move||{
         let _operation=c.operation.try_lock().map_err(|_|OperationError::new("desktop","operation_busy",true))?;
         preflight(&c)?;
@@ -58,9 +69,10 @@ pub async fn allow_lan_firewall(context:State<'_,Context>)->Result<Value,Operati
         process::run_bounded(command,90).map_err(|_|OperationError{code:"firewall_not_configured".into(),stage:"firewall".into(),message:"防火墙未配置：授权已取消、等待超时或规则创建失败。可重试；不会改动公共网络规则。".into(),..OperationError::new("firewall","firewall_not_configured",true)})?;
         Ok(json!({"configured":true,"bind":bind,"profile":"Private","remoteAddress":"LocalSubnet"}))
     }).await.map_err(join_error)?
+    }
 }
 
-#[cfg(test)]mod tests{
+#[cfg(all(test,windows))]mod tests{
     use super::*;
     #[test]fn rule_is_limited_to_verified_program_port_address_and_private_subnet(){
         let script=rule_script(Path::new("C:/Pocket O'Brien/pocket-agent.exe"),&"a".repeat(64),"192.168.1.7:17891","fixture-computer").unwrap();

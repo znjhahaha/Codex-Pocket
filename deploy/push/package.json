@@ -3,6 +3,6 @@
   "private": true,
   "version": "0.2.0",
   "type": "module",
-  "scripts": { "start": "node server.mjs", "test": "node --test gateway.test.mjs" },
+  "scripts": { "start": "node server.mjs", "test": "node --test gateway.test.mjs apns.test.mjs" },
   "engines": { "node": ">=22" }
 }

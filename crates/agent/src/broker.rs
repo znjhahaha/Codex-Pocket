@@ -1810,7 +1810,7 @@ fn push_event(event: &Value) -> bool {
 }
 fn validate_push(method: &str, p: &Value) -> Result<()> {
     let fields: &[&str] = match method {
-        "push/register" => &["token", "commandId"],
+        "push/register" => &["token", "commandId", "provider", "environment"],
         "push/unregister" => &["commandId"],
         "push/presence" => &["foreground", "threadId"],
         "push/resolve" => &["eventId"],
@@ -1838,6 +1838,15 @@ fn validate_push(method: &str, p: &Value) -> Result<()> {
             anyhow::anyhow!("Invalid push request"),
             Code::InvalidParams,
         ));
+    }
+    if method == "push/register" {
+        for name in ["provider", "environment"] {
+            if p.get(name).is_some_and(|value| !value.is_string()) {
+                return Err(classify(anyhow::anyhow!("Invalid push request"), Code::InvalidParams));
+            }
+        }
+        crate::push::registration_payload("00000000-0000-0000-0000-000000000001", p["token"].as_str().unwrap_or_default(), p["provider"].as_str(), p["environment"].as_str())
+            .map_err(|e| classify(e, Code::InvalidParams))?;
     }
     Ok(())
 }
@@ -2403,6 +2412,7 @@ impl Broker {
                 "assistant/project/read",
                 stash_ai::CAPABILITY,
                 "push/status",
+                "push.apns.v1",
                 "push/register",
                 "push/unregister",
                 "push/presence",
@@ -2411,11 +2421,15 @@ impl Broker {
             .into_iter()
             .map(str::to_owned),
         );
-        #[cfg(any(windows, target_os = "linux"))]
+        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
         capabilities.insert("runtime.ensure.cli".to_owned());
-        // Only Windows has a desktop Codex for a session to follow.
-        #[cfg(not(windows))]
+        // macOS keeps the desktop choice even when private follower IPC is gated.
+        #[cfg(not(any(windows, target_os = "macos")))]
         capabilities.insert("runtime.desktop.unavailable".to_owned());
+        #[cfg(target_os = "macos")]
+        if std::env::var_os("POCKET_CODEX_IPC_SOCKET").is_none() {
+            capabilities.insert("runtime.desktop.protocol_unverified".to_owned());
+        }
         let routes=crate::config::routes::snapshot(&self.config,&self.state_dir);
         json!({"protocol":1,"computerId":self.config.computer_id,"computerName":self.config.computer_name,"helperVersion":env!("CARGO_PKG_VERSION"),"routes":routes["routes"],"routePolicy":routes["policy"],"capabilities":capabilities,"runtimes":self.public_runtime_values(&s)})
     }
@@ -3897,7 +3911,7 @@ impl Broker {
             "thread/permissions/update" => self.update_permissions(device, &p).await,
             "push/register" => self
                 .push
-                .register(device, field(&p, "token")?)
+                .register_provider(device, field(&p, "token")?, p["provider"].as_str(), p["environment"].as_str())
                 .await
                 .map_err(|e| classify(e, Code::Unknown)),
             "push/unregister" => self
@@ -5328,6 +5342,16 @@ mod tests {
                 .await
                 .is_err()
         );
+    }
+    #[test]
+    fn v02_push_registration_validates_provider_before_dispatch() {
+        assert!(validate_push("push/register", &json!({"token":"legacy","commandId":"once"})).is_ok());
+        assert!(validate_push("push/register", &json!({"token":"ab".repeat(32),"commandId":"once","provider":"apns","environment":"production"})).is_ok());
+        for extra in [json!({"provider":null}),json!({"provider":"apns"}),json!({"provider":"apns","environment":"development"}),json!({"provider":"huawei","environment":"sandbox"}),json!({"provider":4}),json!({"environment":false})] {
+            let mut request=json!({"token":"ab".repeat(32),"commandId":"once"});
+            request.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            assert!(validate_push("push/register", &request).is_err());
+        }
     }
     #[tokio::test]
     async fn v02_references_filter_disabled_and_foreign_catalog_entries() {

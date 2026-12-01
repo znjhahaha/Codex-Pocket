@@ -21,11 +21,11 @@ pub(super) enum AccessMode {
     Cli,
 }
 impl Default for AccessMode {
-    fn default() -> Self { Self::Desktop.offered(cfg!(windows)) }
+    fn default() -> Self { Self::Desktop.offered(cfg!(any(windows,target_os="macos"))) }
 }
 impl AccessMode {
-    /// Only Windows has a desktop Codex for a session to follow; elsewhere a session is the CLI's,
-    /// whatever was remembered.
+    /// Windows and macOS retain an explicit desktop choice even when its owner
+    /// is unavailable. Platforms without the desktop offer the CLI.
     fn offered(self, desktop: bool) -> Self { if desktop { self } else { Self::Cli } }
     fn parse(value: &Value) -> Result<Self> {
         match value.as_str() {
@@ -201,7 +201,7 @@ pub(super) fn validate(method: &str, params: &Value) -> Result<()> {
 impl Broker {
     pub(crate) async fn access_preferences(&self) -> Value {
         let access = self.access.lock().await;
-        json!({"defaultMode":access.default_mode.offered(cfg!(windows)),"revision":access.revision})
+        json!({"defaultMode":access.default_mode.offered(cfg!(any(windows,target_os="macos"))),"revision":access.revision})
     }
 
     pub(crate) async fn update_access_preferences(&self, p: &Value) -> Result<Value> {
@@ -298,7 +298,7 @@ impl Broker {
         let mode = match owner_source.as_deref() {
             Some("cli") => AccessMode::Cli,
             Some("desktop") => AccessMode::Desktop,
-            _ => access.modes.get(&key).copied().unwrap_or(access.default_mode).offered(cfg!(windows)),
+            _ => access.modes.get(&key).copied().unwrap_or(access.default_mode).offered(cfg!(any(windows,target_os="macos"))),
         };
         let owner_id = owner.as_ref().ok().map(|o| o.runtime_id.as_str());
         let conflict = matches!(
@@ -386,9 +386,9 @@ impl Broker {
             let id = self.ensure_device_runtime().await.map_err(|err| classify(err, Code::RuntimeUnavailable))?;
             return Ok(json!({"phase":"ready","runtimeId":id,"configStoreId":store,"source":"cli"}));
         }
-        #[cfg(not(any(windows, target_os = "linux")))]
+        #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
         return Err(classify(anyhow::anyhow!("No connected Codex CLI"), Code::RuntimeOffline));
-        #[cfg(any(windows, target_os = "linux"))]
+        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
         {
             let profile = tokio::task::spawn_blocking(move || {
                 crate::managed_runtime::discovery::for_cli_home(&home)
@@ -454,7 +454,15 @@ impl Broker {
             *launched = Some(storage::now());
             Ok(())
         }
-        #[cfg(not(windows))]
+        #[cfg(target_os = "macos")]
+        {
+            let app = tokio::task::spawn_blocking(pocket_core::macos::codex_app).await??;
+            let status = tokio::process::Command::new("/usr/bin/open").arg("-a").arg(app.bundle).status().await?;
+            anyhow::ensure!(status.success(), "macos_desktop_launch_failed");
+            *launched = Some(storage::now());
+            Ok(())
+        }
+        #[cfg(not(any(windows, target_os = "macos")))]
         {
             let _ = &mut launched;
             Err(classify(
@@ -1723,7 +1731,7 @@ mod tests {
             .request("phone", "session/preferences/read", json!({}))
             .await
             .unwrap();
-        assert_eq!(initial["defaultMode"], if cfg!(windows) { "desktop" } else { "cli" });
+        assert_eq!(initial["defaultMode"], if cfg!(any(windows,target_os="macos")) { "desktop" } else { "cli" });
         let params = json!({"commandId":"pref","mode":"cli","knownRevision":initial["revision"]});
         let first = b
             .request("phone", "session/preferences/update", params.clone())
@@ -1849,7 +1857,7 @@ mod tests {
         assert_eq!(AccessMode::Desktop.offered(true), AccessMode::Desktop);
         assert_eq!(AccessMode::Desktop.offered(false), AccessMode::Cli);
         assert_eq!(AccessMode::Cli.offered(true), AccessMode::Cli);
-        assert_eq!(AccessMode::default(), if cfg!(windows) { AccessMode::Desktop } else { AccessMode::Cli });
+        assert_eq!(AccessMode::default(), if cfg!(any(windows,target_os="macos")) { AccessMode::Desktop } else { AccessMode::Cli });
     }
     #[test]
     fn default_is_desktop_and_watch_is_explicit() {

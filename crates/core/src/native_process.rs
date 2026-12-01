@@ -86,7 +86,13 @@ mod platform {
 #[path = "native_process_linux.rs"]
 mod platform;
 
-#[cfg(not(any(windows, target_os = "linux", target_os = "android")))]
+#[cfg(target_os = "macos")]
+#[path = "native_process_macos.rs"]
+pub mod macos;
+#[cfg(target_os = "macos")]
+use macos as platform;
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "android", target_os = "macos")))]
 mod platform {
     pub fn capture(_: u32) -> std::io::Result<super::NativeProcess> {
         Err(std::io::ErrorKind::Unsupported.into())
@@ -99,6 +105,10 @@ mod platform {
 #[cfg(all(test, windows))]
 #[path = "native_process_linux.rs"]
 mod linux_format_tests;
+
+#[cfg(all(test, not(target_os = "macos")))]
+#[path = "native_process_macos.rs"]
+mod macos_format_tests;
 
 #[cfg(all(test, windows))]
 mod tests {

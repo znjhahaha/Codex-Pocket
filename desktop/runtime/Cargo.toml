@@ -24,6 +24,10 @@ pocket-core = {path="../../crates/core"}
 pocket-runtime-ipc = {path="../../crates/runtime-ipc"}
 tokio = {version="1",features=["rt","net","time","io-util"]}
 
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
+security-framework = "3"
+
 [dev-dependencies]
 zip = {version="8.6.0",default-features=false,features=["deflate"]}
 

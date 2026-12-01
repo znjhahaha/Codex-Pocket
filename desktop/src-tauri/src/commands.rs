@@ -15,13 +15,14 @@ pub struct Context {
     pub control_start_request:Arc<Mutex<Option<Instant>>>,
     pub control_start_error:Arc<Mutex<Option<OperationError>>>,
     pub background_recovery:Arc<Mutex<crate::background_recovery::BackgroundRecovery>>,
+    pub preparation_error:Arc<Mutex<Option<OperationError>>>,
 }
 #[derive(Default)]
 pub struct StartupCache {
     enabled:Option<bool>,failure:Option<OperationError>,checked_at:Option<Instant>,in_flight:bool,
 }
 impl Context {
-    pub fn new(state:PathBuf,bin:PathBuf)->Self{Self{state,bin,operation:Arc::new(Mutex::new(())),startup_cache:Arc::new(Mutex::new(StartupCache::default())),action_failures:Arc::new(Mutex::new(Vec::new())),control_start_request:Arc::new(Mutex::new(None)),control_start_error:Arc::new(Mutex::new(None)),background_recovery:Arc::new(Mutex::new(Default::default()))}}
+    pub fn new(state:PathBuf,bin:PathBuf)->Self{Self{state,bin,operation:Arc::new(Mutex::new(())),startup_cache:Arc::new(Mutex::new(StartupCache::default())),action_failures:Arc::new(Mutex::new(Vec::new())),control_start_request:Arc::new(Mutex::new(None)),control_start_error:Arc::new(Mutex::new(None)),background_recovery:Arc::new(Mutex::new(Default::default())),preparation_error:Arc::new(Mutex::new(None))}}
 }
 pub(crate) fn fail(stage:&str,error:anyhow::Error)->OperationError{OperationError::from_error(stage,&error)}
 pub(crate) fn join_error(_:impl std::fmt::Display)->OperationError{OperationError::new("desktop","unavailable",true)}
@@ -40,6 +41,7 @@ fn core_preflight(c:&Context)->Result<(),OperationError>{
 }
 pub(crate) fn preflight(c:&Context)->Result<(),OperationError>{
     core_preflight(c)?;
+    #[cfg(not(target_os = "macos"))]
     for name in ["windows-startup.ps1","windows-common.ps1"]{launcher::verified_exe(&c.bin,name).map_err(|e|fail("installation",e))?;}
     Ok(())
 }
@@ -48,11 +50,16 @@ fn devices(c:&Context)->anyhow::Result<Vec<Value>>{
     Ok(result["data"].as_array().unwrap_or(&vec![]).iter().map(|d|json!({"id":d["id"],"name":d["name"],"createdAt":d["createdAt"]})).collect())
 }
 fn startup(c:&Context,action:&str)->anyhow::Result<Value>{
+    #[cfg(target_os = "macos")]
+    {let _=c;return pocket_desktop_runtime::macos::login(action);}
+    #[cfg(not(target_os = "macos"))]
+    {
     launcher::verified_exe(&c.bin,"windows-common.ps1")?;
     let script=launcher::verified_exe(&c.bin,"windows-startup.ps1")?;
     let mut cmd=Command::new(storage::powershell());
     cmd.args(["-NoProfile","-NonInteractive","-ExecutionPolicy","Bypass","-File"]).arg(script).args(["-Action",action]);
     Ok(serde_json::from_slice(&process::run_bounded(cmd,15)?)?)
+    }
 }
 // Dashboard, tray and diagnostic export only read evidence. Expiry removes a
 // claim of current state; it never schedules another PowerShell child.
@@ -136,8 +143,10 @@ fn read_required_config(state:&Path)->Result<Value,OperationError>{
             };
             let mut error=OperationError::new("state_read",code,false);error.os_code=os;
             error.message=match code {
+                "state_config_missing" if cfg!(target_os="macos")=>"未找到必需的本机配置。请从应用程序重新打开 Pocket 并查看安装诊断。",
                 "state_config_missing"=>"未找到必需的本机配置。请从开始菜单重新打开 Pocket 并查看安装诊断。",
                 "state_config_invalid"=>"必需的本机配置格式无效。请查看安装诊断；现有配置未被覆盖。",
+                "state_config_permission_denied" if cfg!(target_os="macos")=>"当前用户无法读取必需的本机配置。请检查安装与当前 macOS 用户。",
                 "state_config_permission_denied"=>"当前用户无法读取必需的本机配置。请检查安装与当前 Windows 用户。",
                 _=>"无法读取必需的本机配置。请查看安装诊断；尚未进入线路连接阶段。",
             }.into();Err(error)
@@ -150,6 +159,7 @@ fn optional_state<T:serde::de::DeserializeOwned>(path:&Path)->anyhow::Result<Opt
 fn snapshot(c:&Context)->Value{
     let current=current_context(c);let c=&current;
     let mut issues=Vec::<OperationError>::new();
+    if let Ok(error)=c.preparation_error.lock(){if let Some(error)=error.as_ref(){issues.push(error.clone());}}
     let consistent=match preflight(c){Ok(())=>true,Err(e)=>{issues.push(e);false}};
     let mut config=Value::Null;let mut status=Value::Null;let mut supervisor=json!(supervisor::Status::default());
     let mut desired=storage::Desired::default();let mut paired=Vec::new();let mut startup_on=None;
@@ -166,7 +176,7 @@ fn snapshot(c:&Context)->Value{
     let mut routes=if status.is_object(){json!({"routes":status["routes"],"routeStatus":status["routeStatus"],"routePreferences":status["routePreferences"],"policy":status["policy"]})}else{Value::Null};
     if status.is_object(){if let Ok(catalog)=process::local_control(&c.state,"routes/read",json!({})){routes["routePreferences"]=catalog["routePreferences"].clone();}}
     let installed_generation=pocket_desktop_runtime::installation::generation(&c.bin).unwrap_or_default();
-    let installed_version=storage::read::<Value>(&c.bin.join("windows-manifest.json")).ok().and_then(|v|v["version"].as_str().map(str::to_owned)).unwrap_or_default();
+    let installed_version=storage::read::<Value>(&c.bin.join(pocket_desktop_runtime::platform::MANIFEST)).ok().and_then(|v|v["version"].as_str().map(str::to_owned)).unwrap_or_default();
     let mut installation=pocket_desktop_runtime::installation::report(&installed_generation,&installed_version,
         &pocket_desktop_runtime::installation::RuntimeStamp::current(),&supervisor["runtime"],&status["helperRuntime"],consistent);
     // A former launch failure is historical once the installed helper is actually
@@ -174,7 +184,8 @@ fn snapshot(c:&Context)->Value{
     // must not dismiss it. The persisted operation history remains available.
     project_control_start_error(c,consistent&&installation["helper"]["runningVerified"]==true&&installation["helper"]["state"]=="current"
         &&connection::fresh(status["updatedAt"].as_u64().unwrap_or(0),storage::now()),&mut issues);
-    installation["optionalIntegrations"]=match storage::local_app_data() {
+    #[cfg(not(target_os = "macos"))]
+    { installation["optionalIntegrations"]=match storage::local_app_data() {
         Ok(root)=>crate::installed_integrations::read_status(&root.join("CodexPocket"),&c.bin,&c.state,consistent),
         Err(_)=>crate::installed_integrations::public_status(&Value::Null),
     };
@@ -183,6 +194,9 @@ fn snapshot(c:&Context)->Value{
         // installer protocol or Task Scheduler is available on this machine.
         installation["optionalIntegrations"]["repairCheckAvailable"]=json!(crate::installed_integrations::repair_check_available(&c.bin,&installed_generation));
     }
+    }
+    #[cfg(target_os = "macos")]
+    { installation["optionalIntegrations"]=Value::Null; }
     if consistent {
         match supervisor::upgrade::read_status(&c.state) {
             Ok(value)=>installation["upgrade"]=public_upgrade(&json!(value)),
@@ -214,7 +228,12 @@ fn snapshot(c:&Context)->Value{
         installation["restartRequired"] = json!(["helper", "supervisor"].iter()
             .any(|role| installation[*role]["state"] == "restart_required"));
     }
+    #[cfg(not(target_os = "macos"))]
     let mut updates = if consistent { pocket_desktop_runtime::updates::public_status(&c.state) } else { Value::Null };
+    #[cfg(target_os = "macos")]
+    let mut updates = if consistent { pocket_desktop_runtime::macos::public_status(&c.state) } else { Value::Null };
+    #[cfg(target_os = "macos")]
+    if updates.is_object(){let(available,automatic)=crate::macos::status();updates["automatic"]=json!(automatic);if !available{updates["phase"]=json!("unavailable");}}
     if authoritative && updates["phase"] == "waiting_idle" {
         updates["waitReason"] = json!(pocket_desktop_runtime::diagnostics::update_wait_reason(&status, storage::now()));
     }
@@ -224,7 +243,7 @@ fn snapshot(c:&Context)->Value{
     let processes:Vec<_>=status["runtimes"].as_array().unwrap_or(&vec![]).iter().map(|r|json!({"name":r["source"].as_str().unwrap_or("Codex"),"role":r["role"]["kind"],"state":if authoritative&&r["online"]==true{"在线"}else{"未核验"},"version":r["version"],"bridgeVersion":r["bridgeVersion"],"helperVersion":r["helperVersion"],"bridgeUpdatePending":r["bridgeUpdatePending"]})).collect();
     let relay=config["relayUrl"].as_str().or(config["relay_url"].as_str()).unwrap_or("");
     let host=relay.split("://").nth(1).unwrap_or("").split('/').next().unwrap_or("").split('@').next_back().unwrap_or("").split('?').next().unwrap_or("");
-    json!({"computerName":config["computerName"].as_str().or(config["computer_name"].as_str()).unwrap_or("此电脑"),"desired":desired.enabled,"supervisor":supervisor,"startupStatus":if consistent{startup_cache_status(c)}else{"unknown"},
+    json!({"platform":std::env::consts::OS,"computerName":config["computerName"].as_str().or(config["computer_name"].as_str()).unwrap_or("此电脑"),"desired":desired.enabled,"supervisor":supervisor,"startupStatus":if consistent{startup_cache_status(c)}else{"unknown"},
         "relay":{"state":status["state"].as_str().unwrap_or("unknown"),"host":host},"devices":paired,"processes":processes,"version":env!("CARGO_PKG_VERSION"),"startup":startup_on,
         "runtimeReadiness":runtime_readiness,"assistantReadiness":assistant,"updates":updates,
         "backgroundRecovery":c.background_recovery.lock().ok().map(|v|json!(*v)),
@@ -252,7 +271,15 @@ pub async fn dashboard(context:State<'_,Context>)->Result<Value,OperationError>{
     let c=context.inner().clone();tauri::async_runtime::spawn_blocking(move||snapshot(&c)).await.map_err(join_error)
 }
 #[tauri::command]
-pub async fn check_updates(context:State<'_,Context>)->Result<Value,OperationError>{
+pub async fn check_updates(context:State<'_,Context>,app:tauri::AppHandle)->Result<Value,OperationError>{
+    #[cfg(target_os = "macos")]
+    {
+        let c=context.inner().clone();
+        macos_update_action(app,None).await?;
+        return Ok(pocket_desktop_runtime::macos::public_status(&c.state));
+    }
+    #[cfg(not(target_os = "macos"))]
+    {let _=app;
     let c=context.inner().clone();tauri::async_runtime::spawn_blocking(move||{
         core_preflight(&c)?;let root=storage::local_app_data().map_err(|e|fail("updates",e))?.join("CodexPocket");
         pocket_desktop_runtime::updates::check_and_stage(&root,&c.state).map_err(|e|fail("updates",e))?;
@@ -260,6 +287,7 @@ pub async fn check_updates(context:State<'_,Context>)->Result<Value,OperationErr
         pocket_desktop_runtime::manager_update::reconcile(&root,&c.state).map_err(|e|fail("updates",e))?;
         Ok(pocket_desktop_runtime::updates::public_status(&c.state))
     }).await.map_err(join_error)?
+    }
 }
 #[tauri::command]
 pub async fn restart_update(context:State<'_,Context>,operation_id:String)->Result<Value,OperationError>{
@@ -280,10 +308,22 @@ pub async fn acknowledge_restart_notice(context:State<'_,Context>,operation_id:S
     }).await.map_err(join_error)?
 }
 #[tauri::command]
-pub async fn set_automatic_updates(context:State<'_,Context>,enabled:bool)->Result<(),OperationError>{
+pub async fn set_automatic_updates(context:State<'_,Context>,enabled:bool,app:tauri::AppHandle)->Result<(),OperationError>{
+    #[cfg(target_os = "macos")]
+    {let _=context;return macos_update_action(app,Some(enabled)).await;}
+    #[cfg(not(target_os = "macos"))]
+    {let _=app;
     let c=context.inner().clone();tauri::async_runtime::spawn_blocking(move||{
         core_preflight(&c)?;pocket_desktop_runtime::updates::set_automatic(&c.state,enabled).map_err(|e|fail("updates",e))
     }).await.map_err(join_error)?
+    }
+}
+#[cfg(target_os = "macos")]
+async fn macos_update_action(app:tauri::AppHandle,automatic:Option<bool>)->Result<(),OperationError>{
+    let(tx,rx)=std::sync::mpsc::sync_channel(1);
+    app.run_on_main_thread(move||{let ok=match automatic{Some(enabled)=>crate::macos::automatic_updates(enabled),None=>crate::macos::check_updates()};let _=tx.send(ok);}).map_err(join_error)?;
+    let ok=tauri::async_runtime::spawn_blocking(move||rx.recv_timeout(Duration::from_secs(5))).await.map_err(join_error)?.map_err(join_error)?;
+    if !ok{return Err(OperationError::new("updates","macos_updater_unavailable",false))}Ok(())
 }
 #[tauri::command]
 pub async fn repair_assistant(context:State<'_,Context>)->Result<Value,OperationError>{
@@ -404,12 +444,12 @@ pub async fn pair_device(context:State<'_,Context>)->Result<Value,OperationError
     tauri::async_runtime::spawn_blocking(move||{
         let _guard=c.operation.try_lock().map_err(|_|OperationError::new("desktop","operation_busy",true))?;
         preflight(&c)?;
-        let status=process::agent(&c.bin.join("pocket-agent.exe"),&c.state,"status",&[]).map_err(|e|fail("helper_control",e))?;
+        let status=process::agent(&c.bin.join(pocket_desktop_runtime::platform::file("pocket-agent.exe")),&c.state,"status",&[]).map_err(|e|fail("helper_control",e))?;
         let desired=storage::read::<storage::Desired>(&storage::control(&c.state).join("desired.json")).map_err(|e|fail("state_access",e))?;
         let supervisor=storage::read::<Value>(&storage::control(&c.state).join("supervisor.json")).map_err(|e|fail("supervisor",e))?;
         connection::ensure_pairable(&desired,&supervisor,&status,&connectivity_status(&c),storage::now())?;
         let baseline=devices(&c).map_err(|e|fail("devices",e))?.iter().map(|v|v["id"].clone()).collect::<Vec<_>>();
-        let result=process::agent(&c.bin.join("pocket-agent.exe"),&c.state,"pair",&[]).map_err(|e|fail("pairing",e))?;
+        let result=process::agent(&c.bin.join(pocket_desktop_runtime::platform::file("pocket-agent.exe")),&c.state,"pair",&[]).map_err(|e|fail("pairing",e))?;
         let payload=pairing::read_payload(&c.state,&result,storage::now()).map_err(|e|fail("pairing_payload",e))?;
         Ok(json!({"payload":payload.to_string(),"expiresAt":result["expiresAt"],"baselineIds":baseline}))
     }).await.map_err(join_error)?
@@ -420,7 +460,7 @@ pub async fn revoke_device(context:State<'_,Context>,id:String)->Result<(),Opera
     tauri::async_runtime::spawn_blocking(move||{
         if id.len()>128||id.is_empty()||!id.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'-'||b==b'_'){return Err(OperationError::new("devices","invalid_device",false))}
         let _guard=c.operation.try_lock().map_err(|_|OperationError::new("desktop","operation_busy",true))?;preflight(&c)?;
-        process::agent(&c.bin.join("pocket-agent.exe"),&c.state,"revoke",&["--device-id",&id]).map_err(|e|fail("devices",e))?;Ok(())
+        process::agent(&c.bin.join(pocket_desktop_runtime::platform::file("pocket-agent.exe")),&c.state,"revoke",&["--device-id",&id]).map_err(|e|fail("devices",e))?;Ok(())
     }).await.map_err(join_error)?
 }
 #[tauri::command]
@@ -810,7 +850,7 @@ pub async fn configure_routes(context:State<'_,Context>,preferences:Value)->Resu
   let _route_guard=storage::Lock::acquire(&dir.join("routes.lock")).map_err(|e|fail("route_lock",e))?;
   let file=dir.join(format!("route-request-{}-{}.json",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos()));
   storage::atomic(&file,&preferences).map_err(|e|fail("route_request_write",e))?;
-  let result=process::agent(&c.bin.join("pocket-agent.exe"),&c.state,"routes/configure",&["--config",&file.to_string_lossy()]).map_err(|e|fail("route_apply",e));
+  let result=process::agent(&c.bin.join(pocket_desktop_runtime::platform::file("pocket-agent.exe")),&c.state,"routes/configure",&["--config",&file.to_string_lossy()]).map_err(|e|fail("route_apply",e));
   let _=std::fs::remove_file(&file);result
   })();crate::operation_failures::record_result(&c,result)
  }).await.map_err(join_error)?
@@ -823,11 +863,11 @@ pub async fn configure_relay(context:State<'_,Context>,url:String)->Result<Value
   let dir=prepare_route_directory(&c.state)?;
   let _routes=storage::Lock::acquire(&dir.join("routes.lock")).map_err(|e|fail("route_lock",e))?;
   let config:Value=storage::read(&c.state.join("config.json")).map_err(|e|fail("route_prepare",e))?;
-  let report=process::agent(&c.bin.join("pocket-agent.exe"),&c.state,"routes/read",&[]).map_err(|e|fail("routes_read",e))?;
+  let report=process::agent(&c.bin.join(pocket_desktop_runtime::platform::file("pocket-agent.exe")),&c.state,"routes/read",&[]).map_err(|e|fail("routes_read",e))?;
   let preferences=connection::relay_preferences(&report["routePreferences"],&url,config["room"].as_str().unwrap_or(""))?;
   let file=dir.join(format!("relay-request-{}-{}.json",std::process::id(),storage::now()));
   storage::atomic(&file,&preferences).map_err(|e|fail("route_request_write",e))?;
-  let result=process::agent(&c.bin.join("pocket-agent.exe"),&c.state,"routes/configure",&["--config",&file.to_string_lossy()]).map_err(|e|fail("route_apply",e));
+  let result=process::agent(&c.bin.join(pocket_desktop_runtime::platform::file("pocket-agent.exe")),&c.state,"routes/configure",&["--config",&file.to_string_lossy()]).map_err(|e|fail("route_apply",e));
   let _=std::fs::remove_file(file);result
   })();crate::operation_failures::record_result(&c,result)
  }).await.map_err(join_error)?
@@ -835,8 +875,13 @@ pub async fn configure_relay(context:State<'_,Context>,url:String)->Result<Value
 #[tauri::command]
 pub async fn open_codex(context:State<'_,Context>)->Result<(),OperationError>{
  let c=context.inner().clone();tauri::async_runtime::spawn_blocking(move||{
-  preflight(&c)?;let root=storage::local_app_data().map_err(|e|fail("installation",e))?.join("CodexPocket");
+  preflight(&c)?;
+  #[cfg(target_os = "macos")]
+  return pocket_desktop_runtime::macos::open_codex().map_err(|e|fail("runtime",e));
+  #[cfg(not(target_os = "macos"))]
+  {let root=storage::local_app_data().map_err(|e|fail("installation",e))?.join("CodexPocket");
   let mut command=Command::new(root.join("pocket-launcher.exe"));command.arg("--pocket-desktop");process::hidden(&mut command);command.spawn().map_err(|e|fail("runtime",e.into()))?;Ok(())
+  }
  }).await.map_err(join_error)?
 }
 #[tauri::command]
@@ -908,11 +953,11 @@ fn ensure_gateway(c:&Context,url:&str)->Result<(),OperationError>{
  let gateway=pocket_desktop_runtime::connectivity::gateway(url).map_err(|e|fail("route_prepare",e))?;
  let dir=prepare_route_directory(&c.state)?;
  let _guard=storage::Lock::acquire(&dir.join("routes.lock")).map_err(|e|fail("route_lock",e))?;
- let report=process::agent(&c.bin.join("pocket-agent.exe"),&c.state,"routes/read",&[]).map_err(|e|fail("routes_read",e))?;
+ let report=process::agent(&c.bin.join(pocket_desktop_runtime::platform::file("pocket-agent.exe")),&c.state,"routes/read",&[]).map_err(|e|fail("routes_read",e))?;
  let mut prefs=report["routePreferences"].clone();
  let bind=format!("{}:{}",gateway.host_str().unwrap_or("127.0.0.1"),gateway.port().unwrap_or(17892));
  if prefs["gateway"]["bind"]==bind{return Ok(())}
  prefs["gateway"]=json!({"bind":bind});
  let file=dir.join(format!("gateway-request-{}.json",std::process::id()));storage::atomic(&file,&prefs).map_err(|e|fail("route_request_write",e))?;
- let result=process::agent(&c.bin.join("pocket-agent.exe"),&c.state,"routes/configure",&["--config",&file.to_string_lossy()]).map_err(|e|fail("route_apply",e));let _=std::fs::remove_file(file);result.map(|_|())
+ let result=process::agent(&c.bin.join(pocket_desktop_runtime::platform::file("pocket-agent.exe")),&c.state,"routes/configure",&["--config",&file.to_string_lossy()]).map_err(|e|fail("route_apply",e));let _=std::fs::remove_file(file);result.map(|_|())
 }

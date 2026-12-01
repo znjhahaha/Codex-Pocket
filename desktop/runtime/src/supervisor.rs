@@ -200,11 +200,16 @@ fn agent_startup_command(
     Ok(command)
 }
 fn tray_command(agent: &Path, state: &Path) -> Result<Command> {
+    #[cfg(target_os = "macos")]
+    return crate::macos::open_manager(state, true);
+    #[cfg(not(target_os = "macos"))]
+    {
     let bin = agent.parent().context("Missing installed directory")?;
     let mut ui = Command::new(crate::launcher::verified_exe(bin, "pocket-desktop.exe")?);
     ui.arg("--state").arg(state).arg("--background");
     process::hidden(&mut ui);
     Ok(ui)
+    }
 }
 
 struct TrayStartup {
@@ -362,7 +367,7 @@ pub fn run(state: &Path, agent: &Path, owner_directory: Option<PathBuf>) -> Resu
     let mut startup_context_failed = false;
     let mut native_entry_retry = Instant::now();
     loop {
-        if Instant::now() >= native_entry_retry {
+        if !cfg!(target_os = "macos") && Instant::now() >= native_entry_retry {
             if let Some(root)=agent.parent().and_then(Path::parent).and_then(Path::parent) {
                 if storage::local_app_data().is_ok_and(|local|root==local.join("CodexPocket"))
                     && crate::launcher::resolve_release(root).is_ok_and(|(bin,s)|Some(bin.as_path())==agent.parent()&&s==state) {

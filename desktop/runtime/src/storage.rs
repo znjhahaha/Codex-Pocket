@@ -80,13 +80,22 @@ pub fn local_app_data()->Result<PathBuf>{
         let s=String::from_utf16_lossy(std::slice::from_raw_parts(raw,len));
         CoTaskMemFree(raw as _);let p=PathBuf::from(s);plain(&p)?;Ok(p)
     }
-    #[cfg(not(windows))] { Ok(std::env::temp_dir()) }
+    #[cfg(target_os = "macos")] { pocket_core::macos::application_support() }
+    #[cfg(not(any(windows, target_os = "macos")))] { Ok(std::env::temp_dir()) }
 }
 pub fn powershell()->PathBuf { PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(||"C:\\Windows".into())).join("System32/WindowsPowerShell/v1.0/powershell.exe") }
 pub fn private_dir(path:&Path)->Result<()> {
     unredirected(path).context("Validate state directory location")?;
     #[cfg(windows)] private_windows_directory(path).context("Prepare private Windows state directory")?;
-    #[cfg(not(windows))] { fs::create_dir_all(path)?;unredirected(path)?; }
+    #[cfg(target_os = "macos")] {
+        use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
+        fs::DirBuilder::new().recursive(true).mode(0o700).create(path)?;
+        unredirected(path)?;
+        let directory = OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_DIRECTORY | libc::O_CLOEXEC).open(path)?;
+        if directory.metadata()?.uid() != unsafe { libc::geteuid() } { return Err(DirectoryPolicyError::UnexpectedOwner.into()); }
+        directory.set_permissions(fs::Permissions::from_mode(0o700))?;
+    }
+    #[cfg(not(any(windows, target_os = "macos")))] { fs::create_dir_all(path)?;unredirected(path)?; }
     Ok(())
 }
 pub fn atomic<T:Serialize>(path:&Path,value:&T)->Result<()> {
@@ -115,7 +124,13 @@ pub fn open_physical(path:&Path)->Result<File>{
 }
 pub(crate) fn verify_file_handle(path:&Path,file:&File)->Result<()> {
     #[cfg(windows)] {use std::os::windows::io::AsRawHandle;unsafe{verify_physical_handle(path,file.as_raw_handle())?;}}
-    #[cfg(not(windows))] {let _=file;unredirected(path)?;}
+    #[cfg(target_os = "macos")] {
+        use std::os::unix::fs::MetadataExt;
+        unredirected(path)?;
+        let opened=file.metadata()?; let named=fs::symlink_metadata(path)?;
+        if opened.dev()!=named.dev() || opened.ino()!=named.ino() { return Err(RedirectedPath.into()); }
+    }
+    #[cfg(not(any(windows, target_os = "macos")))] {let _=file;unredirected(path)?;}
     Ok(())
 }
 pub fn read<T:serde::de::DeserializeOwned>(path:&Path)->Result<T>{
@@ -125,7 +140,12 @@ pub fn read<T:serde::de::DeserializeOwned>(path:&Path)->Result<T>{
     if bytes.len()>1024*1024{bail!("State file exceeds limit")};Ok(serde_json::from_slice(&bytes)?)
 }
 pub struct Lock(File);
-impl Lock {pub fn acquire(path:&Path)->Result<Self>{unredirected(path)?;let f=OpenOptions::new().read(true).write(true).create(true).truncate(false).open(path)?;verify_file_handle(path,&f)?;f.try_lock_exclusive().context("Another instance already owns this state or user")?;Ok(Self(f))}}
+impl Lock {pub fn acquire(path:&Path)->Result<Self>{
+    unredirected(path)?;
+    let mut options=OpenOptions::new();options.read(true).write(true).create(true).truncate(false);
+    #[cfg(target_os = "macos")] {use std::os::unix::fs::OpenOptionsExt;options.mode(0o600).custom_flags(libc::O_NOFOLLOW|libc::O_CLOEXEC);}
+    let f=options.open(path)?;verify_file_handle(path,&f)?;f.try_lock_exclusive().context("Another instance already owns this state or user")?;Ok(Self(f))
+}}
 impl Drop for Lock {fn drop(&mut self){let _=FileExt::unlock(&self.0);}}
 
 #[cfg(all(test, windows))]

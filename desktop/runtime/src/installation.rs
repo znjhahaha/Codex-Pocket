@@ -77,22 +77,33 @@ unsafe fn same_user(handle:windows_sys::Win32::Foundation::HANDLE)->bool{
         EqualSid((*(other.as_ptr() as *const TOKEN_USER)).User.Sid,(*(current.as_ptr() as *const TOKEN_USER)).User.Sid)!=0
     }
 }
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+fn process_evidence(pid:u32)->Option<(u64,std::path::PathBuf)>{
+    pocket_core::native_process::macos::inspect(pid).ok().map(|(p,path)|(p.created_at,path))
+}
+#[cfg(not(any(windows,target_os = "macos")))]
 fn process_evidence(_:u32)->Option<(u64,std::path::PathBuf)>{None}
 
 /// A stale status file, a reused PID, or a changed on-disk manifest is not a live process.
 pub(crate) fn verified_runtime(value:&Value,name:&str)->bool{
+    let name=crate::platform::file(name);
     let Some(pid)=value["pid"].as_u64().and_then(|n|u32::try_from(n).ok()) else{return false};
     let Some((created,path))=process_evidence(pid) else{return false};
     let claimed_created=value["processCreatedAt"].as_u64().or(value["processIdentity"]["createdAt"].as_u64());
     if claimed_created!=Some(created)||path.file_name().and_then(|v|v.to_str())!=Some(name){return false}
     let Some(bin)=path.parent() else{return false};
+    #[cfg(target_os = "macos")]
+    if name=="pocket-desktop" {
+        return path==std::env::current_exe().unwrap_or_default()
+            && value["pid"].as_u64()==Some(u64::from(std::process::id()))
+            && generation(bin).ok().as_deref()==value["generation"].as_str();
+    }
     let Some(g)=value["generation"].as_str().filter(|g|g.len()==64) else{return false};
     // The current-user install tree and immutable generation are independently checked.
     let Ok(root)=crate::storage::local_app_data().map(|p|p.join("CodexPocket/bin").join(g)) else{return false};
     if bin!=root||generation(bin).ok().as_deref()!=Some(g){return false}
     let Some(digest)=value["executableSha256"].as_str() else{return false};
-    let Ok(manifest)=crate::storage::read::<Value>(&bin.join("windows-manifest.json")) else{return false};
+    let Ok(manifest)=crate::storage::read::<Value>(&bin.join(crate::platform::MANIFEST)) else{return false};
     if !manifest["files"].as_array().is_some_and(|entries|entries.iter().any(|e|e["path"]==name&&e["sha256"]==digest)){return false}
     // Dashboard and tray share this bounded cache. Always re-probe process creation
     // and file metadata; avoid hashing the same large immutable executable every 5s.
@@ -110,7 +121,11 @@ pub(crate) fn verified_runtime(value:&Value,name:&str)->bool{
 }
 
 pub fn generation(bin: &Path) -> anyhow::Result<String> {
-    let path = bin.join("windows-manifest.json");
+    #[cfg(target_os = "macos")]
+    let macos_payload=bin.parent().filter(|_|bin.file_name().is_some_and(|n|n=="MacOS")).map(|contents|contents.join("Resources/runtime"));
+    #[cfg(target_os = "macos")]
+    let bin=macos_payload.as_deref().unwrap_or(bin);
+    let path = bin.join(crate::platform::MANIFEST);
     crate::storage::unredirected(&path)?;
     let bytes = std::fs::read(path)?;
     anyhow::ensure!(bytes.len() <= 1024 * 1024, "Manifest exceeds limit");

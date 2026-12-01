@@ -96,7 +96,11 @@ impl ConnectivityManager {
     fn persist(&self)->Result<()>{storage::atomic(&self.root.join("status.json"),&self.status)}
     fn start(&mut self,desired:&ConnectivityRequest)->Result<()> {
         gateway(&desired.gateway_url)?;
+        #[cfg(target_os = "macos")]
+        let binary=crate::macos::verified_tool(&self.tools,"cloudflared")?;
+        #[cfg(not(target_os = "macos"))]
         let binary=self.tools.join("cloudflared.exe");storage::unredirected(&binary)?;
+        #[cfg(not(target_os = "macos"))]
         if format!("{:x}",Sha256::digest(std::fs::read(&binary)?))!=CLOUDFLARED_SHA256{bail!("Bundled tunnel checksum mismatch")}
         let mut command=Command::new(binary);process::hidden(&mut command);
         command.current_dir(&self.root).arg("tunnel").arg("--no-autoupdate").arg("--loglevel").arg("info");

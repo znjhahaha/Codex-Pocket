@@ -30,7 +30,7 @@ fn record(root: &Path) -> Registration {
 }
 #[test]
 fn admission_lock_spans_pre_spawn_registration_and_descriptor_visibility() {
-    let root = tempfile::tempdir().unwrap();
+    let root = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
     let install = Installation::open(root.path()).unwrap();
     let mut r = record(root.path());
     let startup = install.startup(&r.generation, None).unwrap();
@@ -58,7 +58,7 @@ fn admission_lock_spans_pre_spawn_registration_and_descriptor_visibility() {
 }
 #[test]
 fn abandoned_pre_spawn_record_is_durable_and_closing_survives_owner_exit() {
-    let root = tempfile::tempdir().unwrap();
+    let root = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
     let install = Installation::open(root.path()).unwrap();
     let r = record(root.path());
     {
@@ -83,7 +83,7 @@ fn abandoned_pre_spawn_record_is_durable_and_closing_survives_owner_exit() {
 }
 #[test]
 fn candidate_requires_exact_operation_generation_and_unreleased_receipt() {
-    let root = tempfile::tempdir().unwrap();
+    let root = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
     let install = Installation::open(root.path()).unwrap();
     let mut g = gate(root.path());
     {
@@ -134,7 +134,7 @@ fn candidate_requires_exact_operation_generation_and_unreleased_receipt() {
 }
 #[test]
 fn new_operation_only_replaces_a_released_gate_and_corruption_fails_closed() {
-    let root = tempfile::tempdir().unwrap();
+    let root = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
     let install = Installation::open(root.path()).unwrap();
     let g = gate(root.path());
     let update = install.update().unwrap();
@@ -147,7 +147,7 @@ fn new_operation_only_replaces_a_released_gate_and_corruption_fails_closed() {
 }
 #[test]
 fn startup_context_without_durable_gate_never_authorizes_spawn() {
-    let root = tempfile::tempdir().unwrap();
+    let root = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
     let install = Installation::open(root.path()).unwrap();
     let g = gate(root.path());
     assert!(
@@ -165,7 +165,7 @@ fn startup_context_without_durable_gate_never_authorizes_spawn() {
 
 #[test]
 fn generation_switch_requires_returning_to_closed_admission() {
-    let root = tempfile::tempdir().unwrap();
+    let root = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
     let install = Installation::open(root.path()).unwrap();
     let mut g = gate(root.path());
     let update = install.update().unwrap();
@@ -188,7 +188,7 @@ fn generation_switch_requires_returning_to_closed_admission() {
 #[cfg(windows)]
 #[test]
 fn live_lock_path_cannot_be_replaced_to_bypass_other_processes() {
-    let root = tempfile::tempdir().unwrap();
+    let root = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
     let install = Installation::open(root.path()).unwrap();
     let startup = install.startup(&"a".repeat(64), None).unwrap();
     let path = root.path().join("control/native-admission.lock");
@@ -201,7 +201,7 @@ fn live_lock_path_cannot_be_replaced_to_bypass_other_processes() {
 
 #[test]
 fn cancel_starting_only_removes_guard_owned_record_while_shared_is_held() {
-    let root = tempfile::tempdir().unwrap();
+    let root = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
     let install = Installation::open(root.path()).unwrap();
     let own = record(root.path());
     let other = record(root.path());
@@ -222,7 +222,7 @@ fn cancel_starting_only_removes_guard_owned_record_while_shared_is_held() {
 
 #[test]
 fn cancel_starting_preserves_record_changed_since_registration() {
-    let root = tempfile::tempdir().unwrap();
+    let root = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
     let install = Installation::open(root.path()).unwrap();
     let own = record(root.path());
     let startup = install.startup(&own.generation, None).unwrap();
@@ -238,7 +238,7 @@ fn cancel_starting_preserves_record_changed_since_registration() {
 
 #[test]
 fn cancel_starting_never_removes_registered_native_evidence() {
-    let root = tempfile::tempdir().unwrap();
+    let root = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
     let install = Installation::open(root.path()).unwrap();
     let own = record(root.path());
     let startup = install.startup(&own.generation, None).unwrap();

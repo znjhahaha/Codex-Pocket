@@ -832,11 +832,26 @@ fn inspect(pid: u32) -> Result<Option<ProcessIdentity>> {
         }))
     }
 }
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+fn authenticate_file(file: &File, _: bool) -> Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    let metadata=file.metadata()?;
+    ensure!(metadata.uid()==unsafe { libc::geteuid() } && metadata.mode() & 0o077 == 0, "Maintenance file is not current-user private");
+    Ok(())
+}
+#[cfg(target_os = "macos")]
+fn inspect(pid: u32) -> Result<Option<ProcessIdentity>> {
+    match pocket_core::native_process::macos::inspect(pid) {
+        Ok((identity, executable)) => Ok(Some(ProcessIdentity { pid, created_at: identity.created_at, executable })),
+        Err(e) if e.raw_os_error()==Some(libc::ESRCH) => Ok(None),
+        Err(e) => Err(e.into()),
+    }
+}
+#[cfg(not(any(windows, target_os = "macos")))]
 fn authenticate_file(_: &File, _: bool) -> Result<()> {
     bail!("Private maintenance protocol requires Windows")
 }
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 fn inspect(_: u32) -> Result<Option<ProcessIdentity>> {
     bail!("Process identity protocol requires Windows")
 }

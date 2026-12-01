@@ -470,6 +470,9 @@ pub fn read_private(path: &Path, limit: u64) -> Result<Vec<u8>> {
             );
         }
     }
+    #[cfg(target_os = "macos")]
+    let file = pocket_core::macos::private_file(path)?;
+    #[cfg(not(target_os = "macos"))]
     let file = std::fs::File::open(path)?;
     ensure!(
         file.metadata()?.is_file() && file.metadata()?.len() <= limit,

@@ -100,7 +100,7 @@ pub fn retry(state:&Path)->Result<()> {
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod tests {
     use super::*;
     #[test]

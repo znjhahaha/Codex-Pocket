@@ -27,10 +27,16 @@ impl Config {
         if !relay_url.is_empty() {
             routes::validate_public_url(&relay_url)?;
         }
+        #[cfg(target_os = "macos")]
+        let user = pocket_core::macos::home()?;
+        #[cfg(not(target_os = "macos"))]
         let user = std::env::var_os("USERPROFILE")
             .or_else(|| std::env::var_os("HOME"))
             .map(PathBuf::from)
             .ok_or_else(|| anyhow::anyhow!("Home directory missing"))?;
+        #[cfg(target_os = "macos")]
+        let local = pocket_core::macos::application_support()?;
+        #[cfg(not(target_os = "macos"))]
         let local = std::env::var_os("LOCALAPPDATA")
             .map(PathBuf::from)
             .unwrap_or_else(|| user.join(".local/share"));
@@ -90,7 +96,10 @@ impl Config {
         serde_json::json!({"computerId":self.computer_id,"policy":self.preferences().policy,"routes":self.routes()})
     }
     pub fn load(state: &Path) -> Result<Self> {
-        let mut value: Self = serde_json::from_slice(&storage::read_physical(&state.join("config.json"), 1024 * 1024)?)?;
+        let bytes=storage::read_physical(&state.join("config.json"), 1024 * 1024)?;
+        #[cfg(target_os = "macos")]
+        let bytes={let mut config:serde_json::Value=serde_json::from_slice(&bytes)?;pocket_core::macos::load_pairing(&mut config)?;serde_json::to_vec(&config)?};
+        let mut value: Self = serde_json::from_slice(&bytes)?;
         if value.protocol != 1 {
             bail!("Unsupported configuration version")
         };
@@ -105,9 +114,12 @@ impl Config {
     }
     pub fn save(&self, state: &Path) -> Result<()> {
         self.preferences().validate(&self.room)?;
+        let value=serde_json::to_value(self)?;
+        #[cfg(target_os = "macos")]
+        let value={let mut value=value;pocket_core::macos::store_pairing(&mut value)?;value};
         storage::atomic_write(
             &state.join("config.json"),
-            &serde_json::to_vec_pretty(self)?,
+            &serde_json::to_vec_pretty(&value)?,
         )
     }
 }

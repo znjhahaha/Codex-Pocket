@@ -44,7 +44,7 @@ async fn run() -> Result<i32> {
     let mut args = std::env::args_os().skip(1).collect::<Vec<_>>();
     let exe = std::env::current_exe()?;
     // This immutable entry is separate from the management/update bootstrap.
-    let transparent = exe.file_name().is_some_and(|n| n.eq_ignore_ascii_case("pocket-native-proxy.exe"));
+    let transparent = exe.file_name().is_some_and(|n| n.eq_ignore_ascii_case("pocket-native-proxy.exe") || cfg!(target_os="macos") && n=="pocket-native-proxy");
     let config = exe.with_file_name("pocket-original.json");
     let mut package_family = None;
     let original = if args.first().is_some_and(|a| a == "--original") {
@@ -77,7 +77,9 @@ async fn run() -> Result<i32> {
     }
     let mut cmd = Command::new(&original);
     if let Some(family) = package_family {
+        #[cfg(windows)]
         cmd.env("CODEX_WINDOWS_SANDBOX_PACKAGE_FAMILY", family);
+        #[cfg(not(windows))] let _=family;
     }
     cmd.args(&args).env("CODEX_APP_RUNTIME_CLI_PATH", &original);
     // The desktop owns the launch barrier. Native tools must not inherit it.
@@ -87,6 +89,10 @@ async fn run() -> Result<i32> {
         cmd.env("CODEX_CLI_PATH", &original);
     }
     let runtime_id = uuid::Uuid::new_v4().to_string();
+    #[cfg(target_os = "macos")]
+    let directory = std::env::var_os("POCKET_RUNTIME_DIR").map(PathBuf::from)
+        .unwrap_or(pocket_core::macos::application_support()?.join("CodexPocket/runtimes"));
+    #[cfg(not(target_os = "macos"))]
     let directory = std::env::var_os("POCKET_RUNTIME_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
@@ -147,11 +153,11 @@ async fn run() -> Result<i32> {
         .kill_on_drop(true);
     pocket_bridge::native_lifetime::bind_to_proxy()?;
     let mut child = pocket_bridge::admission::spawn_native(&mut cmd, admission.as_ref())?;
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     let native_process = Some(pocket_core::native_process::NativeProcess::capture(
         child.id().context("native process id")?,
     )?);
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "macos")))]
     let native_process: Option<pocket_core::native_process::NativeProcess> = None;
     let mut child_input = child.stdin.take().context("stdin")?;
     let child_output = child.stdout.take().context("stdout")?;
@@ -163,7 +169,8 @@ async fn run() -> Result<i32> {
         router.startup_admission=Some(a.registration.clone());
     }
     let descriptor = directory.join(format!("{runtime_id}.json"));
-    let metadata = json!({"protocol":1,"runtimeId":runtime_id,"source":"desktop","pid":std::process::id(),"nativeProcess":native_process,"proxyProcess":pocket_core::native_process::NativeProcess::capture(std::process::id()).ok(),"port":listener.local_addr()?.port(),"token":token,"binary":original,"startupAdmissionProtocol":if router.startup_admission.is_some(){1}else{0},"startupAdmission":router.startup_admission,"admission":pocket_bridge::admission::summary(router.startup_admission.as_ref()),"cwd":std::env::current_dir()?,"configHome":std::env::var_os("CODEX_HOME").map(PathBuf::from).unwrap_or_else(||PathBuf::from(std::env::var_os("USERPROFILE").unwrap_or_default()).join(".codex"))});
+    let config_home=std::env::var_os("CODEX_HOME").map(PathBuf::from).unwrap_or_else(||std::env::home_dir().unwrap_or_default().join(".codex"));
+    let metadata = json!({"protocol":1,"runtimeId":runtime_id,"source":"desktop","pid":std::process::id(),"nativeProcess":native_process,"proxyProcess":pocket_core::native_process::NativeProcess::capture(std::process::id()).ok(),"port":listener.local_addr()?.port(),"token":token,"binary":original,"startupAdmissionProtocol":if router.startup_admission.is_some(){1}else{0},"startupAdmission":router.startup_admission,"admission":pocket_bridge::admission::summary(router.startup_admission.as_ref()),"cwd":std::env::current_dir()?,"configHome":config_home});
     let _guard = if transparent { None } else {
         descriptor::publish(&directory, &descriptor, &serde_json::to_vec(&metadata)?)?;
         Some(DescriptorGuard(descriptor))

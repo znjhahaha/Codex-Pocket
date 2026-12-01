@@ -1,0 +1,88 @@
+name: Apple port
+on:
+  workflow_dispatch:
+  push:
+    branches: ['codex/apple-port']
+  pull_request:
+    paths: ['apple/**', 'crates/**', 'desktop/**', 'native/p2p/**', 'scripts/apple/**', 'scripts/macos/**', 'deploy/push/**', '.github/workflows/apple.yml']
+permissions:
+  contents: read
+concurrency:
+  group: apple-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  protocols:
+    runs-on: macos-15
+    timeout-minutes: 35
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+      MACOSX_DEPLOYMENT_TARGET: '14.0'
+      CARGO_TARGET_DIR: ${{ github.workspace }}/.local/apple-target
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with: {node-version: '22'}
+      - name: Push compatibility
+        run: node --test deploy/push/gateway.test.mjs deploy/push/apns.test.mjs
+      - name: Rust toolchain
+        run: rustup toolchain install 1.93.1 --profile minimal && rustup override set 1.93.1
+      - name: Native wire contract
+        run: cargo test --manifest-path crates/apple-client/Cargo.toml --locked
+      - name: Native P2P handoff
+        run: |
+          python3 native/p2p/prepare.py
+          cmake -S native/p2p -B .local/apple-p2p -DCMAKE_BUILD_TYPE=Release -DPOCKET_P2P_DEPS="$PWD/.local/p2p"
+          cmake --build .local/apple-p2p --target pocket-p2p --parallel 3
+          P2P_NATIVE_DIR="$PWD/.local/apple-p2p" cargo test --manifest-path crates/apple-client/Cargo.toml --locked --test p2p -- --ignored
+      - name: macOS backend, desktop and lifecycle checks
+        run: bash scripts/macos/check.sh
+      - name: Push broker compatibility
+        run: |
+          cargo test --locked -p pocket-agent push::tests --lib
+          cargo test --locked -p pocket-agent v02_push --lib
+  iphone:
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_RELEASE_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Build tools
+        run: |
+          brew install xcodegen ninja
+          rustup toolchain install 1.93.1 --profile minimal
+          rustup override set 1.93.1
+          xcodebuild -version
+          python3 -m venv .local/apple-python
+          .local/apple-python/bin/pip install cryptography==46.0.3
+      - name: Signed Linux resource tests
+        run: .local/apple-python/bin/python -m unittest discover -s scripts/apple -p 'test_*.py'
+      - name: iPhone domain, native transport, simulator tests
+        run: |
+          export PATH="$PWD/.local/apple-python/bin:$PATH"
+          bash scripts/apple/test-ios.sh
+      - name: Preserve Apple test results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: apple-test-results
+          path: .local/apple-tests.xcresult
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Export simulator screenshots
+        if: always()
+        run: |
+          if [ -d .local/apple-tests.xcresult ]; then
+            xcrun xcresulttool export attachments --path .local/apple-tests.xcresult --output-path .local/apple-screenshots
+          fi
+      - name: Preserve simulator screenshots
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: apple-simulator-screenshots
+          path: .local/apple-screenshots
+          if-no-files-found: ignore
+          retention-days: 7

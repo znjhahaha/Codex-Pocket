@@ -276,7 +276,7 @@ async fn connect(
         bridge_version: None,
         capabilities,
         rpc: Rpc {
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "macos"))]
             desktop_ipc: None,
             tx,
             response_tx: Some(response_tx),
@@ -422,7 +422,7 @@ async fn attach_fixture(
     connect(descriptor, client, capabilities, events, None).await
 }
 
-#[cfg(all(test, any(windows, target_os = "linux", target_os = "android")))]
+#[cfg(all(test, any(windows, target_os = "linux", target_os = "android", target_os = "macos")))]
 mod admission_tests {
     use super::*;
     use pocket_runtime_ipc::{PROTOCOL, read_frame, write_frame};

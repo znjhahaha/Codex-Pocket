@@ -128,6 +128,9 @@ fn run() -> anyhow::Result<upgrade::UpgradeStatus> {
     let root = std::path::Path::new(&args[1]);
     let state = std::path::Path::new(&args[3]);
     let status = upgrade::run(root, state, id)?;
+    #[cfg(not(target_os = "macos"))]
     pocket_desktop_runtime::updates::finish_handoff(root, state, &status)?;
+    #[cfg(target_os = "macos")]
+    pocket_desktop_runtime::macos::finish_handoff(root, state, &status)?;
     Ok(status)
 }

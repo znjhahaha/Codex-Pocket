@@ -13,6 +13,9 @@ serde_json = { version = "1.0.145", features = ["arbitrary_precision"] }
 tokio = { version = "1.48.0", features = ["io-util", "net", "rt", "time"] }
 tokio-tungstenite = { version = "0.28.0", default-features = false, features = ["handshake"] }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+pocket-core = { path = "../core" }
+
 [target.'cfg(unix)'.dependencies]
 libc = "0.2.177"
 sha2 = "0.10.9"

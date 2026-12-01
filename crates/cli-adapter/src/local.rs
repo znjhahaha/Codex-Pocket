@@ -72,7 +72,13 @@ pub(crate) fn validate_endpoint(path: &Path) -> io::Result<ValidatedEndpoint> {
 #[cfg(unix)]
 pub(crate) async fn connect(path: &Path) -> io::Result<LocalStream> {
     let endpoint = validate_endpoint(path)?;
-    tokio::net::UnixStream::connect(endpoint.path).await
+    let stream = tokio::net::UnixStream::connect(endpoint.path).await?;
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::fd::AsFd;
+        pocket_core::native_process::macos::socket_peer(stream.as_fd())?;
+    }
+    Ok(stream)
 }
 
 #[cfg(windows)]

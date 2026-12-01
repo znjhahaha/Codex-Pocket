@@ -55,7 +55,11 @@ pub(super) fn holders(path: &Path) -> Result<Vec<NativeProcess>> {
     ensure!(current.dev()==selected.dev() && current.ino()==selected.ino(),"Rollout identity changed");
     Ok(owners)
 }
-#[cfg(not(any(windows, target_os="linux", target_os="android")))]
+#[cfg(target_os="macos")]
+pub(super) fn holders(path: &Path) -> Result<Vec<NativeProcess>> {
+    Ok(pocket_core::native_process::macos::file_holders(path)?)
+}
+#[cfg(not(any(windows, target_os="linux", target_os="android", target_os="macos")))]
 pub(super) fn holders(_: &Path) -> Result<Vec<NativeProcess>> { anyhow::bail!("Native ownership inspection unavailable") }
 
 #[cfg(any(test, target_os="linux", target_os="android"))]

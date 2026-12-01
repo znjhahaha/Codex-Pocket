@@ -209,6 +209,10 @@ pub fn for_home(home: &Path) -> Result<SelectedProfile> {
     match select(&home, &explicit, &roots) {
         Ok(profile) => Ok(profile),
         Err(error) => {
+            #[cfg(target_os = "macos")]
+            if let Ok(app) = pocket_core::macos::codex_app() {
+                return SelectedProfile::new(&home, app.cli);
+            }
             // A Store installation need not be present in the background's PATH.
             let mut packages = registered_codex_packages()?;
             packages.sort_by_key(|p| package_identity(&p.full_name).map(|i| i.version));
@@ -251,6 +255,8 @@ fn discovery_paths(home: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
     }
     if home.is_absolute() { explicit.push(home.join("pocket-original.json")); }
     let mut roots = Vec::new();
+    #[cfg(target_os = "macos")]
+    roots.extend([PathBuf::from("/opt/homebrew/bin"), PathBuf::from("/usr/local/bin")]);
     if let Some(path) = std::env::var_os("PATH") {
         roots.extend(std::env::split_paths(&path));
     }

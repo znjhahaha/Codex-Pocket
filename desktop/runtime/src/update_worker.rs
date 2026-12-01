@@ -25,7 +25,10 @@ impl Worker {
     pub fn start(agent:&Path,state:&Path)->Result<Self> {
         let root=installed_root(agent,state)?;let owned_state=state.to_owned();
         Self::with_tick(state,Duration::from_secs(60),move||{
+            #[cfg(not(target_os = "macos"))]
             let _=crate::updates::tick(&root,&owned_state);
+            #[cfg(target_os = "macos")]
+            let _=crate::macos::advance_update(&root,&owned_state);
         })
     }
     fn with_tick(state:&Path,interval:Duration,mut tick:impl FnMut()+Send+'static)->Result<Self> {

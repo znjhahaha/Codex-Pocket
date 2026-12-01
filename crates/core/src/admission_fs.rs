@@ -139,7 +139,16 @@ pub fn private_dir(path: &Path) -> Result<()> {
     validate_path(path).context("Validate state directory location")?;
     #[cfg(windows)]
     private_windows_directory(path).context("Prepare private Windows state directory")?;
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
+        fs::DirBuilder::new().recursive(true).mode(0o700).create(path)?;
+        validate_path(path)?;
+        let file=fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW|libc::O_DIRECTORY|libc::O_CLOEXEC).open(path)?;
+        if file.metadata()?.uid()!=unsafe{libc::geteuid()}{return Err(DirectoryPolicyError::UnexpectedOwner.into())}
+        file.set_permissions(fs::Permissions::from_mode(0o700))?;
+    }
+    #[cfg(not(any(windows,target_os = "macos")))]
     {
         fs::create_dir_all(path)?;
         validate_path(path)?;
@@ -186,7 +195,14 @@ pub fn verify_file(path: &Path, file: &File) -> Result<()> {
             verify_physical_handle(path, file.as_raw_handle())?;
         }
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::fs::MetadataExt;
+        validate_path(path)?;
+        let actual=file.metadata()?;let named=fs::symlink_metadata(path)?;
+        if actual.dev()!=named.dev() || actual.ino()!=named.ino(){return Err(RedirectedPath.into())}
+    }
+    #[cfg(not(any(windows,target_os = "macos")))]
     {
         let _ = file;
         validate_path(path)?;

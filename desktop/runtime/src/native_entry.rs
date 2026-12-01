@@ -82,7 +82,7 @@ mod registry {
 #[cfg(not(windows))]
 mod registry {use super::*;pub fn read()->Result<Setting>{anyhow::bail!("Windows native entry required")}pub fn write(_: &Setting)->Result<()>{anyhow::bail!("Windows native entry required")}}
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod tests {
     use super::*;use std::cell::RefCell;
     #[test]

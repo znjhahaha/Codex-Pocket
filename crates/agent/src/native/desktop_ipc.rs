@@ -1,8 +1,16 @@
 //! Adapter for the desktop's versioned follower IPC. Never resumes a thread.
 use super::*;
 use anyhow::ensure;
+#[cfg(windows)]
 use std::os::windows::io::AsRawHandle;
-use tokio::{io::{AsyncReadExt, AsyncWriteExt}, net::windows::named_pipe::{ClientOptions, NamedPipeClient}, sync::Mutex};
+use tokio::{io::{AsyncReadExt, AsyncWriteExt}, sync::Mutex};
+#[cfg(windows)]
+use tokio::net::windows::named_pipe::{ClientOptions, NamedPipeClient};
+#[cfg(target_os = "macos")]
+use tokio::net::UnixStream as NamedPipeClient;
+#[cfg(target_os = "macos")]
+#[path = "desktop_macos.rs"]
+mod macos;
 
 const MAX_FRAME: usize = 64 * 1024 * 1024;
 const STREAM_VERSION: u64 = 13;
@@ -216,6 +224,8 @@ fn capabilities()->crate::capabilities::Capabilities {
 impl Client {
     pub async fn connect(home:&Path,thread:&str,catalog:Option<Rpc>,events:mpsc::Sender<NativeEvent>)->Result<Connected> {
         ensure!(crate::settings::valid_thread(thread),"Invalid thread");
+        #[cfg(windows)]
+        let (pipe,native_process,version,catalog_binary) = {
         let pipe=ClientOptions::new().open(r"\\.\pipe\codex-ipc")?;
         let mut pid=0;
         ensure!(unsafe{windows_sys::Win32::System::Pipes::GetNamedPipeServerProcessId(pipe.as_raw_handle(),&mut pid)}!=0,"Cannot verify desktop pipe");
@@ -226,6 +236,10 @@ impl Client {
             ensure!(!identity.terminated(),"Desktop exited");
             Ok((identity,package.full_name.split('_').nth(1).context("Missing version")?.to_string(),package.location.join("app/resources/codex.exe")))
         }).await??;
+        (pipe,native_process,version,catalog_binary)
+        };
+        #[cfg(target_os = "macos")]
+        let (pipe,native_process,version,catalog_binary) = macos::connect().await?;
         let mut channel=Channel{pipe,client:"initializing-client".into(),owner:String::new(),thread:thread.into(),snapshot:Snapshot{revision:0,state:Value::Null},snapshot_valid:false};
         let init=channel.request("initialize",0,json!({"clientType":"codex-pocket"}),false).await?;
         channel.client=init["result"]["clientId"].as_str().context("Missing client ID")?.into();

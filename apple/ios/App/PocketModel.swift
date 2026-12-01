@@ -1,0 +1,289 @@
+import SwiftUI
+import PocketCore
+import WidgetKit
+
+@MainActor
+final class PocketModel: ObservableObject {
+    @Published var computers: [PairedComputer] = []
+    @Published var computer: PairedComputer?
+    @Published var online = false
+    @Published var connectingSince: Date?
+    @Published var error: String?
+    @Published var storageError: String?
+    @Published var runtimes: [Runtime] = []
+    @Published var capabilities: Set<String> = []
+    @Published var chats: [Chat] = []
+    @Published var nextChats: JSON = .null
+    @Published var selected: Chat?
+    @Published var timeline = Timeline()
+    @Published var nextTurns: JSON = .null
+    @Published var historyLoading = false
+    @Published var historyError: String?
+    @Published var draft = ""
+    @Published var assistantDraft = ""
+    @Published var settings = SendSettings()
+    @Published var models: [NativeModel] = []
+    @Published var modes: [JSON] = []
+    @Published var pinned: Set<String> = []
+    @Published var queue: [JSON] = []
+    @Published var approvals: [PendingApproval] = []
+    @Published var outbox: [OutboxEntry] = []
+    @Published var assistant = AssistantState()
+    @Published var notes: [StashNote] = []
+    @Published var busy: Set<String> = []
+    @Published var tab = 0
+    @Published var openCapture = false
+    @Published var openNote: Int?
+    @Published var attachmentInputs: [JSON] = []
+    @Published var attachmentNames: [String] = []
+    @Published var edit: MessageEdit?
+    var store: PocketStore?
+    var connection: WireConnection?
+    var generation: UInt64 = 0
+    var selection: UInt64 = 0
+    var cursors: [String: EventCursor] = [:]
+    var access: [String: JSON] = [:]
+    var connectionTask: Task<Void, Never>?
+    var pollingTask: Task<Void, Never>?
+    var draftTask: Task<Void, Never>?
+    var assistantDraftTask: Task<Void, Never>?
+    var bufferedEvents: [JSON] = []
+    var foreground = true
+    var directoryQuery = ""
+    var directoryArchived = false
+    var syncing = false
+    var draining = false
+    var assistantLoading = false
+    var resumedHandoffs: Set<String> = []
+    var notificationToken: String?
+    var pendingPush: String?
+    var lastAssistantFailure: Date?
+    var testFixture = false
+    var pendingSettings = false
+
+    struct MessageEdit {
+        var item: TimelineItem
+        var text: String
+        var preparation: JSON
+        var reverted = false
+        var scope: String
+    }
+    var unresolved: Bool { outbox.contains { $0.state.unresolved && ($0.scope == selected?.id || $0.scope == "global") } }
+    var selectedRuntime: Runtime? { runtimes.first { $0.id == selected?.runtimeID } }
+    var assistantScope: String { (try? JSON.array([.string(computer?.id ?? ""), .string(assistant.identity), .string(assistant.conversation)]).encoded()) ?? "" }
+    var offlineLabel: String? {
+        guard !online, let date = connectingSince, Date().timeIntervalSince(date) >= 8 else { return nil }
+        return "电脑暂时离线，正在重新连接"
+    }
+    var canSend: Bool { online && selected != nil && !unresolved && !historyLoading && edit == nil }
+    var canSendAssistant: Bool { assistant.known && assistant.failure == nil && !busy.contains("assistant-switch") }
+    func supports(_ method: String, runtime: Runtime? = nil) -> Bool {
+        capabilities.contains(method) || (runtime ?? selectedRuntime)?.supports(method) == true
+    }
+    func run(_ key: String = UUID().uuidString, operation: @escaping @MainActor () async throws -> Void) {
+        guard !busy.contains(key) else { return }; busy.insert(key)
+        Task {
+            defer { busy.remove(key) }
+            do { try await operation() }
+            catch is CancellationError {}
+            catch PocketError.staleConnection {}
+            catch PocketError.uncertain(_) { try? await reconcileCommands() }
+            catch { self.error = Self.friendly(error) }
+        }
+    }
+    static func friendly(_ error: Error) -> String {
+        if let error = error as? PocketError { return error.localizedDescription }
+        if let error = error as? DefiniteRejection { return error.localizedDescription }
+        return "暂时无法完成，输入和已保存的资料仍在。请稍后重试。"
+    }
+    func initialize() async {
+        do {
+            #if DEBUG
+            if ProcessInfo.processInfo.arguments.contains("--ui-fixture") { try await initializeFixture(); return }
+            #endif
+            store = try AppStorageLocation.store()
+            computers = try KeychainStore.load()
+            notes = try await store!.notes()
+            let selectedID = UserDefaults.standard.string(forKey: "selected-computer")
+            if let chosen = computers.first(where: { $0.id == selectedID }) ?? computers.first { try await chooseComputer(chosen) }
+        } catch { storageError = Self.friendly(error) }
+    }
+    func chooseComputer(_ next: PairedComputer) async throws {
+        await stopConnection()
+        await saveDrafts()
+        computer = next; selected = nil; timeline = Timeline(); assistant = AssistantState(); access = [:]
+        UserDefaults.standard.set(next.id, forKey: "selected-computer")
+        if let store {
+            chats = try await store.get([Chat].self, bucket: "chats", key: next.id) ?? []
+            pinned = try await store.get(Set<String>.self, bucket: "pins", key: next.id) ?? []
+            cursors = try await store.get([String: EventCursor].self, bucket: "cursors", key: next.id) ?? [:]
+            assistant = try await store.get(AssistantState.self, bucket: "assistant", key: next.id) ?? AssistantState()
+            assistant.raw["fresh"] = false
+            assistantDraft = try await store.get(String.self, bucket: "draft", key: assistantScope) ?? ""
+            try await store.recoverInterrupted(computer: next.id)
+            outbox = try await store.outbox(computer: next.id)
+        }
+        startConnection()
+    }
+    func pair(text: String, ssh: JSON? = nil) async throws {
+        let code = try PairingCode(text: text)
+        let client = WireConnection()
+        var config = code.config
+        if let ssh { config["ssh"] = ssh }
+        do {
+            try await client.connect(config: config)
+            let reply = try await client.request(method: "pair", params: ["pairingToken": .string(code.token), "deviceId": .string(UUID().uuidString), "deviceName": .string(UIDevice.current.name)], commandID: nil)
+            var saved = try PairedComputer(code: code, reply: reply); saved.config = config.merging(["computerId": .string(saved.id)])
+            let next = computers.filter { $0.id != saved.id } + [saved]
+            try KeychainStore.save(next); computers = next
+            await client.disconnect(); try await chooseComputer(saved)
+        } catch { await client.disconnect(); throw error }
+    }
+    func forget(_ saved: PairedComputer) async throws {
+        let remaining = computers.filter { $0.id != saved.id }
+        try KeychainStore.save(remaining); computers = remaining
+        if computer?.id == saved.id {
+            await stopConnection(); computer = nil; chats = []; selected = nil; timeline = Timeline(); assistant = AssistantState()
+            if let next = remaining.first { try await chooseComputer(next) }
+        }
+    }
+    func setForeground(_ value: Bool) async {
+        foreground = value
+        if testFixture { return }
+        if value {
+            consumeIntentDestination()
+            if let store { do { notes = try await store.notes() } catch { storageError = Self.friendly(error) } }
+            startConnection()
+        } else {
+            await saveDrafts()
+            if online, capabilities.contains("push/presence") { _ = try? await read("push/presence", ["foreground": false]) }
+            await stopConnection()
+        }
+    }
+    func stopConnection() async {
+        generation &+= 1; connectionTask?.cancel(); connectionTask = nil; pollingTask?.cancel(); pollingTask = nil
+        let old = connection; connection = nil; online = false; approvals = []; access = [:]
+        await old?.disconnect()
+    }
+    func startConnection() {
+        guard !testFixture, foreground, computer != nil, connectionTask == nil else { return }
+        connectingSince = connectingSince ?? Date()
+        connectionTask = Task { [weak self] in await self?.connectionLoop() }
+    }
+    func connectionLoop() async {
+        var attempts = 0
+        while !Task.isCancelled, foreground, let paired = computer {
+            generation &+= 1; let ticket = generation, client = WireConnection(); connection = client
+            do {
+                try await client.connect(config: paired.config)
+                let hello = try await client.request(method: "hello", params: paired.hello, commandID: nil)
+                guard generation == ticket, !Task.isCancelled else { throw CancellationError() }
+                try paired.verifyHello(hello)
+                runtimes = hello["runtimes"].array.map(Runtime.init)
+                capabilities = Set(hello["capabilities"].array.map(\.string)); access = [:]
+                try await synchronize(); online = true; connectingSince = nil; attempts = 0
+                pollingTask?.cancel()
+                pollingTask = Task { [weak self] in await self?.poll(ticket: ticket) }
+                while generation == ticket, foreground, !Task.isCancelled {
+                    guard let active = connection else { throw PocketError.staleConnection }
+                    do {
+                        if let event = try await active.nextEvent(), generation == ticket, connection === active { try await receive(event) }
+                    } catch {
+                        if generation == ticket, connection !== active { continue }
+                        throw error
+                    }
+                }
+            } catch is CancellationError { await client.disconnect(); return }
+            catch {
+                if generation != ticket { await client.disconnect(); return }
+                online = false; access = [:]; approvals = []; connectingSince = connectingSince ?? Date()
+                pollingTask?.cancel(); pollingTask = nil
+                await connection?.disconnect()
+            }
+            if Task.isCancelled || !foreground { return }
+            attempts += 1
+            do { try await Task.sleep(for: .seconds(min(30, 1 << min(attempts, 5)))) } catch { return }
+        }
+    }
+    func read(_ method: String, _ params: JSON = [:], timeout: UInt32 = 15_000) async throws -> JSON {
+        guard let client = connection else { throw PocketError.unavailable("连接电脑后可继续。") }
+        let ticket = generation
+        let value = try await client.request(method: method, params: params, commandID: nil, timeout: timeout)
+        guard ticket == generation, connection === client else { throw PocketError.staleConnection }
+        return value
+    }
+    func native(_ method: String, _ params: JSON = [:], runtime: String? = nil) async throws -> JSON {
+        guard let id = runtime ?? selected?.runtimeID else { throw PocketError.unavailable("请选择运行端。") }
+        return try await read("codex/request", ["runtimeId": .string(id), "method": .string(method), "params": params])
+    }
+    func poll(ticket: UInt64) async {
+        var tick = 0
+        while ticket == generation, foreground, !Task.isCancelled {
+            do {
+                if tick % 5 == 0 { try await loadChats(); try await reconcileCommands() }
+                if supports("assistant.v1") { try await loadAssistant(); try await drainAssistant() }
+                if selected != nil, !historyLoading, tick % 3 == 0 { try await refreshSelected() }
+                if let token = notificationToken { try await registerPush(token) }
+                if let event = pendingPush { try await resolvePush(event) }
+            } catch is CancellationError { return }
+            catch PocketError.staleConnection { return }
+            catch { /* The foreground connection keeps reading; a delayed reply is not an alarm. */ }
+            tick += 1
+            do { try await Task.sleep(for: .seconds(2)) } catch { return }
+        }
+    }
+    func synchronize() async throws {
+        guard !syncing else { return }; syncing = true; defer { syncing = false }
+        let value = try await read("sync", ["cursors": .object(cursors.mapValues(\.json))])
+        for envelope in value["events"].array { try await consumeEvent(envelope) }
+        for (runtime, raw) in value["cursors"].object {
+            if !raw["epoch"].string.isEmpty { cursors[runtime] = EventCursor(epoch: raw["epoch"].string, sequence: raw["sequence"].int) }
+        }
+        approvals = value["pendingRequests"].array.compactMap(PendingApproval.init)
+        if let computer, let store { try await store.put(cursors, bucket: "cursors", key: computer.id) }
+        if !value["snapshotRequired"].array.isEmpty, selected != nil { try await loadHistory() }
+    }
+    func receive(_ notification: JSON) async throws {
+        switch notification["method"].string {
+        case "codex/event": try await consumeEvent(notification["params"])
+        case "assistant/stream": if assistant.stream(notification["params"]) { try await loadAssistant() }
+        case "assistant/changed": try await loadAssistant()
+        case "pocket/resync": try await synchronize(); if selected != nil { try await loadHistory() }
+        case "runtimes/changed": runtimes = notification["params"]["data"].array.map(Runtime.init); access = [:]; try await loadChats()
+        case "thread/access/changed": access = [:]; if selected != nil { try await refreshAccess() }
+        default: break
+        }
+    }
+    func consumeEvent(_ envelope: JSON) async throws {
+        let runtime = envelope["runtimeId"].string
+        let raw = envelope["cursor"].isNull ? envelope : envelope["cursor"]
+        let incoming = EventCursor(epoch: raw["epoch"].string, sequence: raw["sequence"].int)
+        guard !runtime.isEmpty, !incoming.epoch.isEmpty, incoming.sequence > 0 else { return }
+        if let current = cursors[runtime] {
+            if incoming.epoch == current.epoch && incoming.sequence <= current.sequence { return }
+            if incoming.epoch != current.epoch || incoming.sequence != current.sequence + 1 {
+                if !syncing { try await synchronize(); if selected != nil { try await loadHistory() } }; return
+            }
+        } else if incoming.sequence != 1, !syncing { try await synchronize(); return }
+        cursors[runtime] = incoming
+        let event = envelope["event"], params = event["params"]
+        if let selected, selected.runtimeID == runtime, params["threadId"].string == selected.key.thread || params["thread"]["id"].string == selected.key.thread {
+            if historyLoading {
+                guard bufferedEvents.count < 512 else { throw PocketError.protocolFailure("history_backpressure") }
+                bufferedEvents.append(envelope)
+            }
+            else { timeline.apply(event); if let store { try await store.put(timeline, bucket: "timeline", key: selected.id) } }
+            if event["method"].string == "thread/queue/changed" { try await loadQueue() }
+        }
+        if !event["id"].isNull, let approval = PendingApproval(wrapper: envelope), !approvals.contains(where: { $0.id == approval.id }) { approvals.append(approval) }
+        if event["method"].string == "serverRequest/resolved" || event["method"].string == "request/resolved" { try await synchronize() }
+        // The cursor is committed after its visible effects, never ahead of the cache.
+        if let computer, let store { try await store.put(cursors, bucket: "cursors", key: computer.id) }
+    }
+    func consumeIntentDestination() {
+        let defaults = UserDefaults(suiteName: AppStorageLocation.group)
+        guard let value = defaults?.string(forKey: "intent-destination") else { return }
+        defaults?.removeObject(forKey: "intent-destination")
+        if value == "capture" { tab = 1; openCapture = true } else if value == "assistant" { tab = 2 }
+    }
+}

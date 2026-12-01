@@ -57,11 +57,11 @@ impl Broker {
             self.check_generation(&id,&generation).await?;
             result
         } else {
-            #[cfg(windows)] {
+            #[cfg(any(windows, target_os = "macos"))] {
                 native::desktop_catalog::read_profile(&home,method,p["params"].clone()).await
                     .map_err(|e|classify(e,Code::RuntimeUnavailable))?
             }
-            #[cfg(not(windows))] {
+            #[cfg(not(any(windows, target_os = "macos")))] {
                 let _ = home;
                 return Err(classify(anyhow::anyhow!("Native catalog reader unavailable"),Code::RuntimeOffline));
             }

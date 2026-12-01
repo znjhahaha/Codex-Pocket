@@ -1,10 +1,23 @@
-//! Optional Huawei delivery. The gateway receives only a device route and opaque event UUID.
+//! Optional provider delivery. The gateway receives only a device route and opaque event UUID.
 use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{collections::HashMap, path::PathBuf, time::Duration};
 use tokio::sync::Mutex;
 use crate::storage;
+
+pub fn registration_payload(device:&str,token:&str,provider:Option<&str>,environment:Option<&str>)->Result<Value>{
+    if uuid::Uuid::parse_str(device).is_err() || token.is_empty() || token.len()>4096 || !token.bytes().all(|b|b.is_ascii_graphic()){bail!("Invalid push registration")}
+    let mut body=json!({"deviceId":device,"token":token});
+    match provider.unwrap_or("huawei"){
+        "huawei" if environment.is_none()=>{if provider.is_some(){body["provider"]=json!("huawei");}},
+        "apns" if matches!(environment,Some("sandbox"|"production")) && (64..=200).contains(&token.len()) && token.len()%2==0 && token.bytes().all(|b|b.is_ascii_hexdigit())=>{
+            body["provider"]=json!("apns");body["environment"]=json!(environment);
+        },
+        _=>bail!("Invalid push registration"),
+    }
+    Ok(body)
+}
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -42,8 +55,10 @@ impl PushDelivery {
         Ok(())
     }
     pub async fn register(&self, device: &str, token: &str) -> Result<Value> {
-        if uuid::Uuid::parse_str(device).is_err() || token.is_empty() || token.len() > 4096 || !token.bytes().all(|b| b.is_ascii_graphic()) { bail!("Invalid push registration") }
-        self.post("/register", json!({"deviceId":device,"token":token})).await?;
+        self.register_provider(device,token,None,None).await
+    }
+    pub async fn register_provider(&self,device:&str,token:&str,provider:Option<&str>,environment:Option<&str>)->Result<Value>{
+        self.post("/register", registration_payload(device,token,provider,environment)?).await?;
         let mut saved = self.saved.lock().await;
         let mut next = saved.clone();
         if !next.devices.iter().any(|id| id == device) { next.devices.push(device.to_owned()); }
@@ -103,6 +118,17 @@ impl PushDelivery {
 mod tests {
     use super::*;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    #[test]
+    fn apple_registration_preserves_legacy_and_rejects_ambiguous_environment() {
+        let device="2d80c826-16c6-4b3a-ab89-814772753aee";
+        assert_eq!(registration_payload(device,"legacy",None,None).unwrap(),json!({"deviceId":device,"token":"legacy"}));
+        let token="ab".repeat(32);
+        assert_eq!(registration_payload(device,&token,Some("apns"),Some("sandbox")).unwrap(),json!({"deviceId":device,"token":token,"provider":"apns","environment":"sandbox"}));
+        for (provider,environment) in [(Some("apns"),None),(Some("apns"),Some("development")),(Some("huawei"),Some("production")),(Some("unknown"),None)] {
+            assert!(registration_payload(device,&token,provider,environment).is_err());
+        }
+        assert!(registration_payload(device,"not-hex",Some("apns"),Some("production")).is_err());
+    }
     fn service(path: PathBuf) -> PushDelivery {
         PushDelivery { path, saved: Mutex::new(Saved::default()), presence: Mutex::new(HashMap::new()), gateway: None, client: reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).build().unwrap() }
     }

@@ -95,6 +95,11 @@ fn project(state:&Path)->Result<String>{
 }
 fn config(state:&Path)->Result<Value>{
     let c:Value=storage::read(&state.join("config.json"))?;
+    #[cfg(target_os = "macos")]
+    let c={let mut c=c;pocket_core::macos::load_pairing(&mut c)?;c};
+    relay_config(&c)
+}
+fn relay_config(c:&Value)->Result<Value>{
     let get=|name:&str|c[name].as_str().filter(|s|!s.is_empty()&&s.len()<=4096).ok_or_else(||anyhow::anyhow!("Local pairing configuration incomplete"));
     let room=get("room")?;
     if !room.bytes().all(|b|b.is_ascii_alphanumeric()||b"_-".contains(&b)){bail!("Invalid local room identity")}
@@ -196,6 +201,16 @@ pub fn rollback(state:&Path,target:SshTarget,operation_id:&str)->Result<Deployme
 
 #[cfg(test)]mod tests{
     use super::*;
+    #[test]fn relay_projection_uses_resolved_tokens_and_never_exports_credentials(){
+        let c=json!({"room":"room","helperToken":"helper-PRIVATE","phoneToken":"phone-PRIVATE"});
+        let projection=relay_config(&c).unwrap();
+        let (compose,_,text)=bundle("pocket-fixture","relay.example.org","fixture",&projection).unwrap();
+        assert!(!text.contains("PRIVATE"));assert!(!text.contains("keychain:"));
+        assert_eq!(projection["rooms"][0]["helper_token_sha256"],format!("{:x}",Sha256::digest(b"helper-PRIVATE")));
+        assert!(compose.contains("read_only: true"));
+        let mut invalid=c;invalid["room"]=json!("room; command");assert!(relay_config(&invalid).is_err());
+    }
     #[test]fn destination_does_not_accept_shell_fragments(){let mut t:SshTarget=serde_json::from_value(json!({"host":"example.org","username":"root","expectedFingerprint":null})).unwrap();assert!(validate_target(&t).is_ok());t.host="example.org; reboot".into();assert!(validate_target(&t).is_err());}
+    #[cfg(not(target_os="macos"))]
     #[test]fn export_bundle_contains_hashes_not_pairing_secrets(){let r=crate::test_support::tempdir();let s=r.path().join("state");storage::private_dir(&s).unwrap();storage::atomic(&s.join("config.json"),&json!({"computerId":"12345678-1234-4234-8234-123456789abc","room":"room","helperToken":"helper-PRIVATE","phoneToken":"phone-PRIVATE"})).unwrap();let d=r.path().join("export");export_bundle(&s,"relay.example.org",&d).unwrap();let text=std::fs::read_to_string(d.join("relay.json")).unwrap();assert!(!text.contains("PRIVATE"));let c=std::fs::read_to_string(d.join("compose.yaml")).unwrap();assert!(c.contains("read_only: true"));assert!(c.contains("ghcr.io/znjhahaha/codex-pocket/relay:v"));}
 }

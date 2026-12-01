@@ -36,7 +36,7 @@ pub async fn activate_relay(context:State<'_,Context>,operation_id:String)->Resu
   let room=config["room"].as_str().filter(|s|!s.is_empty()&&s.bytes().all(|b|b.is_ascii_alphanumeric()||b"_-".contains(&b))).ok_or_else(||OperationError::new("routes","invalid_params",false))?;
   let dir=storage::control(&c.state);storage::private_dir(&dir).map_err(|e|fail("routes",e))?;
   let _routes=storage::Lock::acquire(&dir.join("routes.lock")).map_err(|e|fail("routes",e))?;
-  let agent=c.bin.join("pocket-agent.exe");
+  let agent=c.bin.join(pocket_desktop_runtime::platform::file("pocket-agent.exe"));
   let report=pocket_desktop_runtime::process::agent(&agent,&c.state,"routes/read",&[]).map_err(|e|fail("routes",e))?;
   let mut prefs=report["routePreferences"].clone();
   let routes=prefs["routes"].as_array_mut().ok_or_else(||OperationError::new("routes","invalid_params",false))?;

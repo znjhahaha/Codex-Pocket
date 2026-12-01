@@ -6,16 +6,41 @@ use crate::storage;
 pub fn save(root:&Path,name:&str,value:&str)->Result<()> {
     if !matches!(name,"tunnel-token"|"cloudflare-api") || value.is_empty() || value.len()>16384 {bail!("Invalid credential")}
     storage::private_dir(root)?;
+    #[cfg(target_os = "macos")]
+    {
+        let account = account(root, name)?;
+        security_framework::passwords::set_generic_password("dev.codexpocket.connectivity", &account, value.as_bytes())
+            .map_err(|_|anyhow::anyhow!("macos_keychain_write_failed"))?;
+        // A nonsecret marker preserves the existing fixed-tunnel discovery contract.
+        return storage::atomic(&root.join(format!("{name}.secret")), &serde_json::json!({"keychain":true}));
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
     let encrypted=protect(value.as_bytes())?;
     use base64::Engine;
     storage::atomic(&root.join(format!("{name}.secret")),&base64::engine::general_purpose::STANDARD.encode(encrypted))
+    }
 }
 pub fn load(root:&Path,name:&str)->Result<String> {
     if !matches!(name,"tunnel-token"|"cloudflare-api"){bail!("Invalid credential selector")}
+    #[cfg(target_os = "macos")]
+    {
+        let data=security_framework::passwords::get_generic_password("dev.codexpocket.connectivity", &account(root,name)?)
+            .map_err(|_|anyhow::anyhow!("macos_keychain_read_failed"))?;
+        return String::from_utf8(data).map_err(|_|anyhow::anyhow!("Credential encoding is invalid"));
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
     let encoded:String=storage::read(&root.join(format!("{name}.secret")))?;
     use base64::Engine;
     let data=base64::engine::general_purpose::STANDARD.decode(encoded).map_err(|_|anyhow::anyhow!("Credential record is invalid"))?;
     String::from_utf8(unprotect(&data)?).map_err(|_|anyhow::anyhow!("Credential encoding is invalid"))
+    }
+}
+#[cfg(target_os = "macos")]
+fn account(root:&Path,name:&str)->Result<String>{
+    storage::plain(root)?;
+    Ok(format!("{}:{name}",root.canonicalize()?.to_str().ok_or_else(||anyhow::anyhow!("Credential location invalid"))?))
 }
 #[cfg(windows)]
 fn transform(bytes:&[u8],encrypt:bool)->Result<Vec<u8>> {

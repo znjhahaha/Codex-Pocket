@@ -1,0 +1,170 @@
+name: CodexPocket
+options:
+  bundleIdPrefix: dev.codexpocket
+  deploymentTarget:
+    iOS: "18.0"
+  xcodeVersion: "16.0"
+  createIntermediateGroups: true
+packages:
+  PocketCore:
+    path: Packages/PocketCore
+  PocketWire:
+    path: Transport
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    SWIFT_STRICT_CONCURRENCY: targeted
+    IPHONEOS_DEPLOYMENT_TARGET: "18.0"
+    DEVELOPMENT_TEAM: $(POCKET_DEVELOPMENT_TEAM)
+    CODE_SIGN_STYLE: Automatic
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: "1"
+    TARGETED_DEVICE_FAMILY: "1"
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+  configs:
+    Debug:
+      APNS_ENVIRONMENT: development
+      POCKET_APNS_ENVIRONMENT: sandbox
+    Release:
+      APNS_ENVIRONMENT: production
+      POCKET_APNS_ENVIRONMENT: production
+targets:
+  CodexPocket:
+    type: application
+    platform: iOS
+    sources:
+      - path: ios/App
+      - path: ios/UI
+      - path: ios/Shared
+      - path: ios/Resources
+        excludes: [LinuxRuntimes]
+      - path: ios/Resources/LinuxRuntimes
+        type: folder
+        optional: true
+        buildPhase: resources
+    dependencies:
+      - package: PocketCore
+      - package: PocketWire
+      - target: PocketWidgets
+        embed: true
+      - target: PocketShare
+        embed: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.codexpocket.ios
+        PRODUCT_NAME: CodexPocket
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        INFOPLIST_KEY_CFBundleDisplayName: Codex Pocket
+    info:
+      path: ios/Configuration/App-Info.plist
+      properties:
+        CFBundleDisplayName: Codex Pocket
+        UILaunchScreen: {}
+        UIApplicationSupportsIndirectInputEvents: true
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        CFBundleURLTypes:
+          - CFBundleURLName: dev.codexpocket.ios
+            CFBundleURLSchemes: [codexpocket]
+        UIBackgroundModes: [remote-notification]
+        NSCameraUsageDescription: 扫描电脑上的 Pocket 配对二维码。
+        NSMicrophoneUsageDescription: 将录音保存到你的灵感笔记。
+        NSLocalNetworkUsageDescription: 连接同一网络中的 Pocket 电脑与 SSH 主机。
+        NSBonjourServices: [_codexpocket._tcp]
+        ITSAppUsesNonExemptEncryption: false
+        PocketAPNsEnvironment: $(POCKET_APNS_ENVIRONMENT)
+    entitlements:
+      path: ios/Configuration/App.entitlements
+      properties:
+        aps-environment: $(APNS_ENVIRONMENT)
+        com.apple.security.application-groups: [group.dev.codexpocket.ios]
+  PocketWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: ios/Extensions/Widgets
+      - path: ios/Shared
+    dependencies:
+      - package: PocketCore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.codexpocket.ios.widgets
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
+    info:
+      path: ios/Configuration/Widgets-Info.plist
+      properties:
+        CFBundleDisplayName: Pocket 灵感
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    entitlements:
+      path: ios/Configuration/Widgets.entitlements
+      properties:
+        com.apple.security.application-groups: [group.dev.codexpocket.ios]
+  PocketShare:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: ios/Extensions/Share
+      - path: ios/Shared/AppStorage.swift
+    dependencies:
+      - package: PocketCore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.codexpocket.ios.share
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
+    info:
+      path: ios/Configuration/Share-Info.plist
+      properties:
+        CFBundleDisplayName: 存到灵感
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
+          NSExtensionAttributes:
+            NSExtensionActivationRule:
+              NSExtensionActivationSupportsText: true
+              NSExtensionActivationSupportsWebURLWithMaxCount: 1
+              NSExtensionActivationSupportsImageWithMaxCount: 10
+              NSExtensionActivationSupportsFileWithMaxCount: 10
+    entitlements:
+      path: ios/Configuration/Share.entitlements
+      properties:
+        com.apple.security.application-groups: [group.dev.codexpocket.ios]
+  PocketAppTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [ios/Tests]
+    dependencies:
+      - target: CodexPocket
+      - package: PocketCore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.codexpocket.ios.tests
+        GENERATE_INFOPLIST_FILE: YES
+  PocketUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [ios/UITests]
+    dependencies:
+      - target: CodexPocket
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.codexpocket.ios.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: CodexPocket
+schemes:
+  CodexPocket:
+    build:
+      targets:
+        CodexPocket: all
+        PocketWidgets: all
+        PocketShare: all
+        PocketAppTests: [test]
+        PocketUITests: [test]
+    test:
+      targets: [PocketAppTests, PocketUITests]
+      gatherCoverageData: true
+    run:
+      config: Debug
+    archive:
+      config: Release

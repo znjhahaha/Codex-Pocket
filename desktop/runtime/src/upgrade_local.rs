@@ -30,17 +30,20 @@ pub const CHECKPOINT_ENV: &str = "POCKET_AGENT_HANDOFF_CHECKPOINT";
 pub const MODE_ENV: &str = "POCKET_AGENT_HANDOFF_MODE";
 pub const OPERATION_ENV: &str = "POCKET_HANDOFF_OPERATION_ID";
 pub const STARTUP_OPERATION_ENV: &str = "POCKET_AGENT_STARTUP_OPERATION_ID";
+#[cfg(not(target_os = "macos"))]
 const RUNTIME_PAYLOAD: [&str; 4] = [
     "pocket-runtime-host.exe",
     "pocket-p2p.dll",
     "datachannel.dll",
     "P2P-THIRD-PARTY.txt",
 ];
+#[cfg(target_os = "macos")]
+const RUNTIME_PAYLOAD: [&str; 4] = ["pocket-runtime-host", "libpocket-p2p.dylib", "libdatachannel.dylib", "P2P-THIRD-PARTY.txt"];
 
 /// Inventory size is not a version discriminator. Legacy inventories retain
 /// their own file projection; the new runtime/transport group is all-or-none.
 pub(crate) fn verify_generation_inventory(bin: &Path) -> Result<()> {
-    let manifest: Value = storage::read(&bin.join("windows-manifest.json"))?;
+    let manifest: Value = storage::read(&bin.join(crate::platform::MANIFEST))?;
     let entries = manifest["files"]
         .as_array()
         .context("Missing generation inventory")?;
@@ -94,7 +97,7 @@ pub(crate) fn verify_generation_inventory(bin: &Path) -> Result<()> {
         "pocket-agent.exe",
         "pocket-bridge.exe",
     ] {
-        ensure!(names.contains(core), "Required generation component absent");
+        ensure!(names.contains(crate::platform::file(core)), "Required generation component absent");
     }
     let group = RUNTIME_PAYLOAD
         .iter()
@@ -123,7 +126,7 @@ pub(crate) fn verify_generation_inventory(bin: &Path) -> Result<()> {
                 .replace('\\', "/")
                 .to_ascii_lowercase();
             ensure!(
-                metadata.is_file() && (name == "windows-manifest.json" || names.contains(&name)),
+                metadata.is_file() && (name == crate::platform::MANIFEST || names.contains(&name)),
                 "Unlisted generation file"
             );
         }
@@ -132,7 +135,7 @@ pub(crate) fn verify_generation_inventory(bin: &Path) -> Result<()> {
 }
 fn safe_inventory_path(name: &str) -> bool {
     !name.is_empty()
-        && !name.eq_ignore_ascii_case("windows-manifest.json")
+        && !name.eq_ignore_ascii_case(crate::platform::MANIFEST)
         && !name.contains("..")
         && name.split('/').all(|part| {
             if part.is_empty()
@@ -151,7 +154,7 @@ fn safe_inventory_path(name: &str) -> bool {
         })
 }
 pub(super) fn has_runtime_payload(bin: &Path) -> Result<bool> {
-    let manifest: Value = storage::read(&bin.join("windows-manifest.json"))?;
+    let manifest: Value = storage::read(&bin.join(crate::platform::MANIFEST))?;
     Ok(RUNTIME_PAYLOAD.iter().all(|name| {
         manifest["files"].as_array().is_some_and(|entries| {
             entries.iter().any(|e| {
@@ -674,11 +677,12 @@ fn checked_process(
     Ok(())
 }
 fn manifest_digest(s: &UpgradeStatus, generation: &str, name: &str) -> Result<String> {
+    let name=crate::platform::file(name);
     let m: Value = storage::read(
         &s.install_root
             .join("bin")
             .join(generation)
-            .join("windows-manifest.json"),
+            .join(crate::platform::MANIFEST),
     )?;
     m["files"]
         .as_array()

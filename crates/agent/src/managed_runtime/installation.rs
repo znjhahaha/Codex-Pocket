@@ -222,14 +222,14 @@ pub(super) fn binary_for_process(
             false,
         );
     }
-    #[cfg(any(target_os = "linux", target_os = "android"))]
+    #[cfg(any(target_os = "linux", target_os = "android", target_os = "macos"))]
     {
         let binary = crate::native::native_binary(expected.pid)?;
         ensure!(pocket_core::native_process::NativeProcess::capture(expected.pid)? == *expected
             && !expected.terminated(), "Selected process changed during discovery");
         return physical(&binary, false);
     }
-    #[cfg(not(any(windows, target_os = "linux", target_os = "android")))]
+    #[cfg(not(any(windows, target_os = "linux", target_os = "android", target_os = "macos")))]
     anyhow::bail!("Selected native process image discovery unsupported on this platform")
 }
 

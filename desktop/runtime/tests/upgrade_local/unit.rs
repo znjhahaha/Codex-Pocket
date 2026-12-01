@@ -181,27 +181,22 @@ fn generation_layout(root: &Path, payload: &str, modern: bool) -> String {
         "pocket-upgrade.exe",
     ];
     if modern {
-        names.extend([
-            "pocket-runtime-host.exe",
-            "pocket-p2p.dll",
-            "datachannel.dll",
-            "P2P-THIRD-PARTY.txt",
-        ]);
+        names.extend(RUNTIME_PAYLOAD);
     }
     generation_with_names(root, payload, &names)
 }
 fn generation_with_names(root: &Path, payload: &str, names: &[&str]) -> String {
     let files: Vec<_> = names
         .iter()
-        .map(|n| json!({"path":n,"bytes":payload.len(),"sha256":hash(payload.as_bytes())}))
+        .map(|n| json!({"path":crate::platform::file(n),"bytes":payload.len(),"sha256":hash(payload.as_bytes())}))
         .collect();
     let bytes = serde_json::to_vec(&json!({"version":"fixture","files":files})).unwrap();
     let g = hash(&bytes);
     let bin = root.join("bin").join(&g);
     std::fs::create_dir_all(&bin).unwrap();
-    std::fs::write(bin.join("windows-manifest.json"), bytes).unwrap();
+    std::fs::write(bin.join(crate::platform::MANIFEST), bytes).unwrap();
     for name in names {
-        std::fs::write(bin.join(name), payload).unwrap();
+        std::fs::write(bin.join(crate::platform::file(name)), payload).unwrap();
     }
     g
 }
@@ -266,12 +261,12 @@ fn complete_inventory_refuses_traversal_case_aliases_and_unlisted_payloads() {
     ] {
         let f = Fake::new();
         let bin = f.s.install_root.join("bin").join(&f.s.to_generation);
-        let mut m: Value = storage::read(&bin.join("windows-manifest.json")).unwrap();
+        let mut m: Value = storage::read(&bin.join(crate::platform::MANIFEST)).unwrap();
         m["files"]
             .as_array_mut()
             .unwrap()
             .push(json!({"path":bad_path,"sha256":"a".repeat(64),"bytes":0}));
-        storage::atomic(&bin.join("windows-manifest.json"), &m).unwrap();
+        storage::atomic(&bin.join(crate::platform::MANIFEST), &m).unwrap();
         assert!(verify_generation_inventory(&bin).is_err());
     }
     let f = Fake::new();
@@ -335,7 +330,7 @@ impl Fake {
         let identity = |pid: u32, g: &str, n: &str| ProcessIdentity {
             pid,
             created_at: pid as u64,
-            executable: root.path().join("bin").join(g).join(n),
+            executable: root.path().join("bin").join(g).join(crate::platform::file(n)),
         };
         let current = Owner {
             supervisor: identity(10, &old, "pocket-supervisor.exe"),
@@ -661,7 +656,7 @@ impl Adapter for Fake {
         let make = |pid, n: &str| ProcessIdentity {
             pid,
             created_at: pid as u64,
-            executable: s.install_root.join("bin").join(g).join(n),
+            executable: s.install_root.join("bin").join(g).join(crate::platform::file(n)),
         };
         self.current = Owner {
             supervisor: make(pid, "pocket-supervisor.exe"),
@@ -984,17 +979,17 @@ fn superseded_checkpoint_env_is_scrubbed_so_main_can_recover_the_latest_release(
 fn modern_inventory_cannot_declare_an_empty_runtime_component() {
     let f = Fake::new();
     let bin = f.s.install_root.join("bin").join(&f.s.to_generation);
-    let mut m: Value = storage::read(&bin.join("windows-manifest.json")).unwrap();
-    std::fs::write(bin.join("pocket-p2p.dll"), []).unwrap();
+    let mut m: Value = storage::read(&bin.join(crate::platform::MANIFEST)).unwrap();
+    std::fs::write(bin.join(RUNTIME_PAYLOAD[1]), []).unwrap();
     let entry = m["files"]
         .as_array_mut()
         .unwrap()
         .iter_mut()
-        .find(|e| e["path"] == "pocket-p2p.dll")
+        .find(|e| e["path"] == RUNTIME_PAYLOAD[1])
         .unwrap();
     entry["bytes"] = json!(0);
     entry["sha256"] = json!(hash(&[]));
-    storage::atomic(&bin.join("windows-manifest.json"), &m).unwrap();
+    storage::atomic(&bin.join(crate::platform::MANIFEST), &m).unwrap();
     assert!(verify_generation_inventory(&bin).is_err());
 }
 #[test]
