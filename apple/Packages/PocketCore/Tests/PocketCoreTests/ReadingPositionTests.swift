@@ -2,6 +2,12 @@ import XCTest
 @testable import PocketCore
 
 final class ReadingPositionTests: XCTestCase {
+    func testComposerAndKeyboardInsetsDoNotTurnReadingIntoFollowing() {
+        XCTAssertFalse(ReadingPosition.isNearLatest(contentHeight: 2000, offset: 1370, viewportHeight: 600, bottomInset: 120))
+        XCTAssertFalse(ReadingPosition.isNearLatest(contentHeight: 2000, offset: 1670, viewportHeight: 600, bottomInset: 420))
+        XCTAssertTrue(ReadingPosition.isNearLatest(contentHeight: 2000, offset: 1520, viewportHeight: 600, bottomInset: 120))
+        XCTAssertTrue(ReadingPosition.isNearLatest(contentHeight: 200, offset: -100, viewportHeight: 600, bottomInset: 120))
+    }
     func testSavedRowSurvivesEarlierPagesAndNewStreamingRows() {
         let saved = ReadingPosition(rowID: "middle", followsLatest: false)
         XCTAssertEqual(saved.restored(in: ["older", "middle", "latest", "new"]), saved)

@@ -1,6 +1,24 @@
 import XCTest
 
 final class ReadingPositionUITests: XCTestCase {
+    func testReadingCachedHistorySurvivesFinishingTheNetworkRead() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-testing", "--ui-fixture", "reading-loading", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        let tail = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "阅读位置 59")).firstMatch
+        expectVisible(tail)
+        let scroll = app.scrollViews["conversation-history"]
+        scroll.swipeDown(); scroll.swipeDown()
+        XCTAssertFalse(tail.isHittable)
+        app.buttons["conversation-menu"].tap()
+        app.buttons["完成历史读取（测试）"].tap()
+        XCTAssertTrue(app.buttons["回到最新消息"].waitForExistence(timeout: 5))
+        XCTAssertFalse(tail.isHittable)
+        let newTail = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "阅读位置 60")).firstMatch
+        XCTAssertFalse(newTail.isHittable)
+        app.buttons["回到最新消息"].tap()
+        expectVisible(newTail)
+    }
     func testSavedReadingPositionAndLatestModeSurviveReopening() {
         let app = XCUIApplication()
         app.launchArguments = ["--ui-testing", "--ui-fixture", "reading", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]

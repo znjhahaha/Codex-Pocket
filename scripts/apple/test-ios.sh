@@ -42,5 +42,7 @@ if [ -n "${POCKET_IOS_COMPAT_RUNTIME:-}" ]; then
     -parallel-testing-enabled NO \
     -derivedDataPath .local/apple-derived CODE_SIGNING_ALLOWED=NO \
     -only-testing:PocketAppTests -only-testing:PocketUITests/NativeChromeUITests \
+    -only-testing:PocketUITests/ReadingPositionUITests \
+    -only-testing:PocketUITests/PocketUITests/testChildReaderPreservesParentDraft \
     -resultBundlePath .local/apple-tests-compat.xcresult test-without-building
 fi

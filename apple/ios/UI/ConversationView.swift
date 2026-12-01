@@ -43,18 +43,24 @@ struct ConversationView: View {
                 .defaultScrollAnchor(.bottom, for: .initialOffset)
                 .defaultScrollAnchor(.top, for: .alignment)
                 .onScrollGeometryChange(for: Bool.self) { geometry in
-                    geometry.contentSize.height - geometry.contentOffset.y - geometry.containerSize.height <= 60
+                    ReadingPosition.isNearLatest(contentHeight: geometry.contentSize.height, offset: geometry.contentOffset.y,
+                                                 viewportHeight: geometry.containerSize.height, bottomInset: geometry.contentInsets.bottom)
                 } action: { _, value in
                     nearBottom = value
                     if restored, userScrolling { follow = value; saveReading() }
                 }
                 .onScrollPhaseChange { _, phase in
-                    if phase == .tracking || phase == .interacting || phase == .decelerating { userScrolling = true }
+                    if phase == .tracking || phase == .interacting || phase == .decelerating {
+                        // Once someone moves the cached rows, a later history read must
+                        // not restore an older checkpoint over that reading choice.
+                        if !restored, !model.timeline.items.isEmpty { readingScope = model.selected?.id; restored = true; follow = nearBottom }
+                        userScrolling = true
+                    }
                     else if phase == .idle, userScrolling { follow = nearBottom; userScrolling = false; saveReading() }
                 }
                 .onChange(of: anchor) { _, _ in if restored, userScrolling { saveReading() } }
-                .task(id: model.historyLoading) {
-                    guard !restored, !model.historyLoading, let chat = model.selected else { return }
+                .task(id: "\(model.historyLoading):\(model.timeline.items.first?.id ?? "")") {
+                    guard !restored, !model.timeline.items.isEmpty || !model.historyLoading, let chat = model.selected else { return }
                     let position = (model.readingPositions[chat.id] ?? ReadingPosition()).restored(in: model.timeline.items.map(\.id))
                     readingScope = chat.id; follow = position.followsLatest
                     if follow { proxy.scrollTo("bottom", anchor: .bottom) }
@@ -104,6 +110,11 @@ struct ConversationView: View {
         }
         actions.append(PocketMenuAction("子任务", icon: "person.2") { children = true })
         actions.append(PocketMenuAction("项目文件", icon: "folder") { workspace = true })
+        #if DEBUG
+        if model.testFixture, ProcessInfo.processInfo.arguments.contains("reading-loading"), model.historyLoading {
+            actions.append(PocketMenuAction("完成历史读取（测试）", icon: "checkmark") { model.finishReadingFixture() })
+        }
+        #endif
         return actions
     }
     private var composer: some View {
