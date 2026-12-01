@@ -26,7 +26,14 @@ struct TutorialView: View {
                         }.padding(28)
                     }.tag(index)
                 }
-            }.tabViewStyle(.page(indexDisplayMode: .always))
+            }.tabViewStyle(.page(indexDisplayMode: .never))
+            HStack(spacing: 0) {
+                ForEach(chapters.indices, id: \.self) { index in
+                    Button { withAnimation(motion.animation(PocketMotion.follow)) { page = index } } label: {
+                        Capsule().fill(page == index ? PColor.accent : PColor.line).frame(width: page == index ? 18 : 6, height: 6).frame(width: 44, height: 44).contentShape(Rectangle())
+                    }.accessibilityLabel("第 \(index + 1) 页，\(chapters[index].1)").accessibilityValue(page == index ? "当前页" : "")
+                }
+            }
             Button(page == chapters.count - 1 ? "开始使用" : "继续") { if page == chapters.count - 1 { dismiss() } else { withAnimation(motion.animation(PocketMotion.page)) { page += 1 } } }.buttonStyle(PocketButtonStyle(primary: true)).padding(.bottom, 24)
         }.pocketScreen()
     }
@@ -59,8 +66,13 @@ private struct PocketTourScene: View {
         c.draw(Text(text).font(.system(size: size, weight: .medium)).foregroundColor(muted ? PColor.muted : PColor.ink), at: CGPoint(x: x, y: y), anchor: .topLeading)
     }
     private func icon(_ c: inout GraphicsContext, _ name: String, _ x: Double, _ y: Double, size: Double = 20) {
-        var image = c.resolve(Image(pocket: name)); image.shading = .color(PColor.accent)
-        c.draw(image, in: CGRect(x: x, y: y, width: size, height: size))
+        let image = c.resolve(Image(pocket: name))
+        let rect = CGRect(x: x, y: y, width: size, height: size)
+        c.drawLayer { layer in
+            layer.draw(image, in: rect)
+            layer.blendMode = .sourceIn
+            layer.fill(Path(rect), with: .color(PColor.accent))
+        }
     }
     private func line(_ c: inout GraphicsContext, _ x: Double, _ y: Double, _ width: Double, accent: Bool = false) {
         c.fill(Path(roundedRect: CGRect(x: x, y: y, width: max(0.1, width), height: 4), cornerRadius: 2), with: .color(accent ? PColor.accent : PColor.line))

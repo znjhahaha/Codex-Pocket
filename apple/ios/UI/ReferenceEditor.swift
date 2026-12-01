@@ -8,11 +8,12 @@ struct ReferenceEditor: UIViewRepresentable {
     var placeholder: String = "写点什么…"
     var minHeight: CGFloat = 44
     func makeUIView(context: Context) -> UITextView {
-        let view = UITextView(); view.delegate = context.coordinator
+        let view = PocketComposerTextView(frame: .zero, textContainer: nil); view.delegate = context.coordinator
         view.backgroundColor = .clear; view.font = .preferredFont(forTextStyle: .body)
         view.adjustsFontForContentSizeCategory = true; view.isScrollEnabled = true
         view.textContainerInset = UIEdgeInsets(top: 10, left: 6, bottom: 10, right: 6)
         view.accessibilityLabel = placeholder; view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        view.placeholder = placeholder
         return view
     }
     func updateUIView(_ view: UITextView, context: Context) {
@@ -23,6 +24,7 @@ struct ReferenceEditor: UIViewRepresentable {
             view.selectedRange = NSRange(location: min(selection.location, (text as NSString).length), length: 0)
         }
         context.coordinator.decorate(view)
+        (view as? PocketComposerTextView)?.placeholder = placeholder
     }
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: UITextView, context: Context) -> CGSize? {
         let width = proposal.width ?? 300
@@ -32,15 +34,15 @@ struct ReferenceEditor: UIViewRepresentable {
     final class Coordinator: NSObject, UITextViewDelegate {
         var parent: ReferenceEditor
         init(_ parent: ReferenceEditor) { self.parent = parent }
-        func textViewDidChange(_ view: UITextView) { parent.text = view.text; decorate(view) }
+        func textViewDidChange(_ view: UITextView) { parent.text = view.text; decorate(view); (view as? PocketComposerTextView)?.refreshPlaceholder() }
         func decorate(_ view: UITextView) {
             guard view.markedTextRange == nil else { return }
             let value = view.text ?? "", full = NSRange(location: 0, length: (value as NSString).length)
             view.textStorage.beginEditing()
-            view.textStorage.addAttributes([.font: UIFont.preferredFont(forTextStyle: .body), .foregroundColor: UIColor.label], range: full)
+            view.textStorage.addAttributes([.font: UIFont.preferredFont(forTextStyle: .body), .foregroundColor: UIColor(PColor.ink)], range: full)
             view.textStorage.removeAttribute(.backgroundColor, range: full)
             if let regex = try? NSRegularExpression(pattern: #"\[Stash #\d{1,9}\]"#) {
-                for match in regex.matches(in: value, range: full) { view.textStorage.addAttributes([.backgroundColor: UIColor(rgb: 0x70568D).withAlphaComponent(0.12), .foregroundColor: UIColor.secondaryLabel], range: match.range) }
+                for match in regex.matches(in: value, range: full) { view.textStorage.addAttributes([.backgroundColor: UIColor(PColor.accent).withAlphaComponent(0.12), .foregroundColor: UIColor(PColor.muted)], range: match.range) }
             }
             view.textStorage.endEditing()
         }
@@ -56,5 +58,25 @@ struct ReferenceEditor: UIViewRepresentable {
             }
             return true
         }
+    }
+}
+
+private final class PocketComposerTextView: UITextView {
+    private let hint = UILabel()
+    var placeholder = "" { didSet { refreshPlaceholder() } }
+    override init(frame: CGRect, textContainer: NSTextContainer?) {
+        super.init(frame: frame, textContainer: textContainer)
+        hint.isUserInteractionEnabled = false; hint.isAccessibilityElement = false
+        hint.numberOfLines = 1; addSubview(hint)
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) is unavailable") }
+    func refreshPlaceholder() {
+        hint.text = placeholder; hint.font = font; hint.textColor = UIColor(PColor.muted)
+        hint.isHidden = !text.isEmpty; setNeedsLayout()
+    }
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let left = textContainerInset.left + textContainer.lineFragmentPadding
+        hint.frame = CGRect(x: left, y: textContainerInset.top, width: max(0, bounds.width - left - textContainerInset.right), height: font?.lineHeight ?? 22)
     }
 }

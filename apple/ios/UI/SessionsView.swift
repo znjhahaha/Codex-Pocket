@@ -11,7 +11,6 @@ struct SessionsView: View {
     @State private var pairing = false
     @State private var creation = false
     @State private var opening: String?
-    @Namespace private var cards
     var shown: [Chat] { model.chats.filter { !$0.subagent && (project.isEmpty || $0.project == project) }.sorted { model.pinned.contains($0.id) && !model.pinned.contains($1.id) } }
     var body: some View {
         ScrollView {
@@ -46,13 +45,13 @@ struct SessionsView: View {
                                 if !chat.preview.isEmpty { Text(chat.preview).font(.subheadline).foregroundStyle(PColor.muted).lineLimit(2).multilineTextAlignment(.leading) }
                                 if !chat.cwd.isEmpty { Text(URL(fileURLWithPath: chat.cwd).lastPathComponent).font(.caption).foregroundStyle(PColor.muted) }
                             }.padding(18).frame(maxWidth: .infinity, alignment: .leading).background(PColor.surface, in: RoundedRectangle(cornerRadius: 19)).overlay(RoundedRectangle(cornerRadius: 19).stroke(PColor.line, lineWidth: 0.7))
-                        }.buttonStyle(.plain).matchedTransitionSource(id: chat.id, in: cards)
+                        }.buttonStyle(.plain)
                             .contextMenu { Button(model.pinned.contains(chat.id) ? "取消置顶" : "置顶", systemImage: "pin") { model.run { try await model.togglePin(chat) } } }
                     }
                     if !model.nextChats.isNull { Button("更多对话") { model.run("more-chats") { try await model.loadChats(more: true) } }.buttonStyle(PocketButtonStyle()) }
                 }
             }.padding(20).frame(maxWidth: 760)
-        }.background(PColor.background).navigationTitle("对话")
+        }.background(PColor.background).navigationTitle("对话").toolbar(.visible, for: .tabBar)
             .searchable(text: $search, prompt: "搜索对话")
             .task(id: search) { do { try await Task.sleep(for: .milliseconds(300)); if model.online { try await model.loadChats(search: search, archived: archived) } } catch {} }
             .refreshable { do { if model.online { try await model.loadChats(search: search, archived: archived) } else { model.startConnection() } } catch { model.error = PocketModel.friendly(error) } }
@@ -64,7 +63,7 @@ struct SessionsView: View {
             .sheet(isPresented: $pairing) { NavigationStack { PairingView() } }
             .sheet(isPresented: $creation) { NavigationStack { CreateConversationView() } }
             .navigationDestination(isPresented: Binding(get: { model.selected != nil }, set: { if !$0 { Task { await model.closeChat() } } })) {
-                ConversationView().navigationTransition(.zoom(sourceID: model.selected?.id ?? "", in: cards))
+                ConversationView()
             }
     }
     private func projectChip(_ title: String, id: String) -> some View {

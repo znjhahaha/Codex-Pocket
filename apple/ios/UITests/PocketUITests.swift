@@ -5,7 +5,9 @@ final class PocketUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["--ui-testing", "--ui-fixture", screen, "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
         app.launch()
-        XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 10))
+        if ["chat", "approval", "markdown", "child"].contains(screen) {
+            XCTAssertTrue(app.textViews["conversation-composer"].waitForExistence(timeout: 10))
+        } else { XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 10)) }
         return app
     }
     private func capture(_ name: String, app: XCUIApplication) {
@@ -70,7 +72,7 @@ final class PocketUITests: XCTestCase {
         let composer = app.textViews["conversation-composer"]
         XCTAssertTrue(composer.waitForExistence(timeout: 5))
         composer.tap(); composer.typeText("Keep my draft")
-        app.buttons["对话菜单"].tap(); app.buttons["子任务"].tap()
+        app.buttons["conversation-menu"].tap(); app.buttons["子任务"].tap()
         app.staticTexts["Ada"].tap()
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "子任务保留了原始结果")).firstMatch.waitForExistence(timeout: 5))
         XCTAssertFalse(composer.isHittable)

@@ -45,7 +45,8 @@ struct ConversationView: View {
                         if let chat = model.selected, model.supports(chat.archived ? "thread/unarchive" : "thread/archive") { Button(chat.archived ? "取消归档" : "归档", systemImage: "archivebox") { model.run("archive") { try await model.archive(chat) } } }
                         NavigationLink { SubagentsView() } label: { Label("子任务", systemImage: "person.2") }
                         NavigationLink { WorkspaceView() } label: { Label("项目文件", systemImage: "folder") }
-                    } label: { Image(systemName: "ellipsis") }.accessibilityLabel("对话菜单")
+                    } label: { Image(pocket: "ellipsis").resizable().scaledToFit().frame(width: 22, height: 22).frame(width: 44, height: 44).contentShape(Rectangle()) }
+                        .accessibilityLabel("对话菜单").accessibilityIdentifier("conversation-menu")
                 }
             }
             .sheet(isPresented: $controls) { NavigationStack { ConversationControls() } }
@@ -53,6 +54,7 @@ struct ConversationView: View {
             .alert("重命名", isPresented: $rename) { TextField("名称", text: $name); Button("保存") { if let chat = model.selected { model.run("rename") { try await model.rename(chat, name: name) } } }; Button("取消", role: .cancel) {} }
             .fileImporter(isPresented: $importing, allowedContentTypes: [.image, .plainText, .sourceCode, .json, .commaSeparatedText], allowsMultipleSelection: true) { result in model.run("attachment") { for url in try result.get() { try await model.addInputAttachment(url: url) } } }
             .onDisappear { Task { await model.saveDrafts() } }
+            .toolbar(.hidden, for: .tabBar)
     }
     private var composer: some View {
         VStack(spacing: 8) {
