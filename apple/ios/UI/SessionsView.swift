@@ -51,7 +51,7 @@ struct SessionsView: View {
                     if !model.nextChats.isNull { Button("更多对话") { model.run("more-chats") { try await model.loadChats(more: true) } }.buttonStyle(PocketButtonStyle()) }
                 }
             }.padding(20).frame(maxWidth: 760)
-        }.background(PColor.background).navigationTitle("对话").toolbar(.visible, for: .tabBar)
+        }.background(PColor.background).navigationTitle("对话")
             .searchable(text: $search, prompt: "搜索对话")
             .task(id: search) { do { try await Task.sleep(for: .milliseconds(300)); if model.online { try await model.loadChats(search: search, archived: archived) } } catch {} }
             .refreshable { do { if model.online { try await model.loadChats(search: search, archived: archived) } else { model.startConnection() } } catch { model.error = PocketModel.friendly(error) } }

@@ -78,8 +78,12 @@ public enum StashText {
         }.joined(separator: "\n")
     }
     public static func title(_ body: String) -> String {
-        let text = body.components(separatedBy: "\n").first { !$0.trimmingCharacters(in: .whitespaces).isEmpty && attachments($0).isEmpty } ?? "灵感"
+        let text = preview(body).components(separatedBy: "\n").first { !$0.trimmingCharacters(in: .whitespaces).isEmpty } ?? "灵感"
         return String(text.replacingOccurrences(of: #"^\s*(?:[-*+] \[[ xX]\] |[#>*-]+\s*)"#, with: "", options: .regularExpression).prefix(80))
+    }
+    public static func preview(_ body: String) -> String {
+        body.replacingOccurrences(of: #"!?\[[^\]\n]*\]\(\d{1,9}/[A-Za-z0-9._-]{1,80}\)"#, with: "", options: .regularExpression)
+            .components(separatedBy: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.joined(separator: "\n")
     }
     public static func tags(_ body: String) -> [String] {
         var seen = Set<String>()

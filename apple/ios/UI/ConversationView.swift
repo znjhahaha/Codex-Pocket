@@ -49,7 +49,6 @@ struct ConversationView: View {
             .alert("重命名", isPresented: $rename) { TextField("名称", text: $name); Button("保存") { if let chat = model.selected { model.run("rename") { try await model.rename(chat, name: name) } } }; Button("取消", role: .cancel) {} }
             .fileImporter(isPresented: $importing, allowedContentTypes: [.image, .plainText, .sourceCode, .json, .commaSeparatedText], allowsMultipleSelection: true) { result in model.run("attachment") { for url in try result.get() { try await model.addInputAttachment(url: url) } } }
             .onDisappear { Task { await model.saveDrafts() } }
-            .toolbar(.hidden, for: .tabBar)
             .navigationDestination(isPresented: $children) { SubagentsView() }
             .navigationDestination(isPresented: $workspace) { WorkspaceView() }
     }

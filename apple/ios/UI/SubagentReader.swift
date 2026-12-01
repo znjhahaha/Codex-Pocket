@@ -35,7 +35,6 @@ struct SubagentReader: View {
                 .onChange(of: timeline.items.last?.text) { _, _ in if follow { proxy.scrollTo("child-bottom", anchor: .bottom) } }
                 .onChange(of: timeline.items.count) { previous, _ in if previous == 0 || follow { proxy.scrollTo("child-bottom", anchor: .bottom) } }
         }.navigationTitle(chat.title).navigationBarTitleDisplayMode(.inline)
-            .toolbar(.hidden, for: .tabBar)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     NavigationLink { SubagentsView(parent: chat, observed: timeline) } label: { Image(pocket: "person.2") }.accessibilityLabel("此任务的子任务")

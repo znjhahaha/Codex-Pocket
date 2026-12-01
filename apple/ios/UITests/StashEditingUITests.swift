@@ -35,6 +35,25 @@ final class StashEditingUITests: XCTestCase {
         app.buttons["灵感工具"].tap(); app.buttons["编辑 Markdown"].tap()
         expect(app.textViews["stash-editor-markdown"], value: markdown)
     }
+    func testAttachmentOnlyNoteAllowsTextBeforeAndAfter() {
+        let app = launch()
+        let quick = app.textFields["stash-quick-input"]
+        quick.tap(); quick.typeText("[sample](1/sample.pdf)"); app.buttons["stash-save"].tap()
+        let file = app.staticTexts["sample"].firstMatch
+        XCTAssertTrue(file.waitForExistence(timeout: 5)); file.tap()
+        let before = app.textViews["stash-editor-prose:0"]
+        let after = app.textViews["stash-editor-prose:1"]
+        expect(before, value: ""); expect(after, value: "")
+        before.tap(); before.typeText("caption")
+        expect(before, value: "caption")
+        let trailing = app.textViews["stash-editor-prose:2"]
+        expect(trailing, value: ""); trailing.tap(); trailing.typeText("after")
+        expect(trailing, value: "after")
+        app.buttons["灵感工具"].tap(); app.buttons["编辑 Markdown"].tap()
+        expect(app.textViews["stash-editor-markdown"], value: "caption\n[sample](1/sample.pdf)\nafter")
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = "stash-attachment-caption"; attachment.lifetime = .keepAlways; add(attachment)
+    }
 
     func testEnterMidParagraphKeepsSuffixAndPersistsTypingAfterReturn() {
         let app = launch()

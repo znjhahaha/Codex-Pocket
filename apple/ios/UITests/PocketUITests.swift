@@ -25,6 +25,7 @@ final class PocketUITests: XCTestCase {
     func testConversationCodeAndInlineControls() {
         let app = launch("chat")
         XCTAssertTrue(app.textViews["conversation-composer"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.tabBars.firstMatch.isHittable)
         capture("03-conversation", app: app)
         app.swipeUp()
         capture("04-conversation-code", app: app)
@@ -76,11 +77,16 @@ final class PocketUITests: XCTestCase {
         app.staticTexts["Ada"].tap()
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "子任务保留了原始结果")).firstMatch.waitForExistence(timeout: 5))
         XCTAssertFalse(composer.isHittable)
+        XCTAssertFalse(app.tabBars.firstMatch.isHittable)
         capture("15-child-reader", app: app)
         app.navigationBars.buttons.element(boundBy: 0).tap()
         app.navigationBars.buttons.element(boundBy: 0).tap()
         XCTAssertTrue(composer.waitForExistence(timeout: 5))
         XCTAssertEqual(composer.value as? String, "Keep my draft")
+        XCTAssertFalse(app.tabBars.firstMatch.isHittable)
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.tabBars.firstMatch.isHittable)
     }
     func testTutorialScenesAndCompletion() {
         let app = launch("settings")

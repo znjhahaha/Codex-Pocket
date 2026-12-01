@@ -144,6 +144,10 @@ public enum StashEditorText {
                 offset += raw.utf16.count + 1; line += 1
             } else if isAttachment(lines[line]) {
                 let raw = lines[line], range = NSRange(location: start, length: lines[line].utf16.count)
+                if result.isEmpty || result.last?.kind == .attachment {
+                    let insertion = NSRange(location: start, length: 0)
+                    result.append(.init(kind: .prose, firstLine: line, rawRange: insertion, contentRange: insertion, text: "", prefix: "", suffix: "\n"))
+                }
                 result.append(.init(kind: .attachment, firstLine: line, rawRange: range, contentRange: range, text: raw, prefix: "", suffix: ""))
                 offset += raw.utf16.count + 1; line += 1
             } else {
@@ -152,6 +156,10 @@ public enum StashEditorText {
                 let text = lines[first..<line].joined(separator: "\n"), range = NSRange(location: start, length: offset - start - 1)
                 result.append(.init(kind: .prose, firstLine: first, rawRange: range, contentRange: range, text: text, prefix: "", suffix: ""))
             }
+        }
+        if result.last?.kind == .attachment {
+            let insertion = NSRange(location: body.utf16.count, length: 0)
+            result.append(.init(kind: .prose, firstLine: lines.count, rawRange: insertion, contentRange: insertion, text: "", prefix: "\n", suffix: ""))
         }
         return result
     }
@@ -176,9 +184,9 @@ public enum StashEditorText {
             let start = map(selection.location), end = map(NSMaxRange(selection))
             local = NSRange(location: start, length: max(0, end - start))
         } else {
-            changed = text
+            changed = field.prefix + text + field.suffix
             let start = max(0, min(text.utf16.count, selection.location)), end = max(start, min(text.utf16.count, NSMaxRange(selection)))
-            local = NSRange(location: start, length: end - start)
+            local = NSRange(location: field.prefix.utf16.count + start, length: end - start)
         }
         let next = (body as NSString).replacingCharacters(in: field.rawRange, with: changed)
         return Edit(body: next, selection: NSRange(location: field.rawRange.location + local.location, length: local.length))

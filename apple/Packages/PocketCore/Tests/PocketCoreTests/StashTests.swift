@@ -2,6 +2,12 @@ import XCTest
 @testable import PocketCore
 
 final class StashTests: XCTestCase {
+    func testCardPreviewHidesAttachmentPathsButKeepsAdjacentWordsAndOrdinaryLinks() {
+        let body = "A thought ![photo](12/p.png) remains\n[voice](12/voice.m4a)\nRead [the guide](https://example.com)"
+        XCTAssertEqual(StashText.preview(body), "A thought  remains\nRead [the guide](https://example.com)")
+        XCTAssertEqual(StashText.title(body), "A thought  remains")
+        XCTAssertEqual(StashText.preview("![photo](12/p.png)\n[file](12/file.pdf)"), "")
+    }
     func testTaskIgnoresFencedCodeAndCompletesOnlyTaskNotes() {
         let body = "```\n- [ ] example\n```\n- [ ] real"
         XCTAssertEqual(StashText.tasks(body).map(\.words), ["real"])

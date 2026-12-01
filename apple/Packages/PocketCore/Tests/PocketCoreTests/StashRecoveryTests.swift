@@ -2,6 +2,25 @@ import XCTest
 @testable import PocketCore
 
 final class StashRecoveryTests: XCTestCase {
+    func testAttachmentOnlyNoteHasWritableFieldsBeforeAndAfterWithoutChangingStoredBody() {
+        let body = "![photo](1/p.png)"
+        let fields = StashEditorText.fields(body)
+        XCTAssertEqual(fields.map(\.kind), [.prose, .attachment, .prose])
+        XCTAssertEqual(Set(fields.map(\.id)).count, 3)
+        let before = StashEditorText.edit(body, field: fields[0], text: "caption", selection: NSRange(location: 7, length: 0))
+        XCTAssertEqual(before.body, "caption\n" + body); XCTAssertEqual(before.selection.location, 7)
+        let after = StashEditorText.edit(body, field: fields[2], text: "after", selection: NSRange(location: 5, length: 0))
+        XCTAssertEqual(after.body, body + "\nafter"); XCTAssertEqual(after.selection.location, after.body.utf16.count)
+    }
+    func testAdjacentAttachmentsKeepAnInsertionPointBetweenThem() {
+        let body = "![one](1/a.png)\n[two](1/b.pdf)"
+        let fields = StashEditorText.fields(body)
+        XCTAssertEqual(fields.map(\.kind), [.prose, .attachment, .prose, .attachment, .prose])
+        let edit = StashEditorText.edit(body, field: fields[2], text: "between", selection: NSRange(location: 7, length: 0))
+        XCTAssertEqual(edit.body, "![one](1/a.png)\nbetween\n[two](1/b.pdf)")
+        let typed = StashEditorText.fields(edit.body).first { $0.kind == .prose && $0.text == "between" }
+        XCTAssertEqual(typed?.localSelection(edit.selection), NSRange(location: 7, length: 0))
+    }
     func testAcceptedRecordingCanBeLinkedAfterReloadWithoutCopyingAnotherAsset() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
