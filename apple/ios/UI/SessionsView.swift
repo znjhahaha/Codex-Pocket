@@ -84,13 +84,12 @@ struct CreateConversationView: View {
     var available: [Runtime] { model.runtimes.filter { $0.online && $0.role != "managedHost" && $0.supports("thread/start") } }
     var target: Runtime? { available.first { $0.id == runtime } }
     var body: some View {
-        PocketPage {
-            Text("开始一段新对话").font(.largeTitle.weight(.semibold)).padding(.top, 10)
+        PocketForm {
             PSection("运行端") {
                 ForEach(available) { item in Button { runtime = item.id } label: { HStack { PRow(title: item.label, subtitle: item.id, icon: "desktopcomputer", chevron: false); if runtime == item.id { Image(systemName: "checkmark").padding(.trailing, 16) } } } }
                 if available.isEmpty {
                     Text("电脑尚未启动运行端。").padding()
-                    Picker("会话方式", selection: $mode) { if !model.capabilities.contains("runtime.desktop.unavailable") { Text("跟随桌面").tag("desktop") }; Text("独立 CLI").tag("cli") }.padding()
+                    Picker("会话方式", selection: $mode) { if !model.capabilities.contains("runtime.desktop.unavailable") { Text("跟随桌面").tag("desktop") }; Text("独立 CLI").tag("cli") }
                     Button("启动运行端") { model.run("runtime-ensure") {
                         _ = try await model.mutate(WireAction("runtime/ensure", ["source": .string(mode)]), scope: "global")
                         let reply = try await model.read("runtimes/list"); model.runtimes = reply["data"].array.map(Runtime.init)
@@ -98,11 +97,11 @@ struct CreateConversationView: View {
                 }
             }
             PSection("项目与目录") {
-                TextField("电脑上的工作目录（可选）", text: $cwd).textInputAutocapitalization(.never).autocorrectionDisabled().padding(16)
+                TextField("电脑上的工作目录（可选）", text: $cwd).textInputAutocapitalization(.never).autocorrectionDisabled()
                 if let target, ProjectCreation.canRegister(target) {
-                    Toggle("登记为项目", isOn: $register).padding(.horizontal, 16).padding(.bottom, 12)
+                    Toggle("登记为项目", isOn: $register)
                     if register, project == nil, target.supports("fs/createDirectory") {
-                        Toggle("同时创建这个目录", isOn: $makeDirectory).padding(.horizontal, 16).padding(.bottom, 12)
+                        Toggle("同时创建这个目录", isOn: $makeDirectory)
                     }
                 }
                 ForEach(projects, id: \.["id"]) { item in

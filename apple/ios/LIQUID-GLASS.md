@@ -6,11 +6,14 @@ The iPhone app uses the system's navigation layer: four SwiftUI `Tab` destinatio
 
 The app still supports iOS 18. Native navigation follows that system's style; custom floating bars fall back to regular material. Reduced transparency or increased contrast uses an opaque Pocket surface and visible border for custom controls. Native controls retain the system's accessibility adaptations.
 
+The December 1 follow-up selects broader Apple-native controls for iPhone while retaining the existing Mac implementation. `PocketButtonStyle` now delegates to SwiftUI `glass`/`glassProminent`, with native bordered styles on older systems. Settings, Assistant settings, schedule editing, default folder, SSH setup, new conversation and model controls use native `Form`/`Section`. Content groupings use `GroupBox`; action rows and menus use SF Symbols. Native pickers, toggles, date controls, alerts, sheets and UIKit editors keep their system behavior. Brand marks and specialized conversation/note content remain app-specific.
+
 ## Build and acceptance
 
 - [x] Select the installed Xcode 26.2 SDK in the iPhone job; keep minimum deployment target 18.0.
 - [x] Select iOS 26.2 explicitly rather than taking the first listed simulator.
 - [x] Use native tabs/toolbars and limited custom glass surfaces.
+- [x] Replace drawn action buttons/settings groups with system button styles, Form, Section and GroupBox.
 - [ ] Run the complete app/UI suite on iOS 26.2 and inspect retained light/dark/keyboard screenshots.
 - [ ] Run the same binary's app tests and native-navigation smoke cases on iOS 18.5.
 

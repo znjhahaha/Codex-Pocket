@@ -17,7 +17,7 @@ final class NativeChromeUITests: XCTestCase {
         XCTAssertTrue(tabs.buttons["助理"].isSelected)
         capture("glass-03-assistant", app)
         tabs.buttons["设置"].tap()
-        XCTAssertTrue(app.staticTexts["使用教程"].exists)
+        XCTAssertTrue(app.navigationBars["设置"].waitForExistence(timeout: 5))
         XCTAssertTrue(tabs.buttons["设置"].isSelected)
         capture("glass-04-settings", app)
         tabs.buttons["对话"].tap()

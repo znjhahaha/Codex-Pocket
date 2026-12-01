@@ -15,12 +15,12 @@ struct AssistantFolderEditor: View {
     }
     private var current: Bool { (try? model.checkAssistantFolderScope(context)) != nil }
     var body: some View {
-        PocketPage {
+        PocketForm {
             PSection("电脑上的目录") {
                 TextField("完整本地目录", text: $folder)
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
                     .focused($editingPath).submitLabel(.done).onSubmit { editingPath = false }
-                    .disabled(working || pending != nil).padding().accessibilityIdentifier("assistant-folder-path")
+                    .disabled(working || pending != nil).accessibilityIdentifier("assistant-folder-path")
             }
             Text("之后的新对话把资料存到这里；已有对话继续使用各自的目录。").font(.footnote).foregroundStyle(PColor.muted)
             if let feedback { Text(feedback).font(.footnote).foregroundStyle(PColor.muted).accessibilityIdentifier("assistant-folder-feedback") }

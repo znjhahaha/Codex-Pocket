@@ -57,7 +57,7 @@ struct ScheduleEditor: View {
     private var project: Chat? { model.assistantWorkspaces.first { $0.id == projectID } }
     private var current: Bool { context?.matches(computer: model.computer?.id, state: model.assistant, generation: model.generation) == true }
     var body: some View {
-        PocketPage {
+        PocketForm {
             PSection("要做的事") { TextEditor(text: $draft.prompt).focused($editingPrompt).frame(minHeight: 120).padding(10).accessibilityIdentifier("schedule-prompt") }
             PSection("执行范围") {
                 if let existing {
@@ -226,21 +226,21 @@ struct AssistantSettingsView: View {
     @State private var context: AssistantContext?
     private var current: Bool { context?.matches(computer: model.computer?.id, state: model.assistant, generation: model.generation) == true }
     var body: some View {
-        PocketPage {
+        PocketForm {
             PSection("新对话的资料") {
                 Button { choosingDefaultFolder = true } label: {
                     PRow(title: "默认资料目录", subtitle: model.assistant.raw["defaultFolder"].optionalString ?? "由电脑设置", icon: "folder")
                 }.disabled(!current || !model.online || !model.supports("assistant/prepare")).accessibilityIdentifier("assistant-default-folder")
             }
             PSection("怎么与你相处") {
-                TextField("角色定位", text: $personality, axis: .vertical).padding()
-                TextField("说话风格", text: $tone, axis: .vertical).padding()
-                TextField("口头禅（可选）", text: $catchphrase).padding()
+                TextField("角色定位", text: $personality, axis: .vertical)
+                TextField("说话风格", text: $tone, axis: .vertical)
+                TextField("口头禅（可选）", text: $catchphrase)
             }
             PSection("执行与通知") {
-                Picker("执行权限", selection: Binding(get: { permissions }, set: { value in if value == "full_access" { fullAccessConfirmation = true } else { permissions = value } })) { Text("需要时询问").tag("ask"); Text("完全访问").tag("full_access") }.padding()
-                Picker("时区", selection: $zone) { ForEach(TimeZone.knownTimeZoneIdentifiers, id: \.self) { Text($0).tag($0) } }.padding()
-                Toggle("完成时告诉我", isOn: $completed).padding(); Toggle("失败时告诉我", isOn: $failed).padding(); Toggle("需要我时告诉我", isOn: $waiting).padding()
+                Picker("执行权限", selection: Binding(get: { permissions }, set: { value in if value == "full_access" { fullAccessConfirmation = true } else { permissions = value } })) { Text("需要时询问").tag("ask"); Text("完全访问").tag("full_access") }
+                Picker("时区", selection: $zone) { ForEach(TimeZone.knownTimeZoneIdentifiers, id: \.self) { Text($0).tag($0) } }
+                Toggle("完成时告诉我", isOn: $completed); Toggle("失败时告诉我", isOn: $failed); Toggle("需要我时告诉我", isOn: $waiting)
             }
             if !model.assistant.raw["models"].array.isEmpty {
                 if let context { AssistantModelSettings(context: context) }

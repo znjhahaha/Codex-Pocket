@@ -42,11 +42,11 @@ struct SSHPairingView: View {
     @State private var importing = false
     @State private var stage = ""
     var body: some View {
-        PocketPage {
+        PocketForm {
             PSection("主机") {
-                TextField("主机地址", text: $host).textInputAutocapitalization(.never).autocorrectionDisabled().padding()
-                TextField("端口", text: $port).keyboardType(.numberPad).padding()
-                TextField("用户名", text: $username).textInputAutocapitalization(.never).autocorrectionDisabled().padding()
+                TextField("主机地址", text: $host).textInputAutocapitalization(.never).autocorrectionDisabled()
+                TextField("端口", text: $port).keyboardType(.numberPad)
+                TextField("用户名", text: $username).textInputAutocapitalization(.never).autocorrectionDisabled()
             }
             if let fingerprint {
                 PSection("主机指纹") { VStack(alignment: .leading, spacing: 12) { Text(fingerprint).font(.system(.footnote, design: .monospaced)).textSelection(.enabled); Toggle("已与主机上的指纹核对", isOn: $fingerprintConfirmed) }.padding() }
@@ -58,11 +58,11 @@ struct SSHPairingView: View {
                 } }.buttonStyle(PocketButtonStyle()).disabled(model.busy.contains("ssh-probe"))
             }
             PSection("身份验证") {
-                Toggle("使用私钥", isOn: $key).padding()
+                Toggle("使用私钥", isOn: $key)
                 if key {
                     TextEditor(text: $pem).font(.system(.footnote, design: .monospaced)).frame(height: 140).padding().privacySensitive().accessibilityLabel("PEM 私钥")
-                    SecureField("私钥口令（可选）", text: $passphrase).padding()
-                } else { SecureField("密码", text: $password).padding() }
+                    SecureField("私钥口令（可选）", text: $passphrase)
+                } else { SecureField("密码", text: $password) }
             }
             if let architecture { Text("主机架构 · \(architecture)").font(.footnote).foregroundStyle(PColor.muted) }
             if !stage.isEmpty { HStack { QuietWorking(); Text(stage).font(.subheadline) } }

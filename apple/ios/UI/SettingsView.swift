@@ -12,27 +12,27 @@ struct SettingsView: View {
     @State private var revoke: PairedDevice?
     @State private var pushConfigured: Bool?
     var body: some View {
-        PocketPage {
+        PocketForm {
             HStack(spacing: 16) { PocketMark(); VStack(alignment: .leading, spacing: 4) { Text("Codex Pocket").font(.title2.weight(.semibold)); Text("把想法带着，把事情做完").font(.subheadline).foregroundStyle(PColor.muted) } }.padding(.vertical, 16)
             PSection("执行位置") {
                 ForEach(model.computers) { computer in
-                    HStack { Button { model.run("switch") { try await model.chooseComputer(computer) } } label: { PRow(title: computer.name, subtitle: computer.config["ssh"].isNull ? "电脑" : "Linux SSH", icon: model.computer?.id == computer.id ? "checkmark.circle" : "desktopcomputer", chevron: false) }; Menu { Button("移除此配对", role: .destructive) { forget = computer } } label: { Image(systemName: "ellipsis").frame(width: 44, height: 44).padding(.trailing, 6) } }
+                    HStack { Button { model.run("switch") { try await model.chooseComputer(computer) } } label: { PRow(title: computer.name, subtitle: computer.config["ssh"].isNull ? "电脑" : "Linux SSH", icon: model.computer?.id == computer.id ? "checkmark.circle" : "desktopcomputer", chevron: false) }; Menu { Button("移除此配对", role: .destructive) { forget = computer } } label: { Image(systemName: "ellipsis").frame(width: 44, height: 44) } }.buttonStyle(.borderless)
                 }
                 Button { pairing = true } label: { PRow(title: "连接电脑或 SSH 主机", icon: "plus") }
             }
             PSection("连接") {
-                Toggle("自动尝试点对点连接", isOn: $direct).padding()
+                Toggle("自动尝试点对点连接", isOn: $direct)
                 if let route = model.activeRoute {
                     PRow(title: route == "p2p" ? "点对点连接" : route == "lan" ? "局域网连接" : route == "ssh" ? "SSH 连接" : "公网连接", icon: "link", chevron: false)
                 }
                 Button { model.run("p2p") { try await model.migrateP2P(useStun: stun) } } label: { PRow(title: "尝试点对点连接", subtitle: "验证成功后切换，失败时保留当前连接", icon: "point.3.connected.trianglepath.dotted") }.disabled(!model.online || model.migratingRoute || model.activeRoute == "p2p" || !model.capabilities.contains("p2p.v1") || model.computer?.config["ssh"].isNull == false)
-                Toggle("允许 STUN 辅助连接", isOn: $stun).padding()
+                Toggle("允许 STUN 辅助连接", isOn: $stun)
             }
             PSection("通知") {
                 Button { model.run("notifications") { try await model.enableNotifications() } } label: { PRow(title: "启用完成与待办通知", icon: "bell") }
                 if let pushConfigured, !pushConfigured { Text("电脑尚未配置 iPhone 推送；打开 Pocket 时仍会同步进展。") .font(.footnote).foregroundStyle(PColor.muted).padding(.horizontal, 16).padding(.bottom, 16) }
             }
-            PSection("外观") { Picker("主题", selection: $appearance) { Text("跟随系统").tag("system"); Text("浅色").tag("light"); Text("深色").tag("dark") }.padding() }
+            PSection("外观") { Picker("主题", selection: $appearance) { Text("跟随系统").tag("system"); Text("浅色").tag("light"); Text("深色").tag("dark") } }
             PSection("帮助") {
                 Button { tutorial = true } label: { PRow(title: "使用教程", icon: "book") }
                 Text("在主屏幕编辑模式中添加 Pocket 灵感小组件；控制中心也可添加“记一条灵感”。").font(.footnote).foregroundStyle(PColor.muted).padding(16)
@@ -41,7 +41,7 @@ struct SettingsView: View {
                 ForEach(model.devices) { device in HStack {
                     PRow(title: device.name, subtitle: device.id == model.computer?.deviceID ? "这部 iPhone" : nil, icon: "iphone", chevron: false)
                     if model.capabilities.contains("devices/revoke") { Button("撤销配对", role: .destructive) { revoke = device }.font(.footnote).padding(.trailing, 16).disabled(!model.online) }
-                } }
+                }.buttonStyle(.borderless) }
             } }
             Text("版本 \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0.0")").font(.footnote).foregroundStyle(PColor.muted)
         }.navigationTitle("设置")

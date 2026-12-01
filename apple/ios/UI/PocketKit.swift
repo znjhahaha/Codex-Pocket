@@ -22,32 +22,44 @@ extension UIColor {
     convenience init(rgb: UInt32) { self.init(red: CGFloat((rgb >> 16) & 255) / 255, green: CGFloat((rgb >> 8) & 255) / 255, blue: CGFloat(rgb & 255) / 255, alpha: 1) }
 }
 
-struct PocketButtonStyle: ButtonStyle {
+struct PocketButtonStyle: PrimitiveButtonStyle {
     var primary = false
-    private var motion = PocketMotionPolicy()
-    @Environment(\.isEnabled) private var enabled
     init(primary: Bool = false) { self.primary = primary }
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label.font(.body.weight(.semibold)).padding(.horizontal, 16).padding(.vertical, 11)
-            .frame(minHeight: 44)
-            .foregroundStyle(primary ? PColor.surface : PColor.ink)
-            .background(primary ? PColor.ink : PColor.fill, in: Capsule())
-            .opacity(enabled ? 1 : 0.45)
-            .scaleEffect(configuration.isPressed && motion.allowed ? 0.96 : 1)
-            .animation(motion.animation(configuration.isPressed ? PocketMotion.press : PocketMotion.release), value: configuration.isPressed)
+    @ViewBuilder func makeBody(configuration: Configuration) -> some View {
+        if #available(iOS 26.0, *) {
+            if primary { Button(configuration).buttonStyle(.glassProminent).controlSize(.large) }
+            else { Button(configuration).buttonStyle(.glass).controlSize(.large) }
+        } else {
+            if primary { Button(configuration).buttonStyle(.borderedProminent).controlSize(.large) }
+            else { Button(configuration).buttonStyle(.bordered).controlSize(.large) }
+        }
     }
+}
+
+private struct PocketFormKey: EnvironmentKey { static let defaultValue = false }
+extension EnvironmentValues {
+    var pocketForm: Bool {
+        get { self[PocketFormKey.self] }
+        set { self[PocketFormKey.self] = newValue }
+    }
+}
+struct PocketForm<Content: View>: View {
+    @ViewBuilder var content: Content
+    var body: some View { Form { content }.environment(\.pocketForm, true) }
 }
 
 struct PSection<Content: View>: View {
     var title: String?
     @ViewBuilder var content: Content
+    @Environment(\.pocketForm) private var inForm
     init(_ title: String? = nil, @ViewBuilder content: () -> Content) { self.title = title; self.content = content() }
-    var body: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            if let title { Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(PColor.muted).padding(.horizontal, 4) }
-            VStack(alignment: .leading, spacing: 0) { content }.frame(maxWidth: .infinity, alignment: .leading)
-                .background(PColor.surface, in: RoundedRectangle(cornerRadius: 18))
-                .overlay(RoundedRectangle(cornerRadius: 18).stroke(PColor.line, lineWidth: 0.75))
+    @ViewBuilder var body: some View {
+        if inForm {
+            Section { content } header: { if let title { Text(title) } }
+        } else {
+            GroupBox {
+                VStack(alignment: .leading, spacing: 0) { content }.frame(maxWidth: .infinity, alignment: .leading)
+            } label: { if let title { Text(title) } }
         }
     }
 }
@@ -56,13 +68,14 @@ struct PRow: View {
     var subtitle: String? = nil
     var icon: String? = nil
     var chevron = true
+    @Environment(\.pocketForm) private var inForm
     var body: some View {
         HStack(spacing: 12) {
-            if let icon { Image(pocket: icon).resizable().scaledToFit().foregroundStyle(PColor.muted).frame(width: 22, height: 22).accessibilityHidden(true) }
+            if let icon { Image(systemName: icon).font(.body).foregroundStyle(.secondary).frame(width: 22).accessibilityHidden(true) }
             VStack(alignment: .leading, spacing: 4) { Text(title).foregroundStyle(PColor.ink); if let subtitle, !subtitle.isEmpty { Text(subtitle).font(.footnote).foregroundStyle(PColor.muted).lineLimit(2) } }
             Spacer(minLength: 4)
-            if chevron { Image(pocket: "chevron.right").resizable().scaledToFit().frame(width: 14, height: 14).foregroundStyle(PColor.muted).accessibilityHidden(true) }
-        }.padding(16).frame(minHeight: 52).contentShape(Rectangle())
+            if chevron { Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary).accessibilityHidden(true) }
+        }.padding(inForm ? 0 : 12).frame(minHeight: inForm ? 32 : 44).contentShape(Rectangle())
     }
 }
 struct PocketPage<Content: View>: View {

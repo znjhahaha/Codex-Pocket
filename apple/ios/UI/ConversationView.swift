@@ -221,7 +221,7 @@ struct ConversationControls: View {
     @EnvironmentObject private var model: PocketModel
     @Environment(\.dismiss) private var dismiss
     var body: some View {
-        PocketPage {
+        PocketForm {
             if model.capabilities.contains("thread/access/update"), let chat = model.selected {
                 PSection("会话运行方式") {
                     let proof = model.access[chat.id] ?? [:]
@@ -236,8 +236,8 @@ struct ConversationControls: View {
             if let selected = model.models.first(where: { $0.id == model.settings.model }) {
                 PSection("思考强度") { ForEach(selected.efforts, id: \.self) { effort in Button { model.pendingSettings = true; model.settings.effort = effort; model.settings.effortKnown = true } label: { PRow(title: effort, icon: model.settings.effort == effort ? "checkmark.circle" : "circle", chevron: false) } } }
                 PSection {
-                    if model.modes.contains(where: { $0["mode"].string == "plan" }) { Toggle("Plan · 先做计划", isOn: Binding(get: { model.settings.plan }, set: { model.settings.plan = $0; model.settings.modeKnown = true; model.pendingSettings = true })).padding() }
-                    if selected.fast, model.selectedRuntime?.field("serviceTier", method: "thread/settings/update") == true { Toggle("Fast", isOn: Binding(get: { model.settings.fast }, set: { model.settings.fast = $0; model.settings.serviceTierKnown = true; model.pendingSettings = true })).padding() }
+                    if model.modes.contains(where: { $0["mode"].string == "plan" }) { Toggle("Plan · 先做计划", isOn: Binding(get: { model.settings.plan }, set: { model.settings.plan = $0; model.settings.modeKnown = true; model.pendingSettings = true })) }
+                    if selected.fast, model.selectedRuntime?.field("serviceTier", method: "thread/settings/update") == true { Toggle("Fast", isOn: Binding(get: { model.settings.fast }, set: { model.settings.fast = $0; model.settings.serviceTierKnown = true; model.pendingSettings = true })) }
                 }
             }
         }.navigationTitle("模型与思考").navigationBarTitleDisplayMode(.inline)
