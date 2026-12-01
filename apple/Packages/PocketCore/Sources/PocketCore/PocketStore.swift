@@ -4,7 +4,10 @@ import CSQLite
 public struct DraftSnapshot: Equatable, Sendable {
     public var text: String
     public var revision: UInt64
-    public init(text: String = "", revision: UInt64 = 0) { self.text = text; self.revision = revision }
+    public var references: [ReferenceSpan]
+    public init(text: String = "", revision: UInt64 = 0, references: [ReferenceSpan] = []) {
+        self.text = text; self.revision = revision; self.references = ReferenceDraft(text: text, spans: references).spans
+    }
 }
 
 public enum DeliveryState: String, Codable, Sendable { case waiting, submitted, accepted, rejected, unknown, cancelled
@@ -191,20 +194,29 @@ public actor PocketStore {
         try settle(id, state: .cancelled)
     }
     public func readDraft(scope: String) throws -> DraftSnapshot {
-        try execute("BEGIN")
+        try execute("BEGIN IMMEDIATE")
         do {
+            // A durable receipt can precede a crash during UI cleanup. Apply it offline too.
+            let accepted = try rows("SELECT value FROM outbox WHERE scope=? AND state='accepted'", [scope])
+                .map { try JSONDecoder().decode(OutboxEntry.self, from: $0) }
+            for entry in accepted where !entry.draft.isEmpty && entry.draftRevision != nil {
+                _ = try consumeDraftRecord(scope: scope, sent: entry.draft, revision: entry.draftRevision)
+            }
+            let archive = try? get(ReferenceArchive.self, bucket: "draftReferences", key: scope)
             let value = DraftSnapshot(text: try get(String.self, bucket: "draft", key: scope) ?? "",
-                                      revision: try get(UInt64.self, bucket: "draftRevision", key: scope) ?? 0)
+                                      revision: try get(UInt64.self, bucket: "draftRevision", key: scope) ?? 0,
+                                      references: archive?.version == 1 ? archive?.spans ?? [] : [])
             try execute("COMMIT"); return value
         } catch { try? execute("ROLLBACK"); throw error }
     }
-    public func saveDraft(_ text: String, scope: String, revision: UInt64) throws {
+    public func saveDraft(_ text: String, scope: String, revision: UInt64, references: [ReferenceSpan] = []) throws {
         try execute("BEGIN IMMEDIATE")
         do {
             let stored = try get(UInt64.self, bucket: "draftRevision", key: scope) ?? 0
             if revision >= stored {
                 try put(text, bucket: "draft", key: scope)
                 try put(revision, bucket: "draftRevision", key: scope)
+                try put(ReferenceArchive(spans: ReferenceDraft(text: text, spans: references).spans), bucket: "draftReferences", key: scope)
             }
             try execute("COMMIT")
         } catch { try? execute("ROLLBACK"); throw error }
@@ -213,15 +225,18 @@ public actor PocketStore {
     public func consumeDraft(scope: String, sent: String, revision: UInt64? = nil) throws -> UInt64? {
         try execute("BEGIN IMMEDIATE")
         do {
-            let stored = try get(UInt64.self, bucket: "draftRevision", key: scope)
-            var clearedRevision: UInt64?
-            if (revision == nil || revision == stored), try get(String.self, bucket: "draft", key: scope) == sent {
-                try remove(bucket: "draft", key: scope)
-                let next = (stored ?? 0) &+ 1
-                try put(next, bucket: "draftRevision", key: scope); clearedRevision = next
-            }
+            let clearedRevision = try consumeDraftRecord(scope: scope, sent: sent, revision: revision)
             try execute("COMMIT"); return clearedRevision
         } catch { try? execute("ROLLBACK"); throw error }
+    }
+    private func consumeDraftRecord(scope: String, sent: String, revision: UInt64?) throws -> UInt64? {
+        let stored = try get(UInt64.self, bucket: "draftRevision", key: scope)
+        guard (revision == nil || revision == stored), try get(String.self, bucket: "draft", key: scope) == sent else { return nil }
+        try remove(bucket: "draft", key: scope)
+        try remove(bucket: "draftReferences", key: scope)
+        let next = (stored ?? 0) &+ 1
+        try put(next, bucket: "draftRevision", key: scope)
+        return next
     }
     public func finishEdit(scope: String, token: String) throws {
         try execute("BEGIN IMMEDIATE")

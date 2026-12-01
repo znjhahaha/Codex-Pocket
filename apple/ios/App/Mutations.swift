@@ -3,26 +3,46 @@ import PocketCore
 
 extension PocketModel {
     @discardableResult
-    func mutate(_ action: WireAction, scope: String, draft: String = "", id: String = UUID().uuidString, draftRevision: UInt64? = nil, attachmentIDs: Set<String>? = nil) async throws -> JSON {
+    func mutate(_ action: WireAction, scope: String, draft: String = "", id: String = UUID().uuidString, draftRevision: UInt64? = nil, attachmentIDs: Set<String>? = nil, referenceContext: ReferenceContext? = nil) async throws -> JSON {
         guard online, let computer, let store else { throw PocketError.unavailable("连接电脑后可继续，输入已保留。") }
+        if let referenceContext { try checkReferenceContext(referenceContext) }
         if let blocking = try await store.outbox(computer: computer.id).first(where: { $0.state.unresolved && ($0.scope == scope || $0.scope == "global") }) { throw PocketError.uncertain(blocking.id) }
+        if let referenceContext { try checkReferenceContext(referenceContext) }
         let entry = OutboxEntry(computer: computer.id, scope: scope, action: action, draft: draft, id: id, draftRevision: draftRevision, attachmentIDs: attachmentIDs)
         try await store.enqueue(entry); try await refreshOutbox()
-        return try await dispatch(id)
+        do { if let referenceContext { try checkReferenceContext(referenceContext) } }
+        catch { try await store.settle(id, state: .rejected); throw error }
+        return try await dispatch(id, referenceContext: referenceContext)
     }
-    func dispatch(_ id: String) async throws -> JSON {
-        guard online, let connection, let store, let computer else { throw PocketError.unavailable("连接电脑后可继续。") }
+    func dispatch(_ id: String, referenceContext: ReferenceContext? = nil) async throws -> JSON {
+        guard online, let store, let computer else { throw PocketError.unavailable("连接电脑后可继续。") }
+        let connection = connection
+        #if DEBUG
+        let fixture = testFixture ? referenceFixture : nil
+        guard connection != nil || fixture != nil else { throw PocketError.unavailable("连接电脑后可继续。") }
+        #else
+        guard connection != nil else { throw PocketError.unavailable("连接电脑后可继续。") }
+        #endif
         let ticket = generation
         guard let entry = try await store.claim(id) else { throw PocketError.uncertain(id) }
         guard entry.computer == computer.id, generation == ticket, self.connection === connection else {
             try await store.settle(id, state: .rejected)
             throw PocketError.staleConnection
         }
+        // Failure before transport is definite. Do not turn a stale catalog scope into an uncertain write.
+        do { if let referenceContext { try checkReferenceContext(referenceContext) } }
+        catch { try await store.settle(id, state: .rejected); throw error }
         do {
             guard entry.computer == computer.id, generation == ticket else { throw PocketError.staleConnection }
             var params = entry.params
             if entry.method.hasPrefix("assistant/") || entry.method.hasPrefix("session/") || entry.method.hasPrefix("thread/access/") || entry.method == "runtime/ensure" { params["commandId"] = .string(id) }
-            let value = try await connection.request(method: entry.method, params: params, commandID: id, timeout: 20_000)
+            let value: JSON
+            #if DEBUG
+            if let fixture { value = try fixture.write(entry.method, params: params, commandID: id) }
+            else { value = try await connection!.request(method: entry.method, params: params, commandID: id, timeout: 20_000) }
+            #else
+            value = try await connection!.request(method: entry.method, params: params, commandID: id, timeout: 20_000)
+            #endif
             let assistantReceipt = entry.method == "assistant/send" || entry.method.hasPrefix("assistant/v2/conversation/")
             let status: String
             if assistantReceipt {
@@ -91,16 +111,21 @@ extension PocketModel {
     func send(steer: Bool = false) async throws {
         guard let selected else { return }
         let ticket = selection, text = draft, attachments = attachmentDraft, sendSettings = settings, sentRevision = draftRevision
+        let references = ReferenceDraft(text: text, spans: draftReferences)
+        let referenceContext = references.spans.isEmpty ? nil : try self.referenceContext()
         let chat = try await requireAccess(selected)
         guard selection == ticket else { throw PocketError.staleConnection }
         let model = models.first { $0.id == settings.model }
         if settings.plan && settings.model == nil { throw PocketError.unavailable("请先选择 Plan 使用的模型。") }
         if settings.fast && (model?.fast != true || selectedRuntime?.field("serviceTier", method: "thread/settings/update") != true) { throw PocketError.unavailable("当前模型或运行端尚未提供 Fast。") }
-        let action = try Payloads.send(chat: chat, text: StashText.wire(text, notes: notes), input: attachments.items.map(\.input), activeTurn: timeline.activeTurn, steer: steer, settings: sendSettings, clientID: UUID().uuidString)
+        let prepared: PreparedReferences
+        if let referenceContext { prepared = try await prepareReferences(references, context: referenceContext) }
+        else { prepared = references.prepared }
+        let action = try Payloads.send(chat: chat, text: StashText.wire(prepared.text, notes: notes), input: prepared.native + attachments.items.map(\.input), activeTurn: timeline.activeTurn, steer: steer, settings: sendSettings, clientID: UUID().uuidString)
         guard supports(action.params["method"].string) else { throw PocketError.unavailable("电脑端暂不支持这次发送方式。") }
         await saveDrafts()
         guard selection == ticket, self.selected?.id == chat.id, computer?.id == chat.key.computer else { throw PocketError.staleConnection }
-        let reply = try await mutate(action, scope: chat.id, draft: text, draftRevision: sentRevision, attachmentIDs: Set(attachments.items.map(\.id)))
+        let reply = try await mutate(action, scope: chat.id, draft: text, draftRevision: sentRevision, attachmentIDs: Set(attachments.items.map(\.id)), referenceContext: referenceContext)
         if self.selected?.id == chat.id {
             if settings == sendSettings { pendingSettings = false }
             if draft == text, draftRevision == sentRevision { updateDraft("") }

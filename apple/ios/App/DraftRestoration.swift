@@ -53,7 +53,7 @@ extension PocketModel {
             assistantDraft = ""; assistantDraftRevision = floor; assistantDraftChanges &+= 1
             restoringAssistantDraftScope = scope
         } else {
-            draft = ""; draftRevision = floor; draftChanges &+= 1
+            draft = ""; draftReferences = []; draftRevision = floor; draftChanges &+= 1
             restoringDraftScope = scope
         }
         return DraftRestoreTicket(scope: scope, assistant: assistant, changes: assistant ? assistantDraftChanges : draftChanges)
@@ -73,7 +73,7 @@ extension PocketModel {
             }
         } else {
             restoringDraftScope = nil
-            if draftChanges == ticket.changes { draft = admitted.text; draftRevision = admitted.revision }
+            if draftChanges == ticket.changes { draft = admitted.text; draftReferences = admitted.references; draftRevision = admitted.revision }
             else { draftRevision = max(draftRevision, admitted.revision); updateDraft(draft) }
         }
     }

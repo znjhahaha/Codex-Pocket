@@ -21,6 +21,10 @@ final class PocketModel: ObservableObject {
     @Published var historyLoading = false
     @Published var historyError: String?
     @Published var draft = ""
+    @Published var draftReferences: [ReferenceSpan] = []
+    #if DEBUG
+    var referenceFixture: ReferenceFixture?
+    #endif
     @Published var assistantDraft = ""
     @Published var settings = SendSettings()
     @Published var models: [NativeModel] = []
@@ -142,7 +146,7 @@ final class PocketModel: ObservableObject {
         selection &+= 1
         computer = next; selected = nil; timeline = Timeline(); assistant = AssistantState(); access = [:]; devices = []
         edit = nil; liveTurns = []; bufferedEvents = []; historyLoading = false
-        draft = ""; draftRevision = 0; assistantDraft = ""; assistantDraftRevision = 0
+        draft = ""; draftReferences = []; draftRevision = 0; assistantDraft = ""; assistantDraftRevision = 0
         attachmentDraft = AttachmentDraft()
         UserDefaults.standard.set(next.id, forKey: "selected-computer")
         if let store {
@@ -177,7 +181,7 @@ final class PocketModel: ObservableObject {
         if computer?.id == saved.id {
             await saveDrafts(); await stopConnection(); selection &+= 1
             computer = nil; chats = []; selected = nil; timeline = Timeline(); assistant = AssistantState(); devices = []
-            edit = nil; draft = ""; assistantDraft = ""; outbox = []; capabilities = []; liveTurns = []
+            edit = nil; draft = ""; draftReferences = []; assistantDraft = ""; outbox = []; capabilities = []; liveTurns = []
             attachmentDraft = AttachmentDraft(); historyLoading = false
             if let next = remaining.first { try await chooseComputer(next) }
         }

@@ -14,6 +14,7 @@ struct ConversationView: View {
     @State private var controls = false
     @State private var importing = false
     @State private var references = false
+    @State private var referenceCatalog = false
     @State private var rename = false
     @State private var name = ""
     @State private var children = false
@@ -80,6 +81,7 @@ struct ConversationView: View {
             }
             .sheet(isPresented: $controls) { NavigationStack { ConversationControls() } }
             .sheet(isPresented: $references) { NavigationStack { NoteReferencePicker { note in model.updateDraft(model.draft + (model.draft.isEmpty ? "" : " ") + note.marker); references = false } } }
+            .sheet(isPresented: $referenceCatalog) { NavigationStack { ReferenceCatalogPicker() } }
             .alert("重命名", isPresented: $rename) { TextField("名称", text: $name); Button("保存") { if let chat = model.selected { model.run("rename") { try await model.rename(chat, name: name) } } }; Button("取消", role: .cancel) {} }
             .fileImporter(isPresented: $importing, allowedContentTypes: [.image, .plainText, .sourceCode, .json, .commaSeparatedText], allowsMultipleSelection: true) { result in model.run("attachment") { for url in try result.get() { try await model.addInputAttachment(url: url) } } }
             .onDisappear { saveReading(immediate: true); Task { await model.saveDrafts() } }
@@ -137,9 +139,11 @@ struct ConversationView: View {
                 Menu {
                     Button("附加图片或文本", systemImage: "paperclip") { importing = true }
                     Button("引用灵感", systemImage: "lightbulb") { references = true }
+                    Button("引用文件、技能或插件", systemImage: "at") { referenceCatalog = true }
                     Button("模型与思考", systemImage: "slider.horizontal.3") { controls = true }
                 } label: { Image(systemName: "plus").frame(width: 44, height: 44) }.accessibilityLabel("添加与设置")
-                ReferenceEditor(text: Binding(get: { model.draft }, set: model.updateDraft), placeholder: "给 Codex 发消息")
+                ReferenceEditor(text: Binding(get: { model.draft }, set: model.updateDraft), placeholder: "给 Codex 发消息",
+                                references: model.draftReferences, onReferenceEdit: model.updateReferenceText)
                     .background(PColor.sunken, in: RoundedRectangle(cornerRadius: 18)).accessibilityIdentifier("conversation-composer")
                 VStack(spacing: 2) {
                     if model.timeline.activeTurn != nil { Button { model.run("stop") { try await model.stopTurn() } } label: { Image(systemName: "stop.fill").frame(width: 44, height: 38) }.accessibilityLabel("停止") }

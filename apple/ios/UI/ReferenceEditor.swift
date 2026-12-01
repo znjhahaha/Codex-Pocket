@@ -7,6 +7,8 @@ struct ReferenceEditor: UIViewRepresentable {
     @Binding var text: String
     var placeholder: String = "写点什么…"
     var minHeight: CGFloat = 44
+    var references: [ReferenceSpan] = []
+    var onReferenceEdit: ((String, ReferenceTextEdit?) -> Void)?
     func makeUIView(context: Context) -> UITextView {
         let view = PocketComposerTextView(frame: .zero, textContainer: nil); view.delegate = context.coordinator
         view.backgroundColor = .clear; view.font = .preferredFont(forTextStyle: .body)
@@ -33,8 +35,15 @@ struct ReferenceEditor: UIViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(self) }
     final class Coordinator: NSObject, UITextViewDelegate {
         var parent: ReferenceEditor
+        var pendingEdit: (before: String, edit: ReferenceTextEdit)?
         init(_ parent: ReferenceEditor) { self.parent = parent }
-        func textViewDidChange(_ view: UITextView) { parent.text = view.text; decorate(view); (view as? PocketComposerTextView)?.refreshPlaceholder() }
+        func textViewDidChange(_ view: UITextView) {
+            let edit = pendingEdit.flatMap { $0.before == parent.text ? $0.edit : nil }
+            pendingEdit = nil
+            if let changed = parent.onReferenceEdit { changed(view.text ?? "", edit) }
+            else { parent.text = view.text }
+            decorate(view); (view as? PocketComposerTextView)?.refreshPlaceholder()
+        }
         func decorate(_ view: UITextView) {
             guard view.markedTextRange == nil else { return }
             let value = view.text ?? "", full = NSRange(location: 0, length: (value as NSString).length)
@@ -44,14 +53,19 @@ struct ReferenceEditor: UIViewRepresentable {
             if let regex = try? NSRegularExpression(pattern: #"\[Stash #\d{1,9}\]"#) {
                 for match in regex.matches(in: value, range: full) { view.textStorage.addAttributes([.backgroundColor: UIColor(PColor.accent).withAlphaComponent(0.12), .foregroundColor: UIColor(PColor.muted)], range: match.range) }
             }
+            for span in ReferenceDraft(text: value, spans: parent.references).spans {
+                view.textStorage.addAttributes([.backgroundColor: UIColor(PColor.accent).withAlphaComponent(0.12), .foregroundColor: UIColor(PColor.accent)], range: span.range)
+            }
             view.textStorage.endEditing()
         }
         func textView(_ view: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
+            pendingEdit = (view.text ?? "", ReferenceTextEdit(start: range.location, end: range.location + range.length, inserted: text))
             guard view.markedTextRange == nil, range.length > 0, let regex = try? NSRegularExpression(pattern: #"\[Stash #\d{1,9}\]"#) else { return true }
             let original = view.text ?? "", full = NSRange(location: 0, length: (original as NSString).length)
             var expanded = range
             for match in regex.matches(in: original, range: full) where NSIntersectionRange(match.range, range).length > 0 { expanded = NSUnionRange(expanded, match.range) }
             if expanded != range {
+                pendingEdit = (original, ReferenceTextEdit(start: expanded.location, end: expanded.location + expanded.length, inserted: text))
                 view.text = (original as NSString).replacingCharacters(in: expanded, with: text)
                 view.selectedRange = NSRange(location: expanded.location + (text as NSString).length, length: 0)
                 textViewDidChange(view); return false

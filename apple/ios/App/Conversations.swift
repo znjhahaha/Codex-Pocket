@@ -164,12 +164,18 @@ extension PocketModel {
         queue = entries
     }
     func updateDraft(_ text: String) {
+        let rebased = ReferenceDraft(text: draft, spans: draftReferences).editing(text, edit: nil)
+        keepReferenceDraft(rebased)
+    }
+    func keepReferenceDraft(_ value: ReferenceDraft) {
+        let text = value.text, references = value.spans
+        draftReferences = references
         draft = text; draftRevision &+= 1; draftChanges &+= 1; draftTask?.cancel()
         guard let scope = selected?.id, let store else { return }
         guard restoringDraftScope != scope else { return }
         let revision = draftRevision
         draftTask = Task {
-            do { try await Task.sleep(for: .milliseconds(200)); try await store.saveDraft(text, scope: scope, revision: revision) }
+            do { try await Task.sleep(for: .milliseconds(200)); try await store.saveDraft(text, scope: scope, revision: revision, references: references) }
             catch is CancellationError {} catch { storageError = Self.friendly(error) }
         }
     }
@@ -187,14 +193,14 @@ extension PocketModel {
         draftTask?.cancel(); assistantDraftTask?.cancel()
         guard let store else { return }
         let chat: Chat? = selected.flatMap { restoringDraftScope == $0.id ? nil : $0 }
-        let text = draft, revision = draftRevision, savedSettings = settings
+        let text = draft, revision = draftRevision, savedSettings = settings, references = draftReferences
         let attachments = attachmentDraft
         let assistantText = assistantDraft, assistantRevision = assistantDraftRevision
         let savedAssistantScope = assistant.known && restoringAssistantDraftScope != assistantScope ? assistantScope : nil
         let savedEdit = edit.map { ($0.scope, editRecord($0)) }
         do {
             if let chat {
-                try await store.saveDraft(text, scope: chat.id, revision: revision)
+                try await store.saveDraft(text, scope: chat.id, revision: revision, references: references)
                 try await store.put(savedSettings, bucket: "settings", key: chat.id)
                 try await store.saveAttachmentDraft(attachments, scope: chat.id)
             }
