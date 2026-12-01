@@ -11,7 +11,7 @@ fn peer(
         let runtime = tokio::runtime::Runtime::new().unwrap();
         runtime.block_on(async {
             let temp = tempfile::tempdir().unwrap();
-            let identity = Arc::new(ServerIdentity::load_or_create(temp.path().join("identity")).unwrap());
+            let identity = Arc::new(ServerIdentity::load_or_create(temp.path().canonicalize().unwrap().join("identity")).unwrap());
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             tx.send(json!({"relayUrl":"","room":"fixture","phoneToken":"fixture-token","certificateSha256":identity.certificate_sha256(),"routes":[{"id":"lan","kind":"lan","url":format!("tls://{}",listener.local_addr().unwrap()),"priority":0}]}).to_string()).unwrap();
             let (socket,_) = listener.accept().await.unwrap();

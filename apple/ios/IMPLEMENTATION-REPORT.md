@@ -2,6 +2,10 @@
 
 Date: 2026-12-01. Worktree: `C:\Users\82206\.codex\worktrees\apple-port\codex2`.
 
+## CI update after checkpoint f92b858
+
+The parent ran macOS arm64 CI, log `.local/apple-ci/46624975284.log`: PocketCore compiled and 18 of 19 tests passed. The sole failure was `StashTests.testQuickCaptureAndTagsPreserveAttachments`, line 28. The test incorrectly expected `&amp;#no` to be excluded; Android and Swift both treat the semicolon before `#no` as a valid tag boundary. The assertion now tests the actual excluded input `&#no` and separately expects `["no"]` for the literal `&amp;#no`. Production tag parsing is unchanged. This focused fix is ready for the parent's next CI batch; no local Swift rerun is available. Xcode/app/extension and simulator evidence is still pending.
+
 This is the source checkpoint requested for the parent's first macOS CI run. It is not an iPhone parity or release acceptance claim. The iPhone owner has stopped editing after this report. The parent owns committing/pushing `codex/apple-port`, running Swift/Xcode CI, reviewing simulator screenshots, and returning failures to this owner.
 
 ## Integration entry points

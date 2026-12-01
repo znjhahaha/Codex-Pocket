@@ -18,7 +18,7 @@ fn native(path: &Path) {
     write(path, b"\x7fELFfixture never executed");
 }
 fn fixture() -> (tempfile::TempDir, PathBuf) {
-    let dir = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
+    let dir = tempfile::tempdir_in(dunce::canonicalize(std::env::temp_dir()).unwrap()).unwrap();
     let home = dir.path().join("home");
     std::fs::create_dir(&home).unwrap();
     (dir, home)
@@ -45,7 +45,7 @@ fn vendor(package: &Path) -> PathBuf {
 
 #[test]
 fn packaged_codex_from_before_an_update_is_replaced_by_the_one_now_installed() {
-    let dir = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
+    let dir = tempfile::tempdir_in(dunce::canonicalize(std::env::temp_dir()).unwrap()).unwrap();
     let before = dir.path().join("app-before/lib/x86_64/libcodex.so");
     let agent = dir.path().join("app-now/lib/x86_64/libpocket-agent.so");
     let now = agent.with_file_name("libcodex.so");

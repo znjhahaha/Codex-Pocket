@@ -27,7 +27,12 @@ jobs:
       - name: Push compatibility
         run: node --test deploy/push/gateway.test.mjs deploy/push/apns.test.mjs
       - name: Rust toolchain
-        run: rustup toolchain install 1.93.1 --profile minimal && rustup override set 1.93.1
+        run: |
+          rustup toolchain install 1.93.1 --profile minimal
+          rustup override set 1.93.1
+          # Secure fixtures intentionally reject linked ancestors; macOS /var
+          # aliases /private/var, so give them the physical temporary directory.
+          python3 -c 'import os,tempfile; print("TMPDIR="+os.path.realpath(tempfile.gettempdir()))' >> "$GITHUB_ENV"
       - name: Native wire contract
         run: cargo test --manifest-path crates/apple-client/Cargo.toml --locked
       - name: Native P2P handoff

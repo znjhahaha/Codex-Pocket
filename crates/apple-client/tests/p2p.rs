@@ -16,7 +16,7 @@ fn pinned_peer_keeps_working_after_signaling_route_closes() {
     let server = thread::spawn(move || {
         tokio::runtime::Runtime::new().unwrap().block_on(async {
             let temp = tempfile::tempdir().unwrap();
-            let identity = Arc::new(ServerIdentity::load_or_create(temp.path().join("tls")).unwrap());
+            let identity = Arc::new(ServerIdentity::load_or_create(temp.path().canonicalize().unwrap().join("tls")).unwrap());
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             ready.send(json!({"relayUrl":"","room":"fixture","phoneToken":"fixture",
                 "certificateSha256":identity.certificate_sha256(),"routes":[{"id":"lan","kind":"lan",

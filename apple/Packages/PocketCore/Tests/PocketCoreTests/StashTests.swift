@@ -25,6 +25,8 @@ final class StashTests: XCTestCase {
         XCTAssertEqual(StashText.tasks(body).count, 2)
         XCTAssertEqual(StashText.attachments(body).first?.path, "1/p.png")
         XCTAssertEqual(StashText.tags(body), ["生活"])
-        XCTAssertTrue(StashText.tags("# Header #12 &amp;#no https://a/#no").isEmpty)
+        XCTAssertTrue(StashText.tags("# Header #12 &#no https://a/#no").isEmpty)
+        // Notes are Markdown source, not HTML-decoded text. Match Android's literal boundary rule.
+        XCTAssertEqual(StashText.tags("&amp;#no"), ["no"])
     }
 }
