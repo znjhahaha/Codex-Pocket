@@ -57,9 +57,13 @@ struct SubagentsView: View {
         return ChildRoster.chats(parent: root, timeline: observed ?? model.timeline, directory: model.chats)
     }
     var body: some View {
-        PocketPage {
+        List {
             if children.isEmpty { PocketEmpty(icon: "person.2", title: "子任务会在这里出现", detail: "这段对话派出的任务，可在这里查看原始进展。") }
-            ForEach(children) { child in NavigationLink { SubagentReader(chat: child) } label: { PSection { PRow(title: child.title, subtitle: child.preview, icon: "person", chevron: true) } } }
+            ForEach(children) { child in
+                NavigationLink { SubagentReader(chat: child) } label: {
+                    Label { VStack(alignment: .leading, spacing: 4) { Text(child.title); if !child.preview.isEmpty { Text(child.preview).font(.subheadline).foregroundStyle(.secondary).lineLimit(2) } } } icon: { Image(systemName: "person") }
+                }
+            }
         }.navigationTitle("子任务")
     }
 }
@@ -72,11 +76,18 @@ struct WorkspaceView: View {
     @State private var content: String?
     @State private var failure: String?
     var body: some View {
-        PocketPage {
-            if let content { MarkdownView(text: content) }
-            if let failure { Text(failure).foregroundStyle(PColor.muted) }
-            ForEach(entries, id: \.["path"]) { entry in
-                NavigationLink { WorkspaceView(path: entry["path"].string, directory: entry["kind"].string == "directory") } label: { PSection { PRow(title: entry["name"].optionalString ?? URL(fileURLWithPath: entry["path"].string).lastPathComponent, icon: entry["kind"].string == "directory" ? "folder" : "doc.text") } }
+        Group {
+            if directory {
+                List {
+                    if let failure { Text(failure).foregroundStyle(.secondary) }
+                    ForEach(entries, id: \.["path"]) { entry in
+                        NavigationLink { WorkspaceView(path: entry["path"].string, directory: entry["kind"].string == "directory") } label: {
+                            Label(entry["name"].optionalString ?? URL(fileURLWithPath: entry["path"].string).lastPathComponent, systemImage: entry["kind"].string == "directory" ? "folder" : "doc.text")
+                        }
+                    }
+                }
+            } else {
+                PocketPage { if let content { MarkdownView(text: content) }; if let failure { Text(failure).foregroundStyle(.secondary) } }
             }
         }.navigationTitle(path.isEmpty ? "项目文件" : URL(fileURLWithPath: path).lastPathComponent)
             .task { await load() }

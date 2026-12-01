@@ -10,14 +10,18 @@ struct PairingView: View {
     @State private var text = ""
     @State private var scanner = false
     var body: some View {
-        PocketPage {
-            PocketMark(size: 72).padding(.top, 12)
-            Text("连接你的电脑").font(.largeTitle.weight(.semibold))
-            Text("在电脑上的 Pocket 管理页打开配对码。账号和模型密钥留在电脑上。").foregroundStyle(PColor.muted)
-            Button { scanner = true } label: { Label("扫描配对二维码", systemImage: "qrcode.viewfinder") }.buttonStyle(PocketButtonStyle(primary: true))
-            PSection("也可以粘贴配对码") { TextEditor(text: $text).frame(minHeight: 130).font(.system(.footnote, design: .monospaced)).scrollContentBackground(.hidden).padding(10).textInputAutocapitalization(.never).autocorrectionDisabled().privacySensitive().accessibilityIdentifier("pairing-code") }
-            Button(model.busy.contains("pair") ? "正在连接…" : "配对") { pair() }.buttonStyle(PocketButtonStyle(primary: true)).disabled(text.isEmpty || model.busy.contains("pair"))
-            NavigationLink { SSHPairingView() } label: { PSection { PRow(title: "Linux SSH 主机", subtitle: "验证主机身份，远程准备 Pocket", icon: "terminal") } }
+        Form {
+            Section {
+                HStack(spacing: 16) { PocketMark(size: 60); Text("在电脑上的 Pocket 管理页打开配对码。").foregroundStyle(.secondary) }.padding(.vertical, 8)
+                Button { scanner = true } label: { Label("扫描配对二维码", systemImage: "qrcode.viewfinder") }
+            } footer: { Text("账号和模型密钥留在电脑上。") }
+            Section("也可以粘贴配对码") {
+                TextEditor(text: $text).frame(minHeight: 130).font(.system(.footnote, design: .monospaced)).textInputAutocapitalization(.never).autocorrectionDisabled().privacySensitive().accessibilityIdentifier("pairing-code")
+                Button(model.busy.contains("pair") ? "正在连接…" : "配对") { pair() }.disabled(text.isEmpty || model.busy.contains("pair"))
+            }
+            Section {
+                NavigationLink { SSHPairingView() } label: { Label("Linux SSH 主机", systemImage: "terminal") }
+            }
         }.navigationTitle("连接电脑").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } } }
             .sheet(isPresented: $scanner) { QRScanner { code in scanner = false; text = code; pair() } }
