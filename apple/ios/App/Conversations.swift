@@ -34,7 +34,9 @@ extension PocketModel {
             let savedAttachments = try await store.readAttachmentDraft(scope: chat.id)
             let saved = try await store.get(JSON.self, bucket: "edit", key: chat.id)
             let savedDraft = try await store.readDraft(scope: chat.id)
+            let savedReading = try await store.get(ReadingPosition.self, bucket: "reading", key: chat.id)
             guard ticket == selection else { return }
+            readingPositions[chat.id] = readingPositions[chat.id] ?? savedReading
             timeline = cached ?? Timeline()
             liveTurns.formUnion(timeline.observedTurns ?? Set(timeline.items.filter { !$0.complete }.map(\.turnID)))
             for envelope in bufferedEvents {

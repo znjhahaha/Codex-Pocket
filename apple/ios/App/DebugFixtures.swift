@@ -46,6 +46,16 @@ extension PocketModel {
             if screen == "approval", let approval = PendingApproval(wrapper: ["runtimeId": "runtime", "event": ["id": 7, "method": "item/commandExecution/requestApproval", "params": ["threadId": "thread", "command": "swift test", "reason": "运行修改后的领域测试。", "cwd": "/Users/pocket/Projects/Pocket"]]]) { approvals = [approval] }
         }
         if screen == "stash" { tab = 1 }
+        if screen == "reading" {
+            selected = chat; online = false
+            timeline.snapshot((0..<60).map { index -> JSON in
+                ["id": .string("reading-\(index)"), "status": "completed", "items": [["id": "answer", "type": "agentMessage", "text": .string("阅读位置 \(index)\n\n这是一段保留在电脑上的工作记录。离开后回来，仍然从正在看的消息继续阅读。")]]]
+            })
+            let saved = ReadingPosition(rowID: timeline.items[20].id, followsLatest: false)
+            readingPositions[chat.id] = saved
+            try await store?.put(timeline, bucket: "timeline", key: chat.id)
+            try await store?.put(saved, bucket: "reading", key: chat.id)
+        }
         if screen == "assistant" { tab = 2 }
         if screen == "settings" { tab = 3 }
     }

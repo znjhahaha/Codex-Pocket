@@ -63,7 +63,7 @@ struct SessionsView: View {
             .sheet(isPresented: $pairing) { NavigationStack { PairingView() } }
             .sheet(isPresented: $creation) { NavigationStack { CreateConversationView() } }
             .navigationDestination(isPresented: Binding(get: { model.selected != nil }, set: { if !$0 { Task { await model.closeChat() } } })) {
-                ConversationView()
+                ConversationView().id(model.selected?.id)
             }
     }
     private func projectChip(_ title: String, id: String) -> some View {

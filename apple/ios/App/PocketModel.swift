@@ -38,6 +38,7 @@ final class PocketModel: ObservableObject {
     @Published var attachmentDraft = AttachmentDraft()
     var attachmentInputs: [JSON] { attachmentDraft.items.map(\.input) }
     var acceptedAttachments: [String: Set<String>] = [:]
+    var readingPositions: [String: ReadingPosition] = [:]
     @Published var edit: MessageEdit?
     var store: PocketStore?
     var connection: WireConnection?

@@ -5,6 +5,12 @@ import PocketCore
 struct ConversationView: View {
     @EnvironmentObject private var model: PocketModel
     @State private var follow = true
+    @State private var anchor: String?
+    @State private var readingScope: String?
+    @State private var restored = false
+    @State private var userScrolling = false
+    @State private var nearBottom = true
+    @State private var readingSave: Task<Void, Never>?
     @State private var controls = false
     @State private var importing = false
     @State private var references = false
@@ -29,13 +35,36 @@ struct ConversationView: View {
                     ForEach(model.approvals.filter { $0.threadID == model.selected?.key.thread }) { ApprovalView(approval: $0) }
                     if !model.queue.isEmpty { QueueView() }
                     if model.timeline.activeTurn != nil { HStack(spacing: 8) { QuietWorking(); Text("正在处理").font(.footnote).foregroundStyle(PColor.muted) } }
-                    Color.clear.frame(height: 1).id("bottom").onAppear { follow = true }.onDisappear { follow = false }
-                }.padding(20).frame(maxWidth: 760)
+                    Color.clear.frame(height: 1).id("bottom")
+                }.scrollTargetLayout().padding(20).frame(maxWidth: 760)
             }.background(PColor.background)
-                .onChange(of: model.timeline.items.last?.text) { _, _ in if follow { proxy.scrollTo("bottom", anchor: .bottom) } }
-                .onChange(of: model.timeline.items.count) { old, _ in if follow || old == 0 { proxy.scrollTo("bottom", anchor: .bottom) } }
+                .accessibilityIdentifier("conversation-history")
+                .scrollPosition(id: $anchor, anchor: .top)
+                .defaultScrollAnchor(.bottom, for: .initialOffset)
+                .defaultScrollAnchor(.top, for: .alignment)
+                .onScrollGeometryChange(for: Bool.self) { geometry in
+                    geometry.contentSize.height - geometry.contentOffset.y - geometry.containerSize.height <= 60
+                } action: { _, value in
+                    nearBottom = value
+                    if restored, userScrolling { follow = value; saveReading() }
+                }
+                .onScrollPhaseChange { _, phase in
+                    if phase == .tracking || phase == .interacting || phase == .decelerating { userScrolling = true }
+                    else if phase == .idle, userScrolling { follow = nearBottom; userScrolling = false; saveReading() }
+                }
+                .onChange(of: anchor) { _, _ in if restored, userScrolling { saveReading() } }
+                .task(id: model.historyLoading) {
+                    guard !restored, !model.historyLoading, let chat = model.selected else { return }
+                    let position = (model.readingPositions[chat.id] ?? ReadingPosition()).restored(in: model.timeline.items.map(\.id))
+                    readingScope = chat.id; follow = position.followsLatest
+                    if follow { proxy.scrollTo("bottom", anchor: .bottom) }
+                    else { anchor = position.rowID }
+                    restored = true
+                }
+                .onChange(of: model.timeline.items.last?.text) { _, _ in if restored, follow { proxy.scrollTo("bottom", anchor: .bottom) } }
+                .onChange(of: model.timeline.items.count) { _, _ in if restored, follow { proxy.scrollTo("bottom", anchor: .bottom) } }
                 .overlay(alignment: .bottomTrailing) {
-                    if !follow { Button { proxy.scrollTo("bottom", anchor: .bottom); follow = true } label: { Image(systemName: "arrow.down").padding(13).background(.regularMaterial, in: Circle()) }.padding(16).accessibilityLabel("回到最新消息") }
+                    if !follow { Button { proxy.scrollTo("bottom", anchor: .bottom); follow = true; saveReading() } label: { Image(systemName: "arrow.down").padding(13).background(.regularMaterial, in: Circle()) }.padding(16).accessibilityLabel("回到最新消息") }
                 }
         }.safeAreaInset(edge: .bottom, spacing: 0) { composer }
             .navigationTitle(model.selected?.title ?? "对话").navigationBarTitleDisplayMode(.inline)
@@ -48,9 +77,24 @@ struct ConversationView: View {
             .sheet(isPresented: $references) { NavigationStack { NoteReferencePicker { note in model.updateDraft(model.draft + (model.draft.isEmpty ? "" : " ") + note.marker); references = false } } }
             .alert("重命名", isPresented: $rename) { TextField("名称", text: $name); Button("保存") { if let chat = model.selected { model.run("rename") { try await model.rename(chat, name: name) } } }; Button("取消", role: .cancel) {} }
             .fileImporter(isPresented: $importing, allowedContentTypes: [.image, .plainText, .sourceCode, .json, .commaSeparatedText], allowsMultipleSelection: true) { result in model.run("attachment") { for url in try result.get() { try await model.addInputAttachment(url: url) } } }
-            .onDisappear { Task { await model.saveDrafts() } }
+            .onDisappear { saveReading(immediate: true); Task { await model.saveDrafts() } }
             .navigationDestination(isPresented: $children) { SubagentsView() }
             .navigationDestination(isPresented: $workspace) { WorkspaceView() }
+    }
+    private func saveReading(immediate: Bool = false) {
+        guard restored, let scope = readingScope, let store = model.store else { return }
+        let previous = model.readingPositions[scope] ?? ReadingPosition()
+        let row = anchor.flatMap { candidate in model.timeline.items.contains(where: { $0.id == candidate }) ? candidate : nil } ?? previous.rowID
+        let position = model.selected?.id == scope ? ReadingPosition(rowID: row, followsLatest: follow) : previous
+        model.readingPositions[scope] = position
+        readingSave?.cancel()
+        readingSave = Task {
+            do {
+                if !immediate { try await Task.sleep(for: .milliseconds(250)) }
+                try Task.checkCancellation()
+                try await store.put(position, bucket: "reading", key: scope)
+            } catch is CancellationError {} catch { model.storageError = PocketModel.friendly(error) }
+        }
     }
     private var menuActions: [PocketMenuAction] {
         var actions = [PocketMenuAction("模型与思考", icon: "slider.horizontal.3") { controls = true }]
