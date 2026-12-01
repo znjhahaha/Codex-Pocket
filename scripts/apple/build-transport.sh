@@ -35,9 +35,12 @@ for target in aarch64-apple-ios "$simulator"; do
   # Cargo's staticlib leaves the adapter's C symbols for final linking. Merge
   # its pinned C/C++ dependencies into the library consumed by Xcode.
   libraries=()
-  while IFS= read -r -d '' library; do libraries+=("$library"); done < <(find "$native" -type f -name '*.a' -print0)
+  # A restored build directory also contains our previous merged archive.
+  # Feeding that output back into libtool duplicates every object on each run.
+  while IFS= read -r -d '' library; do libraries+=("$library"); done < <(find "$native" -type f -name '*.a' ! -name 'libPocketWire.a' ! -name 'libPocketWire.next.a' -print0)
   [[ ${#libraries[@]} -gt 3 ]] || { echo 'Pinned P2P static archives are missing.' >&2; exit 1; }
-  xcrun libtool -static -o "$native/libPocketWire.a" "$CARGO_TARGET_DIR/$target/release/libpocket_apple_client.a" "${libraries[@]}"
+  xcrun libtool -static -o "$native/libPocketWire.next.a" "$CARGO_TARGET_DIR/$target/release/libpocket_apple_client.a" "${libraries[@]}"
+  mv -f -- "$native/libPocketWire.next.a" "$native/libPocketWire.a"
 done
 
 # Replacing only this script's explicit generated framework is safe and leaves
