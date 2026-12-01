@@ -61,7 +61,9 @@ final class StashEditingUITests: XCTestCase {
         create("[] first", title: "first", app: app)
         let first = app.textViews["stash-editor-task:0"]
         expect(first, value: "first"); first.tap()
-        app.typeKey(.rightArrow, modifierFlags: .command)
+        for _ in 0..<5 { app.typeKey(.rightArrow, modifierFlags: []) }
+        app.typeText("|"); expect(first, value: "first|")
+        app.typeText(XCUIKeyboardKey.delete.rawValue)
         app.typeText("\n")
         let next = app.textViews["stash-editor-task:1"]
         expect(next, value: "")
@@ -76,8 +78,10 @@ final class StashEditingUITests: XCTestCase {
         create("[] alpha omega", title: "alpha omega", app: app)
         let first = app.textViews["stash-editor-task:0"]
         expect(first, value: "alpha omega"); first.tap()
-        app.typeKey(.rightArrow, modifierFlags: .command)
+        for _ in 0..<11 { app.typeKey(.rightArrow, modifierFlags: []) }
         for _ in 0..<5 { app.typeKey(.leftArrow, modifierFlags: []) }
+        app.typeText("|"); expect(first, value: "alpha |omega")
+        app.typeText(XCUIKeyboardKey.delete.rawValue)
         app.typeText("\n")
         let next = app.textViews["stash-editor-task:1"]
         expect(next, value: "omega")

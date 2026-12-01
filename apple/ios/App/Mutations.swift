@@ -99,6 +99,7 @@ extension PocketModel {
         let action = try Payloads.send(chat: chat, text: StashText.wire(text, notes: notes), input: attachments.items.map(\.input), activeTurn: timeline.activeTurn, steer: steer, settings: sendSettings, clientID: UUID().uuidString)
         guard supports(action.params["method"].string) else { throw PocketError.unavailable("电脑端暂不支持这次发送方式。") }
         await saveDrafts()
+        guard selection == ticket, self.selected?.id == chat.id, computer?.id == chat.key.computer else { throw PocketError.staleConnection }
         let reply = try await mutate(action, scope: chat.id, draft: text, draftRevision: sentRevision, attachmentIDs: Set(attachments.items.map(\.id)))
         if self.selected?.id == chat.id {
             if settings == sendSettings { pendingSettings = false }
