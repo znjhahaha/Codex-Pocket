@@ -2,9 +2,34 @@
 
 Date: 2026-12-01. Shared worktree: `C:\Users\82206\.codex\worktrees\apple-port\codex2`.
 
-This is the second source checkpoint, based on integrated commit `66254cf`, for the coordinator's next macOS CI run. Implementation and validation are incomplete. No Mac, Apple signing account, or live macOS Codex desktop was available to this owner. The coordinator owns committing/pushing `codex/apple-port`, CI, and independent review. This owner created no descendants and made no commits or pushes.
+Current correction is based on integrated commit `7a4db06`. Implementation and validation are incomplete. No Mac, Apple signing account, or live macOS Codex desktop was available to this owner. The coordinator owns committing/pushing `codex/apple-port`, CI, and independent review. This owner created no descendants and made no commits or pushes.
 
-## Integration state
+## Recovery fixture correction after CI 46633877390
+
+The `9832faa` protocols log (`.local/apple-ci/protocols-9832faa.log`, lines 4714–4757) records six resume-test failures after root/desktop compilation, native tests, and frontend/browser tests. The runtime result was 162 passed, 6 failed, 1 ignored. All six failures came from the same fixture mismatch: `resume_verified_with` calls `verify_ready_plan`, then `generation`, then the real `installation::generation` filesystem read. On macOS that read requires `runtime-manifest.json`, but `resume_fixture` wrote only `windows-manifest.json`. It failed before reaching readiness or resume RPCs; the lost-reply test therefore received ENOENT instead of its injected `resume reply lost`.
+
+`desktop/runtime/src/native_update_recovery_tests.rs` now writes and corrupts the manifest selected by `platform::MANIFEST`, and uses `platform::file` for synthetic executable names. The eight rejection cases assert their exact expected errors, including `native_generation_changed` for the corrupted manifest. This prevents a missing fixture file from falsely satisfying the readiness, ownership, inventory, or manifest rejection tests. Production recovery code, durable publication, rollback, and no-replay assertions are unchanged; no tests were skipped or disabled.
+
+Validation on Windows:
+
+```powershell
+$env:CARGO_TARGET_DIR='E:\cp-build\apple-port-macos'
+$env:CARGO_PROFILE_DEV_DEBUG='0'
+$env:CARGO_PROFILE_TEST_DEBUG='0'
+$env:CARGO_INCREMENTAL='0'
+cargo test --locked --manifest-path desktop/Cargo.toml -p pocket-desktop-runtime --lib native_update::
+```
+
+Result: **30 passed, 0 failed, 8 existing opt-in tests ignored**, including all six reported resume cases. Log: `.local/macos-native-recovery-windows.log`. No test process remains running. No dependency or lockfile changes were needed.
+
+Ready files for the coordinator's next commit:
+
+- `desktop/runtime/src/native_update_recovery_tests.rs`
+- `apple/macos/IMPLEMENTATION-REPORT.md`
+
+Native confirmation remains with the coordinator: run the existing `bash scripts/macos/check.sh` after committing this correction. Its runtime library suite already includes these tests. CI 46636140065 at `7a4db06` does not contain this patch. This owner did not change CI scripts, workflows, signing requirements, or another owner's files.
+
+## Earlier implementation integration state (`66254cf`)
 
 - Root and desktop lockfiles are stable: both `cargo metadata --locked --no-deps --format-version 1` commands passed during this continuation. No dependencies were added afterward. Root lock has four added lines; desktop has 29. Standalone runtime-host and runtime-ipc locks also include the core macOS dependencies. The standalone Apple-client lock remains coordinator-owned.
 - No build or test started by this owner remains running at handoff. Commands use `E:\cp-build\apple-port-macos` with `CARGO_PROFILE_DEV_DEBUG=0`, `CARGO_PROFILE_TEST_DEBUG=0`, and `CARGO_INCREMENTAL=0`; Cargo jobs were serialized.
@@ -105,17 +130,17 @@ No build/test remains running. No native macOS APIs were executed locally. Shell
 
 ### Official-artifact inspection for the coordinator
 
-Run `bash apple/macos/inspect-codex.sh` on macOS. It downloads the exact official HTTPS endpoint (or reads `POCKET_CODEX_DMG`), mounts read-only without opening the app, validates the Apple signature requirement and Gatekeeper assessment, records Info.plist and CLI code-signing details, then detaches. `POCKET_CODEX_PROBE_OUTPUT` must name an absent output directory. Default output is `.local/codex-macos-probe`. The script contains the statically observed Team ID and bundle identifier; success verifies them through Apple's tooling. It does not launch or install Codex. Its native execution is pending; the coordinator owns adding the invocation to CI.
+Run `bash apple/macos/inspect-codex.sh` on macOS. It downloads the exact official HTTPS endpoint (or reads `POCKET_CODEX_DMG`), mounts read-only without opening the app, validates the Apple signature requirement and Gatekeeper assessment, records Info.plist and CLI code-signing details, then detaches. `POCKET_CODEX_PROBE_OUTPUT` must name an absent output directory. Default output is `.local/codex-macos-probe`. The script contains the statically observed Team ID and bundle identifier; success verifies them through Apple's tooling. It does not launch or install Codex. The coordinator subsequently corrected the inline `codesign -R` requirement prefix and recorded successful Apple signature and Gatekeeper checks on macOS arm64 in CI 46633877390 at `9832faa`; see `CODEX-DESKTOP-EVIDENCE.json`. Live follower validation remains pending.
 
-### Exact files for this checkpoint
+### Exact files for the earlier implementation checkpoint
 
-`CHECKPOINT-FILES.txt` contains one repository-relative path per file owned by this checkpoint. It excludes the already committed two initial CI fixes and all coordinator/iOS changes. No staging, commit, or push was performed by this owner.
+`CHECKPOINT-FILES.txt` retains the earlier implementation checkpoint's paths, now committed by the coordinator. For the current recovery correction, use the two ready files listed at the start of this report. No staging, commit, or push was performed by this owner.
 
 ## Remaining gates and ownership
 
-1. **Coordinator:** commit the shared checkpoint and run `scripts/macos/check.sh` in real macOS CI. Return compiler/test failures to this owner. First macOS execution may expose additional cfg callers or platform-dependent fixtures.
+1. **Coordinator:** commit the current recovery fixture correction and run `scripts/macos/check.sh` in real macOS CI. Confirm all six previously failing resume cases pass; return any remaining failures to this owner.
 2. **macOS owner after CI:** repair the next native compile/test failures and complete/update this evidence record. Windows regression and browser approval guidance have passed at this checkpoint; Swift execution and actual system approval still require macOS.
-3. **Mac with installed Codex:** run `inspect-codex.sh` to validate the statically observed publisher and paths, then validate the private protocol against a running app. Verify owner discovery, same-thread history, send, interrupt, approvals, and reconnect without CLI substitution or uncertain-write replay.
+3. **Mac with installed Codex:** artifact publisher/path verification passed in CI 46633877390; validate the private protocol against a running app. Verify owner discovery, same-thread history, send, interrupt, approvals, and reconnect without CLI substitution or uncertain-write replay.
 4. **Signed installation:** verify Keychain access by the agent/manager across upgrades, login approval/disable/readback, App Translocation and Application Support paths, actual networking/LAN permission/firewall behavior, and native P2P library loading.
 5. **Release/update acceptance:** execute packaging with authorized credentials, independently verify appcast/DMG trust, then exercise app replacement during a busy Codex desktop turn and busy Runtime Host. Record PID/birth identities, active operations, journals, successful and failed candidate handshakes, rollback, crash/relaunch, and absence of replay. Immutable old generations are intentionally retained; collection is not implemented.
 6. **Independent review:** inspect native FFI layouts, socket identity checks, immutable staging/launcher binding, Keychain boundaries, and lifecycle recovery before claiming macOS parity or distributing a release.

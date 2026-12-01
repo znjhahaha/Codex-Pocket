@@ -16,6 +16,8 @@ struct StashHomeView: View {
     @State private var removed: [StashNote] = []
     @State private var deletion: Task<Void, Never>?
     @State private var editing: Int?
+    @AppStorage("stash-reminders-deferred", store: UserDefaults(suiteName: AppStorageLocation.group)) private var deferredReminders = 0
+    @AppStorage("stash-reminders-scheduled", store: UserDefaults(suiteName: AppStorageLocation.group)) private var scheduledReminders = 0
     private var shown: [StashNote] { model.notes.filter { note in !removed.contains(where: { $0.id == note.id }) && (search.isEmpty || note.body.localizedCaseInsensitiveContains(search)) && (tag.isEmpty || note.tags.contains(tag)) && (!todoOnly || note.tasks.contains(where: { !$0.done })) } }
     private var groups: [(String, [StashNote])] {
         let open = shown.filter { !$0.done }, calendar = Calendar.current, now = Date()
@@ -31,6 +33,9 @@ struct StashHomeView: View {
             LazyVStack(alignment: .leading, spacing: 16) {
                 if model.notes.isEmpty {
                     PocketEmpty(icon: "lightbulb", title: "先记下来，慢慢成形", detail: "一句想法、一张图片，或几件待办。写在下面就存好了，之后也能交给助理。")
+                }
+                if deferredReminders > 0 {
+                    Text("已安排 \(scheduledReminders) 个提醒，还有 \(deferredReminders) 个待安排。回到 Pocket 时会继续补上。").font(.footnote).foregroundStyle(PColor.muted)
                 }
                 let tags = Array(Set(model.notes.flatMap(\.tags))).sorted()
                 if !tags.isEmpty {
@@ -127,6 +132,7 @@ struct NoteSuggestions: View {
 
 struct StashEditorView: View {
     @EnvironmentObject private var model: PocketModel
+    @Environment(\.scenePhase) private var scenePhase
     let noteID: Int
     @State private var bodyText = ""
     @State private var importing = false
@@ -136,6 +142,9 @@ struct StashEditorView: View {
     @State private var preview: URL?
     @State private var editingMarkdown = false
     @StateObject private var audio = NoteAudio()
+    @StateObject private var dictation = StashDictation()
+    @State private var insertion: StashInsertionAnchor?
+    @State private var savingRecordings = false
     @State private var saveTask: Task<Void, Never>?
     private var note: StashNote? { model.notes.first { $0.id == noteID } }
     private var lines: [String] { bodyText.components(separatedBy: "\n") }
@@ -143,7 +152,11 @@ struct StashEditorView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                if editingMarkdown { TextEditor(text: $bodyText).font(.system(.body, design: .monospaced)).frame(minHeight: 380) }
+                if editingMarkdown {
+                    StashTextInput(text: $bodyText, placeholder: "编辑 Markdown", monospaced: true) { offset in
+                        insertion = StashInsertionAnchor(text: bodyText, utf16Offset: offset)
+                    }.frame(minHeight: 380)
+                }
                 else {
                     ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
                         if let attachment = StashText.attachments(line).first, line.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix("](\(attachment.path))") {
@@ -151,27 +164,49 @@ struct StashEditorView: View {
                         } else if let task = tasks.first(where: { $0.line == index }) {
                             HStack(alignment: .top, spacing: 6) {
                                 Button { bodyText = StashText.toggle(bodyText, line: index) } label: { Image(systemName: task.done ? "checkmark.square.fill" : "square").frame(width: 44, height: 44) }.foregroundStyle(PColor.accent)
-                                TextField("待办", text: Binding(get: { task.words }, set: { words in
+                                StashTextInput(text: Binding(get: { task.words }, set: { words in
                                     let parts = words.components(separatedBy: "\n")
                                     let first = "- [\(task.done ? "x" : " ")] " + (parts.first ?? "") + dueSuffix(task.due)
                                     replaceLine(index, with: ([first] + parts.dropFirst().map { "- [ ] " + $0 }).joined(separator: "\n"))
-                                }), axis: .vertical).padding(.vertical, 11).strikethrough(task.done)
+                                }), placeholder: "待办") { offset in rememberCaret(line: index, offset: offset, task: true) }
+                                    .padding(.vertical, 11)
                                 Menu { Button("提醒我") { remindLine = index; remindDate = task.due ?? Date().addingTimeInterval(3600); reminding = true }; if task.due != nil { Button("取消提醒") { bodyText = StashText.remind(bodyText, line: index, at: nil) } } } label: { Image(systemName: task.due == nil ? "ellipsis" : "bell").frame(width: 44, height: 44) }
                             }
                         } else {
-                            TextField(index == 0 ? "写下你的想法…" : "继续写…", text: Binding(get: { lines.indices.contains(index) ? lines[index] : "" }, set: { replaceLine(index, with: $0) }), axis: .vertical).lineLimit(1...30).padding(.vertical, 5)
+                            StashTextInput(text: Binding(get: { lines.indices.contains(index) ? lines[index] : "" }, set: { replaceLine(index, with: $0) }), placeholder: index == 0 ? "写下你的想法…" : "继续写…") { offset in rememberCaret(line: index, offset: offset) }
+                                .overlay(alignment: .topLeading) { if line.isEmpty { Text(index == 0 ? "写下你的想法…" : "继续写…").foregroundStyle(PColor.muted).allowsHitTesting(false) } }
+                                .padding(.vertical, 5)
                         }
                     }
-                    if lines.last?.isEmpty != true { TextField("继续写…", text: Binding(get: { "" }, set: { if !$0.isEmpty { bodyText += "\n" + $0 } }), axis: .vertical) }
+                    if lines.last?.isEmpty != true {
+                        Button("继续写…") { bodyText += "\n"; insertion = StashInsertionAnchor(text: bodyText, utf16Offset: bodyText.utf16.count) }
+                            .font(.body).foregroundStyle(PColor.muted).frame(minHeight: 44)
+                    }
                 }
                 if audio.recording { HStack { Image(systemName: "record.circle").foregroundStyle(PColor.danger); Text("正在录音"); Spacer(); Button("完成录音") { finishRecording() } }.padding().background(PColor.sunken, in: RoundedRectangle(cornerRadius: 14)) }
+                if !audio.pending.isEmpty {
+                    HStack { Text("已保留 \(audio.pending.count) 段录音"); Spacer(); Button(savingRecordings ? "正在保存…" : "存入灵感") { saveRecordings() }.disabled(savingRecordings) }
+                        .font(.subheadline).padding().background(PColor.sunken, in: RoundedRectangle(cornerRadius: 14))
+                }
+                if let message = audio.message { Text(message).font(.footnote).foregroundStyle(PColor.muted) }
+                if dictation.listening || dictation.starting {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack { Label(dictation.starting ? "正在准备语音识别…" : "正在听…", systemImage: "waveform"); Spacer(); Button("停止") { dictation.stop() } }
+                        if !dictation.partial.isEmpty { Text(dictation.partial).foregroundStyle(PColor.muted) }
+                    }.font(.subheadline).padding().background(PColor.sunken, in: RoundedRectangle(cornerRadius: 14))
+                }
+                if let message = dictation.message { Text(message).font(.footnote).foregroundStyle(PColor.muted) }
             }.padding(20).frame(maxWidth: 760)
         }.background(PColor.background).navigationTitle(note?.title ?? "灵感").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
                         Button("附加图片或文件", systemImage: "paperclip") { importing = true }
-                        Button(audio.recording ? "完成录音" : "录音", systemImage: "mic") { if audio.recording { finishRecording() } else { model.run("record") { try await audio.start() } } }
+                        Button(audio.recording ? "完成录音" : "录音", systemImage: "mic") { if audio.recording { finishRecording() } else { dictation.stop(); model.run("record") { try await audio.start() } } }.disabled(audio.starting || savingRecordings)
+                        Button(dictation.listening ? "停止语音转文字" : "语音转文字", systemImage: "waveform") {
+                            if dictation.listening || dictation.starting { dictation.stop() }
+                            else { Task { await dictation.start { words in insertDictation(words) } } }
+                        }.disabled(audio.recording || audio.starting)
                         Button("添加待办", systemImage: "checklist") { bodyText += (bodyText.isEmpty ? "" : "\n") + "- [ ] " }
                         Button("提醒我", systemImage: "bell") { remindLine = nil; reminding = true }
                         Button("交给助理", systemImage: "bubble.left") { saveTask?.cancel(); model.run { try await persist(); model.updateAssistantDraft("[Stash #\(noteID)]"); model.tab = 2 } }
@@ -180,9 +215,35 @@ struct StashEditorView: View {
                     } label: { Image(systemName: "ellipsis") }.accessibilityLabel("灵感工具")
                 }
             }
-            .task { bodyText = note?.body ?? "" }
-            .onChange(of: bodyText) { _, _ in saveTask?.cancel(); saveTask = Task { do { try await Task.sleep(for: .milliseconds(350)); try await persist() } catch is CancellationError {} catch { model.storageError = PocketModel.friendly(error) } } }
-            .onDisappear { saveTask?.cancel(); Task { do { try await persist() } catch { model.storageError = PocketModel.friendly(error) } }; if audio.recording { finishRecording() } }
+            .task {
+                bodyText = note?.body ?? ""
+                do {
+                    guard let store = model.store else { throw PocketError.storage("unavailable") }
+                    let root = await store.root
+                    try audio.recover(noteID: noteID, storeRoot: root)
+                    saveRecordings()
+                } catch { model.storageError = PocketModel.friendly(error) }
+            }
+            .onChange(of: bodyText) { _, _ in
+                saveTask?.cancel()
+                guard !savingRecordings else { return }
+                saveTask = Task { do { try await Task.sleep(for: .milliseconds(350)); try await persist() } catch is CancellationError {} catch { model.storageError = PocketModel.friendly(error) } }
+            }
+            .onChange(of: audio.recording) { wasRecording, isRecording in if wasRecording && !isRecording { saveRecordings() } }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active { saveRecordings() }
+                else {
+                    if dictation.listening || phase == .background { dictation.stop() }
+                    if audio.recording || audio.playing || phase == .background { audio.stopAll() }
+                    saveTask?.cancel()
+                    if !savingRecordings { Task { do { try await persist() } catch { model.storageError = PocketModel.friendly(error) } } }
+                }
+            }
+            .onDisappear {
+                dictation.stop(); audio.stopAll(); saveTask?.cancel()
+                if !audio.pending.isEmpty { saveRecordings() }
+                else if !savingRecordings { Task { do { try await persist() } catch { model.storageError = PocketModel.friendly(error) } } }
+            }
             .fileImporter(isPresented: $importing, allowedContentTypes: [.image, .audio, .data], allowsMultipleSelection: true) { result in model.run("stash-attach") { try await persist(); for url in try result.get() { try await model.attachToNote(noteID, url: url) }; bodyText = note?.body ?? bodyText } }
             .sheet(isPresented: $reminding) { NavigationStack { VStack(spacing: 24) { DatePicker("提醒时间", selection: $remindDate, in: Date()...).datePickerStyle(.graphical); Button("保存提醒") { model.run("reminder") {
                 try await ReminderService.authorize()
@@ -193,11 +254,50 @@ struct StashEditorView: View {
             .quickLookPreview($preview)
     }
     private func replaceLine(_ index: Int, with text: String) { var next = lines; guard next.indices.contains(index) else { return }; next[index] = text; bodyText = next.joined(separator: "\n") }
+    private func rememberCaret(line index: Int, offset: Int, task: Bool = false) {
+        guard lines.indices.contains(index) else { return }
+        let prefix = lines.prefix(index).reduce(0) { $0 + $1.utf16.count + 1 }
+        let taskPrefix = task ? (lines[index].range(of: #"^\s*[-*+] \[[ xX]\] ?"#, options: .regularExpression).map { String(lines[index][..<$0.upperBound]).utf16.count } ?? 0) : 0
+        insertion = StashInsertionAnchor(text: bodyText, utf16Offset: prefix + taskPrefix + offset)
+    }
+    private func insertDictation(_ words: String) {
+        let anchor = insertion ?? StashInsertionAnchor(text: bodyText, utf16Offset: bodyText.utf16.count)
+        let result = anchor.inserting(words, into: bodyText)
+        bodyText = result.text; insertion = StashInsertionAnchor(text: result.text, utf16Offset: result.utf16Offset)
+    }
     private func dueSuffix(_ date: Date?) -> String { guard let date else { return "" }; let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd HH:mm"; return " ⏰ " + f.string(from: date) }
     private func persist() async throws {
         guard var next = note else { return }; next.body = bodyText; next.updated = Date(); if StashText.onlyTasks(bodyText) { next.done = StashText.tasks(bodyText).allSatisfy(\.done) }; try await model.saveNote(next)
     }
-    private func finishRecording() { model.run("record-save") { let url = try audio.finish(); try await persist(); try await model.attachToNote(noteID, url: url); bodyText = note?.body ?? bodyText; try? FileManager.default.removeItem(at: url) } }
+    private func finishRecording() { audio.stopCapture(); saveRecordings() }
+    private func saveRecordings() {
+        guard !savingRecordings, !audio.pending.isEmpty else { return }
+        saveTask?.cancel(); savingRecordings = true
+        model.run("record-save") {
+            defer { savingRecordings = false }
+            try await persist()
+            guard let store = model.store else { throw PocketError.storage("unavailable") }
+            for recording in audio.pending {
+                let marker: String
+                if let accepted = recording.marker { marker = accepted }
+                else { marker = try await store.addAttachment(noteID: noteID, name: recording.url.lastPathComponent, data: Data(contentsOf: recording.url), isImage: false) }
+                try audio.keepMarker(marker, for: recording.id)
+                guard var current = try await store.notes().first(where: { $0.id == noteID }) else { throw PocketError.storage("recording_note_removed") }
+                // Keep typing during file I/O and retain an accepted marker even
+                // when the editor was opened from an older cached note.
+                current.body = bodyText
+                var recovery = StashCaptureRecovery(); recovery.accept(current)
+                recovery.acceptAsset(id: recording.id, marker: marker)
+                current = recovery.merging(into: current); bodyText = current.body
+                try await model.saveNote(current)
+                guard let path = StashText.attachments(marker).first?.path,
+                      let kept = try await store.notes().first(where: { $0.id == noteID }),
+                      kept.attachments.contains(where: { $0.path == path }) else { throw PocketError.storage("recording_not_saved") }
+                try audio.consumed(recording.id)
+            }
+            try await persist()
+        }
+    }
 }
 
 struct StashAttachmentView: View {
@@ -214,31 +314,6 @@ struct StashAttachmentView: View {
                 Button { if let url { do { try audio.play(url) } catch { model.error = PocketModel.friendly(error) } } } label: { PRow(title: attachment.name, icon: audio.playing ? "pause.circle" : "play.circle", chevron: false) }.background(PColor.sunken, in: RoundedRectangle(cornerRadius: 14))
             } else { Button { if let url { open(url) } } label: { PRow(title: attachment.name, icon: "doc.text") }.background(PColor.sunken, in: RoundedRectangle(cornerRadius: 14)) }
         }.task { do { url = try await model.store?.assetURL(attachment.path); if attachment.image, let url { image = UIImage(contentsOfFile: url.path) } } catch { model.error = PocketModel.friendly(error) } }
+            .onDisappear { audio.stopAll() }
     }
-}
-
-@MainActor final class NoteAudio: NSObject, ObservableObject, AVAudioPlayerDelegate {
-    @Published var recording = false
-    @Published var playing = false
-    private var recorder: AVAudioRecorder?
-    private var player: AVAudioPlayer?
-    func start() async throws {
-        let allowed = await AVAudioApplication.requestRecordPermission()
-        guard allowed else { throw PocketError.unavailable("请在系统设置中允许麦克风。") }
-        try AVAudioSession.sharedInstance().setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker]); try AVAudioSession.sharedInstance().setActive(true)
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("录音-\(UUID().uuidString).m4a")
-        recorder = try AVAudioRecorder(url: url, settings: [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 44100, AVNumberOfChannelsKey: 1, AVEncoderAudioQualityKey: AVAudioQuality.high.rawValue])
-        guard recorder?.record() == true else { throw PocketError.unavailable("录音未能开始。") }; recording = true
-    }
-    func finish() throws -> URL {
-        guard let recorder else { throw PocketError.unavailable("没有正在录制的声音。") }
-        recorder.stop(); recording = false; self.recorder = nil; try AVAudioSession.sharedInstance().setActive(false)
-        return recorder.url
-    }
-    func play(_ url: URL) throws {
-        if playing { player?.pause(); playing = false; return }
-        try AVAudioSession.sharedInstance().setCategory(.playback); try AVAudioSession.sharedInstance().setActive(true)
-        player = try AVAudioPlayer(contentsOf: url); player?.delegate = self; playing = player?.play() == true
-    }
-    nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) { Task { @MainActor in playing = false } }
 }

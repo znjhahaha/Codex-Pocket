@@ -7,7 +7,7 @@ pub(super) fn journal(root: &Path) -> Journal {
         identity: ProcessIdentity {
             pid: 42,
             created_at: 1,
-            executable: root.join("fixture.exe"),
+            executable: root.join(crate::platform::file("fixture.exe")),
         },
         sha256: "c".repeat(64),
     };
@@ -315,7 +315,8 @@ fn resume_fixture(root: &Path, rollback: bool) -> (Journal, ResumeFixture) {
     let generation = format!("{:x}", Sha256::digest(manifest));
     let bin = root.join("bin").join(&generation);
     std::fs::create_dir_all(&bin).unwrap();
-    std::fs::write(bin.join("windows-manifest.json"), manifest).unwrap();
+    // Recovery reads the real on-disk generation manifest, outside ResumeBackend.
+    std::fs::write(bin.join(crate::platform::MANIFEST), manifest).unwrap();
     if rollback {
         j.from_generation = generation.clone();
     } else {
@@ -326,7 +327,7 @@ fn resume_fixture(root: &Path, rollback: bool) -> (Journal, ResumeFixture) {
     let p = j.verified.as_mut().unwrap();
     p.desktop.identity.pid = 100;
     p.bridge.identity.pid = 200;
-    p.bridge.identity.executable = bin.join("pocket-bridge.exe");
+    p.bridge.identity.executable = bin.join(crate::platform::file("pocket-bridge.exe"));
     p.native.identity.pid = 300;
     let current = p.clone();
     let phase = if rollback {
@@ -481,7 +482,19 @@ fn review_post_receipt_released_gate_finishes_without_adopting_later_desktop() {
 
 #[test]
 fn resume_rejects_unproven_current_tree_without_publishing_or_resuming() {
-    for case in 0..8 {
+    for (case, expected) in [
+        "native readiness failed",
+        "saved thread unavailable",
+        "helper_runtime_not_ready",
+        "helper_not_ready",
+        "startup_barrier_released_early",
+        "startup_barrier_released_early",
+        "tree changed",
+        "native_generation_changed",
+    ]
+    .into_iter()
+    .enumerate()
+    {
         let root = crate::test_support::tempdir();
         let (mut j, mut f) = resume_fixture(root.path(), false);
         match case {
@@ -502,16 +515,15 @@ fn resume_rejects_unproven_current_tree_without_publishing_or_resuming() {
                         .executable
                         .parent()
                         .unwrap()
-                        .join("windows-manifest.json"),
+                        .join(crate::platform::MANIFEST),
                     b"changed",
                 )
                 .unwrap();
             }
         }
-        assert!(
-            resume_verified_with(&mut j, false, &mut f).is_err(),
-            "unverified case {case} released"
-        );
+        let error = resume_verified_with(&mut j, false, &mut f).unwrap_err();
+        // A missing fixture file must not masquerade as the intended rejection.
+        assert_eq!(error.to_string(), expected, "unverified case {case}");
         assert!(!released(&j).unwrap(), "case {case}");
         assert_eq!(
             read_status(&j.state_directory).unwrap().unwrap().phase,

@@ -67,7 +67,8 @@ targets:
             CFBundleURLSchemes: [codexpocket]
         UIBackgroundModes: [remote-notification]
         NSCameraUsageDescription: 扫描电脑上的 Pocket 配对二维码。
-        NSMicrophoneUsageDescription: 将录音保存到你的灵感笔记。
+        NSMicrophoneUsageDescription: 将录音保存到灵感，或将你说的话转为笔记文字。
+        NSSpeechRecognitionUsageDescription: 点击语音转文字时，将你说的话插入灵感笔记。
         NSLocalNetworkUsageDescription: 连接同一网络中的 Pocket 电脑与 SSH 主机。
         NSBonjourServices: [_codexpocket._tcp]
         ITSAppUsesNonExemptEncryption: false
