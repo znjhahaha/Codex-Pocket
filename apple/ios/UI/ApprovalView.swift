@@ -50,11 +50,16 @@ struct ApprovalView: View {
 
 struct SubagentsView: View {
     @EnvironmentObject private var model: PocketModel
-    var children: [Chat] { model.chats.filter { $0.parent == model.selected?.key.thread } }
+    var parent: Chat? = nil
+    var observed: Timeline? = nil
+    var children: [Chat] {
+        guard let root = parent ?? model.selected else { return [] }
+        return ChildRoster.chats(parent: root, timeline: observed ?? model.timeline, directory: model.chats)
+    }
     var body: some View {
         PocketPage {
             if children.isEmpty { PocketEmpty(icon: "person.2", title: "子任务会在这里出现", detail: "这段对话派出的任务，可在这里查看原始进展。") }
-            ForEach(children) { child in Button { model.run("open-child") { try await model.open(child) } } label: { PSection { PRow(title: child.title, subtitle: child.preview, icon: "person", chevron: true) } } }
+            ForEach(children) { child in NavigationLink { SubagentReader(chat: child) } label: { PSection { PRow(title: child.title, subtitle: child.preview, icon: "person", chevron: true) } } }
         }.navigationTitle("子任务")
     }
 }

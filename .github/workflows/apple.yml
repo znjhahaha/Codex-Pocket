@@ -7,11 +7,11 @@ on:
     paths: ['apple/**', 'crates/**', 'desktop/**', 'native/p2p/**', 'scripts/apple/**', 'scripts/macos/**', 'deploy/push/**', '.github/workflows/apple.yml']
 permissions:
   contents: read
-concurrency:
-  group: apple-${{ github.ref }}
-  cancel-in-progress: true
 jobs:
   protocols:
+    concurrency:
+      group: apple-macos-${{ github.ref }}
+      cancel-in-progress: false
     runs-on: macos-15
     timeout-minutes: 35
     env:
@@ -27,12 +27,24 @@ jobs:
       - name: Push compatibility
         run: node --test deploy/push/gateway.test.mjs deploy/push/apns.test.mjs
       - name: Rust toolchain
+        id: protocol-tools
         run: |
           rustup toolchain install 1.93.1 --profile minimal
           rustup override set 1.93.1
+          echo "xcode=$(xcodebuild -version | tr '\n ' '--')" >> "$GITHUB_OUTPUT"
           # Secure fixtures intentionally reject linked ancestors; macOS /var
           # aliases /private/var, so give them the physical temporary directory.
           python3 -c 'import os,tempfile; print("TMPDIR="+os.path.realpath(tempfile.gettempdir()))' >> "$GITHUB_ENV"
+      - name: Restore Mac build cache
+        id: protocol-cache
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: |
+            .local/apple-target
+            .local/apple-p2p
+            .local/p2p
+          key: apple-protocol-${{ runner.arch }}-${{ steps.protocol-tools.outputs.xcode }}-rust193-${{ hashFiles('crates/**/*.rs', 'crates/**/Cargo.lock', 'crates/**/Cargo.toml', 'desktop/**/Cargo.lock', 'desktop/**/Cargo.toml', 'desktop/**/*.rs', 'native/p2p/**') }}
+          restore-keys: apple-protocol-${{ runner.arch }}-${{ steps.protocol-tools.outputs.xcode }}-rust193-
       - name: Native wire contract
         run: cargo test --manifest-path crates/apple-client/Cargo.toml --locked
       - name: Native P2P handoff
@@ -47,6 +59,15 @@ jobs:
         run: |
           cargo test --locked -p pocket-agent push::tests --lib
           cargo test --locked -p pocket-agent v02_push --lib
+      - name: Retain compiled Mac dependencies
+        if: always() && steps.protocol-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: |
+            .local/apple-target
+            .local/apple-p2p
+            .local/p2p
+          key: ${{ steps.protocol-cache.outputs.cache-primary-key }}
       - name: Preserve Mac management screenshots
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -56,6 +77,9 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
   iphone:
+    concurrency:
+      group: apple-iphone-${{ github.ref }}
+      cancel-in-progress: false
     runs-on: macos-15
     timeout-minutes: 60
     env:
@@ -121,6 +145,9 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
   desktop-evidence:
+    # The verified artifact/version is retained in CODEX-DESKTOP-EVIDENCE.json.
+    # Refresh that external evidence explicitly, rather than on every UI edit.
+    if: github.event_name == 'workflow_dispatch'
     runs-on: macos-15
     timeout-minutes: 15
     steps:

@@ -23,7 +23,7 @@ extension PocketModel {
         models = [NativeModel(["id": "model", "model": "fixture-model", "displayName": "测试模型", "description": "仅供界面测试", "supportedReasoningEfforts": [["reasoningEffort": "medium"], ["reasoningEffort": "high"]], "defaultReasoningEffort": "medium", "serviceTiers": ["fast"]])]
         modes = [["mode": "plan"]]; settings = SendSettings(model: "fixture-model", effort: "medium")
         assistant.read(["enabled": true, "ready": true, "fresh": true, "acceptingMessages": true, "runtimeId": "assistant-runtime", "scopeId": "assistant", "conversationId": "main", "settings": ["personality": "可靠、细心的项目伙伴", "tone": "直接、自然", "timezone": "Asia/Shanghai"], "messages": [["id": "u1", "role": "User", "text": "帮我整理今天的工作，先看 Pocket 的进展。"], ["id": "a1", "role": "Assistant", "text": "今天先把最影响体验的两件事做好。\n\n- 检查消息断线后是否保留\n- 走一遍灵感录入和待办勾选\n\n我会按这个顺序推进，需要你决定时再来问。"]], "tasks": [["id": "task", "prompt": "检查 Pocket 的日常使用流程", "status": "running", "detail": "正在检查消息与草稿"]], "operations": [], "schedules": [], "artifacts": [], "memories": [["id": "m1", "text": "先让日常流程顺手，再增加设置。"]]])
-        if screen == "chat" || screen == "approval" || screen == "markdown" {
+        if screen == "chat" || screen == "approval" || screen == "markdown" || screen == "child" {
             selected = chat
             timeline.snapshot([["id": "turn", "status": "completed", "items": [
                 ["id": "u", "type": "userMessage", "content": [["type": "text", "text": "把待办的点击范围改一下，文字点开笔记，方框只负责勾选。"]]],
@@ -36,11 +36,26 @@ extension PocketModel {
                     ["id": "markdown-answer", "type": "agentMessage", "text": "## 这次改动\n标题下面的说明保留为正文，**重点**与 `代码` 都可以选中。\n\n| 操作 | 结果 |\n| :--- | :--- |\n| 点击方框 | 勾选待办 |\n| 点击文字 | 打开笔记 |\n| 长按卡片 | 选择多个 |\n\n- [x] 保留原来的手势\n- [ ] 在手机上走一遍\n\n> 先把日常使用做顺手。\n\n```swift\n// Keep actions separate\nlet title = \"Pocket\"\nButton(action: toggleTask) {\n    TaskCheckbox(done: task.done)\n}\n```"]
                 ]]])
             }
+            if screen == "child" {
+                timeline.snapshot([["id": "parent-turn", "status": "completed", "items": [
+                    ["id": "request", "type": "userMessage", "content": [["type": "text", "text": "检查这个模块的行为。"]]],
+                    ["id": "collaboration", "type": "collabAgentToolCall", "receiverThreadIds": ["child-task"], "agentsStates": ["child-task": ["nickname": "Ada", "status": "completed", "message": "已经整理好检查结果。"]]],
+                    ["id": "result", "type": "agentMessage", "text": "可以在子任务里查看原始结果，回来后继续这段对话。"]
+                ]]])
+            }
             if screen == "approval", let approval = PendingApproval(wrapper: ["runtimeId": "runtime", "event": ["id": 7, "method": "item/commandExecution/requestApproval", "params": ["threadId": "thread", "command": "swift test", "reason": "运行修改后的领域测试。", "cwd": "/Users/pocket/Projects/Pocket"]]]) { approvals = [approval] }
         }
         if screen == "stash" { tab = 1 }
         if screen == "assistant" { tab = 2 }
         if screen == "settings" { tab = 3 }
+    }
+    func fixtureChildHistory(_ id: String) -> Timeline? {
+        guard testFixture, id == "child-task" else { return nil }
+        var history = Timeline()
+        history.snapshot([["id": "child-turn", "status": "completed", "items": [
+            ["id": "child-result", "type": "agentMessage", "text": "子任务保留了原始结果。\n\n- 已检查输入与输出\n- 主对话的草稿保持原样"]
+        ]]])
+        return history
     }
 }
 #endif

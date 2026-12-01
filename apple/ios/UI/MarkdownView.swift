@@ -130,6 +130,7 @@ struct CodeBlock: View {
 struct RemoteMediaView: View {
     @EnvironmentObject private var model: PocketModel
     let media: JSON
+    var chat: Chat? = nil
     @State private var image: UIImage?
     @State private var failure: String?
     @State private var attempt = 0
@@ -139,7 +140,11 @@ struct RemoteMediaView: View {
             else if let failure { Button { attempt += 1 } label: { Label(failure, systemImage: "photo") }.frame(minHeight: 44) }
             else { ProgressView().frame(height: 140) }
         }.task(id: attempt) {
-            do { let data = try await model.media(media); guard let decoded = UIImage(data: data) else { throw PocketError.protocolFailure("image_decode") }; image = decoded }
+            do {
+                let data: Data
+                if let chat { data = try await model.childMedia(media, chat: chat) } else { data = try await model.media(media) }
+                guard let decoded = UIImage(data: data) else { throw PocketError.protocolFailure("image_decode") }; image = decoded
+            }
             catch { failure = "图片暂不可用，轻点重试" }
         }
     }

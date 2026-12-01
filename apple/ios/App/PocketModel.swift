@@ -65,6 +65,11 @@ final class PocketModel: ObservableObject {
     var pendingSettings = false
     var draftRevision: UInt64 = 0
     var assistantDraftRevision: UInt64 = 0
+    var draftAcceptanceFloor: [String: UInt64] = [:]
+    var draftChanges: UInt64 = 0
+    var assistantDraftChanges: UInt64 = 0
+    var restoringDraftScope: String?
+    var restoringAssistantDraftScope: String?
     var reconcilingEdit = false
     @Published var initialized = false
     var pushRegistering = false
@@ -140,8 +145,7 @@ final class PocketModel: ObservableObject {
             cursors = try await store.get([String: EventCursor].self, bucket: "cursors", key: next.id) ?? [:]
             assistant = try await store.get(AssistantState.self, bucket: "assistant", key: next.id) ?? AssistantState()
             assistant.raw["fresh"] = false
-            assistantDraft = try await store.get(String.self, bucket: "draft", key: assistantScope) ?? ""
-            assistantDraftRevision = try await store.get(UInt64.self, bucket: "draftRevision", key: assistantScope) ?? 0
+            try await restoreAssistantDraft()
             try await store.recoverInterrupted(computer: next.id)
             outbox = try await store.outbox(computer: next.id)
         }

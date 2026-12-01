@@ -2,6 +2,20 @@ import XCTest
 @testable import PocketCore
 
 final class RecoveryTests: XCTestCase {
+    func testDraftSnapshotReadsTextAndRevisionFromOneStoreState() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let reader = try PocketStore(root: root), writer = try PocketStore(root: root)
+        try await writer.saveDraft("sent", scope: "thread", revision: 7)
+        let before = try await reader.readDraft(scope: "thread")
+        try await writer.consumeDraft(scope: "thread", sent: "sent", revision: 7)
+        let after = try await reader.readDraft(scope: "thread")
+        XCTAssertEqual(before, DraftSnapshot(text: "sent", revision: 7))
+        XCTAssertEqual(after, DraftSnapshot(text: "", revision: 8))
+        try await writer.saveDraft(before.text, scope: "thread", revision: before.revision)
+        let retained = try await reader.readDraft(scope: "thread")
+        XCTAssertEqual(retained, after)
+    }
     func testReceiptRecoveryNeverRedispatchesAndAbsenceKeepsOutcomeUnknown() async throws {
         let transport = ScriptedTransport([["status": "not_found"], ["status": "unknown"], ["status": "accepted"]])
         let absent = try await CommandRecovery.read(transport: transport, commandID: "original")

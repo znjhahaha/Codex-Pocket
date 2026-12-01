@@ -65,6 +65,21 @@ final class PocketUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["点击方框"].exists)
         capture("12-markdown-table", app: app)
     }
+    func testChildReaderPreservesParentDraft() {
+        let app = launch("child")
+        let composer = app.textViews["conversation-composer"]
+        XCTAssertTrue(composer.waitForExistence(timeout: 5))
+        composer.tap(); composer.typeText("Keep my draft")
+        app.buttons["对话菜单"].tap(); app.buttons["子任务"].tap()
+        app.staticTexts["Ada"].tap()
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "子任务保留了原始结果")).firstMatch.waitForExistence(timeout: 5))
+        XCTAssertFalse(composer.isHittable)
+        capture("15-child-reader", app: app)
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(composer.waitForExistence(timeout: 5))
+        XCTAssertEqual(composer.value as? String, "Keep my draft")
+    }
     func testTutorialScenesAndCompletion() {
         let app = launch("settings")
         let entry = app.staticTexts["使用教程"]

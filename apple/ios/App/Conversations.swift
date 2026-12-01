@@ -23,17 +23,18 @@ extension PocketModel {
     func open(_ chat: Chat) async throws {
         await saveDrafts(); selection &+= 1; let ticket = selection
         selected = chat; timeline = Timeline(); nextTurns = .null; queue = []; models = []; modes = []; edit = nil; historyLoading = true
+        let draftTicket = beginDraftRestoration(scope: chat.id)
+        defer { if ticket == selection { restoringDraftScope = nil } }
         liveTurns = []; bufferedEvents = []
         pendingSettings = false
         attachmentInputs = []; attachmentNames = []; historyError = nil
         if let store {
             let cached = try await store.get(Timeline.self, bucket: "timeline", key: chat.id)
-            let savedDraft = try await store.get(String.self, bucket: "draft", key: chat.id) ?? ""
-            let savedRevision = try await store.get(UInt64.self, bucket: "draftRevision", key: chat.id) ?? 0
             let savedSettings = try await store.get(SendSettings.self, bucket: "settings", key: chat.id) ?? SendSettings()
             let inputs = try await store.get([JSON].self, bucket: "attachments", key: chat.id) ?? []
             let names = try await store.get([String].self, bucket: "attachmentNames", key: chat.id) ?? []
             let saved = try await store.get(JSON.self, bucket: "edit", key: chat.id)
+            let savedDraft = try await store.readDraft(scope: chat.id)
             guard ticket == selection else { return }
             timeline = cached ?? Timeline()
             liveTurns.formUnion(timeline.observedTurns ?? Set(timeline.items.filter { !$0.complete }.map(\.turnID)))
@@ -44,7 +45,7 @@ extension PocketModel {
                     timeline.cursor = EventCursor(epoch: raw["epoch"].string, sequence: raw["sequence"].int)
                 }
             }
-            draft = savedDraft; draftRevision = savedRevision; settings = savedSettings
+            publishDraft(savedDraft, ticket: draftTicket); settings = savedSettings
             attachmentInputs = inputs; attachmentNames = names
             if let saved, !saved.isNull {
                 let item = TimelineItem(turnID: saved["turnId"].string, raw: saved["item"])
@@ -81,11 +82,14 @@ extension PocketModel {
         do {
             if older, nextTurns.isNull { return }
             let runtime = runtimes.first { $0.id == chat.runtimeID && $0.online }
-            let source: HistorySource = older ? historySource : (runtime?.supports("thread/read") == true || !capabilities.contains("threads/history/read") ? .native : .persisted)
+            let persistedAvailable = capabilities.contains("threads/history/read")
+            let source = older ? historySource : HistoryReader.preferredSource(runtime: runtime, persistedAvailable: persistedAvailable)
+            let knownTurns = older ? Set([timeline.items.first?.turnID].compactMap { $0 }) : Set(timeline.items.map(\.turnID))
             let page = try await HistoryReader.read(transport: transport, chat: chat, source: source,
                                                    cursor: older ? nextTurns : .null,
-                                                   knownTurns: older ? [] : Set(timeline.items.map(\.turnID)),
-                                                   nativePaging: runtime?.supports("thread/turns/list") == true)
+                                                   knownTurns: knownTurns,
+                                                   nativePaging: runtime?.supports("thread/turns/list") == true,
+                                                   persistedFallback: persistedAvailable)
             guard selection == ticket, generation == link, connection === transport, selected?.id == chat.id else { throw PocketError.staleConnection }
             let merged = try HistoryMerge.apply(page, to: timeline, events: bufferedEvents, liveTurns: liveTurns, older: older)
             timeline = merged.timeline; liveTurns = merged.liveTurns
@@ -154,8 +158,9 @@ extension PocketModel {
         queue = entries
     }
     func updateDraft(_ text: String) {
-        draft = text; draftRevision &+= 1; draftTask?.cancel()
+        draft = text; draftRevision &+= 1; draftChanges &+= 1; draftTask?.cancel()
         guard let scope = selected?.id, let store else { return }
+        guard restoringDraftScope != scope else { return }
         let revision = draftRevision
         draftTask = Task {
             do { try await Task.sleep(for: .milliseconds(200)); try await store.saveDraft(text, scope: scope, revision: revision) }
@@ -163,8 +168,9 @@ extension PocketModel {
         }
     }
     func updateAssistantDraft(_ text: String) {
-        assistantDraft = text; assistantDraftRevision &+= 1; assistantDraftTask?.cancel(); let scope = assistantScope
+        assistantDraft = text; assistantDraftRevision &+= 1; assistantDraftChanges &+= 1; assistantDraftTask?.cancel(); let scope = assistantScope
         guard let store else { return }
+        guard restoringAssistantDraftScope != scope else { return }
         let revision = assistantDraftRevision
         assistantDraftTask = Task {
             do { try await Task.sleep(for: .milliseconds(200)); try await store.saveDraft(text, scope: scope, revision: revision) }
@@ -174,10 +180,11 @@ extension PocketModel {
     func saveDrafts() async {
         draftTask?.cancel(); assistantDraftTask?.cancel()
         guard let store else { return }
-        let chat = selected, text = draft, revision = draftRevision, savedSettings = settings
+        let chat: Chat? = selected.flatMap { restoringDraftScope == $0.id ? nil : $0 }
+        let text = draft, revision = draftRevision, savedSettings = settings
         let inputs = attachmentInputs, names = attachmentNames
         let assistantText = assistantDraft, assistantRevision = assistantDraftRevision
-        let savedAssistantScope = assistant.known ? assistantScope : nil
+        let savedAssistantScope = assistant.known && restoringAssistantDraftScope != assistantScope ? assistantScope : nil
         let savedEdit = edit.map { ($0.scope, editRecord($0)) }
         do {
             if let chat {

@@ -26,6 +26,7 @@ struct PocketButtonStyle: ButtonStyle {
     var primary = false
     private var motion = PocketMotionPolicy()
     @Environment(\.isEnabled) private var enabled
+    init(primary: Bool = false) { self.primary = primary }
     func makeBody(configuration: Configuration) -> some View {
         configuration.label.font(.body.weight(.semibold)).padding(.horizontal, 16).padding(.vertical, 11)
             .frame(minHeight: 44)
@@ -97,6 +98,7 @@ struct PocketMark: View {
 struct AssistantFace: View {
     var lively = false
     private var motion = PocketMotionPolicy()
+    init(lively: Bool = false) { self.lively = lively }
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !lively || !motion.allowed)) { context in
             let phase = lively && motion.allowed ? context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 6) / 6 : 1

@@ -1,6 +1,12 @@
 import Foundation
 import CSQLite
 
+public struct DraftSnapshot: Equatable, Sendable {
+    public var text: String
+    public var revision: UInt64
+    public init(text: String = "", revision: UInt64 = 0) { self.text = text; self.revision = revision }
+}
+
 public enum DeliveryState: String, Codable, Sendable { case waiting, submitted, accepted, rejected, unknown, cancelled
     public var unresolved: Bool { self == .submitted || self == .unknown }
 }
@@ -112,6 +118,14 @@ public actor PocketStore {
         guard let entry = try entry(id), entry.state == .waiting else { throw PocketError.unavailable("这条消息已送出，不能从手机撤回。") }
         try settle(id, state: .cancelled)
     }
+    public func readDraft(scope: String) throws -> DraftSnapshot {
+        try execute("BEGIN")
+        do {
+            let value = DraftSnapshot(text: try get(String.self, bucket: "draft", key: scope) ?? "",
+                                      revision: try get(UInt64.self, bucket: "draftRevision", key: scope) ?? 0)
+            try execute("COMMIT"); return value
+        } catch { try? execute("ROLLBACK"); throw error }
+    }
     public func saveDraft(_ text: String, scope: String, revision: UInt64) throws {
         try execute("BEGIN IMMEDIATE")
         do {
@@ -123,15 +137,18 @@ public actor PocketStore {
             try execute("COMMIT")
         } catch { try? execute("ROLLBACK"); throw error }
     }
-    public func consumeDraft(scope: String, sent: String, revision: UInt64? = nil) throws {
+    @discardableResult
+    public func consumeDraft(scope: String, sent: String, revision: UInt64? = nil) throws -> UInt64? {
         try execute("BEGIN IMMEDIATE")
         do {
             let stored = try get(UInt64.self, bucket: "draftRevision", key: scope)
+            var clearedRevision: UInt64?
             if (revision == nil || revision == stored), try get(String.self, bucket: "draft", key: scope) == sent {
                 try remove(bucket: "draft", key: scope)
-                if let revision { try put(revision &+ 1, bucket: "draftRevision", key: scope) }
+                let next = (stored ?? 0) &+ 1
+                try put(next, bucket: "draftRevision", key: scope); clearedRevision = next
             }
-            try execute("COMMIT")
+            try execute("COMMIT"); return clearedRevision
         } catch { try? execute("ROLLBACK"); throw error }
     }
     public func finishEdit(scope: String, token: String) throws {

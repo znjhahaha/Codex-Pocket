@@ -38,6 +38,7 @@ extension PocketModel {
         let revision = assistantDraftRevision
         let entry = OutboxEntry(computer: computer.id, scope: scope, action: WireAction("assistant/send", params), draft: originalDraft, draftRevision: revision)
         await saveDrafts(); try await store.enqueue(entry)
+        admitDraftReceipt(scope: scope, nextRevision: revision &+ 1)
         try await store.consumeDraft(scope: scope, sent: originalDraft, revision: revision)
         if assistantScope == scope, assistantDraftRevision == revision, assistantDraft.trimmingCharacters(in: .whitespacesAndNewlines) == text { updateAssistantDraft("") }
         try await refreshOutbox()
@@ -58,8 +59,7 @@ extension PocketModel {
     }
     func chooseAssistantConversation(_ id: String) async throws {
         await saveDrafts(); assistant.selectedConversation = id; assistant.messages = []; assistant.streamText = ""; assistant.streamCursor = nil
-        assistantDraft = try await store?.get(String.self, bucket: "draft", key: assistantScope) ?? ""
-        assistantDraftRevision = try await store?.get(UInt64.self, bucket: "draftRevision", key: assistantScope) ?? 0
+        try await restoreAssistantDraft()
         try await loadAssistant()
     }
     func newAssistantConversation(folder: String? = nil) async throws {

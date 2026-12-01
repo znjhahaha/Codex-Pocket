@@ -38,7 +38,7 @@ final class WireConnection: PocketTransport, @unchecked Sendable {
         return try JSON(text: value)
     }
 }
-struct DefiniteRejection: Error, LocalizedError {
+struct DefiniteRejection: WireRejection, LocalizedError {
     let code: String
     var errorDescription: String? {
         switch code {

@@ -2,15 +2,56 @@
 
 Date: 2026-12-01. Worktree: `C:\Users\82206\.codex\worktrees\apple-port\codex2`.
 
-## Recovery checkpoint ready for the next CI batch
+## Review corrections ready after 9832faa
 
-The recovery changes below are ready to batch together. They add 26 PocketCore test methods and four app-model test methods; these new tests have not run on Swift yet. The original 19 PocketCore tests passed in `.local/apple-ci/46626148950.log`. That run includes the corrected Stash tag fixture from `44acab4`: literal `&amp;#no` contains the tag `no`, while `&#no` does not. Production tag parsing is unchanged.
+This batch fixes the three independent recovery findings and consumes the parent's APNs payload `{aps,eventId,deviceId}`:
+
+- Desktop followers use `threads/history/read` despite advertising metadata-only `thread/read`. Native reads fall back only for Android's supported unavailable codes (`native_history_unavailable`, `runtime_offline`, `runtime_unavailable`, `unsupported`, `-32601`). Fallback starts with a persisted cursor; a native pagination cursor is never forwarded. `HistoryReader.preferredSource` and `read` signatures remain available to the parent's child reader.
+- A native snapshot now retains authoritative turn provenance even with no post-watermark events. Stale persisted text cannot replace confirmed native text or reopen a completed turn after disconnect. Provenance stays in cached rows until the persisted reader demonstrably catches up. Native older pages retain the same protection.
+- `PocketStore.readDraft` returns text and revision in one SQLite transaction. Receipt admission advances a main-actor revision floor before cleanup suspends, so an already-read stale draft cannot be published after acceptance. Both ordinary and assistant composers use this path. Typing during restoration is retained and assigned a revision above the stored draft before saving.
+- `PendingPushRoute.deviceID` survives cold persistence and buffering. Its exact pairing registration ID selects the origin from `PairedComputer.deviceID`; a supplied `computerID` must agree. Unknown or conflicting origins never resolve against the selected computer. Existing computer-scoped deep links remain compatible.
+
+Nine core tests and three app-model tests were added for these changes. The core cases cover the desktop follower, all supported native fallback codes/cursor separation, unrelated failure propagation, native-to-stale-disk transition, atomic draft snapshots, two paired notification origins, mismatches, and cold/legacy route decoding. App tests deterministically place receipt cleanup between the atomic read and publication for both composers, plus typing during that interval. These tests are not yet executed. The parent reports all 58 core tests at 9832faa passed, including its six project tests; the in-progress changes in this list were excluded from that commit. Its app build reached the parent's PocketButtonStyle initializer error, which the parent owns and has corrected for the next batch.
+
+Source checks passed for 14 owned Swift files (UTF-8, final newlines, no conflict markers or trailing whitespace), and scoped `git diff --check` passed. The parent-owned `createChat`/`projects` block was compared directly with HEAD and is unchanged. No Swift compiler is available locally.
+
+Exact ready files for this batch:
+
+```text
+apple/Packages/PocketCore/Sources/PocketCore/HistoryRecovery.swift
+apple/Packages/PocketCore/Sources/PocketCore/PocketStore.swift
+apple/Packages/PocketCore/Sources/PocketCore/PushRecovery.swift
+apple/Packages/PocketCore/Tests/PocketCoreTests/HistoryRecoveryTests.swift
+apple/Packages/PocketCore/Tests/PocketCoreTests/RecoveryTests.swift
+apple/Packages/PocketCore/Tests/PocketCoreTests/PushRoutingTests.swift
+apple/ios/App/AssistantRepository.swift
+apple/ios/App/Conversations.swift
+apple/ios/App/DraftRestoration.swift
+apple/ios/App/Mutations.swift
+apple/ios/App/PocketModel.swift
+apple/ios/App/PushDelegate.swift
+apple/ios/App/WireConnection.swift
+apple/ios/Tests/RecoveryModelTests.swift
+apple/ios/IMPLEMENTATION-REPORT.md
+```
+
+`ConversationView.swift`'s brace fix was already committed by the parent in 9832faa. Parent-owned project creation, SubagentsView/child reader, Markdown/scoped media, icons/tutorial, DebugFixtures and UI screenshot tests are excluded from this list. Live broker fallback, interrupted writes, device notification delivery and actual simulator UI remain acceptance gates.
+
+## Compiler checkpoint after 355b749 (brace fix integrated in 9832faa)
+
+All 52 PocketCore tests (including recovery and the parent's Markdown tests) passed in `.local/apple-ci/iphone-355b749.log`. Device/simulator transport and the SQLite SDK link also passed. App module emission then failed because the attachment strip in `ConversationView.swift` lacked the closing brace for its horizontal `ScrollView`. The nested builder is now expanded and balanced. A full-file brace check verifies that all six View structs are top-level; scoped `git diff --check` passes. The parent must rerun Xcode to confirm app compilation and execute app/UI tests.
+
+The parent committed `ConversationView.swift`'s compiler fix in 9832faa. The log also contains `PushDelegate` sendability warnings under Swift 5; they are Swift 6 migration work, not the reported build failure.
+
+## Recovery checkpoint integrated in 355b749
+
+The recovery changes below add 26 PocketCore test methods and four app-model test methods. The core tests now have passing Mac CI evidence; app-model execution awaits the app build. The original 19 PocketCore tests first passed in `.local/apple-ci/46626148950.log`. That run includes the corrected Stash tag fixture from `44acab4`: literal `&amp;#no` contains the tag `no`, while `&#no` does not. Production tag parsing is unchanged.
 
 The parent built the real device/simulator transport XCFramework at `66254cf`. Xcode then failed linking PocketCore against Homebrew's macOS SQLite dylib (`.local/apple-ci/iphone-66254cf.log:2448`). `Package.swift` now enables `pkgConfig: "sqlite3"` only on Linux; Apple uses the existing `shim.h` (`#include <sqlite3.h>`) and module map (`link "sqlite3"`) against the selected SDK. Neither CSQLite file needs an absolute path or an edit. The parent must rerun Xcode to establish the link and app/extension compilation result.
 
 ### Implemented recovery changes
 
-- History prefers the native reader for a live capable runtime. Catch-up reads reach an overlapping turn; older pages preserve current turns. Native snapshots replay events after their watermark. Pages with differing native watermarks use one full native snapshot. Unfenced persisted reads overlay observed live turns in their original order; a terminal record can settle a missed completion only when it contains every observed item and text prefix. Observed-turn metadata survives cache reload. Already-included queued events do not append twice, completed rows reject late starts/deltas, and sync replies cannot regress a newer cursor.
+- History uses persisted reads for desktop followers and native reads for capable CLI runtimes, with the explicit unavailable-code fallback above. Catch-up reads reach an overlapping turn; older pages preserve current turns. Native snapshots replay events after their watermark. Pages with differing native watermarks use one full native snapshot. Unfenced persisted reads overlay authoritative turns in their original order; a terminal record can settle a missed completion only when it contains every observed item and text prefix. Provenance survives cache reload. Already-included queued events do not append twice, completed rows reject late starts/deltas, and sync replies cannot regress a newer cursor.
 - `thread/edit/status` reconciles crash-interrupted revert/send stages with exact runtime/thread/token identities. Reverted evidence settles its command; unknown sends remain blocked. Sent edits finish; expired credentials retain the draft. Finished-token records prevent delayed saves from restoring a completed editor. Restored/reconnected edits require status before submission.
 - Drafts and command receipts carry revisions. Acceptance clears matching persisted and displayed drafts, preserves text typed again at a newer revision, and fences delayed saves. Accepted receipts are revisited after restart. Assistant waiting messages preserve the original draft separately from trimmed wire text. `commands/status` remains a read with the selector in params and no mutation ID; absence never permits replay.
 - APNs registration renews after 20 days on a foreground connection, before the gateway's 30-day expiry. Token/environment changes renew as well. Registration remains gated by `push.apns.v1` and configured `push/status`. Cold-launch tokens, notification routes and note opens wait for model initialization. Push routes persist until resolved; computer identity and a newer tap are preserved across asynchronous resolution.
@@ -49,7 +90,7 @@ The parent separately owns `PocketKit.swift`, `TutorialView.swift`, `MarkdownVie
 
 Windows checks inspected the 20 owned implementation/test Swift files for UTF-8, final newlines, conflict markers and trailing whitespace. Scoped `git diff --check` passed. Payloads and identities were compared with the current broker, Android repository and transport validators. The new fake-transport tests cover history read pagination, changing snapshot fences, wrong-thread rejection, read-only receipt/edit recovery and uncertain outcomes. SQLite tests cover draft revisions, delayed editor saves and atomic command claims. App-model tests cover displayed draft cleanup and queued events already included in a snapshot.
 
-Swift compilation and execution of these new tests, live broker reconnect/edit/device scenarios, notification entitlement/delivery, and simulator screenshots remain pending. Renewal runs when the app reconnects in the foreground; an app unused past gateway expiry cannot renew itself. Legacy cached rows predating observed-turn metadata cannot reconstruct which completed rows originally arrived live. All other parity gaps remain in the matrix below. No commits or pushes were made by this owner.
+Core Swift compilation and tests passed in 355b749. App-model tests, live broker reconnect/edit/device scenarios, notification entitlement/delivery, and simulator screenshots remain pending. Renewal runs when the app reconnects in the foreground; an app unused past gateway expiry cannot renew itself. Legacy cached rows predating observed-turn metadata cannot reconstruct which completed rows originally arrived live. All other parity gaps remain in the matrix below. No commits or pushes were made by this owner.
 
 ## Integration entry points
 
@@ -159,10 +200,10 @@ The parent must inspect the resulting `.xcresult` screenshots. No screenshot of 
 | Pairing/transport | No Bonjour/mDNS route discovery. P2P is an explicit settings action rather than automatic selection. New route persistence and revoke UI need live broker/Keychain checks. SSH host-key change/error recovery and reconnect after address changes need live checks. | iPhone owner after compile; coordinator supplies transport/device fixtures and current signed Linux release. |
 | Sessions/projects | Can choose an existing project and cwd, but cannot create/register a new native project or create its directory. Directory pinning is local. Live legacy history fallback has no older-page UI. Runtime availability/ensure and cold-history takeover require broker acceptance checks. | iPhone owner; live Windows/macOS/Linux session scenarios. |
 | Subagents | Uses directory parent metadata only; no full collaboration-event child reconstruction. Opening a child replaces the main selection rather than preserving a dedicated read-only reader with parent anchor. | iPhone owner; child-reader navigation and permission tests. |
-| Streaming/history | No measured-row settling equivalent to Android; no saved scroll anchor/minimap. New snapshot/live merge, overlap and terminal-event tests await execution. Live broker gaps, runtime changes and remote rollback need acceptance checks; legacy caches lack observed-turn metadata. | Parent runs the recovery tests; iPhone owner handles failures and live streaming acceptance. |
+| Streaming/history | No measured-row settling equivalent to Android; no saved scroll anchor/minimap. Core merge, overlap and terminal-event tests passed; app-model event-boundary tests await execution. Live broker gaps, runtime changes and remote rollback need acceptance checks; legacy caches lack observed-turn metadata. | Parent runs app tests; iPhone owner handles failures and live streaming acceptance. |
 | Markdown/media | The parent is implementing richer Markdown tables/blocks and original vector assets in its separately owned files; this owner has not validated that result. Math, arbitrary Markdown images, code review comments and image-expiry renewal remain open. Media reads need owner/connection renewal tests. | Parent owns current renderer/icon changes; iPhone owner owns live media acceptance. |
 | Composer/policy | Stash tokens are styled literal tokens while editing, not Android's inline bulb/title presentation; caret exclusion inside tokens is incomplete. No native file/skill/plugin reference catalog picker. No conversation permission-preset/configuration editor. Fast/settings selection requires live broker validation. Queue, edit and receipt recovery have no executed tests yet. | iPhone owner; actual payload/typecheck and live action checks. |
-| Uncertain edit/send recovery | Status recovery and matching in-memory draft cleanup are now implemented with new deterministic tests; Swift execution and real interrupted writes remain pending. Expired edit credentials retain the draft for manual reconciliation. Attachment expiry and accepted-send attachment cleanup after a crash still need recovery work. | Parent runs tests/Xcode; iPhone owner handles concrete failures and attachment recovery. |
+| Uncertain edit/send recovery | Core recovery/SQLite tests passed; app-model draft cleanup and real interrupted writes remain pending. Expired edit credentials retain the draft for manual reconciliation. Attachment expiry and accepted-send attachment cleanup after a crash still need recovery work. | Parent runs app tests/Xcode; iPhone owner handles concrete failures and attachment recovery. |
 | Assistant setup/overview | Preparation is currently explicit rather than automatic first-open preparation. No full app-consent/recovery inventory, member/group views, delivery routing or task-memory controls. Model effort selectors and default-folder settings are absent. Assistant attachment uploads are absent. | iPhone owner; Android parity scenarios and broker fixtures. |
 | Assistant tasks/schedules | Existing schedule editing, write-authorized workspace selection, missed-run policy, schedule run history and task continuation UI are absent. Schedule timezone transitions use Foundation's DST API and need comparison with Android's full zone-rule contract. | iPhone owner; schedule/readback tests. |
 | Stash editing | Per-line native editing is usable source but has not been checked for IME, multiline selection, caret movement or attachment placement. Not a full Markdown block editor. No speech-recognizer dictation action, Stash AI organization, note-to-note links, or handoff picker to an arbitrary existing conversation. Card preview still needs attachment-path cleanup. | iPhone owner; simulator/device editor tests and screenshot review. |
@@ -174,8 +215,8 @@ The parent must inspect the resulting `.xcresult` screenshots. No screenshot of 
 
 ## Immediate handoff
 
-1. Parent batches the exact ready list with its integration changes and reruns macOS CI using `CodexPocket`; the SQLite manifest fix must be included.
+1. Parent batches the 15-file review-correction list with its integration changes and reruns macOS CI using `CodexPocket`.
 2. Return Swift compiler/XcodeGen/extension diagnostics in this owner's files to the iPhone owner. Parent handles diagnostics in its explicitly owned visual/Markdown files. Windows source checks cannot establish API/type correctness.
 3. After compilation succeeds, run the prepared tests and inspect the ten retained UI screenshots, then return concrete failures and the selected parity gaps for continued implementation.
 
-The initial 19 core tests have passing Mac evidence. This recovery batch and each remaining acceptance row need their corresponding evidence before release acceptance.
+All 52 core tests at 355b749 have passing Mac evidence. App/model/UI execution and each remaining acceptance row still need their corresponding evidence.

@@ -3,6 +3,47 @@ import PocketCore
 @testable import CodexPocket
 
 final class RecoveryModelTests: XCTestCase {
+    @MainActor func testReceiptBetweenAtomicReadAndPublicationCannotResurrectSentDraft() async throws {
+        let (model, store, root) = try fixture()
+        defer { model.draftTask?.cancel(); try? FileManager.default.removeItem(at: root) }
+        let scope = model.selected!.id
+        try await store.saveDraft("sent", scope: scope, revision: 7)
+        let ticket = model.beginDraftRestoration(scope: scope)
+        let snapshot = try await store.readDraft(scope: scope)
+        let accepted = OutboxEntry(computer: "c", scope: scope, action: WireAction("codex/request"), draft: "sent", draftRevision: 7)
+        try await model.acknowledgeDraft(accepted)
+        model.publishDraft(snapshot, ticket: ticket)
+        XCTAssertEqual(model.draft, ""); XCTAssertEqual(model.draftRevision, 8)
+        await model.saveDrafts()
+        let after = try await store.readDraft(scope: scope)
+        XCTAssertEqual(after, DraftSnapshot(revision: 8))
+    }
+    @MainActor func testTypingDuringRestoreSurvivesReceiptAndRebasesAboveStoredRevision() async throws {
+        let (model, store, root) = try fixture()
+        defer { model.draftTask?.cancel(); try? FileManager.default.removeItem(at: root) }
+        let scope = model.selected!.id
+        try await store.saveDraft("old", scope: scope, revision: 7)
+        let ticket = model.beginDraftRestoration(scope: scope)
+        let snapshot = try await store.readDraft(scope: scope)
+        model.updateDraft("new typing")
+        try await model.acknowledgeDraft(OutboxEntry(computer: "c", scope: scope, action: WireAction("codex/request"), draft: "old", draftRevision: 7))
+        model.publishDraft(snapshot, ticket: ticket)
+        XCTAssertEqual(model.draft, "new typing"); XCTAssertGreaterThan(model.draftRevision, 8)
+        await model.saveDrafts()
+        let kept = try await store.readDraft(scope: scope)
+        XCTAssertEqual(kept.text, "new typing"); XCTAssertEqual(kept.revision, model.draftRevision)
+    }
+    @MainActor func testAssistantReceiptBeforePublicationRejectsOldSnapshot() async throws {
+        let (model, store, root) = try fixture()
+        defer { model.assistantDraftTask?.cancel(); try? FileManager.default.removeItem(at: root) }
+        let scope = model.assistantScope
+        try await store.saveDraft("assistant send", scope: scope, revision: 3)
+        let ticket = model.beginDraftRestoration(scope: scope, assistant: true)
+        let snapshot = try await store.readDraft(scope: scope)
+        try await model.acknowledgeDraft(OutboxEntry(computer: "c", scope: scope, action: WireAction("assistant/send"), draft: "assistant send", draftRevision: 3))
+        model.publishDraft(snapshot, ticket: ticket)
+        XCTAssertEqual(model.assistantDraft, ""); XCTAssertEqual(model.assistantDraftRevision, 4)
+    }
     @MainActor private func fixture() throws -> (PocketModel, PocketStore, URL) {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let store = try PocketStore(root: root), model = PocketModel()

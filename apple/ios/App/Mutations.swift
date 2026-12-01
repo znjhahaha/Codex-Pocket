@@ -72,7 +72,12 @@ extension PocketModel {
     }
     func acknowledgeDraft(_ entry: OutboxEntry) async throws {
         guard !entry.draft.isEmpty, let store else { return }
-        try await store.consumeDraft(scope: entry.scope, sent: entry.draft, revision: entry.draftRevision)
+        // Publish the receipt fence before suspending: a read already returning from SQLite must
+        // not restore the accepted text while its cleanup waits for the store actor.
+        if let revision = entry.draftRevision { admitDraftReceipt(scope: entry.scope, nextRevision: revision &+ 1) }
+        if let next = try await store.consumeDraft(scope: entry.scope, sent: entry.draft, revision: entry.draftRevision) {
+            admitDraftReceipt(scope: entry.scope, nextRevision: next)
+        }
         guard computer?.id == entry.computer else { return }
         if selected?.id == entry.scope, draft == entry.draft, entry.draftRevision == nil || entry.draftRevision == draftRevision {
             updateDraft("")

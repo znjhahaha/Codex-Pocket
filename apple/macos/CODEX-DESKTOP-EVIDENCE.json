@@ -22,7 +22,7 @@
   },
   "verification": {
     "staticDmgPlistMachOAndAsarInspection": "completed on Windows",
-    "appleSignatureAndGatekeeper": "pending native macOS execution of inspect-codex.sh",
+    "appleSignatureAndGatekeeper": "passed on macOS arm64 in CI 46633877390 at 9832faa; deep strict publisher requirement and Gatekeeper Notarized Developer ID",
     "liveFollowerProtocol": "pending Mac with an installed running desktop"
   }
 }

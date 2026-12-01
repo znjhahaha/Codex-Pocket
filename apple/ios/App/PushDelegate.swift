@@ -31,7 +31,8 @@ final class PushDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCen
                 flushPending()
             } catch { model?.error = PocketModel.friendly(error) }
         } else if let event = response.notification.request.content.userInfo["eventId"] as? String,
-                  let route = PendingPushRoute(eventID: event, computerID: response.notification.request.content.userInfo["computerId"] as? String) {
+                  let route = PendingPushRoute(eventID: event, computerID: response.notification.request.content.userInfo["computerId"] as? String,
+                                               deviceID: response.notification.request.content.userInfo["deviceId"] as? String) {
             pending.receive(route)
             if let data = try? JSONEncoder().encode(route) { UserDefaults.standard.set(data, forKey: "pending-push-route") }
             flushPending()
@@ -90,8 +91,8 @@ extension PocketModel {
     }
     func routePendingPush() async throws {
         guard let pending = pendingPush else { return }
-        if let id = pending.computerID, computer?.id != id {
-            guard let target = computers.first(where: { $0.id == id }) else { throw PocketError.unavailable("请先配对这条通知所属的电脑。") }
+        guard let target = try pending.origin(in: computers, current: computer) else { return }
+        if computer?.id != target.id {
             try await chooseComputer(target)
         }
         guard pendingPush == pending else { return }
@@ -99,7 +100,7 @@ extension PocketModel {
         if online { try await resolvePush(pending) }
     }
     func resolvePush(_ pending: PendingPushRoute) async throws {
-        guard pendingPush == pending, pending.computerID == nil || pending.computerID == computer?.id else { return }
+        guard pendingPush == pending, let target = try pending.origin(in: computers, current: computer), target.id == computer?.id else { return }
         let link = generation
         let route = try await read("push/resolve", ["eventId": .string(pending.eventID)])
         guard link == generation, pendingPush == pending else { return }
@@ -134,7 +135,7 @@ extension PocketModel {
         case "capture": tab = 1; openCapture = true
         case "stash": if let id = Int(url.lastPathComponent), notes.contains(where: { $0.id == id }) { tab = 1; openNote = id }
         case "assistant": tab = 2
-        case "push": if let id = values["eventId"], let pending = PendingPushRoute(eventID: id, computerID: values["computerId"]) { keepPush(pending); try await routePendingPush() }
+        case "push": if let id = values["eventId"], let pending = PendingPushRoute(eventID: id, computerID: values["computerId"], deviceID: values["deviceId"]) { keepPush(pending); try await routePendingPush() }
         case "threads":
             guard online, let id = UUID(uuidString: url.lastPathComponent)?.uuidString.lowercased(), let chat = try await findChat(thread: id) else { throw PocketError.unavailable("请先连接这段对话所属的电脑。") }
             try await open(chat); tab = 0

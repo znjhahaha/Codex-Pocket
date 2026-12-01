@@ -1,6 +1,7 @@
 import Foundation
 
 public enum HistorySource: String, Sendable { case persisted, native }
+public protocol WireRejection: Error { var code: String { get } }
 
 public struct HistoryPage: Sendable {
     public var turns: [JSON]
@@ -14,7 +15,23 @@ public struct HistoryPage: Sendable {
 
 /// Reads are safe to repeat. A cursor always stays with the source that issued it.
 public enum HistoryReader {
+    public static func preferredSource(runtime: Runtime?, persistedAvailable: Bool) -> HistorySource {
+        if persistedAvailable, runtime?.source == "desktop" { return .persisted }
+        return runtime?.supports("thread/read") == true || !persistedAvailable ? .native : .persisted
+    }
     public static func read(transport: any PocketTransport, chat: Chat, source: HistorySource,
+                            cursor: JSON = .null, knownTurns: Set<String> = [], nativePaging: Bool = false,
+                            persistedFallback: Bool = false) async throws -> HistoryPage {
+        do {
+            return try await readSource(transport: transport, chat: chat, source: source, cursor: cursor, knownTurns: knownTurns, nativePaging: nativePaging)
+        } catch let error as any WireRejection where source == .native && persistedFallback &&
+            ["native_history_unavailable", "runtime_offline", "runtime_unavailable", "unsupported", "-32601"].contains(error.code) {
+            // A native cursor is opaque to the persisted reader. Start its own catch-up from the
+            // latest page, retaining the actual source/cursor returned to the caller.
+            return try await readSource(transport: transport, chat: chat, source: .persisted, knownTurns: knownTurns)
+        }
+    }
+    private static func readSource(transport: any PocketTransport, chat: Chat, source: HistorySource,
                             cursor: JSON = .null, knownTurns: Set<String> = [], nativePaging: Bool = false) async throws -> HistoryPage {
         func request(_ method: String, _ params: JSON) async throws -> JSON {
             try await transport.request(method: method, params: params, commandID: nil, timeout: 15_000)
@@ -54,13 +71,13 @@ public enum HistoryReader {
             }
             let pageWatermark = try parse(raw)
             if source == .native, pageWatermark == nil {
-                return try await read(transport: transport, chat: chat, source: .native, knownTurns: knownTurns, nativePaging: false)
+                return try await readSource(transport: transport, chat: chat, source: .native, knownTurns: knownTurns, nativePaging: false)
             }
             if let first = watermark, let page = pageWatermark {
                 guard first.epoch == page.epoch else { throw PocketError.protocolFailure("history_epoch") }
                 // Pages read at different fences cannot share one delta replay boundary.
                 if source == .native, first != page {
-                    return try await read(transport: transport, chat: chat, source: .native, nativePaging: false)
+                    return try await readSource(transport: transport, chat: chat, source: .native, nativePaging: false)
                 }
             }
             if turns.isEmpty { watermark = pageWatermark }
@@ -85,8 +102,10 @@ public enum HistoryMerge {
             for turn in page.turns where !currentTurns.contains(turn["id"].string) && ["completed", "failed", "interrupted"].contains(turn["status"].string) {
                 next.completedTurns.insert(turn["id"].string)
             }
+            let retained = page.source == .native ? liveTurns.union(page.turns.map { $0["id"].string }) : liveTurns
+            next.observedTurns = retained
             // Paging cannot resurrect an old active turn or change the current terminal state.
-            return Result(timeline: next, liveTurns: liveTurns, keptPrefix: true)
+            return Result(timeline: next, liveTurns: retained, keptPrefix: true)
         }
         var next = Timeline(); next.snapshot(page.turns)
         let incomingTurns = Set(page.turns.map { $0["id"].string })
@@ -98,7 +117,9 @@ public enum HistoryMerge {
         var retained = liveTurns
         if let watermark = page.watermark {
             next.cursor = watermark
-            retained = []
+            // Native authority remains stronger than disk until disk catches up, even when no
+            // event arrives after this snapshot. Keep it with the cached rows across reconnects.
+            retained = liveTurns.intersection(prefixTurns).union(incomingTurns)
             for envelope in events {
                 let raw = envelope["cursor"].isNull ? envelope : envelope["cursor"]
                 guard raw["epoch"].string == watermark.epoch else { throw PocketError.protocolFailure("history_epoch") }

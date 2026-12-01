@@ -14,9 +14,23 @@ public struct PushRegistration: Codable, Equatable, Sendable {
 public struct PendingPushRoute: Codable, Equatable, Sendable {
     public var eventID: String
     public var computerID: String?
-    public init?(eventID: String, computerID: String? = nil) {
+    public var deviceID: String?
+    public init?(eventID: String, computerID: String? = nil, deviceID: String? = nil) {
         guard UUID(uuidString: eventID) != nil else { return nil }
-        self.eventID = eventID; self.computerID = computerID
+        self.eventID = eventID; self.computerID = computerID; self.deviceID = deviceID
+    }
+    public func origin(in computers: [PairedComputer], current: PairedComputer?) throws -> PairedComputer? {
+        if let deviceID {
+            let matches = computers.filter { $0.deviceID == deviceID }
+            guard matches.count == 1, let target = matches.first else { throw PocketError.unavailable("请先配对这条通知所属的电脑。") }
+            guard computerID == nil || target.id == computerID else { throw PocketError.protocolFailure("push_origin") }
+            return target
+        }
+        if let computerID {
+            guard let target = computers.first(where: { $0.id == computerID }) else { throw PocketError.unavailable("请先配对这条通知所属的电脑。") }
+            return target
+        }
+        return current
     }
 }
 

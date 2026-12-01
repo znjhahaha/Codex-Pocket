@@ -38,6 +38,7 @@ private struct PocketTourScene: View {
     let chapter: Int
     let active: Bool
     private var motion = PocketMotionPolicy()
+    init(chapter: Int, active: Bool) { self.chapter = chapter; self.active = active }
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !active || !motion.allowed)) { timeline in
             let t = active && motion.allowed ? timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 7) / 7 : 1

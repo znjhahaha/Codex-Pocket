@@ -2,10 +2,12 @@ import XCTest
 @testable import PocketCore
 
 actor ScriptedTransport: PocketTransport {
-    private var replies: [JSON]
+    enum Step: Sendable { case reply(JSON), rejection(String) }
+    private var replies: [Step]
     private var recorded: [WireAction] = []
     private var mutationIDs: [String?] = []
-    init(_ replies: [JSON]) { self.replies = replies }
+    init(_ replies: [JSON]) { self.replies = replies.map(Step.reply) }
+    init(steps: [Step]) { self.replies = steps }
     func connect(config: JSON) async throws {}
     func disconnect() async {}
     func nextEvent() async throws -> JSON? { nil }
@@ -13,13 +15,57 @@ actor ScriptedTransport: PocketTransport {
         recorded.append(WireAction(method, params))
         mutationIDs.append(commandID)
         guard !replies.isEmpty else { throw PocketError.protocolFailure("unexpected_request") }
-        return replies.removeFirst()
+        switch replies.removeFirst() {
+        case .reply(let value): return value
+        case .rejection(let code): throw TestWireRejection(code: code)
+        }
     }
     func requests() -> [WireAction] { recorded }
     func commandIDs() -> [String?] { mutationIDs }
 }
+private struct TestWireRejection: WireRejection { let code: String }
 
 final class HistoryRecoveryTests: XCTestCase {
+    func testDesktopFollowerUsesPersistedReaderDespiteAdvertisingMetadataRead() async throws {
+        let runtime = Runtime(["id": "desktop", "source": "desktop", "online": true, "capabilities": ["thread/read"]])
+        let source = HistoryReader.preferredSource(runtime: runtime, persistedAvailable: true)
+        XCTAssertEqual(source, .persisted)
+        let transport = ScriptedTransport([["thread": ["id": "thread"], "data": [], "nextCursor": "disk-cursor"]])
+        let chat = Chat(key: ThreadKey(computer: "c", store: "s", thread: "thread"), runtimeID: "desktop", raw: [:])
+        let page = try await HistoryReader.read(transport: transport, chat: chat, source: source)
+        XCTAssertEqual(page.source, .persisted); XCTAssertEqual(page.next, "disk-cursor")
+        let calls = await transport.requests(); XCTAssertEqual(calls.map(\.method), ["threads/history/read"])
+    }
+    func testNativeUnavailableFallsBackWithoutForwardingNativeCursor() async throws {
+        for code in ["native_history_unavailable", "runtime_offline", "runtime_unavailable", "unsupported", "-32601"] {
+            let transport = ScriptedTransport(steps: [.rejection(code), .reply(["thread": ["id": "thread"], "data": [turn("known", "text", status: "completed")], "nextCursor": "disk-next"])])
+            let chat = Chat(key: ThreadKey(computer: "c", store: "s", thread: "thread"), runtimeID: "r", raw: [:])
+            let page = try await HistoryReader.read(transport: transport, chat: chat, source: .native, cursor: "native-older", knownTurns: ["known"], nativePaging: true, persistedFallback: true)
+            XCTAssertEqual(page.source, .persisted); XCTAssertEqual(page.next, "disk-next")
+            let calls = await transport.requests()
+            XCTAssertEqual(calls[0].params["params"]["cursor"], "native-older")
+            XCTAssertEqual(calls[1].method, "threads/history/read"); XCTAssertTrue(calls[1].params["cursor"].isNull)
+        }
+    }
+    func testUnrelatedNativeFailureDoesNotSwitchHistorySource() async throws {
+        let transport = ScriptedTransport(steps: [.rejection("owner_uncertain")])
+        let chat = Chat(key: ThreadKey(computer: "c", store: "s", thread: "thread"), runtimeID: "r", raw: [:])
+        do { _ = try await HistoryReader.read(transport: transport, chat: chat, source: .native, persistedFallback: true); XCTFail("Swallowed native failure") } catch {}
+        let calls = await transport.requests(); XCTAssertEqual(calls.count, 1)
+    }
+    func testNativeSnapshotWithoutLaterEventsSurvivesOfflineStaleDiskUntilCatchup() throws {
+        for status in ["inProgress", "completed"] {
+            let confirmed = try HistoryMerge.apply(HistoryPage(turns: [turn("live", "Hello world", status: status)], watermark: EventCursor(epoch: "e", sequence: 12), source: .native), to: Timeline(), events: [], liveTurns: [], older: false)
+            XCTAssertEqual(confirmed.liveTurns, ["live"])
+            let restored = try JSONDecoder().decode(Timeline.self, from: JSONEncoder().encode(confirmed.timeline))
+            let stale = try HistoryMerge.apply(HistoryPage(turns: [turn("live", "Hello")]), to: restored, events: [], liveTurns: restored.observedTurns ?? [], older: false)
+            XCTAssertEqual(stale.timeline.items.first?.text, "Hello world")
+            XCTAssertEqual(stale.timeline.completedTurns.contains("live"), status == "completed")
+            XCTAssertEqual(stale.timeline.activeTurn, status == "completed" ? nil : "live")
+            let caughtUp = try HistoryMerge.apply(HistoryPage(turns: [turn("live", "Hello world", status: "completed")]), to: stale.timeline, events: [], liveTurns: stale.liveTurns, older: false)
+            XCTAssertTrue(caughtUp.liveTurns.isEmpty); XCTAssertNil(caughtUp.timeline.activeTurn)
+        }
+    }
     private func turn(_ id: String, _ text: String, status: String = "inProgress") -> JSON { ["id": .string(id), "status": .string(status), "items": [["id": .string("item-" + id), "type": "agentMessage", "text": .string(text)]]] }
     private func delta(_ text: String, sequence: Int64 = 11) -> JSON { ["cursor": ["epoch": "e", "sequence": .integer(sequence)], "event": ["method": "item/agentMessage/delta", "params": ["turnId": "live", "itemId": "item-live", "delta": .string(text)]]] }
     func testFencedSnapshotReplaysOnlyEventsAfterWatermark() throws {
