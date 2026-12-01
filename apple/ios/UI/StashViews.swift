@@ -119,10 +119,20 @@ struct StashHomeView: View {
 
 struct NoteReferencePicker: View {
     @EnvironmentObject private var model: PocketModel
+    @Environment(\.dismiss) private var dismiss
     let choose: (StashNote) -> Void
     @State private var search = ""
+    private var notes: [StashNote] { model.notes.filter { !$0.done && (search.isEmpty || $0.body.localizedCaseInsensitiveContains(search)) } }
     var body: some View {
-        PocketPage { ForEach(model.notes.filter { !$0.done && (search.isEmpty || $0.body.localizedCaseInsensitiveContains(search)) }) { note in Button { choose(note) } label: { PSection { PRow(title: note.title, subtitle: "#\(note.id)", icon: "lightbulb", chevron: false) } } } }.navigationTitle("引用灵感").searchable(text: $search, prompt: "找一条灵感")
+        List(notes) { note in
+            Button { choose(note) } label: {
+                Label { VStack(alignment: .leading, spacing: 4) { Text(note.title); Text("#\(note.id)").font(.caption).foregroundStyle(.secondary) } } icon: { Image(systemName: "lightbulb") }
+            }
+        }.overlay {
+            if notes.isEmpty { ContentUnavailableView(search.isEmpty ? "还没有未完成的灵感" : "没有找到灵感", systemImage: "lightbulb") }
+        }.navigationTitle("引用灵感").navigationBarTitleDisplayMode(.inline)
+            .searchable(text: $search, prompt: "找一条灵感")
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } } }
     }
 }
 struct NoteSuggestions: View {

@@ -56,6 +56,28 @@ final class NativeChromeUITests: XCTestCase {
         capture("glass-08-accessible-floating-bar", app)
     }
 
+    func testNativeModelPickerAndNoteReferenceList() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-testing", "--ui-fixture", "chat", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        let composer = app.textViews["conversation-composer"]
+        XCTAssertTrue(composer.waitForExistence(timeout: 10))
+        app.buttons["conversation-menu"].tap(); app.buttons["模型与思考"].tap()
+        let picker = app.buttons["conversation-model-picker"]
+        XCTAssertTrue(picker.waitForExistence(timeout: 5)); picker.tap()
+        XCTAssertTrue(app.staticTexts["测试模型"].firstMatch.waitForExistence(timeout: 5))
+        capture("glass-09-model-picker", app)
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        app.buttons["完成"].tap()
+        app.buttons["添加与设置"].tap(); app.buttons["引用灵感"].tap()
+        let note = app.staticTexts["周末去看展"].firstMatch
+        XCTAssertTrue(note.waitForExistence(timeout: 5))
+        capture("glass-10-note-picker", app)
+        note.tap()
+        XCTAssertTrue(composer.waitForExistence(timeout: 5))
+        XCTAssertTrue((composer.value as? String)?.contains("[Stash #") == true)
+    }
+
     private func launch(_ appearance: String) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["--ui-testing", "--ui-fixture", "home", "-appearance", appearance, "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]

@@ -130,6 +130,9 @@ extension PocketModel {
         return chat
     }
     func loadCatalog() async throws {
+        #if DEBUG
+        if testFixture { return } // DebugFixtures already supplied the model and mode catalogs.
+        #endif
         guard let chat = selected else { return }; let ticket = selection
         let saved = chat.runtimeID.hasPrefix("history:")
         func catalog(_ method: String) async throws -> JSON {

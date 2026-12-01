@@ -240,15 +240,35 @@ struct ConversationControls: View {
                 }
             }
             PSection {
-                NavigationLink("会话权限", systemImage: "lock.shield") { ConversationPermissionsView() }
+                NavigationLink { ConversationPermissionsView() } label: { Label("会话权限", systemImage: "lock.shield") }
                     .accessibilityIdentifier("conversation-permissions-entry")
             }
             PSection("模型") {
-                if model.models.isEmpty { Text("电脑尚未提供模型目录。").foregroundStyle(PColor.muted).padding() }
-                ForEach(model.models) { item in Button { model.pendingSettings = true; model.settings.model = item.id; if !item.efforts.contains(model.settings.effort ?? "") { model.settings.effort = item.defaultEffort }; if !item.fast { model.settings.fast = false; model.settings.serviceTierKnown = true } } label: { PRow(title: item.name, subtitle: item.raw["description"].string, icon: model.settings.model == item.id ? "checkmark.circle" : "circle", chevron: false) } }
+                if model.models.isEmpty { Text("电脑尚未提供模型目录。").foregroundStyle(.secondary) }
+                else {
+                    Picker("模型", selection: Binding<String?>(get: { model.settings.model }, set: chooseModel)) {
+                        if !model.models.contains(where: { $0.id == model.settings.model }) {
+                            Text(model.settings.model ?? "沿用会话设置").tag(model.settings.model).disabled(true)
+                        }
+                        ForEach(model.models) { item in Text(item.name).tag(Optional(item.id)) }
+                    }.pickerStyle(.navigationLink).accessibilityIdentifier("conversation-model-picker")
+                }
             }
             if let selected = model.models.first(where: { $0.id == model.settings.model }) {
-                PSection("思考强度") { ForEach(selected.efforts, id: \.self) { effort in Button { model.pendingSettings = true; model.settings.effort = effort; model.settings.effortKnown = true } label: { PRow(title: effort, icon: model.settings.effort == effort ? "checkmark.circle" : "circle", chevron: false) } } }
+                if !selected.raw["description"].string.isEmpty { Text(selected.raw["description"].string).font(.footnote).foregroundStyle(.secondary) }
+                if !selected.efforts.isEmpty {
+                    PSection("思考强度") {
+                        Picker("思考强度", selection: Binding<String?>(get: { model.settings.effort }, set: { effort in
+                            guard let effort, selected.efforts.contains(effort) else { return }
+                            model.pendingSettings = true; model.settings.effort = effort; model.settings.effortKnown = true
+                        })) {
+                            if !selected.efforts.contains(model.settings.effort ?? "") {
+                                Text(model.settings.effort ?? "沿用会话设置").tag(model.settings.effort).disabled(true)
+                            }
+                            ForEach(selected.efforts, id: \.self) { Text($0).tag(Optional($0)) }
+                        }.pickerStyle(.inline).labelsHidden()
+                    }
+                }
                 PSection {
                     if model.modes.contains(where: { $0["mode"].string == "plan" }) { Toggle("Plan · 先做计划", isOn: Binding(get: { model.settings.plan }, set: { model.settings.plan = $0; model.settings.modeKnown = true; model.pendingSettings = true })) }
                     if selected.fast, model.selectedRuntime?.field("serviceTier", method: "thread/settings/update") == true { Toggle("Fast", isOn: Binding(get: { model.settings.fast }, set: { model.settings.fast = $0; model.settings.serviceTierKnown = true; model.pendingSettings = true })) }
@@ -257,6 +277,12 @@ struct ConversationControls: View {
         }.navigationTitle("模型与思考").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { Task { await model.saveDrafts() }; dismiss() } } }
             .task { do { try await model.loadCatalog() } catch { model.error = PocketModel.friendly(error) } }
+    }
+    private func chooseModel(_ id: String?) {
+        guard let item = model.models.first(where: { $0.id == id }) else { return }
+        model.pendingSettings = true; model.settings.model = item.id
+        if !item.efforts.contains(model.settings.effort ?? "") { model.settings.effort = item.defaultEffort }
+        if !item.fast { model.settings.fast = false; model.settings.serviceTierKnown = true }
     }
     private func changeMode(_ mode: String, chat: Chat) {
         model.run("access-mode") {
