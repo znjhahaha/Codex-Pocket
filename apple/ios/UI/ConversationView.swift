@@ -5,7 +5,7 @@ import PocketCore
 struct ConversationView: View {
     @EnvironmentObject private var model: PocketModel
     @State private var follow = true
-    @State private var anchor: String?
+    @State private var position = ScrollPosition(idType: String.self)
     @State private var readingScope: String?
     @State private var restored = false
     @State private var userScrolling = false
@@ -19,60 +19,59 @@ struct ConversationView: View {
     @State private var children = false
     @State private var workspace = false
     var body: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 22) {
-                    if !model.nextTurns.isNull { Button("更早的消息") { model.run("history") { try await model.loadHistory(older: true) } }.buttonStyle(PocketButtonStyle()) }
-                    if model.timeline.items.isEmpty, !model.historyLoading {
-                        if let failure = model.historyError { Text(failure).foregroundStyle(PColor.muted); Button("重新读取") { model.run("history") { try await model.loadHistory() } } }
-                        else { PocketEmpty(icon: "text.bubble", title: "从这里接着做", detail: "写下想法、问题，或发来一份材料。") }
-                    }
-                    ForEach(model.timeline.items) { item in TimelineRow(item: item).id(item.id) }
-                    if let edit = model.edit, !model.timeline.items.contains(where: { $0.id == edit.item.id }) { InlineEditView().id("message-edit") }
-                    ForEach(model.outbox.filter { $0.scope == model.selected?.id && $0.state.unresolved }) { entry in
-                        VStack(alignment: .leading, spacing: 6) { if !entry.draft.isEmpty { Text(entry.draft) }; Label("正在确认发送结果", systemImage: "clock").font(.footnote).foregroundStyle(PColor.muted) }.padding(14).background(PColor.sunken, in: RoundedRectangle(cornerRadius: 16))
-                    }
-                    ForEach(model.approvals.filter { $0.threadID == model.selected?.key.thread }) { ApprovalView(approval: $0) }
-                    if !model.queue.isEmpty { QueueView() }
-                    if model.timeline.activeTurn != nil { HStack(spacing: 8) { QuietWorking(); Text("正在处理").font(.footnote).foregroundStyle(PColor.muted) } }
-                    Color.clear.frame(height: 1).id("bottom")
-                }.scrollTargetLayout().padding(20).frame(maxWidth: 760)
-            }.background(PColor.background)
-                .accessibilityIdentifier("conversation-history")
-                .scrollPosition(id: $anchor, anchor: .top)
-                .defaultScrollAnchor(.bottom, for: .initialOffset)
-                .defaultScrollAnchor(.top, for: .alignment)
-                .onScrollGeometryChange(for: Bool.self) { geometry in
-                    ReadingPosition.isNearLatest(contentHeight: geometry.contentSize.height, offset: geometry.contentOffset.y,
-                                                 viewportHeight: geometry.containerSize.height, bottomInset: geometry.contentInsets.bottom)
-                } action: { _, value in
-                    nearBottom = value
-                    if restored, userScrolling { follow = value; saveReading() }
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 22) {
+                if !model.nextTurns.isNull { Button("更早的消息") { model.run("history") { try await model.loadHistory(older: true) } }.buttonStyle(PocketButtonStyle()) }
+                if model.timeline.items.isEmpty, !model.historyLoading {
+                    if let failure = model.historyError { Text(failure).foregroundStyle(PColor.muted); Button("重新读取") { model.run("history") { try await model.loadHistory() } } }
+                    else { PocketEmpty(icon: "text.bubble", title: "从这里接着做", detail: "写下想法、问题，或发来一份材料。") }
                 }
-                .onScrollPhaseChange { _, phase in
-                    if phase == .tracking || phase == .interacting || phase == .decelerating {
-                        // Once someone moves the cached rows, a later history read must
-                        // not restore an older checkpoint over that reading choice.
-                        if !restored, !model.timeline.items.isEmpty { readingScope = model.selected?.id; restored = true; follow = nearBottom }
-                        userScrolling = true
-                    }
-                    else if phase == .idle, userScrolling { follow = nearBottom; userScrolling = false; saveReading() }
+                ForEach(model.timeline.items) { item in TimelineRow(item: item).id(item.id) }
+                if let edit = model.edit, !model.timeline.items.contains(where: { $0.id == edit.item.id }) { InlineEditView().id("message-edit") }
+                ForEach(model.outbox.filter { $0.scope == model.selected?.id && $0.state.unresolved }) { entry in
+                    VStack(alignment: .leading, spacing: 6) { if !entry.draft.isEmpty { Text(entry.draft) }; Label("正在确认发送结果", systemImage: "clock").font(.footnote).foregroundStyle(PColor.muted) }.padding(14).background(PColor.sunken, in: RoundedRectangle(cornerRadius: 16))
                 }
-                .onChange(of: anchor) { _, _ in if restored, userScrolling { saveReading() } }
-                .task(id: "\(model.historyLoading):\(model.timeline.items.first?.id ?? "")") {
-                    guard !restored, !model.timeline.items.isEmpty || !model.historyLoading, let chat = model.selected else { return }
-                    let position = (model.readingPositions[chat.id] ?? ReadingPosition()).restored(in: model.timeline.items.map(\.id))
-                    readingScope = chat.id; follow = position.followsLatest
-                    if follow { proxy.scrollTo("bottom", anchor: .bottom) }
-                    else { anchor = position.rowID }
-                    restored = true
+                ForEach(model.approvals.filter { $0.threadID == model.selected?.key.thread }) { ApprovalView(approval: $0) }
+                if !model.queue.isEmpty { QueueView() }
+                if model.timeline.activeTurn != nil { HStack(spacing: 8) { QuietWorking(); Text("正在处理").font(.footnote).foregroundStyle(PColor.muted) } }
+                Color.clear.frame(height: 1).id("bottom")
+            }.scrollTargetLayout().padding(20).frame(maxWidth: 760)
+        }.background(PColor.background)
+            .accessibilityIdentifier("conversation-history")
+            .scrollPosition($position, anchor: .top)
+            .defaultScrollAnchor(.bottom, for: .initialOffset)
+            .defaultScrollAnchor(.top, for: .alignment)
+            .onScrollGeometryChange(for: Bool.self) { geometry in
+                ReadingPosition.isNearLatest(contentHeight: geometry.contentSize.height, offset: geometry.contentOffset.y,
+                                             viewportHeight: geometry.containerSize.height, bottomInset: geometry.contentInsets.bottom)
+            } action: { _, value in
+                nearBottom = value
+                if restored, userScrolling { follow = value; saveReading() }
+            }
+            .onScrollPhaseChange { _, phase in
+                if phase == .tracking || phase == .interacting || phase == .decelerating {
+                    // Once someone moves the cached rows, a later history read must
+                    // not restore an older checkpoint over that reading choice.
+                    if !restored, !model.timeline.items.isEmpty { readingScope = model.selected?.id; restored = true; follow = nearBottom }
+                    userScrolling = true
                 }
-                .onChange(of: model.timeline.items.last?.text) { _, _ in if restored, follow { proxy.scrollTo("bottom", anchor: .bottom) } }
-                .onChange(of: model.timeline.items.count) { _, _ in if restored, follow { proxy.scrollTo("bottom", anchor: .bottom) } }
-                .overlay(alignment: .bottomTrailing) {
-                    if !follow { Button { proxy.scrollTo("bottom", anchor: .bottom); follow = true; saveReading() } label: { Image(systemName: "arrow.down").frame(width: 44, height: 44).pocketGlass(in: Circle(), interactive: true) }.buttonStyle(.plain).padding(16).accessibilityLabel("回到最新消息") }
-                }
-        }.safeAreaInset(edge: .bottom, spacing: 0) { composer }
+                else if phase == .idle, userScrolling { follow = nearBottom; userScrolling = false; saveReading() }
+            }
+            .onChange(of: position.viewID(type: String.self)) { _, _ in if restored, userScrolling { saveReading() } }
+            .task(id: "\(model.historyLoading):\(model.timeline.items.first?.id ?? "")") {
+                guard !restored, !model.timeline.items.isEmpty || !model.historyLoading, let chat = model.selected else { return }
+                let saved = (model.readingPositions[chat.id] ?? ReadingPosition()).restored(in: model.timeline.items.map(\.id))
+                readingScope = chat.id; follow = saved.followsLatest
+                if follow { position.scrollTo(edge: .bottom) }
+                else if let row = saved.rowID { position.scrollTo(id: row, anchor: .top) }
+                restored = true
+            }
+            .onChange(of: model.timeline.items.last?.text) { _, _ in if restored, follow { position.scrollTo(edge: .bottom) } }
+            .onChange(of: model.timeline.items.count) { _, _ in if restored, follow { position.scrollTo(edge: .bottom) } }
+            .overlay(alignment: .bottomTrailing) {
+                if !follow { Button { position.scrollTo(edge: .bottom); follow = true; saveReading() } label: { Image(systemName: "arrow.down").frame(width: 44, height: 44).pocketGlass(in: Circle(), interactive: true) }.buttonStyle(.plain).padding(16).accessibilityLabel("回到最新消息") }
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) { composer }
             .navigationTitle(model.selected?.title ?? "对话").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -90,15 +89,15 @@ struct ConversationView: View {
     private func saveReading(immediate: Bool = false) {
         guard restored, let scope = readingScope, let store = model.store else { return }
         let previous = model.readingPositions[scope] ?? ReadingPosition()
-        let row = anchor.flatMap { candidate in model.timeline.items.contains(where: { $0.id == candidate }) ? candidate : nil } ?? previous.rowID
-        let position = model.selected?.id == scope ? ReadingPosition(rowID: row, followsLatest: follow) : previous
-        model.readingPositions[scope] = position
+        let row = position.viewID(type: String.self).flatMap { candidate in model.timeline.items.contains(where: { $0.id == candidate }) ? candidate : nil } ?? previous.rowID
+        let saved = model.selected?.id == scope ? ReadingPosition(rowID: row, followsLatest: follow) : previous
+        model.readingPositions[scope] = saved
         readingSave?.cancel()
         readingSave = Task {
             do {
                 if !immediate { try await Task.sleep(for: .milliseconds(250)) }
                 try Task.checkCancellation()
-                try await store.put(position, bucket: "reading", key: scope)
+                try await store.put(saved, bucket: "reading", key: scope)
             } catch is CancellationError {} catch { model.storageError = PocketModel.friendly(error) }
         }
     }
@@ -239,6 +238,10 @@ struct ConversationControls: View {
                     if !model.capabilities.contains("runtime.desktop.unavailable") { Button { changeMode("desktop", chat: chat) } label: { PRow(title: "跟随桌面", icon: proof["mode"].string == "desktop" ? "checkmark.circle" : "desktopcomputer", chevron: false) } }
                     Button { changeMode("cli", chat: chat) } label: { PRow(title: "独立 CLI", icon: proof["mode"].string == "cli" ? "checkmark.circle" : "terminal", chevron: false) }
                 }
+            }
+            PSection {
+                NavigationLink("会话权限", systemImage: "lock.shield") { ConversationPermissionsView() }
+                    .accessibilityIdentifier("conversation-permissions-entry")
             }
             PSection("模型") {
                 if model.models.isEmpty { Text("电脑尚未提供模型目录。").foregroundStyle(PColor.muted).padding() }

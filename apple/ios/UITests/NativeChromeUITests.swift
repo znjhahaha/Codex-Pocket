@@ -38,7 +38,7 @@ final class NativeChromeUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Glass keeps this idea"].firstMatch.waitForExistence(timeout: 5))
     }
 
-    func testLargeTextAndReducedEffectsKeepControlsReachable() {
+    func testLargeTextAndCustomReducedEffectsKeepControlsReachable() {
         let app = XCUIApplication()
         app.launchArguments = ["--ui-testing", "--ui-fixture", "settings", "--large-text-reduced-effects", "-appearance", "light", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
         app.launch()

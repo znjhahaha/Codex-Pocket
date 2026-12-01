@@ -53,7 +53,7 @@ struct PocketMotionPolicy: DynamicProperty {
     @Environment(\.accessibilityReduceMotion) private var reduced
     @Environment(\.colorSchemeContrast) private var contrast
     @StateObject private var power = PocketPowerState()
-    var allowed: Bool { !reduced && contrast != .increased && !power.lowPower }
+    var allowed: Bool { !reduced && contrast != .increased && !power.lowPower && !PocketAccessibilityFixture.reducedEffects }
     func animation(_ value: Animation) -> Animation? { allowed ? value : nil }
 }
 

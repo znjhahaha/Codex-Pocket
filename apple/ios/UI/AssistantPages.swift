@@ -4,10 +4,13 @@ import QuickLook
 
 struct AssistantSchedulesView: View {
     @EnvironmentObject private var model: PocketModel
-    @State private var create = false
-    @State private var editing: JSON?
+    private struct Editor: Identifiable {
+        let id = UUID()
+        let schedule: JSON?
+        let context: AssistantContext
+    }
+    @State private var editor: Editor?
     @State private var deleting: JSON?
-    @State private var editorContext: AssistantContext?
     @State private var deleteContext: AssistantContext?
     var body: some View {
         PocketPage {
@@ -20,7 +23,7 @@ struct AssistantSchedulesView: View {
                         Text(schedule["missed_policy"].string == "run_once" ? "错过后补执行一次" : "错过后跳过并记录").font(.footnote).foregroundStyle(PColor.muted)
                         if let error = schedule["error"].optionalString { Text(error).font(.footnote).foregroundStyle(PColor.danger) }
                         HStack {
-                            if model.supports("assistant/schedule/update") { Button("编辑") { editorContext = try? model.assistantContext(); editing = schedule; create = true } }
+                            if model.supports("assistant/schedule/update") { Button("编辑") { if let context = try? model.assistantContext() { editor = Editor(schedule: schedule, context: context) } } }
                             Button(schedule["paused"].bool ? "恢复" : "暂停") { control(schedule, action: schedule["paused"].bool ? "resume" : "pause") }
                             Button("现在运行") { control(schedule, action: "run") }.disabled(model.assistant.raw["paused"] == true)
                             Spacer()
@@ -30,8 +33,8 @@ struct AssistantSchedulesView: View {
                     }.padding(16)
                 }
             }
-        }.navigationTitle("定时事项").toolbar { Button { editorContext = try? model.assistantContext(); editing = nil; create = true } label: { Image(systemName: "plus") }.accessibilityLabel("新增定时事项").disabled(!model.online || !model.supports("assistant/schedule/create")) }
-            .sheet(isPresented: $create) { NavigationStack { ScheduleEditor(existing: editing, context: editorContext) } }
+        }.navigationTitle("定时事项").toolbar { Button { if let context = try? model.assistantContext() { editor = Editor(schedule: nil, context: context) } } label: { Image(systemName: "plus") }.accessibilityLabel("新增定时事项").disabled(!model.online || !model.supports("assistant/schedule/create")) }
+            .sheet(item: $editor) { selection in NavigationStack { ScheduleEditor(existing: selection.schedule, context: selection.context) } }
             .confirmationDialog("删除这项定时安排？", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })) { Button("删除", role: .destructive) { if let schedule = deleting, let context = deleteContext { control(schedule, action: "delete", context: context) }; deleting = nil } }
     }
     private func control(_ schedule: JSON, action: String, context captured: AssistantContext? = nil) {

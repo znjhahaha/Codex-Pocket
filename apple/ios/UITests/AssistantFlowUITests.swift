@@ -49,8 +49,11 @@ final class AssistantFlowUITests: XCTestCase {
         let schedules = app.staticTexts["定时事项"]
         XCTAssertTrue(schedules.waitForExistence(timeout: 5)); schedules.tap()
         XCTAssertTrue(app.buttons["编辑"].waitForExistence(timeout: 5)); app.buttons["编辑"].tap()
+        XCTAssertTrue(app.navigationBars["编辑定时事项"].waitForExistence(timeout: 5))
         let prompt = app.textViews["schedule-prompt"]
-        XCTAssertTrue(prompt.waitForExistence(timeout: 5)); prompt.tap(); prompt.typeText(" archive detail")
+        XCTAssertTrue(prompt.waitForExistence(timeout: 5))
+        XCTAssertEqual(prompt.value as? String, "整理昨天的项目记录")
+        prompt.tap(); prompt.typeText(" archive detail")
         app.buttons["schedule-keyboard-done"].tap()
         let preserved = app.staticTexts["schedule-retains-expired-time"]
         for _ in 0..<5 { if preserved.isHittable { break }; app.swipeUp() }

@@ -8,7 +8,7 @@ private struct PocketGlass<S: Shape>: ViewModifier {
     @Environment(\.colorSchemeContrast) private var contrast
 
     @ViewBuilder func body(content: Content) -> some View {
-        if reduceTransparency || contrast == .increased {
+        if reduceTransparency || contrast == .increased || PocketAccessibilityFixture.reducedEffects {
             content.background(PColor.surface, in: shape)
                 .overlay(shape.stroke(PColor.line, lineWidth: 1))
         } else if #available(iOS 26.0, *) {

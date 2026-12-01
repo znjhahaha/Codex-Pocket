@@ -19,6 +19,8 @@ The December 1 follow-up selects broader Apple-native controls for iPhone while 
 
 The CI script `scripts/apple/test-ios.sh` produces separate `apple-tests.xcresult` and `apple-tests-compat.xcresult` bundles. `NativeChromeUITests` checks tab destinations and captures the floating controls with the keyboard present. This is a simulator rendering checkpoint; device accessibility and signed distribution remain separate acceptance work.
 
+The large-text fixture sets Dynamic Type to accessibility size 2 and exercises Pocket's opaque custom surfaces and disabled custom motion. SwiftUI's system reduce-motion, reduce-transparency and contrast values are read-only; the fixture does not alter native controls' system accessibility settings. Those system adaptations still require device acceptance.
+
 ## Primary references checked December 1, 2026
 
 - Apple: https://developer.apple.com/documentation/technologyoverviews/adopting-liquid-glass
