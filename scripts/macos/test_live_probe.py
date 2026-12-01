@@ -112,6 +112,104 @@ class LiveProbeTests(unittest.TestCase):
             self.assertNotIn("secret", json.dumps(result))
             self.assertNotIn("private", json.dumps(result))
 
+    def test_unknown_native_error_survives_capture_with_source_and_function(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            # Deliberately absent from STARTUP_MARKERS: the diagnostic must not
+            # depend on predicting the next native failure text.
+            raw = (b'Native service registration refused (1100)\n'
+                   b'  at base::MachPortRendezvousServerMac::Create() '
+                   b'(/Users/runner/build/base/apple/mach_port_rendezvous_mac.cc:159)\n'
+                   b'Authorization: Bearer short-secret\n')
+            child = subprocess.Popen([sys.executable, "-c", "import os; os.write(2," + repr(raw) + ")"],
+                                     stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            capture = probe.PrivateLaunchCapture(child, root)
+            try:
+                child.wait(timeout=10)
+            finally:
+                probe.stop_owned(child)
+            report = capture.finish(-5)
+            self.assertEqual(report["signal"], "SIGTRAP")
+            self.assertEqual(report["markers"], [])
+            self.assertEqual(report["startupOutput"]["stdout"]["text"], "")
+            excerpt = report["startupOutput"]["stderr"]
+            self.assertFalse(excerpt["truncated"])
+            self.assertIn("Native service registration refused (1100)", excerpt["text"])
+            self.assertIn("base::MachPortRendezvousServerMac::Create()", excerpt["text"])
+            self.assertIn("mach_port_rendezvous_mac.cc:159", excerpt["text"])
+            self.assertNotIn("short-secret", json.dumps(report))
+            self.assertNotIn("/Users", json.dumps(report))
+            self.assertFalse((root / "stderr.private").exists())
+
+    def test_excerpt_redacts_paths_urls_credentials_and_opaque_values(self):
+        raw = (r'''Bootstrap failed at /Users/Alice Smith/build/seatbelt.cc:167
+NativeFunction() at ..\src\native.cc(42)
+file="/Users/Alice Smith/Private Notes/token.txt"
+home=/Users/runner real home/.codex
+library=C:\Users\Private User\Secret Folder\library.dylib
+relative=config/private/settings.json
+flags --access-token short-flag --password short-password
+endpoint=https://name:password@example.invalid/start?token=abc
+escaped=https:\/\/example.invalid\/auth?code=abc
+email=private.person@example.invalid
+{"accessToken":"tiny-sensitive", "refresh_token":"another-sensitive"}
+OPENAI_API_KEY=short-key
+Authorization: Bearer short-bearer
+Cookie: session=short-cookie; next=value
+password: "multi
+line password"
+bare sk-proj-AbCdEf1234567890AbCdEf1234567890
+opaque QwErTyUiOpAsDfGhJkLzXcVb1234
+jwt eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJwcml2YXRlIn0.Abcdefghijklmnopqrstuvwxyz123456
+-----BEGIN PRIVATE KEY-----
+private-key-body
+-----END PRIVATE KEY-----
+bootstrap_check_in failed: unknown service (1102)
+''').encode()
+        text = probe.sanitized_startup_excerpt(raw)["text"]
+        for forbidden in ["Alice", "/Users", "Private User", "Secret Folder", "real home", "token.txt",
+                          "example.invalid", "private.person", "tiny-sensitive", "another-sensitive",
+                          "short-key", "short-bearer", "short-cookie", "line password", "sk-proj-",
+                          "QwErTy", "eyJhbGci", "private-key-body", "config/private", "short-flag", "short-password"]:
+            self.assertNotIn(forbidden, text)
+        for useful in ["Bootstrap failed", "seatbelt.cc:167", "NativeFunction()", "native.cc(42)",
+                       "bootstrap_check_in failed: unknown service (1102)"]:
+            self.assertIn(useful, text)
+
+    def test_native_service_and_exception_names_survive_path_redaction(self):
+        raw = (b'[123:FATAL:base/apple/mach_port_rendezvous_mac.cc:159] '
+               b'bootstrap_check_in com.openai.codex.MachPortRendezvousServer.123: failure (1100)\n'
+               b'NSInternalInconsistencyException: failed NativeFunction()\n'
+               b'path /Users/runner/private file then base::NativeFunction() at /Users/runner/src/a.cc:21')
+        text = probe.sanitized_startup_excerpt(raw)["text"]
+        for useful in ["mach_port_rendezvous_mac.cc:159", "MachPortRendezvousServer", "failure (1100)",
+                       "NSInternalInconsistencyException", "base::NativeFunction()", "a.cc:21"]:
+            self.assertIn(useful, text)
+        self.assertNotIn("/Users", text)
+        self.assertNotIn("private file", text)
+
+    def test_excerpt_redacts_before_byte_truncation_and_retains_both_ends(self):
+        raw = ("first native failure\n" + "ordinary diagnostic line\n" * 500
+               + "token=" + "a" * 20000 + "\nlast native frame\n").encode()
+        excerpt = probe.sanitized_startup_excerpt(raw)
+        self.assertTrue(excerpt["truncated"])
+        self.assertLessEqual(len(excerpt["text"].encode()), probe.EXCERPT_BYTES)
+        self.assertTrue(excerpt["text"].startswith("first native failure"))
+        self.assertIn("last native frame", excerpt["text"])
+        self.assertNotIn("a" * 30, excerpt["text"])
+        unicode_excerpt = probe.sanitized_startup_excerpt(("错误行\n" * 10000).encode())
+        self.assertLessEqual(len(unicode_excerpt["text"].encode()), probe.EXCERPT_BYTES)
+        self.assertNotIn("\ufffd", unicode_excerpt["text"])
+
+    def test_excerpt_strips_terminal_controls_without_hiding_error_words(self):
+        raw = b'\x1b[31mNative fatal\x1b[0m\x00\n\x1b]8;;https://private.invalid\x07service\x1b]8;;\x07\n'
+        text = probe.sanitized_startup_excerpt(raw)["text"]
+        self.assertIn("Native fatal", text)
+        self.assertIn("service", text)
+        self.assertNotIn("private.invalid", text)
+        self.assertNotIn("\x1b", text)
+        self.assertNotIn("\x00", text)
+
     def test_singleton_exit_reports_source_meaning_without_claiming_lock_owner(self):
         result = probe.startup_diagnostics([
             b'Failed to create socket directory. /Users/private/name\n',

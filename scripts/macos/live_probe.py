@@ -1,14 +1,15 @@
 """Signed desktop compatibility evidence on a disposable macOS runner only.
 
-Output is an allowlisted report. App output is retained briefly in bounded
-private scratch files, classified without quoting it, and deleted. Wire
-payloads are never logged.
+App output is retained briefly in bounded private scratch files. The report
+keeps fixed classifications and bounded redacted startup excerpts; raw files
+are deleted. Wire payloads are never logged.
 The Rust ignored test reuses Pocket's actual socket verifier and initializer.
 """
 import json
 import os
 from pathlib import Path
 import plistlib
+import re
 import shutil
 import signal
 import struct
@@ -25,9 +26,10 @@ REQUIREMENT = '=anchor apple generic and identifier "com.openai.codex" and certi
 TEST = "native::desktop_ipc::probe::signed_desktop_read_only"
 LEGACY_NAMES = ("thread-owner-discovery", "thread-stream-following-changed", "thread-stream-state-changed")
 CAPTURE_BYTES = 64 * 1024  # Per stream, regardless of how much the app emits.
+EXCERPT_BYTES = 8 * 1024  # Per stream, after redaction; retain head and tail.
 
-# Markers are observations, not causal verdicts. Match bounded text but emit
-# only these fixed codes; never serialize a line, path, exception or token.
+# Markers are observations, not causal verdicts. Unknown failures also retain
+# a redacted excerpt, so diagnostic usefulness does not depend on this list.
 STARTUP_MARKERS = {
     "singleton_socket_directory_failed": (b"failed to create socket directory.",),
     "singleton_creation_failed": (b"failed to create a processsingleton for your profile directory.",),
@@ -60,6 +62,81 @@ def startup_diagnostics(streams, returncode):
             "signal": None if returncode is None or returncode >= 0 else names.get(-returncode, "other_signal"),
             "signalNumber": -returncode if returncode is not None and returncode < 0 else None,
             "markers": markers, "reason": "markers_observed" if markers else "no_recognized_startup_marker"}
+
+
+def sanitized_startup_excerpt(raw):
+    """Redact before truncating, retaining native messages and source locations.
+
+    This is only for the empty isolated app's bounded startup pipes, never for
+    account files or protocol payloads. Absolute paths are removed; source
+    locations retain just their basename/line. No log text is executed.
+    """
+    text = raw.decode("utf-8", errors="replace").replace("\r\n", "\n")
+    # Remove terminal OSC/CSI sequences (including hyperlink destinations).
+    text = re.sub(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\|$)", "", text)
+    text = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", text)
+    text = "".join(c if c in "\n\t" or c.isprintable() else " " for c in text)
+    text = text.replace(r"\/", "/")
+    text = re.sub(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|\Z)",
+                  "<redacted-key>", text)
+    text = re.sub(r"(?i)\b[a-z][a-z0-9+.-]*://[^\s<>\"']+|\bwww\.[^\s<>\"']+", "<redacted-url>", text)
+    text = re.sub(r"(?i)\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", "<redacted-email>", text)
+    # Quoted values may span lines. An unquoted credential consumes the rest
+    # of its line, including cookies and multiple adjacent credential fields.
+    sensitive = re.compile(r"token|secret|password|passwd|api[_-]?key|credential|authorization|cookie|authentication|session|username|^key$", re.I)
+    parts, end = [], 0
+    for field in re.finditer(r"(?<![\w.-])[\"']?([A-Za-z_][\w.-]*)[\"']?[ \t]*[:=][ \t]*", text):
+        if field.start() < end or not sensitive.search(field[1]):
+            continue
+        value = re.match(r'''"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\n]*''', text[field.end():])
+        parts.extend((text[end:field.start()], "<redacted-credential>"))
+        end = field.end() + value.end()
+    text = "".join(parts) + text[end:]
+    text = re.sub(r'''(?<!\w)--([\w-]+)(?:=|[ \t]+)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s]+)''',
+                  lambda m: "<redacted-credential>" if sensitive.search(m[1]) else m[0], text)
+    text = re.sub(r"(?i)\b(?:bearer|basic)[ \t]+[^\s\"'<>]+", "<redacted-credential>", text)
+    text = re.sub(r"\b(?:sk-(?:proj-)?|gh[pousr]_|github_pat_|AKIA)[A-Za-z0-9_-]+", "<redacted-token>", text)
+    text = re.sub(r"\beyJ[A-Za-z0-9_-]*\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+", "<redacted-token>", text)
+
+    # Protect source basenames/line numbers while stripping directory names.
+    sources = []
+    def source(match):
+        sources.append(match["name"] + match["line"])
+        return "[[SOURCE_" + str(len(sources) - 1) + "]]"
+    location = r"(?P<name>[A-Za-z_][\w.-]*\.(?:cc|cpp|cxx|c|hpp|h|mm|m|rs|swift|mjs|cjs|js|py))(?P<line>:\d+(?::\d+)?|\(\d+\))"
+    text = re.sub(r"(?<!\w)(?:[A-Za-z]:[\\/]|/|~[/\\])(?:[^\n\"'<>|()\[\]:]*[\\/])?" + location, source, text)
+    text = re.sub(r"(?<![\w.])(?:[\w.-]+[\\/])*" + location, source, text)
+    functions = []
+    def function(match):
+        functions.append(match[0])
+        return "[[FUNCTION_" + str(len(functions) - 1) + "]]"
+    text = re.sub(r"(?<!\w)[A-Za-z_][\w]*(?:::[A-Za-z_~][\w]*)*\(\)", function, text)
+    # Quoted or unquoted paths may contain spaces. Conservatively omit the
+    # remainder up to a structural delimiter instead of leaking path fragments.
+    text = re.sub(r"(?<![\w])(?:[A-Za-z]:[\\/]|/|~[/\\]|\.{1,2}[/\\]|\\\\)[^\n\"'<>|,;\[\])]*",
+                  "<redacted-path>", text)
+    text = re.sub(r"(?<![\w])(?:[\w.-]+[\\/])+[\w.-]+", "<redacted-path>", text)
+
+    def opaque(match):
+        # Keep symbol names in stack/function syntax; redact opaque long atoms.
+        before, after = match.string[:match.start()], match.string[match.end():]
+        if (before.endswith("::") or re.match(r"::|\(|[ \t]+\+[ \t]*\d", after)
+                or match[0].endswith(("Exception", "Error"))
+                or (match[0].isalpha() and (before.endswith(".") or after.startswith(".")))):
+            return match[0]
+        return "<redacted-token>"
+    text = re.sub(r"(?<![A-Za-z0-9_])[A-Za-z0-9_+=/-]{24,}(?![A-Za-z0-9_])", opaque, text)
+    for index, value in enumerate(sources):
+        text = text.replace("[[SOURCE_" + str(index) + "]]", value)
+    for index, value in enumerate(functions):
+        text = text.replace("[[FUNCTION_" + str(index) + "]]", value)
+    encoded = text.encode("utf-8")
+    if len(encoded) <= EXCERPT_BYTES:
+        return {"text": text, "truncated": False}
+    omitted = "\n<excerpt middle omitted>\n"
+    side = (EXCERPT_BYTES - len(omitted)) // 2
+    return {"text": encoded[:side].decode("utf-8", errors="ignore") + omitted
+            + encoded[-side:].decode("utf-8", errors="ignore"), "truncated": True}
 
 
 class PrivateLaunchCapture:
@@ -123,12 +200,16 @@ class PrivateLaunchCapture:
             raise Gate("private_capture_cleanup_incomplete")
         content = []
         summary = {}
+        excerpts = {}
         for entry in self.entries:
             with entry["path"].open("rb") as file:
-                content.append(file.read(CAPTURE_BYTES))
+                raw = file.read(CAPTURE_BYTES)
+                content.append(raw)
+            excerpts[entry["name"]] = sanitized_startup_excerpt(raw)
             summary[entry["name"]] = {"capturedBytes": entry["bytes"], "truncated": entry["truncated"], "eof": entry["eof"]}
             entry["path"].unlink()
-        return {**startup_diagnostics(content, returncode), "capture": summary, "captureFailed": self.failed}
+        return {**startup_diagnostics(content, returncode), "capture": summary,
+                "captureFailed": self.failed, "startupOutput": excerpts}
 
 
 class Gate(Exception):

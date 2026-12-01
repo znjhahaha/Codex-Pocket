@@ -2,9 +2,36 @@
 
 Date: 2026-12-01. Shared worktree: `C:\Users\82206\.codex\worktrees\apple-port\codex2`.
 
-Current correction follows the live probe at `b14f270` (CI 46646222632); the shared branch was `8ee85b6` during this work. The coordinator owns committing/pushing, macOS dispatch and independent review. No Mac was available to this owner. This owner created no descendants and made no commits or pushes.
+Current diagnostic correction follows the live probe at `0dc2d5a` (CI 46650461713); the shared branch was `01decb6` during this work. The coordinator owns committing/pushing, macOS dispatch and independent review. No Mac was available to this owner. This owner created no descendants and made no commits or pushes.
 
-## Native singleton startup correction after exit 21
+## Preserve the actual startup error after SIGTRAP
+
+CI 46650461713 at `0dc2d5a` changed exit 21 to **SIGTRAP (5)** after the Chromium scratch-temp correction. Stderr had 2,099 bytes, no truncation, no fixed marker match; stdout was empty. Signature, Gatekeeper, isolation and cleanup passed. Both path probes report home/support `tmp_alias`, temp `other`, all environment matches true, `setugid` false and GUI true. The exact-string false booleans do not represent isolation failure. Evidence: `.local/apple-ci/macos-live-0dc2d5a/result.json`.
+
+The old fixed-marker-only report discarded the useful error text. This correction retains `launch.startupOutput.stdout` and `.stderr`, each with `text` and `truncated`. Redaction runs across the captured stream before the 8 KiB excerpt bound; longer output keeps the beginning and end. Messages, function/service/exception names and source basename/line survive. Paths (including spaces), URLs/emails, credential fields/flags, private keys and token-like values are redacted; terminal control sequences are removed. Raw capture remains private and capped at 64 KiB per stream, then deleted. The actual prior stderr is no longer available; no cause is invented from its size.
+
+Primary Chromium source confirms ARM64 `ImmediateCrash` emits a SIGTRAP-producing instruction and fatal checks flush diagnostics before invoking it. The shipped framework contains Mach-port rendezvous/bootstrap and sandbox-initialization failure strings. Those are candidate routes, not a trace of this crash. `scripts/macos/LIVE-PROBE.md` records pinned primary source links and shipped offsets. The next run must identify the failing function/message before any launch or sandbox correction. Launch method, environment, native guard, all denials, production adapter and protocol are unchanged in this revision.
+
+Coordinator invocation (new output directory):
+
+```bash
+POCKET_MACOS_LIVE_PROBE=1 \
+POCKET_MACOS_LIVE_OUTPUT="$PWD/.local/macos-live-probe-error-excerpt" \
+bash scripts/macos/live-probe.sh
+```
+
+Retain only `result.json`, including nonzero exit. Read `launch.startupOutput.stderr.text` and its truncation flag, then the independent `launch.capture.stderr` counts/EOF. The prior 2,099-byte error fits in this excerpt. Return the named failure to this owner; a credential/home/network denial remains enforced. Follower compatibility is still unverified because no authenticated endpoint was reached.
+
+Validation: **18 Python tests passed**. A real subprocess emits an unknown native error with no marker match; the resulting report retains its message/function/source line and removes credentials and path prefixes before deleting the private file. Tests cover path/URL/email/credential/token/key redaction, multiline values, function/service/exception preservation, UTF-8 byte bounds, head/tail retention and terminal-control removal. Existing capture overflow/drain, bounded cleanup and isolation tests pass. The native guard/self-test passed the real CI run and did not change; Rust is unchanged. Scoped diff check passed; no local tests remain running.
+
+Exact ready files:
+
+- `scripts/macos/live_probe.py`
+- `scripts/macos/test_live_probe.py`
+- `scripts/macos/LIVE-PROBE.md`
+- `apple/macos/IMPLEMENTATION-REPORT.md`
+
+## Previous native singleton startup correction after exit 21
 
 Mac CI 46646222632 at `b14f270` returned `launched_app_exited_before_socket`, natural exit code **21**, no signal, zero stdout bytes and 443 stderr bytes (no truncation or recognized markers). All three Foundation path comparisons were false; GUI visibility inside the sandbox, signature, Gatekeeper, isolation and cleanup passed. Evidence: `.local/apple-ci/macos-live-b14f270/result.json`. Its private stderr was deleted after classification, so the exact message cannot now be recovered.
 
@@ -16,31 +43,13 @@ The previous Foundation booleans tested exact strings only: false does not disti
 
 Primary references and exact shipped offsets are recorded in `scripts/macos/LIVE-PROBE.md`. Chromium references are pinned to upstream `21016a2e055da4d21cc0a1031f0513f9c5243244`; this is not claimed as Owl's exact source revision. REA native decompilation was unavailable on Windows, so shipped corroboration is limited to import/string bytes. The prior internal MessagePort route finding remains applicable; no external follower inventory contract was established and no RPC was guessed.
 
-Coordinator invocation (new output directory):
-
-```bash
-POCKET_MACOS_LIVE_PROBE=1 \
-POCKET_MACOS_LIVE_OUTPUT="$PWD/.local/macos-live-probe-singleton" \
-bash scripts/macos/live-probe.sh
-```
-
-Retain only `result.json`, including nonzero exit. Compare `pathChecksBeforeSandbox`, `pathChecks` and `launch`. If singleton startup advances, the existing authenticated initialize probe remains next. If code 21 and the socket-directory marker persist despite a matching Chromium temp override, return that contradiction to this owner; no broad allowance follows. The current evidence still establishes neither a login requirement nor follower compatibility.
-
-Windows checks: **13 Python tests passed**, including native-temp isolation, singleton-code/marker classification, path-report validation/redaction, dual-pipe draining and bounded cleanup. The three affected assertions failed before the correction and passed afterward. No Rust changed; the earlier adapter tests remain applicable. The new native checker/self-test and corrected signed launch require macOS CI. No local test process remains running.
-
-Exact ready files for this diagnostic correction (all other earlier probe files are unchanged):
-
-- `scripts/macos/live_probe.py`
-- `scripts/macos/live_probe_guard.c`
-- `scripts/macos/test_live_probe.py`
-- `scripts/macos/LIVE-PROBE.md`
-- `apple/macos/IMPLEMENTATION-REPORT.md`
+That correction passed 13 Python tests locally and its native checker/self-test subsequently passed CI 46650461713. The natural exit changed to SIGTRAP; see the current diagnostic correction above. These results establish neither a login requirement nor follower compatibility.
 
 ## Bounded signed-desktop live probe
 
 Invoke `POCKET_MACOS_LIVE_PROBE=1 bash scripts/macos/live-probe.sh` on a disposable GitHub-hosted macOS runner. `scripts/macos/LIVE-PROBE.md` defines inputs, output, exit codes, isolation, cleanup and the owner/condition for each remaining gate. The coordinator owns workflow dispatch; no shared CI file was edited.
 
-The probe uses the production macOS socket authentication and `Channel::initialize`, pinned to the exact owned child and explicit isolated socket. Signature, publisher, Gatekeeper, version `26.1120.50957` and build `30866` are checked before launch. The app receives empty state, an environment allowlist and a checked Seatbelt boundary excluding existing homes, credentials/account services and outbound IP traffic. Bounded private startup output is classified and deleted as described above; arbitrary wire/error payloads are not reported. Only sanitized `result.json` is retained. The harness stops only its direct child; the runner must then be disposed of. It performs no account/sign-in/consent interaction or model/conversation mutation.
+The probe uses the production macOS socket authentication and `Channel::initialize`, pinned to the exact owned child and explicit isolated socket. Signature, publisher, Gatekeeper, version `26.1120.50957` and build `30866` are checked before launch. The app receives empty state, an environment allowlist and a checked Seatbelt boundary excluding existing homes, credentials/account services and outbound IP traffic. Bounded private startup output is redacted into the report and deleted as described above; wire payloads are not reported. Only sanitized `result.json` is retained. The harness stops only its direct child; the runner must then be disposed of. It performs no account/sign-in/consent interaction or model/conversation mutation.
 
 Source finding: an inert scan of all 10,730 packaged JS/MJS/CJS/JSON files in the accepted Mac ASAR found the module 92272 socket helper, but none of Pocket's `thread-owner-discovery`, `thread-stream-following-changed` or `thread-stream-state-changed` literals. Native code and dynamically constructed names remain outside that finding. The attempted REA AST analysis reached its 60-second per-source deadline on the large bootstrap; partial evidence `ev_c38a2ded310e4f0ae9603d3e5786e80358407de2a6f6cc4ab0b032febc202873` is not treated as complete protocol evidence. Direct artifact reads establish the bounded literal/path finding.
 
@@ -190,7 +199,7 @@ Run `bash apple/macos/inspect-codex.sh` on macOS. It downloads the exact officia
 
 ### Exact files for the earlier implementation checkpoint
 
-`CHECKPOINT-FILES.txt` retains the earlier implementation checkpoint's paths, now committed by the coordinator. For the current launch diagnostics, use the five ready files listed at the start of this report. No staging, commit, or push was performed by this owner.
+`CHECKPOINT-FILES.txt` retains the earlier implementation checkpoint's paths, now committed by the coordinator. For the current launch diagnostics, use the four ready files listed at the start of this report. No staging, commit, or push was performed by this owner.
 
 ## Remaining gates and ownership
 
