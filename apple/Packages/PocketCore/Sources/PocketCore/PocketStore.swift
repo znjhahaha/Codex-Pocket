@@ -21,9 +21,10 @@ public struct OutboxEntry: Codable, Identifiable, Sendable {
     public var created: Date
     public var result: JSON?
     public var draftRevision: UInt64?
-    public init(computer: String, scope: String, action: WireAction, draft: String = "", id: String = UUID().uuidString, draftRevision: UInt64? = nil) {
+    public var attachmentIDs: Set<String>?
+    public init(computer: String, scope: String, action: WireAction, draft: String = "", id: String = UUID().uuidString, draftRevision: UInt64? = nil, attachmentIDs: Set<String>? = nil) {
         self.id = id; self.computer = computer; self.scope = scope; method = action.method; params = action.params
-        self.draft = draft; state = .waiting; created = Date(); self.draftRevision = draftRevision
+        self.draft = draft; state = .waiting; created = Date(); self.draftRevision = draftRevision; self.attachmentIDs = attachmentIDs
     }
 }
 
@@ -90,6 +91,70 @@ public actor PocketStore {
         try rows("SELECT value FROM records WHERE bucket=? AND key=?", [bucket, key]).first.map { try JSONDecoder().decode(type, from: $0) }
     }
     public func remove(bucket: String, key: String) throws { try execute("DELETE FROM records WHERE bucket=? AND key=?", [bucket, key]) }
+    private func attachmentDraft(scope: String) throws -> AttachmentDraft {
+        var draft: AttachmentDraft
+        if let saved = try get(AttachmentDraft.self, bucket: "attachmentDraft", key: scope) { draft = saved }
+        else {
+            let inputs = try get([JSON].self, bucket: "attachments", key: scope) ?? []
+            let names = try get([String].self, bucket: "attachmentNames", key: scope) ?? []
+            draft = AttachmentDraft(items: inputs.enumerated().map { index, input in
+                DraftAttachment(input: input, name: names.indices.contains(index) ? names[index] : "附件")
+            })
+            try put(draft, bucket: "attachmentDraft", key: scope)
+            try remove(bucket: "attachments", key: scope); try remove(bucket: "attachmentNames", key: scope)
+        }
+        // A crash may follow receipt persistence but precede composer cleanup.
+        // Local accepted receipts suffice; reopening offline must also consume them.
+        let accepted = try rows("SELECT value FROM outbox WHERE scope=? AND state='accepted'", [scope])
+            .map { try JSONDecoder().decode(OutboxEntry.self, from: $0) }
+        let ids = accepted.reduce(into: Set<String>()) { $0.formUnion($1.attachmentIDs ?? []) }
+        if !ids.isSubset(of: draft.consumed) {
+            draft.consume(ids); try put(draft, bucket: "attachmentDraft", key: scope)
+        }
+        return draft
+    }
+    public func readAttachmentDraft(scope: String) throws -> AttachmentDraft {
+        try execute("BEGIN IMMEDIATE")
+        do {
+            let saved = try attachmentDraft(scope: scope)
+            try execute("COMMIT"); return saved
+        } catch { try? execute("ROLLBACK"); throw error }
+    }
+    public func saveAttachmentDraft(_ draft: AttachmentDraft, scope: String) throws {
+        try execute("BEGIN IMMEDIATE")
+        do {
+            let saved = try attachmentDraft(scope: scope)
+            if draft.revision >= saved.revision {
+                var admitted = draft
+                admitted.consume(saved.consumed)
+                try put(admitted, bucket: "attachmentDraft", key: scope)
+            }
+            try execute("COMMIT")
+        } catch { try? execute("ROLLBACK"); throw error }
+    }
+    public func consumeAttachments(scope: String, ids: Set<String>) throws {
+        guard !ids.isEmpty else { return }
+        try execute("BEGIN IMMEDIATE")
+        do {
+            var saved = try attachmentDraft(scope: scope)
+            saved.consume(ids)
+            // Receipts do not advance the user's edit revision. A concurrent
+            // new selection keeps its identity; late saves filter the sent IDs.
+            try put(saved, bucket: "attachmentDraft", key: scope)
+            try execute("COMMIT")
+        } catch { try? execute("ROLLBACK"); throw error }
+    }
+    public func insertAttachment(_ item: DraftAttachment, scope: String) throws -> AttachmentDraft {
+        try execute("BEGIN IMMEDIATE")
+        do {
+            var saved = try attachmentDraft(scope: scope)
+            if !saved.consumed.contains(item.id), !saved.items.contains(where: { $0.id == item.id }) {
+                saved.items.append(item); saved.revision &+= 1
+                try put(saved, bucket: "attachmentDraft", key: scope)
+            }
+            try execute("COMMIT"); return saved
+        } catch { try? execute("ROLLBACK"); throw error }
+    }
     public func enqueue(_ entry: OutboxEntry) throws {
         try execute("INSERT INTO outbox(id,computer,scope,state,value) VALUES(?,?,?,?,?)", [entry.id, entry.computer, entry.scope, entry.state.rawValue, encode(entry)])
     }

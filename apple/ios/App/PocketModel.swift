@@ -35,8 +35,9 @@ final class PocketModel: ObservableObject {
     @Published var tab = 0
     @Published var openCapture = false
     @Published var openNote: Int?
-    @Published var attachmentInputs: [JSON] = []
-    @Published var attachmentNames: [String] = []
+    @Published var attachmentDraft = AttachmentDraft()
+    var attachmentInputs: [JSON] { attachmentDraft.items.map(\.input) }
+    var acceptedAttachments: [String: Set<String>] = [:]
     @Published var edit: MessageEdit?
     var store: PocketStore?
     var connection: WireConnection?
@@ -141,7 +142,7 @@ final class PocketModel: ObservableObject {
         computer = next; selected = nil; timeline = Timeline(); assistant = AssistantState(); access = [:]; devices = []
         edit = nil; liveTurns = []; bufferedEvents = []; historyLoading = false
         draft = ""; draftRevision = 0; assistantDraft = ""; assistantDraftRevision = 0
-        attachmentInputs = []; attachmentNames = []
+        attachmentDraft = AttachmentDraft()
         UserDefaults.standard.set(next.id, forKey: "selected-computer")
         if let store {
             chats = try await store.get([Chat].self, bucket: "chats", key: next.id) ?? []
@@ -176,7 +177,7 @@ final class PocketModel: ObservableObject {
             await saveDrafts(); await stopConnection(); selection &+= 1
             computer = nil; chats = []; selected = nil; timeline = Timeline(); assistant = AssistantState(); devices = []
             edit = nil; draft = ""; assistantDraft = ""; outbox = []; capabilities = []; liveTurns = []
-            attachmentInputs = []; attachmentNames = []; historyLoading = false
+            attachmentDraft = AttachmentDraft(); historyLoading = false
             if let next = remaining.first { try await chooseComputer(next) }
         }
     }

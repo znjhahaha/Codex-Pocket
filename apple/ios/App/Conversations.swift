@@ -27,12 +27,11 @@ extension PocketModel {
         defer { if ticket == selection { restoringDraftScope = nil } }
         liveTurns = []; bufferedEvents = []
         pendingSettings = false
-        attachmentInputs = []; attachmentNames = []; historyError = nil
+        attachmentDraft = AttachmentDraft(); historyError = nil
         if let store {
             let cached = try await store.get(Timeline.self, bucket: "timeline", key: chat.id)
             let savedSettings = try await store.get(SendSettings.self, bucket: "settings", key: chat.id) ?? SendSettings()
-            let inputs = try await store.get([JSON].self, bucket: "attachments", key: chat.id) ?? []
-            let names = try await store.get([String].self, bucket: "attachmentNames", key: chat.id) ?? []
+            let savedAttachments = try await store.readAttachmentDraft(scope: chat.id)
             let saved = try await store.get(JSON.self, bucket: "edit", key: chat.id)
             let savedDraft = try await store.readDraft(scope: chat.id)
             guard ticket == selection else { return }
@@ -46,7 +45,9 @@ extension PocketModel {
                 }
             }
             publishDraft(savedDraft, ticket: draftTicket); settings = savedSettings
-            attachmentInputs = inputs; attachmentNames = names
+            publishAttachments(savedAttachments, scope: chat.id)
+            if attachmentDraft != savedAttachments { try await store.saveAttachmentDraft(attachmentDraft, scope: chat.id) }
+            guard ticket == selection else { return }
             if let saved, !saved.isNull {
                 let item = TimelineItem(turnID: saved["turnId"].string, raw: saved["item"])
                 edit = MessageEdit(item: item, text: saved["text"].string, preparation: saved["preparation"], reverted: saved["reverted"].bool, scope: chat.id,
@@ -182,7 +183,7 @@ extension PocketModel {
         guard let store else { return }
         let chat: Chat? = selected.flatMap { restoringDraftScope == $0.id ? nil : $0 }
         let text = draft, revision = draftRevision, savedSettings = settings
-        let inputs = attachmentInputs, names = attachmentNames
+        let attachments = attachmentDraft
         let assistantText = assistantDraft, assistantRevision = assistantDraftRevision
         let savedAssistantScope = assistant.known && restoringAssistantDraftScope != assistantScope ? assistantScope : nil
         let savedEdit = edit.map { ($0.scope, editRecord($0)) }
@@ -190,8 +191,7 @@ extension PocketModel {
             if let chat {
                 try await store.saveDraft(text, scope: chat.id, revision: revision)
                 try await store.put(savedSettings, bucket: "settings", key: chat.id)
-                try await store.put(inputs, bucket: "attachments", key: chat.id)
-                try await store.put(names, bucket: "attachmentNames", key: chat.id)
+                try await store.saveAttachmentDraft(attachments, scope: chat.id)
             }
             if let savedAssistantScope { try await store.saveDraft(assistantText, scope: savedAssistantScope, revision: assistantRevision) }
             if let savedEdit { try await store.saveEdit(savedEdit.1, scope: savedEdit.0) }

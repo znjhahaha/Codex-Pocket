@@ -141,6 +141,8 @@ struct StashEditorView: View {
     @State private var remindDate = Date().addingTimeInterval(3600)
     @State private var preview: URL?
     @State private var editingMarkdown = false
+    @State private var sharing = false
+    @State private var shareText = ""
     @StateObject private var audio = NoteAudio()
     @StateObject private var dictation = StashDictation()
     @State private var insertion: StashInsertionAnchor?
@@ -197,22 +199,7 @@ struct StashEditorView: View {
         }.background(PColor.background).navigationTitle(note?.title ?? "灵感").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Menu {
-                        Button("附加图片或文件", systemImage: "paperclip") { importing = true }
-                        Button(audio.recording ? "完成录音" : "录音", systemImage: "mic") { if audio.recording { finishRecording() } else { dictation.stop(); model.run("record") { try await audio.start() } } }.disabled(audio.starting || savingRecordings)
-                        Button(dictation.listening ? "停止语音转文字" : "语音转文字", systemImage: "waveform") {
-                            if dictation.listening || dictation.starting { dictation.stop() }
-                            else { Task { await dictation.start { words in insertDictation(words) } } }
-                        }.disabled(audio.recording || audio.starting)
-                        Button("添加待办", systemImage: "checklist") { bodyText += (bodyText.isEmpty ? "" : "\n") + "- [ ] "; focusSelection(NSRange(location: bodyText.utf16.count, length: 0)) }
-                        Button("提醒我", systemImage: "bell") { remindLine = nil; reminding = true }
-                        Button("交给助理", systemImage: "bubble.left") { saveTask?.cancel(); model.run { try await persist(); model.updateAssistantDraft("[Stash #\(noteID)]"); model.tab = 2 } }
-                        Button(editingMarkdown ? "阅读编辑" : "编辑 Markdown", systemImage: "textformat") {
-                            let offset = insertion?.inserting("", into: bodyText).utf16Offset ?? bodyText.utf16.count
-                            editingMarkdown.toggle(); focusSelection(NSRange(location: offset, length: 0))
-                        }
-                        ShareLink(item: bodyText) { Label("分享文字", systemImage: "square.and.arrow.up") }
-                    } label: { Image(systemName: "ellipsis") }.accessibilityLabel("灵感工具")
+                    PocketActionMenu(title: "灵感工具", identifier: "stash-editor-menu", actions: menuActions).frame(width: 44, height: 44)
                 }
             }
             .task {
@@ -252,6 +239,28 @@ struct StashEditorView: View {
                 reminding = false
             } }.buttonStyle(PocketButtonStyle(primary: true)) }.padding().navigationTitle("提醒我").navigationBarTitleDisplayMode(.inline) } }
             .quickLookPreview($preview)
+            .sheet(isPresented: $sharing) { PocketTextShare(text: shareText) }
+    }
+    private var menuActions: [PocketMenuAction] {
+        [
+            PocketMenuAction("附加图片或文件", icon: "paperclip") { importing = true },
+            PocketMenuAction(audio.recording ? "完成录音" : "录音", icon: "mic", enabled: !audio.starting && !savingRecordings) {
+                if audio.recording { finishRecording() }
+                else { dictation.stop(); model.run("record") { try await audio.start() } }
+            },
+            PocketMenuAction(dictation.listening ? "停止语音转文字" : "语音转文字", icon: "waveform", enabled: !audio.recording && !audio.starting) {
+                if dictation.listening || dictation.starting { dictation.stop() }
+                else { Task { await dictation.start { words in insertDictation(words) } } }
+            },
+            PocketMenuAction("添加待办", icon: "checklist") { bodyText += (bodyText.isEmpty ? "" : "\n") + "- [ ] "; focusSelection(NSRange(location: bodyText.utf16.count, length: 0)) },
+            PocketMenuAction("提醒我", icon: "bell") { remindLine = nil; reminding = true },
+            PocketMenuAction("交给助理", icon: "bubble.left") { saveTask?.cancel(); model.run { try await persist(); model.updateAssistantDraft("[Stash #\(noteID)]"); model.tab = 2 } },
+            PocketMenuAction(editingMarkdown ? "阅读编辑" : "编辑 Markdown", icon: "textformat") {
+                let offset = insertion?.inserting("", into: bodyText).utf16Offset ?? bodyText.utf16.count
+                editingMarkdown.toggle(); focusSelection(NSRange(location: offset, length: 0))
+            },
+            PocketMenuAction("分享文字", icon: "square.and.arrow.up") { shareText = bodyText; sharing = true }
+        ]
     }
     private func fieldInput(_ field: StashEditorField, placeholder: String) -> some View {
         StashTextInput(text: field.text, placeholder: placeholder, fieldID: field.id, focus: inputFocus,

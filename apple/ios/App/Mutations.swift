@@ -3,10 +3,10 @@ import PocketCore
 
 extension PocketModel {
     @discardableResult
-    func mutate(_ action: WireAction, scope: String, draft: String = "", id: String = UUID().uuidString, draftRevision: UInt64? = nil) async throws -> JSON {
+    func mutate(_ action: WireAction, scope: String, draft: String = "", id: String = UUID().uuidString, draftRevision: UInt64? = nil, attachmentIDs: Set<String>? = nil) async throws -> JSON {
         guard online, let computer, let store else { throw PocketError.unavailable("连接电脑后可继续，输入已保留。") }
         if let blocking = try await store.outbox(computer: computer.id).first(where: { $0.state.unresolved && ($0.scope == scope || $0.scope == "global") }) { throw PocketError.uncertain(blocking.id) }
-        let entry = OutboxEntry(computer: computer.id, scope: scope, action: action, draft: draft, id: id, draftRevision: draftRevision)
+        let entry = OutboxEntry(computer: computer.id, scope: scope, action: action, draft: draft, id: id, draftRevision: draftRevision, attachmentIDs: attachmentIDs)
         try await store.enqueue(entry); try await refreshOutbox()
         return try await dispatch(id)
     }
@@ -67,14 +67,16 @@ extension PocketModel {
         }
         guard generation == link, self.computer?.id == computer.id else { throw PocketError.staleConnection }
         try await refreshOutbox()
-        for entry in outbox where entry.state == .accepted && entry.draftRevision != nil { try await acknowledgeDraft(entry) }
+        for entry in outbox where entry.state == .accepted && (entry.draftRevision != nil || entry.attachmentIDs != nil) { try await acknowledgeDraft(entry) }
         if edit != nil { try await reconcileEdit() }
     }
     func acknowledgeDraft(_ entry: OutboxEntry) async throws {
-        guard !entry.draft.isEmpty, let store else { return }
+        guard let store else { return }
         // Publish the receipt fence before suspending: a read already returning from SQLite must
         // not restore the accepted text while its cleanup waits for the store actor.
-        if let revision = entry.draftRevision { admitDraftReceipt(scope: entry.scope, nextRevision: revision &+ 1) }
+        if !entry.draft.isEmpty, let revision = entry.draftRevision { admitDraftReceipt(scope: entry.scope, nextRevision: revision &+ 1) }
+        try await acknowledgeAttachments(entry)
+        guard !entry.draft.isEmpty else { return }
         if let next = try await store.consumeDraft(scope: entry.scope, sent: entry.draft, revision: entry.draftRevision) {
             admitDraftReceipt(scope: entry.scope, nextRevision: next)
         }
@@ -88,20 +90,19 @@ extension PocketModel {
     }
     func send(steer: Bool = false) async throws {
         guard let selected else { return }
-        let ticket = selection, text = draft, attachments = attachmentInputs, sendSettings = settings, sentRevision = draftRevision
+        let ticket = selection, text = draft, attachments = attachmentDraft, sendSettings = settings, sentRevision = draftRevision
         let chat = try await requireAccess(selected)
         guard selection == ticket else { throw PocketError.staleConnection }
         let model = models.first { $0.id == settings.model }
         if settings.plan && settings.model == nil { throw PocketError.unavailable("请先选择 Plan 使用的模型。") }
         if settings.fast && (model?.fast != true || selectedRuntime?.field("serviceTier", method: "thread/settings/update") != true) { throw PocketError.unavailable("当前模型或运行端尚未提供 Fast。") }
-        let action = try Payloads.send(chat: chat, text: StashText.wire(text, notes: notes), input: attachments, activeTurn: timeline.activeTurn, steer: steer, settings: sendSettings, clientID: UUID().uuidString)
+        let action = try Payloads.send(chat: chat, text: StashText.wire(text, notes: notes), input: attachments.items.map(\.input), activeTurn: timeline.activeTurn, steer: steer, settings: sendSettings, clientID: UUID().uuidString)
         guard supports(action.params["method"].string) else { throw PocketError.unavailable("电脑端暂不支持这次发送方式。") }
         await saveDrafts()
-        let reply = try await mutate(action, scope: chat.id, draft: text, draftRevision: sentRevision)
+        let reply = try await mutate(action, scope: chat.id, draft: text, draftRevision: sentRevision, attachmentIDs: Set(attachments.items.map(\.id)))
         if self.selected?.id == chat.id {
             if settings == sendSettings { pendingSettings = false }
             if draft == text, draftRevision == sentRevision { updateDraft("") }
-            if attachmentInputs == attachments { attachmentInputs = []; attachmentNames = [] }
             let turn = reply["turn"]["id"].optionalString ?? reply["turnId"].optionalString
             if let turn, !timeline.completedTurns.contains(turn), timeline.activeTurn == nil { timeline.activeTurn = turn }
             await saveDrafts(); try await loadHistory(); try await loadQueue()
@@ -157,17 +158,17 @@ extension PocketModel {
         let data = try Data(contentsOf: url)
         guard data.count <= 20 * 1024 * 1024 else { throw PocketError.unavailable("附件请控制在 20 MB 内。") }
         let ext = url.pathExtension.lowercased()
+        let input: JSON
         if ["txt", "md", "swift", "rs", "kt", "json", "log", "csv", "patch", "diff"].contains(ext), let text = String(data: data, encoding: .utf8) {
-            attachmentInputs.append(["type": "text", "text": .string("附件：\(url.lastPathComponent)\n\n\(text)")])
+            input = ["type": "text", "text": .string("附件：\(url.lastPathComponent)\n\n\(text)")]
         } else {
             let mime: String
             switch ext { case "png": mime = "image/png"; case "jpg", "jpeg": mime = "image/jpeg"; case "webp": mime = "image/webp"; case "gif": mime = "image/gif"; default: throw PocketError.unavailable("对话可附加图片和文本文件，其他文档可先存到灵感。") }
             let result = try await mutate(WireAction("attachment/upload", ["name": .string(url.lastPathComponent), "mime": .string(mime), "base64": .string(data.base64EncodedString())]), scope: "upload:" + UUID().uuidString)
             guard !result["attachmentId"].string.isEmpty else { throw PocketError.protocolFailure("attachment_id") }
-            guard selected?.id == chat.id else { throw PocketError.staleConnection }
-            attachmentInputs.append(["type": "pocketImage", "attachmentId": result["attachmentId"]])
+            input = ["type": "pocketImage", "attachmentId": result["attachmentId"]]
         }
-        attachmentNames.append(url.lastPathComponent); await saveDrafts()
+        try await keepAttachment(DraftAttachment(input: input, name: url.lastPathComponent), scope: chat.id)
     }
     func prepareEdit(_ item: TimelineItem) async throws {
         guard edit == nil else { throw PocketError.unavailable("请先完成或取消当前编辑。") }

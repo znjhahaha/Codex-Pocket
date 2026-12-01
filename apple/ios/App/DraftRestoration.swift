@@ -2,6 +2,46 @@ import Foundation
 import PocketCore
 
 extension PocketModel {
+    func publishAttachments(_ snapshot: AttachmentDraft, scope: String) {
+        guard selected?.id == scope else { return }
+        var restored = snapshot
+        restored.consume(acceptedAttachments[scope] ?? [])
+        // Imports completed while the cached draft was loading are new choices.
+        let existing = Set(restored.items.map(\.id))
+        let added = attachmentDraft.items.filter { !existing.contains($0.id) && !restored.consumed.contains($0.id) }
+        if !added.isEmpty {
+            restored.items += added
+            restored.revision = max(restored.revision, attachmentDraft.revision) &+ 1
+        }
+        attachmentDraft = restored
+    }
+    func acknowledgeAttachments(_ entry: OutboxEntry) async throws {
+        guard let ids = entry.attachmentIDs, !ids.isEmpty, let store else { return }
+        // Fence publication before awaiting SQLite, just as for text drafts.
+        acceptedAttachments[entry.scope, default: []].formUnion(ids)
+        if computer?.id == entry.computer, selected?.id == entry.scope { attachmentDraft.consume(ids) }
+        try await store.consumeAttachments(scope: entry.scope, ids: ids)
+    }
+    func removeAttachment(_ id: String) {
+        guard let scope = selected?.id, let store else { return }
+        acceptedAttachments[scope, default: []].insert(id)
+        attachmentDraft.items.removeAll { $0.id == id }; attachmentDraft.revision &+= 1
+        Task {
+            do { try await store.consumeAttachments(scope: scope, ids: [id]) }
+            catch { storageError = Self.friendly(error) }
+        }
+    }
+    func keepAttachment(_ item: DraftAttachment, scope: String) async throws {
+        guard let store else { throw PocketError.storage("not_initialized") }
+        // Persist by identity even while the full draft is being restored or
+        // after its page has closed. Text restoration must not swallow imports.
+        if selected?.id == scope { attachmentDraft.items.append(item); attachmentDraft.revision &+= 1 }
+        let saved = try await store.insertAttachment(item, scope: scope)
+        if selected?.id == scope {
+            attachmentDraft.revision = max(attachmentDraft.revision, saved.revision)
+            await saveDrafts()
+        }
+    }
     struct DraftRestoreTicket {
         var scope: String
         var assistant: Bool

@@ -42,8 +42,12 @@ final class StashEditingUITests: XCTestCase {
         let prose = app.textViews["stash-editor-prose:0"]
         expect(prose, value: "alpha omega")
         prose.tap()
-        app.typeKey(.rightArrow, modifierFlags: .command)
+        // The recorded simulator event left Command-Right at the start of this
+        // paragraph. Plain cursor keys establish the actual insertion position.
+        for _ in 0..<11 { app.typeKey(.rightArrow, modifierFlags: []) }
         for _ in 0..<5 { app.typeKey(.leftArrow, modifierFlags: []) }
+        app.typeText("|"); expect(prose, value: "alpha |omega")
+        app.typeText(XCUIKeyboardKey.delete.rawValue)
         app.typeText("\n")
         expect(prose, value: "alpha \nomega")
         // No tap: typing must stay after the new newline, before the old suffix.

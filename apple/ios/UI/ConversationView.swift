@@ -65,15 +65,14 @@ struct ConversationView: View {
     }
     private var composer: some View {
         VStack(spacing: 8) {
-            if !model.attachmentNames.isEmpty {
+            if !model.attachmentDraft.items.isEmpty {
                 ScrollView(.horizontal) {
                     HStack {
-                        ForEach(Array(model.attachmentNames.enumerated()), id: \.offset) { index, name in
+                        ForEach(model.attachmentDraft.items) { attachment in
                             Button {
-                                model.attachmentNames.remove(at: index)
-                                model.attachmentInputs.remove(at: index)
+                                model.removeAttachment(attachment.id)
                             } label: {
-                                Label(name, systemImage: "xmark.circle")
+                                Label(attachment.name, systemImage: "xmark.circle")
                                     .font(.caption).padding(8).background(PColor.fill, in: Capsule())
                             }
                         }

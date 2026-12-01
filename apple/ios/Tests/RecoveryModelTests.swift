@@ -3,6 +3,46 @@ import XCTest
 @testable import CodexPocket
 
 final class RecoveryModelTests: XCTestCase {
+    @MainActor func testImportedAttachmentSurvivesAbandonedRestorationAndOfflineReopen() async throws {
+        let (model, store) = try fixture(), scope = model.selected!.id
+        let sent = DraftAttachment(id: "sent", input: ["type": "pocketImage", "attachmentId": "remote"], name: "photo.png")
+        let imported = DraftAttachment(id: "imported", input: sent.input, name: sent.name)
+        try await store.saveAttachmentDraft(AttachmentDraft(items: [sent], revision: 8), scope: scope)
+        _ = model.beginDraftRestoration(scope: scope)
+        try await model.acknowledgeDraft(OutboxEntry(computer: "c", scope: scope, action: WireAction("codex/request"), attachmentIDs: [sent.id]))
+        try await model.keepAttachment(imported, scope: scope)
+        await model.closeChat()
+        model.attachmentDraft = AttachmentDraft()
+        // No publishAttachments or network reconciliation before reopening.
+        let restored = try await store.readAttachmentDraft(scope: scope)
+        XCTAssertEqual(restored.items, [imported]); XCTAssertTrue(restored.consumed.contains(sent.id))
+    }
+    @MainActor func testImageOnlyReceiptClearsOnlySentAttachmentAndFencesStaleRestore() async throws {
+        let (model, store) = try fixture(), scope = model.selected!.id
+        let sent = DraftAttachment(id: "sent", input: ["type": "pocketImage", "attachmentId": "remote"], name: "photo.png")
+        let added = DraftAttachment(id: "added", input: sent.input, name: sent.name)
+        let before = AttachmentDraft(items: [sent], revision: 4)
+        try await store.saveAttachmentDraft(before, scope: scope)
+        // The store read has returned, but its old snapshot is not yet published.
+        model.attachmentDraft = AttachmentDraft(items: [added], revision: 1)
+        let entry = OutboxEntry(computer: "c", scope: scope, action: WireAction("codex/request"), attachmentIDs: [sent.id])
+        try await model.acknowledgeDraft(entry)
+        model.publishAttachments(before, scope: scope)
+        XCTAssertEqual(model.attachmentDraft.items, [added])
+        await model.saveDrafts()
+        let saved = try await store.readAttachmentDraft(scope: scope)
+        XCTAssertEqual(saved.items, [added]); XCTAssertTrue(saved.consumed.contains(sent.id))
+    }
+    @MainActor func testReceiptForAnotherConversationDoesNotRemoveCurrentAttachments() async throws {
+        let (model, store) = try fixture()
+        let current = DraftAttachment(id: "current", input: ["type": "text", "text": "file contents"], name: "file.txt")
+        model.attachmentDraft = AttachmentDraft(items: [current], revision: 2)
+        let other = OutboxEntry(computer: "c", scope: "other", action: WireAction("codex/request"), attachmentIDs: [current.id])
+        try await model.acknowledgeDraft(other)
+        XCTAssertEqual(model.attachmentDraft.items, [current])
+        let receipt = try await store.readAttachmentDraft(scope: "other")
+        XCTAssertTrue(receipt.items.isEmpty); XCTAssertEqual(receipt.consumed, [current.id])
+    }
     @MainActor func testReceiptBetweenAtomicReadAndPublicationCannotResurrectSentDraft() async throws {
         let (model, store) = try fixture()
         let scope = model.selected!.id
