@@ -38,6 +38,24 @@ final class NativeChromeUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Glass keeps this idea"].firstMatch.waitForExistence(timeout: 5))
     }
 
+    func testLargeTextAndReducedEffectsKeepControlsReachable() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-testing", "--ui-fixture", "settings", "--large-text-reduced-effects", "-appearance", "light", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        XCTAssertTrue(app.navigationBars["设置"].waitForExistence(timeout: 10))
+        capture("glass-06-accessible-settings", app)
+        let tutorial = app.staticTexts["使用教程"]
+        for _ in 0..<10 { if tutorial.isHittable { break }; app.swipeUp() }
+        XCTAssertTrue(tutorial.isHittable); tutorial.tap()
+        XCTAssertTrue(app.staticTexts["把电脑带在身边"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["继续"].isHittable)
+        capture("glass-07-accessible-tutorial", app)
+        app.buttons["关闭"].tap()
+        app.tabBars.buttons["灵感"].tap()
+        XCTAssertTrue(app.textFields["stash-quick-input"].waitForExistence(timeout: 5))
+        capture("glass-08-accessible-floating-bar", app)
+    }
+
     private func launch(_ appearance: String) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["--ui-testing", "--ui-fixture", "home", "-appearance", appearance, "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]

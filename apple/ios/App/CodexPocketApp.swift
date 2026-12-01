@@ -10,6 +10,7 @@ struct CodexPocketApp: App {
     var body: some Scene {
         WindowGroup {
             PocketRoot().environmentObject(model)
+                .pocketAccessibilityFixture()
                 .preferredColorScheme(appearance == "light" ? .light : appearance == "dark" ? .dark : nil)
                 .task { delegate.model = model; await model.initialize(); delegate.flushPending() }
                 .onChange(of: model.initialized) { _, ready in if ready { delegate.flushPending() } }
