@@ -1834,8 +1834,21 @@ impl<R: RuntimeIo + Clone> Worker<R> {
                     self.revalidate_project_paths(std::slice::from_ref(&root))?;
                 }
                 self.executor.clone().validate_directory(&root,writes)?;
-                let zone=zone_rules(spec["zone"]["name"].as_str().unwrap_or("Asia/Shanghai"),at)?;
-                let updated=ScheduleSpec {kind:serde_json::from_value(spec["kind"].clone())?,zone,prompt:text(spec,"prompt")?.into(),directory:root,writes};
+                let kind: ScheduleKind = serde_json::from_value(spec["kind"].clone())?;
+                let zone_name = spec["zone"]["name"].as_str().unwrap_or("Asia/Shanghai");
+                let zone = if let Some(original) = existing.as_ref().filter(|original| {
+                    matches!(&kind, ScheduleKind::Once { .. })
+                        && original.spec.kind == kind
+                        && spec["zone"]["name"].as_str() == Some(original.spec.zone.name.as_str())
+                }) {
+                    // A metadata edit keeps the original instant and its host-authored rules,
+                    // even after that instant falls outside newly generated rule coverage.
+                    // Changed dates, zones and recurring schedules still use current host rules.
+                    original.spec.zone.clone()
+                } else {
+                    zone_rules(zone_name, at)?
+                };
+                let updated=ScheduleSpec {kind,zone,prompt:text(spec,"prompt")?.into(),directory:root,writes};
                 if let Some(existing)=existing {
                     self.service.update_schedule(&r.id,&existing.id,updated,p["missedPolicy"].as_str().unwrap_or(&existing.missed_policy),at)?;
                 } else {

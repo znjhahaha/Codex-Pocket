@@ -4,6 +4,32 @@
 
 This is a source checkpoint for the coordinator's next Apple CI batch. The prior Assistant checkpoint was adopted and pushed by the coordinator. The new folder/expired-schedule continuation below has not been compiled or executed on this Windows host. The coordinator owns `IMPLEMENTATION-REPORT.md`; this scoped record supplies its Assistant changes without replacing those edits.
 
+## Rust retained one-shot repair: validated handoff
+
+The iPhone source continuation was adopted as `52f224c`. Its adjacent broker fix is now ready in these four files:
+
+```text
+crates/agent/src/assistant_product.rs
+crates/agent/src/assistant_product/tests.rs
+crates/agent/src/assistant_product/tests/schedule_edits.rs
+apple/ios/ASSISTANT-CHECKPOINT.md
+```
+
+The worker retains a schedule's existing host-authored zone rules only when an update keeps its `Once.at_ms` exactly and supplies the identical timezone name. It continues to derive directory/write scope from the original schedule and revalidate the project before updating. `AssistantService.update_schedule` still validates the entire spec and authority, persists the edit, and computes `next_ms` as `None` for the completed one-shot. Client-supplied zone coverage is ignored.
+
+Retaining the original rules is the narrower contract than recomputing around an old timestamp: a fixed instant needs no new civil-time resolution, and its stored rules already validate that instant. Widening generated coverage for all edits would also admit newly selected old dates. Changed instants, timezone names (including equivalent aliases), recurring kinds and new schedules therefore continue to use current host-generated coverage. A missing/malformed name cannot activate retention even when the stored name is the default.
+
+The first product-worker regression reproduced `Invalid one-shot time` before the fix. After the correction, the following command passed **22 tests, 0 failed**, including five new regressions:
+
+```powershell
+$env:CARGO_TARGET_DIR='E:\cp-build\apple-port-client'
+cargo test -p pocket-agent --lib schedule -- --nocapture
+```
+
+The new cases create and execute a real persisted schedule through the product Actor using the existing fake native RuntimeIo, complete its task, advance 450 days beyond its original coverage, then edit it under both `skip` and `run_once`. They check exact timestamp/zone/directory/writes, updated prompt/policy, `next_ms: null`, unchanged task/run history, duplicate command receipts, worker restart and no extra `turn/start`. Negative cases cover changed old timestamp, changed/unknown/equivalent timezone names, new schedules with old dates, missing/malformed default-zone names, widened writes and revoked project authority. An injected phone directory cannot replace the existing root. Explicit future dates and recurring schedules read back freshly generated host rules.
+
+The same focused run passed existing DST gap/fold, coverage, offline-miss, failed-save, schedule receipt, source-permission, general-workspace and conversation-scope cases. Scoped diff checks passed. These are executed Rust product/service contracts with fake native execution; physical iPhone-to-host scheduling and the newly pushed Swift/UI batch still use the coordinator's CI/live acceptance gates. No commit or push was made by this owner, and no Swift UI files were changed during this Rust repair.
+
 ## Latest continuation: default folder and expired one-shots
 
 Settings now opens a native default-folder editor. It displays only the computer's existing `defaultFolder`, accepts an explicit Windows/POSIX absolute local path and forwards the user's exact text through `assistant/prepare` with `scopeId` and no `runtimeId`. It rejects relative/network/parent-traversal/control-character paths before dispatch. The host still owns filesystem existence, permissions, canonicalization and symlink checks. The existing per-conversation folder flow is unchanged.
@@ -12,7 +38,7 @@ Saving uses the existing durable Assistant journal and one write followed by a f
 
 An existing one-shot whose timestamp and timezone name were not changed now retains its exact integer `at_ms` and original zone rules when changing prompt or missed policy. It never substitutes the current time or reschedules itself. Explicit date/timezone changes still use the future-date validation; retained edits still validate the prompt and original write scope. The editor explains the retained time and has a keyboard dismissal action.
 
-**Broker dependency:** `assistant_product.rs` currently replaces every schedule update's zone with `zone_rules(name, now)`, whose coverage starts only 24 hours ago. `ScheduleSpec.validate` then rejects an older retained `at_ms`. The coordinator/Rust owner must retain the existing zone rules when an update keeps both its one-shot timestamp and zone name unchanged, and test that `next_ms` remains `None` with both missed policies. The iOS source preserves dates of any age, but older-than-coverage edits are not accepted by the current broker; no claim of end-to-end completion is made for that case. Recent expired one-shots remain within the current contract.
+The broker coverage dependency is resolved by the validated Rust repair above: unchanged old one-shots retain their original rules and remain unscheduled, while changed dates/zones continue through current coverage validation.
 
 Seven new core tests cover exact old/recent timestamp and zone preservation, explicit date/zone changes, prompt validation, remote path handling, one-write/read ordering, runtime adoption, unknown-write handling, and stale/foreign/mismatched readback. One app test covers preparation runtime adoption versus changed profile/host/generation. Three UI cases cover successful folder readback, mismatched folder readback and expired prompt/missed-policy editing, with five `.keepAlways` screenshots. An isolated `#if DEBUG` fixture extension requires both the existing explicit UI fixture and `--assistant-controls-fixture`; it adds no production data and leaves shared `DebugFixtures.swift` untouched. The fixture uses a six-hour-old one-shot within the current broker coverage and asserts that its timestamp, zone and writes stay exact.
 
@@ -68,7 +94,7 @@ Schedule timezone rules are recomputed by the host from `spec.zone.name` (`assis
 | Area | Remaining gap or unchecked behavior |
 | --- | --- |
 | Schedule creation | The broker create reply contains only acceptance/command ID, not the generated schedule ID. The list is refreshed, but creation is not verified against one exact returned ID. |
-| Past one-shot schedules | iOS preserves the exact old date for prompt/policy edits. Dates outside the broker's refreshed coverage require the Rust correction described above; no silent reschedule occurs. |
+| Past one-shot schedules | iOS preserves the exact old date for prompt/policy edits. The Rust correction passed both missed-policy, restart, no-replay and authority regressions; physical iPhone-to-host execution remains untested. |
 | Workspace permissions | Live source-generation changes, remote permission revocation between proof and broker execution, and another client editing a schedule require broker acceptance checks. The broker remains authoritative. |
 | Models | Published model/effort validation and settings readback are implemented; a real provider catalog and inherited-default changes still need execution. |
 | Task continuation | Attachments and artifact-version follow-up are absent. Continuation currently requires an online ready task read before entering its waiting outbox; offline task submission is not exposed. |
@@ -94,4 +120,4 @@ apple/ios/UITests/AssistantFlowUITests.swift
 apple/ios/ASSISTANT-CHECKPOINT.md
 ```
 
-The parent owns the next commit, CI run, retained-one-shot broker correction and integration into `IMPLEMENTATION-REPORT.md`/`ACCEPTANCE.md`. This owner stops edits at this checkpoint. No commit or push was made.
+The parent owns the next commit, CI run and integration into `IMPLEMENTATION-REPORT.md`/`ACCEPTANCE.md`. This owner stops edits at this checkpoint. No commit or push was made.

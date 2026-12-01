@@ -8,6 +8,8 @@ mod app_consent;
 mod effort;
 #[path = "tests/storage.rs"]
 mod storage_tests;
+#[path = "tests/schedule_edits.rs"]
+mod schedule_edits;
 
 #[tokio::test]
 async fn rc76_reply_style_and_catalog_rules_refresh_existing_native_conversation_after_reopen() {
