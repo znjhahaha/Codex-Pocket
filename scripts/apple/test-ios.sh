@@ -2,6 +2,11 @@
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$root"
+# Parse every app/extension/test source before the expensive native build. The
+# domain package is compiled below; this catches UI syntax errors immediately.
+sources=()
+while IFS= read -r -d '' source; do sources+=("$source"); done < <(find apple/ios -type f -name '*.swift' -print0)
+xcrun swiftc -frontend -parse -D DEBUG "${sources[@]}"
 swift test --package-path apple/Packages/PocketCore
 python3 scripts/apple/stage-linux-runtime.py
 bash scripts/apple/build-transport.sh

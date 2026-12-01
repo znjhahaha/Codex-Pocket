@@ -78,7 +78,7 @@ fn verified_codex_bundle(bundle:&Path,team:&str)->Result<CodexApp> {
     ensure!(info["CFBundleIdentifier"] == "com.openai.codex", "macos_codex_bundle_identity_mismatch");
     let executable = info["CFBundleExecutable"].as_str().filter(|s| !s.is_empty() && !s.contains(['/', '\\']) && *s != "." && *s != "..")
         .context("macos_codex_executable_invalid")?;
-    let requirement = format!("anchor apple generic and identifier \"com.openai.codex\" and certificate leaf[subject.OU] = \"{team}\"");
+    let requirement = format!("=anchor apple generic and identifier \"com.openai.codex\" and certificate leaf[subject.OU] = \"{team}\"");
     let status = Command::new("/usr/bin/codesign").args(["--verify", "--deep", "--strict", "-R", &requirement]).arg(&bundle)
         .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status()?;
     ensure!(status.success(), "macos_codex_signature_invalid");

@@ -22,7 +22,7 @@ cargo test --locked -p pocket-agent --lib broker::session_access::
 cargo test --locked -p pocket-agent --lib v02_push
 cargo test --locked -p pocket-agent --lib broker::desktop_control::
 cargo test --locked -p pocket-agent --lib managed_runtime::discovery::
-(cd desktop; npm ci --no-audit --no-fund; npm test; npm run build; cargo check --locked --workspace; cargo test --locked -p pocket-desktop-runtime --lib)
+(cd desktop; npm ci --no-audit --no-fund; npx --no-install playwright install chromium; npm test; npm run build; npx --no-install playwright test tests/macos-startup.spec.ts; cargo check --locked --workspace; cargo test --locked -p pocket-desktop-runtime --lib)
 xcrun swiftc -parse-as-library -target "$(uname -m)-apple-macos14.0" apple/macos/Login/main.swift -o "$CARGO_TARGET_DIR/macos-tools/pocket-login"
 xcrun swiftc -target "$(uname -m)-apple-macos14.0" apple/macos/LoginHelper/main.swift -o "$CARGO_TARGET_DIR/macos-tools/pocket-login-helper"
 xcrun swiftc -parse-as-library -target arm64-apple-macos14.0 apple/macos/Login/main.swift -o "$CARGO_TARGET_DIR/macos-tools/pocket-login-arm64"

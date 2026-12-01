@@ -80,7 +80,10 @@ struct CreateConversationView: View {
     @State private var project: String?
     @State private var projects: [JSON] = []
     @State private var mode = "desktop"
+    @State private var register = false
+    @State private var makeDirectory = false
     var available: [Runtime] { model.runtimes.filter { $0.online && $0.role != "managedHost" && $0.supports("thread/start") } }
+    var target: Runtime? { available.first { $0.id == runtime } }
     var body: some View {
         PocketPage {
             Text("开始一段新对话").font(.largeTitle.weight(.semibold)).padding(.top, 10)
@@ -97,22 +100,33 @@ struct CreateConversationView: View {
             }
             PSection("项目与目录") {
                 TextField("电脑上的工作目录（可选）", text: $cwd).textInputAutocapitalization(.never).autocorrectionDisabled().padding(16)
+                if let target, ProjectCreation.canRegister(target) {
+                    Toggle("登记为项目", isOn: $register).padding(.horizontal, 16).padding(.bottom, 12)
+                    if register, project == nil, target.supports("fs/createDirectory") {
+                        Toggle("同时创建这个目录", isOn: $makeDirectory).padding(.horizontal, 16).padding(.bottom, 12)
+                    }
+                }
                 ForEach(projects, id: \.["id"]) { item in
                     Button { project = item["id"].string; cwd = item["roots"].array.first?["path"].string ?? cwd } label: { PRow(title: item["name"].optionalString ?? item["id"].string, subtitle: item["roots"].array.first?["path"].string, icon: project == item["id"].string ? "checkmark.circle" : "folder", chevron: false) }
                 }
             }
             Button("创建对话") { model.run("create-chat") {
                 guard let target = available.first(where: { $0.id == runtime }) else { return }
-                try await model.createChat(runtime: target, cwd: cwd, project: project); dismiss()
-            } }.buttonStyle(PocketButtonStyle(primary: true)).disabled(runtime.isEmpty || model.busy.contains("create-chat"))
+                try await model.createChat(runtime: target, cwd: cwd, project: project, register: register, makeDirectory: register && makeDirectory); dismiss()
+            } }.buttonStyle(PocketButtonStyle(primary: true)).disabled(runtime.isEmpty || (register && cwd.isEmpty) || model.busy.contains("create-chat"))
         }.navigationTitle("新对话").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } } }
             .task { runtime = available.first?.id ?? "" }
             .task(id: runtime) {
-                projects = []; project = nil
-                if let target = available.first(where: { $0.id == runtime }), target.supports("project/list") {
-                    do { projects = try await model.projects(runtime: target) } catch { model.error = PocketModel.friendly(error) }
+                projects = []; project = nil; register = false; makeDirectory = false
+                let requested = runtime
+                if let target, target.supports("project/list"), target.field("projectId", method: "thread/start") {
+                    do { let loaded = try await model.projects(runtime: target); if runtime == requested, !Task.isCancelled { projects = loaded } }
+                    catch is CancellationError {} catch { model.error = PocketModel.friendly(error) }
                 }
+            }
+            .onChange(of: cwd) { _, value in
+                if let project, let chosen = projects.first(where: { $0["id"].string == project }), !ProjectCreation.contains(chosen, directory: value) { self.project = nil }
             }
     }
 }

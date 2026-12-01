@@ -16,7 +16,7 @@ fn bundle() -> Result<PathBuf> {
 fn verify_bundle(app:&Path)->Result<()> {
     let team=option_env!("POCKET_TEAM_ID").context("macos_publisher_not_configured")?;
     ensure!(team.len()==10 && team.bytes().all(|b|b.is_ascii_uppercase()||b.is_ascii_digit()),"macos_publisher_invalid");
-    let requirement=format!("anchor apple generic and identifier \"dev.codexpocket.desktop\" and certificate leaf[subject.OU] = \"{team}\"");
+    let requirement=format!("=anchor apple generic and identifier \"dev.codexpocket.desktop\" and certificate leaf[subject.OU] = \"{team}\"");
     let mut verify=Command::new("/usr/bin/codesign");
     verify.args(["--verify","--deep","--strict","-R",&requirement]).arg(app);
     process::run_bounded(verify,30)?;

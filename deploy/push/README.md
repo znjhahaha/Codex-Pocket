@@ -8,6 +8,9 @@ Existing Huawei clients keep using `{deviceId, token}`. iOS registers
 Development APNs uses sandbox; TestFlight and App Store use production. Token
 rotation replaces the registration. A notification opens the app, which resolves
 the event over its paired encrypted connection; it is never execution authority.
+APNs includes the opaque pairing `deviceId` with `eventId`, so a phone paired
+with several computers resolves the event on its originating computer. These
+IDs contain no conversation content and do not replace connection authentication.
 
 Configure `POCKET_PUSH_SECRET` and `POCKET_PUSH_STATE` as before. Configure either
 or both providers:

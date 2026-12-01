@@ -47,6 +47,14 @@ jobs:
         run: |
           cargo test --locked -p pocket-agent push::tests --lib
           cargo test --locked -p pocket-agent v02_push --lib
+      - name: Preserve Mac management screenshots
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: macos-management-screenshots
+          path: .local/v06-desktop-ui/**/*.png
+          if-no-files-found: ignore
+          retention-days: 7
   iphone:
     runs-on: macos-15
     timeout-minutes: 60

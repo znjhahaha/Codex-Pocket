@@ -10,9 +10,9 @@ export function validRegistration(value) {
   return provider === 'apns' && /^[a-f0-9]{64,200}$/i.test(value.token) && value.token.length % 2 === 0 && ['sandbox','production'].includes(value.environment);
 }
 
-export function apnsPayload(eventId) {
-  if (!validUuid(eventId)) throw new Error('invalid_payload');
-  return {aps:{alert:{title:'Codex Pocket',body:'任务有新进展，打开查看'},sound:'default'},eventId};
+export function apnsPayload(eventId,deviceId) {
+  if (!validUuid(eventId) || !validUuid(deviceId)) throw new Error('invalid_payload');
+  return {aps:{alert:{title:'Codex Pocket',body:'任务有新进展，打开查看'},sound:'default'},eventId,deviceId};
 }
 
 // Each submission is sent once. An HTTP error or lost acknowledgement is left
@@ -58,7 +58,7 @@ export function apnsSender({keyId,teamId,privateKey,topic,request=apnsRequest,no
   };
   return async(token,eventId,registration)=>{
     if(!validRegistration({token,provider:'apns',environment:registration?.environment}))throw new Error('invalid_apns_registration');
-    const payload=JSON.stringify(apnsPayload(eventId));
+    const payload=JSON.stringify(apnsPayload(eventId,registration.deviceId));
     const origin=registration.environment==='sandbox'?'https://api.sandbox.push.apple.com':'https://api.push.apple.com';
     try {
       const status=await request(origin,{':method':'POST',':path':`/3/device/${token}`,authorization:authorization(),'apns-topic':topic,'apns-push-type':'alert','apns-priority':'10','apns-expiration':String(Math.floor(now()/1000)+3600),'apns-id':eventId,'content-type':'application/json'},payload);

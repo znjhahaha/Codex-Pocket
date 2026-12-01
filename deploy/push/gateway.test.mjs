@@ -17,6 +17,7 @@ test('APNs registration persists provider and environment through restart and ro
   assert.equal((await gateway.post('/send',{deviceId,eventId})).status,202);
   assert.equal(calls[0].registration.provider,'apns');
   assert.equal(calls[0].registration.environment,'sandbox');
+  assert.equal(calls[0].registration.deviceId,deviceId);
   for(const invalid of [{...registration,environment:'development'},{...registration,token:'not-hex'},{...registration,provider:'other'},{...registration,provider:'huawei'}]) {
     assert.equal((await gateway.post('/register',invalid)).status,400);
   }

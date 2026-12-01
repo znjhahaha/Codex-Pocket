@@ -21,7 +21,7 @@ mounted=1
 app="$mount/ChatGPT.app"
 test -d "$app"
 codesign --display --verbose=4 "$app" 2> "$out/codesign.txt"
-codesign --verify --deep --strict -R 'anchor apple generic and identifier "com.openai.codex" and certificate leaf[subject.OU] = "2DC432GLL2"' "$app" 2> "$out/signature-verification.txt"
+codesign --verify --deep --strict -R '=anchor apple generic and identifier "com.openai.codex" and certificate leaf[subject.OU] = "2DC432GLL2"' "$app" 2> "$out/signature-verification.txt"
 plutil -convert json -o "$out/Info.json" "$app/Contents/Info.plist"
 cli="$app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex"
 test -f "$cli"

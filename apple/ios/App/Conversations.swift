@@ -190,23 +190,32 @@ extension PocketModel {
             if let savedEdit { try await store.saveEdit(savedEdit.1, scope: savedEdit.0) }
         } catch { storageError = Self.friendly(error) }
     }
-    func createChat(runtime: Runtime, cwd: String, project: String?) async throws {
-        var params: JSON = [:]
-        if !cwd.isEmpty { params["cwd"] = .string(cwd) }
-        if let project { params["projectId"] = .string(project) }
-        let result = try await mutate(Payloads.native(runtime: runtime.id, method: "thread/start", params: params), scope: "global")
-        let id = result["thread"]["id"].string
-        guard !id.isEmpty else { throw PocketError.protocolFailure("thread_start") }
-        let verified = try await native("thread/read", ["threadId": .string(id), "includeTurns": false], runtime: runtime.id)
-        guard verified["thread"]["id"].string == id, project == nil || verified["thread"]["projectId"].string == project else { throw PocketError.protocolFailure("thread_readback") }
-        let chat = Chat(key: ThreadKey(computer: computer!.id, store: runtime.storeID, thread: id), runtimeID: runtime.id, raw: verified["thread"])
+    func createChat(runtime: Runtime, cwd: String, project: String?, register: Bool = false, makeDirectory: Bool = false) async throws {
+        guard let owner = computer?.id else { throw PocketError.staleConnection }
+        let ticket = generation
+        func check() throws {
+            try Task.checkCancellation()
+            guard generation == ticket, computer?.id == owner else { throw PocketError.staleConnection }
+        }
+        let thread = try await ProjectCreation.create(runtime: runtime, directory: cwd, project: project, register: register, makeDirectory: makeDirectory,
+            read: { method, params in
+                try check(); let value = try await self.native(method, params, runtime: runtime.id); try check(); return value
+            }, write: { method, params in
+                try check(); let value = try await self.mutate(Payloads.native(runtime: runtime.id, method: method, params: params), scope: "global"); try check(); return value
+            })
+        try check()
+        let chat = Chat(key: ThreadKey(computer: owner, store: runtime.storeID, thread: thread["id"].string), runtimeID: runtime.id, raw: thread)
         chats.insert(chat, at: 0); try await open(chat)
     }
     func projects(runtime: Runtime) async throws -> [JSON] {
+        let ticket = generation, owner = computer?.id
         var all: [JSON] = [], cursor: JSON = .null, seen: Set<JSON> = []
         repeat {
+            try Task.checkCancellation()
+            guard ticket == generation, owner == computer?.id else { throw PocketError.staleConnection }
             var params: JSON = ["limit": 100]; if !cursor.isNull { params["cursor"] = cursor }
             let value = try await native("project/list", params, runtime: runtime.id)
+            guard ticket == generation, owner == computer?.id else { throw PocketError.staleConnection }
             all += value["data"].array; cursor = value["nextCursor"]
             if !cursor.isNull, !seen.insert(cursor).inserted { throw PocketError.protocolFailure("project_cursor") }
         } while !cursor.isNull

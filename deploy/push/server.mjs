@@ -166,7 +166,9 @@ export async function createGateway({ secret, state, send, now = Date.now }) {
       await persistSeen();
       // A concurrent revocation or token rotation wins while disk persistence is in flight.
       if (devices[body.deviceId] !== device || device.expires <= now()) return reply(404, { error: 'device_unavailable' });
-      await send(device.token, body.eventId, device);
+      // The pairing UUID lets an iPhone select the correct authenticated
+      // computer before resolving the event. No thread content leaves here.
+      await send(device.token, body.eventId, {...device,deviceId:body.deviceId});
       reservation.status = 'submitted';
       await persistSeen();
       return reply(202, { status: 'submitted' });
