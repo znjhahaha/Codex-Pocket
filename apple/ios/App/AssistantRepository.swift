@@ -11,7 +11,13 @@ extension PocketModel {
         if let conversation { params["conversationId"] = .string(conversation) }
         if older { guard !assistant.nextBefore.isNull else { return }; params["before"] = assistant.nextBefore }
         do {
-            let raw = try await read("assistant/read", params, timeout: 8_000)
+            let raw: JSON
+            #if DEBUG
+            if let fixture = assistantControlsFixtureSnapshot { raw = fixture }
+            else { raw = try await read("assistant/read", params, timeout: 8_000) }
+            #else
+            raw = try await read("assistant/read", params, timeout: 8_000)
+            #endif
             guard assistant.selectedConversation == conversation, computer?.id == owner, generation == link else { throw PocketError.staleConnection }
             assistant.read(raw, older: older); lastAssistantFailure = nil
             if let computer, let store { try await store.put(assistant, bucket: "assistant", key: computer.id) }

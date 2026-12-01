@@ -44,6 +44,22 @@ final class AssistantRecoveryTests: XCTestCase {
         XCTAssertTrue(entries.isEmpty)
     }
 
+    @MainActor func testFolderReadbackAllowsPreparedRuntimeButRejectsChangedHostOrProfile() async throws {
+        let (model, _) = try fixture()
+        let code: JSON = ["v": 1, "expiresAt": 200, "relayUrl": "wss://relay.example", "room": "room", "phoneToken": "secret", "certificateSha256": .string(String(repeating: "a", count: 64)), "pairingToken": "once"]
+        model.computer = try PairedComputer(code: PairingCode(text: code.encoded(), now: 100), reply: ["computerId": "computer", "deviceId": "device", "deviceSecret": "credential"])
+        model.assistant.read(["scopeId": "profile", "runtimeId": "old", "conversationId": "conversation"])
+        let context = try model.assistantContext()
+        model.assistant.raw["runtimeId"] = "prepared-runtime"
+        XCTAssertNoThrow(try model.checkAssistantFolderScope(context))
+        model.assistant.raw["scopeId"] = "other-profile"
+        XCTAssertThrowsError(try model.checkAssistantFolderScope(context))
+        model.assistant.raw["scopeId"] = "profile"; model.generation &+= 1
+        XCTAssertThrowsError(try model.checkAssistantFolderScope(context))
+        model.generation = context.generation; model.computer = nil
+        XCTAssertThrowsError(try model.checkAssistantFolderScope(context))
+    }
+
     @MainActor private func fixture() throws -> (PocketModel, PocketStore) {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let store = try PocketStore(root: root), model = PocketModel()

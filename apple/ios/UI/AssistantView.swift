@@ -69,7 +69,7 @@ struct AssistantView: View {
                         Button { model.run("assistant-send") { try await model.sendAssistant() } } label: { Image(systemName: "arrow.up.circle.fill").font(.system(size: 32)).frame(width: 44, height: 44) }.disabled(!model.canSendAssistant || model.assistantDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.busy.contains("assistant-send")).accessibilityLabel("发送给助理")
                     }
                 }.padding(.horizontal, 10)
-            }.padding(.vertical, 8).background(.regularMaterial)
+            }.padding(.vertical, 8).pocketFloatingBar()
         }.toolbar {
             ToolbarItem(placement: .principal) { Button { overview = true } label: { HStack(spacing: 8) { AssistantFace(lively: model.assistant.running).scaleEffect(0.55).frame(width: 28, height: 28); VStack(alignment: .leading, spacing: 1) { Text("助理").font(.headline); if !model.assistant.mood.isEmpty { Text(model.assistant.mood).font(.caption2).foregroundStyle(PColor.muted) } }; Image(systemName: "chevron.down").font(.caption2) } }.accessibilityIdentifier("assistant-title-menu") }
             ToolbarItem(placement: .topBarTrailing) { Button("新对话") { model.run("assistant-switch") { try await model.newAssistantConversation() } }.font(.subheadline).disabled(!model.online || !model.assistant.known) }
@@ -78,6 +78,9 @@ struct AssistantView: View {
             .sheet(isPresented: $references) { NavigationStack { NoteReferencePicker { note in model.updateAssistantDraft(model.assistantDraft + " " + note.marker); references = false } } }
             .task(id: "\(model.computer?.id ?? ""):\(model.online):\(model.tab)") {
                 guard model.tab == 2 else { return }
+                #if DEBUG
+                model.installAssistantControlsFixtureIfRequested()
+                #endif
                 arrivalStarted = Date()
                 if model.online { model.arriveAtAssistant() }
             }

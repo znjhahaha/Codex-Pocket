@@ -5,6 +5,9 @@ extension PocketModel {
     /// Use the shared durable journal and dispatcher, with one admission fence around store awaits.
     func mutateAssistant(_ action: WireAction, scope: String, context: AssistantContext) async throws -> JSON {
         try checkAssistantContext(context)
+        #if DEBUG
+        if let reply = try await mutateAssistantControlsFixture(action, scope: scope, context: context) { return reply }
+        #endif
         guard online, let store, let client = connection else { throw PocketError.unavailable("连接电脑后可继续，输入已保留。") }
         let pending = try await store.outbox(computer: context.computer)
         try checkAssistantContext(context)
@@ -70,6 +73,39 @@ extension PocketModel {
         _ = try await assistantAction("assistant/settings/update", fields: ["patch": patch], context: context)
         let verified = try await readAssistantForContext(context)
         guard patch.object.allSatisfy({ verified["settings"][$0.key] == $0.value }) else { throw PocketError.unavailable("电脑已接收选择，尚未读回相同的模型设置。") }
+    }
+    func saveAssistantDefaultFolder(_ folder: String, context: AssistantContext) async throws -> String {
+        try checkAssistantContext(context)
+        guard online, capabilities.contains("assistant/prepare"), !context.identity.isEmpty else { throw PocketError.unavailable("助理就绪后可选择新对话的资料目录。") }
+        return try await AssistantFolder.save(folder, context: context, write: { action in
+            _ = try await self.mutateAssistant(action, scope: "assistant-control:\(context.computer)", context: context)
+        }, read: { try await self.readAssistantFolderSnapshot(context) })
+    }
+    func checkAssistantFolderScope(_ context: AssistantContext) throws {
+        // Preparation may replace the runtime, while the selected host/profile must remain exact.
+        guard computer?.id == context.computer, generation == context.generation, assistant.identity == context.identity,
+              context.conversation.isEmpty || assistant.conversation == context.conversation else { throw PocketError.staleConnection }
+    }
+    func readAssistantFolderSnapshot(_ context: AssistantContext) async throws -> JSON {
+        try checkAssistantFolderScope(context)
+        var params: JSON = ["after": 0, "limit": 50, "models": true]
+        if !context.conversation.isEmpty { params["conversationId"] = .string(context.conversation) }
+        let value: JSON
+        #if DEBUG
+        if let fixture = assistantControlsFixtureSnapshot { value = fixture }
+        else { value = try await read("assistant/read", params) }
+        #else
+        value = try await read("assistant/read", params)
+        #endif
+        try checkAssistantFolderScope(context)
+        var state = AssistantState(); state.read(value)
+        guard value["fresh"] == true, state.identity == context.identity,
+              context.conversation.isEmpty || state.conversation == context.conversation else { throw PocketError.staleConnection }
+        assistant.read(value)
+        return value
+    }
+    func verifyAssistantDefaultFolder(_ folder: String, context: AssistantContext) async throws -> String {
+        try AssistantFolder.verified(await readAssistantFolderSnapshot(context), requested: folder, context: context)
     }
     func prepareAssistantIfSafe() async throws {
         guard tab == 2, online, capabilities.contains("assistant/prepare"), assistant.needsAutomaticPreparation, let store else { return }
@@ -138,7 +174,13 @@ extension PocketModel {
         try checkAssistantContext(context)
         var params: JSON = ["after": 0, "limit": 50, "models": true]
         if !context.conversation.isEmpty { params["conversationId"] = .string(context.conversation) }
-        let value = try await read("assistant/read", params)
+        let value: JSON
+        #if DEBUG
+        if let fixture = assistantControlsFixtureSnapshot { value = fixture }
+        else { value = try await read("assistant/read", params) }
+        #else
+        value = try await read("assistant/read", params)
+        #endif
         try checkAssistantContext(context)
         var result = AssistantState(); result.read(value)
         guard result.identity == context.identity, result.runtime == context.runtime,

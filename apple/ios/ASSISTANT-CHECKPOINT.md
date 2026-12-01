@@ -2,7 +2,38 @@
 
 2026-12-01. Shared worktree `C:\Users\82206\.codex\worktrees\apple-port\codex2`.
 
-This is a source checkpoint for the coordinator's next Apple CI batch. The new code and tests have not been compiled or executed on this Windows host. Earlier parent-reported passing core/app results do not cover this batch. The coordinator is concurrently updating `IMPLEMENTATION-REPORT.md`; this scoped record supplies its Assistant changes without replacing those edits.
+This is a source checkpoint for the coordinator's next Apple CI batch. The prior Assistant checkpoint was adopted and pushed by the coordinator. The new folder/expired-schedule continuation below has not been compiled or executed on this Windows host. The coordinator owns `IMPLEMENTATION-REPORT.md`; this scoped record supplies its Assistant changes without replacing those edits.
+
+## Latest continuation: default folder and expired one-shots
+
+Settings now opens a native default-folder editor. It displays only the computer's existing `defaultFolder`, accepts an explicit Windows/POSIX absolute local path and forwards the user's exact text through `assistant/prepare` with `scopeId` and no `runtimeId`. It rejects relative/network/parent-traversal/control-character paths before dispatch. The host still owns filesystem existence, permissions, canonicalization and symlink checks. The existing per-conversation folder flow is unchanged.
+
+Saving uses the existing durable Assistant journal and one write followed by a fresh `assistant/read`. Success requires the same host, generation and Assistant identity, plus an exact folder match under the existing remote path comparison (Windows slash/case/trailing-separator equivalence; POSIX case retained). A runtime adopted during preparation is allowed within that profile. The editor remains open on mismatched or uncertain results and offers a read-only result check, with no automatic resubmission. It can recover an unresolved folder request from the journal when reopened. Even a prepare refusal may have saved the folder before host startup failed, so that path also remains a readback operation.
+
+An existing one-shot whose timestamp and timezone name were not changed now retains its exact integer `at_ms` and original zone rules when changing prompt or missed policy. It never substitutes the current time or reschedules itself. Explicit date/timezone changes still use the future-date validation; retained edits still validate the prompt and original write scope. The editor explains the retained time and has a keyboard dismissal action.
+
+**Broker dependency:** `assistant_product.rs` currently replaces every schedule update's zone with `zone_rules(name, now)`, whose coverage starts only 24 hours ago. `ScheduleSpec.validate` then rejects an older retained `at_ms`. The coordinator/Rust owner must retain the existing zone rules when an update keeps both its one-shot timestamp and zone name unchanged, and test that `next_ms` remains `None` with both missed policies. The iOS source preserves dates of any age, but older-than-coverage edits are not accepted by the current broker; no claim of end-to-end completion is made for that case. Recent expired one-shots remain within the current contract.
+
+Seven new core tests cover exact old/recent timestamp and zone preservation, explicit date/zone changes, prompt validation, remote path handling, one-write/read ordering, runtime adoption, unknown-write handling, and stale/foreign/mismatched readback. One app test covers preparation runtime adoption versus changed profile/host/generation. Three UI cases cover successful folder readback, mismatched folder readback and expired prompt/missed-policy editing, with five `.keepAlways` screenshots. An isolated `#if DEBUG` fixture extension requires both the existing explicit UI fixture and `--assistant-controls-fixture`; it adds no production data and leaves shared `DebugFixtures.swift` untouched. The fixture uses a six-hour-old one-shot within the current broker coverage and asserts that its timestamp, zone and writes stay exact.
+
+Executed checks for this continuation: scoped `git diff --check` and lexical/content checks for the eleven changed/new Swift sources passed. No unchanged prior checks were rerun. Swift compilation, the seven core/one app/three UI cases, screenshot inspection and real host filesystem behavior remain for CI/live acceptance.
+
+Exact files changed for this continuation:
+
+```text
+apple/Packages/PocketCore/Sources/PocketCore/Assistant.swift
+apple/Packages/PocketCore/Sources/PocketCore/AssistantActions.swift
+apple/Packages/PocketCore/Tests/PocketCoreTests/AssistantFolderScheduleTests.swift
+apple/ios/App/AssistantOperations.swift
+apple/ios/App/AssistantRepository.swift
+apple/ios/App/AssistantControlsFixtures.swift
+apple/ios/UI/AssistantPages.swift
+apple/ios/UI/AssistantView.swift
+apple/ios/UI/AssistantFolderView.swift
+apple/ios/Tests/AssistantRecoveryTests.swift
+apple/ios/UITests/AssistantFlowUITests.swift
+apple/ios/ASSISTANT-CHECKPOINT.md
+```
 
 ## Implemented flows
 
@@ -20,7 +51,7 @@ This is a source checkpoint for the coordinator's next Apple CI batch. The new c
 
 The Android callers and Rust producer were read directly: `AssistantPresentation.kt`, `AssistantProjectRead.kt`, `AssistantProduct.kt`, `AssistantSchedulesPage.kt`, `AssistantTaskPages.kt`, `AssistantModelPanel.kt`, `AssistantSettingsPage.kt`, `AssistantPresence.kt`, `broker_assistant.rs`, `broker_assistant/storage.rs`, `assistant_product.rs`, `assistant_product/conversations.rs`, and the Assistant service/settings/model-capability files.
 
-Default-folder selection is **available remotely** through `assistant/prepare` or `assistant/enable` with `folder`, followed by `defaultFolder` in the snapshot. `broker_assistant/storage.rs::assistant_storage_phone_folder_contract_preserves_old_requests` explicitly covers the phone contract. This batch preserves optional `folder` forwarding for explicit preparation callers, but adds no default-folder settings control; preparation without a user-supplied folder never acquires one automatically. The existing per-conversation folder flow is unchanged.
+Default-folder selection is **available remotely** through `assistant/prepare` or `assistant/enable` with `folder`, followed by `defaultFolder` in the snapshot. `broker_assistant/storage.rs::assistant_storage_phone_folder_contract_preserves_old_requests` explicitly covers the phone contract. The latest continuation adds the explicit settings editor described above; preparation without a user-supplied folder never acquires one automatically. The existing per-conversation folder flow is unchanged.
 
 Schedule timezone rules are recomputed by the host from `spec.zone.name` (`assistant_product.rs::zone_rules`). The client still supplies its existing zone object; exact transition equality is not a readback requirement.
 
@@ -37,12 +68,12 @@ Schedule timezone rules are recomputed by the host from `spec.zone.name` (`assis
 | Area | Remaining gap or unchecked behavior |
 | --- | --- |
 | Schedule creation | The broker create reply contains only acceptance/command ID, not the generated schedule ID. The list is refreshed, but creation is not verified against one exact returned ID. |
-| Past one-shot schedules | Editing requires a future date under the existing 400-day picker validation. Changing only the prompt/missed policy of an expired one-shot while retaining its old date remains unsupported. |
+| Past one-shot schedules | iOS preserves the exact old date for prompt/policy edits. Dates outside the broker's refreshed coverage require the Rust correction described above; no silent reschedule occurs. |
 | Workspace permissions | Live source-generation changes, remote permission revocation between proof and broker execution, and another client editing a schedule require broker acceptance checks. The broker remains authoritative. |
 | Models | Published model/effort validation and settings readback are implemented; a real provider catalog and inherited-default changes still need execution. |
 | Task continuation | Attachments and artifact-version follow-up are absent. Continuation currently requires an online ready task read before entering its waiting outbox; offline task submission is not exposed. |
 | Task memory | Reads and toggle payloads are implemented. Historical operations absent from the snapshot cannot contribute usage labels; full remote task-memory lifecycle remains untested. |
-| Setup/settings | Default-folder settings UI, full app-consent/recovery inventory, members/groups and delivery routing are absent. Existing per-conversation folder selection remains available. |
+| Setup/settings | Default-folder settings UI and exact readback are implemented but await CI/live validation. Full app-consent/recovery inventory, members/groups and delivery routing remain absent. Existing per-conversation folder selection remains available. |
 | Automatic arrival | No live first-install/profile-change/host-start scenario has run. Silent transient handling and backend failure-card timing need simulator/broker review. |
 | UI quality | Schedule editor/history, model menus and task memory have no inspected simulator render from this batch. Large type, keyboard behavior, VoiceOver and reduced motion remain acceptance checks. |
 | Shared recovery | Assistant writes continue through the shared dispatcher. No new broad replay/retry policy or transport fixture was introduced; real route migration during these writes still needs integration evidence. |
@@ -63,4 +94,4 @@ apple/ios/UITests/AssistantFlowUITests.swift
 apple/ios/ASSISTANT-CHECKPOINT.md
 ```
 
-The parent owns the next commit, CI run and integration into `IMPLEMENTATION-REPORT.md`/`ACCEPTANCE.md`. This owner stops edits at this checkpoint. No commit or push was made.
+The parent owns the next commit, CI run, retained-one-shot broker correction and integration into `IMPLEMENTATION-REPORT.md`/`ACCEPTANCE.md`. This owner stops edits at this checkpoint. No commit or push was made.

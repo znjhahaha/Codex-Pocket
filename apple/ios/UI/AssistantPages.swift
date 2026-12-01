@@ -52,12 +52,13 @@ struct ScheduleEditor: View {
     @State private var projectError: String?
     @State private var confirmWrites = false
     @State private var proofRequest = UUID()
+    @FocusState private var editingPrompt: Bool
     init(existing: JSON? = nil, context: AssistantContext?) { self.existing = existing; self.context = context; _draft = State(initialValue: AssistantScheduleDraft(existing: existing)) }
     private var project: Chat? { model.assistantWorkspaces.first { $0.id == projectID } }
     private var current: Bool { context?.matches(computer: model.computer?.id, state: model.assistant, generation: model.generation) == true }
     var body: some View {
         PocketPage {
-            PSection("要做的事") { TextEditor(text: $draft.prompt).frame(minHeight: 120).padding(10).accessibilityIdentifier("schedule-prompt") }
+            PSection("要做的事") { TextEditor(text: $draft.prompt).focused($editingPrompt).frame(minHeight: 120).padding(10).accessibilityIdentifier("schedule-prompt") }
             PSection("执行范围") {
                 if let existing {
                     Text(existing["spec"]["directory"].string).textSelection(.enabled).padding()
@@ -78,6 +79,9 @@ struct ScheduleEditor: View {
                 }
             }
             PSection("时间") {
+                if let existing, draft.retainsOneShot(existing), draft.date <= Date() {
+                    Text("保留原定时间；修改内容或错过策略不会把这项安排改到未来。").font(.footnote).foregroundStyle(PColor.muted).padding().accessibilityIdentifier("schedule-retains-expired-time")
+                }
                 Picker("重复", selection: $draft.kind) { Text("一次").tag("Once"); Text("每天").tag("Daily"); Text("每周").tag("Weekly"); Text("间隔").tag("Interval") }.padding()
                 if draft.kind == "Interval" {
                     Stepper("每 \(draft.interval) 分钟", value: $draft.interval, in: 1...527040).padding()
@@ -88,16 +92,19 @@ struct ScheduleEditor: View {
                 }
                 else { DatePicker("时间", selection: $draft.date, displayedComponents: draft.kind == "Once" ? [.date, .hourAndMinute] : [.hourAndMinute]).environment(\.timeZone, TimeZone(identifier: draft.zone) ?? .current).padding() }
                 if draft.kind == "Weekly" { Picker("星期", selection: $draft.weekday) { ForEach(Array(["周一", "周二", "周三", "周四", "周五", "周六", "周日"].enumerated()), id: \.offset) { index, name in Text(name).tag(index) } }.padding() }
-                Picker("时区", selection: $draft.zone) { ForEach(TimeZone.knownTimeZoneIdentifiers, id: \.self) { Text($0).tag($0) } }.padding()
+                Picker("时区", selection: $draft.zone) { ForEach(Array(Set(TimeZone.knownTimeZoneIdentifiers + [draft.zone])).sorted(), id: \.self) { Text($0).tag($0) } }.padding()
                 if existing != nil { Picker("错过执行时", selection: $draft.missedPolicy) { Text("跳过并记录").tag("skip"); Text("补执行一次").tag("run_once") }.padding().accessibilityIdentifier("schedule-missed-policy") }
                 else { Text("错过后默认跳过并记录；创建后可修改。").font(.footnote).foregroundStyle(PColor.muted).padding() }
             }
             Button(existing == nil ? "创建安排" : "保存安排") {
                 guard let context else { return }; let submitted = draft, selected = project
                 model.run("schedule-save") { try await model.saveAssistantSchedule(submitted, existing: existing, project: selected, context: context); dismiss() }
-            }.buttonStyle(PocketButtonStyle(primary: true)).disabled(!current || !model.online || draft.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.busy.contains("schedule-save") || (!projectID.isEmpty && project == nil))
+            }.buttonStyle(PocketButtonStyle(primary: true)).disabled(!current || !model.online || draft.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.busy.contains("schedule-save") || (!projectID.isEmpty && project == nil)).accessibilityIdentifier("schedule-save")
         }.navigationTitle(existing == nil ? "新增定时事项" : "编辑定时事项").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } } }
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+                ToolbarItemGroup(placement: .keyboard) { Spacer(); Button("完成输入") { editingPrompt = false }.accessibilityIdentifier("schedule-keyboard-done") }
+            }
             .onChange(of: projectID) { _, _ in draft.writes = false; verifyProject() }
             .confirmationDialog("允许这项定时安排使用所选项目已有的写入权限？", isPresented: $confirmWrites) { Button("允许使用") { if proof?.writable == true, current { draft.writes = true } } }
     }
@@ -215,10 +222,16 @@ struct AssistantSettingsView: View {
     @State private var failed = true
     @State private var waiting = true
     @State private var fullAccessConfirmation = false
+    @State private var choosingDefaultFolder = false
     @State private var context: AssistantContext?
     private var current: Bool { context?.matches(computer: model.computer?.id, state: model.assistant, generation: model.generation) == true }
     var body: some View {
         PocketPage {
+            PSection("新对话的资料") {
+                Button { choosingDefaultFolder = true } label: {
+                    PRow(title: "默认资料目录", subtitle: model.assistant.raw["defaultFolder"].optionalString ?? "由电脑设置", icon: "folder")
+                }.disabled(!current || !model.online || !model.supports("assistant/prepare")).accessibilityIdentifier("assistant-default-folder")
+            }
             PSection("怎么与你相处") {
                 TextField("角色定位", text: $personality, axis: .vertical).padding()
                 TextField("说话风格", text: $tone, axis: .vertical).padding()
@@ -241,6 +254,11 @@ struct AssistantSettingsView: View {
         }.navigationTitle("助理设置")
             .task { context = try? model.assistantContext(); let s = model.assistant.raw["settings"]; personality = s["personality"].string; tone = s["tone"].string; catchphrase = s["catchphrase"].string; zone = s["timezone"].optionalString ?? zone; permissions = s["permission_mode"].optionalString ?? "ask"; completed = s["notifications"]["completed"] != false; failed = s["notifications"]["failed"] != false; waiting = s["notifications"]["waiting_user"] != false }
             .confirmationDialog("允许助理在电脑上完全访问文件并执行操作？", isPresented: $fullAccessConfirmation) { Button("允许完全访问") { permissions = "full_access" } }
+            .sheet(isPresented: $choosingDefaultFolder, onDismiss: {
+                if let captured = context, (try? model.checkAssistantFolderScope(captured)) != nil { context = try? model.assistantContext() }
+            }) {
+                if let context { NavigationStack { AssistantFolderEditor(initialFolder: model.assistant.raw["defaultFolder"].string, context: context) } }
+            }
     }
 }
 

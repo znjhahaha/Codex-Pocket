@@ -57,7 +57,7 @@ public struct AssistantScheduleDraft: Equatable, Sendable {
         weekday = Int(values["weekday"].int)
         writes = spec["writes"].bool; missedPolicy = existing?["missed_policy"].optionalString ?? "skip"
         var calendar = Calendar(identifier: .gregorian); calendar.timeZone = TimeZone(identifier: zone) ?? .current
-        if kind == "Once", values["at_ms"].int > 0 { date = Date(timeIntervalSince1970: Double(values["at_ms"].int) / 1000) }
+        if kind == "Once", case .integer(let at) = values["at_ms"], at >= 0 { date = Date(timeIntervalSince1970: Double(at) / 1000) }
         else if kind == "Daily" || kind == "Weekly" {
             date = calendar.date(bySettingHour: Int(values["hour"].int), minute: Int(values["minute"].int), second: 0, of: now) ?? now
         } else { date = now.addingTimeInterval(3600) }
@@ -65,7 +65,16 @@ public struct AssistantScheduleDraft: Equatable, Sendable {
     public func action(runtime: String, existing: JSON? = nil, project: Chat? = nil, proof: AssistantProjectProof? = nil,
                        context: AssistantContext, now: Date = Date()) throws -> WireAction {
         guard ["skip", "run_once"].contains(missedPolicy), (0...6).contains(weekday), !runtime.isEmpty, runtime == context.runtime else { throw PocketError.protocolFailure("schedule_choice") }
-        var spec = try AssistantSchedule.spec(prompt: prompt, kind: kind, date: date, zone: zone, interval: interval, now: now)
+        var spec: JSON
+        if let existing, retainsOneShot(existing) {
+            try AssistantSchedule.validatePrompt(prompt)
+            guard TimeZone(identifier: zone) != nil else { throw PocketError.unavailable("请选择有效时区。") }
+            // Reuse the exact integer and its original coverage. Converting through Date can lose
+            // milliseconds; replacing an expired instant with now would run the task again.
+            spec = ["prompt": .string(prompt), "writes": false, "kind": existing["spec"]["kind"], "zone": existing["spec"]["zone"]]
+        } else {
+            spec = try AssistantSchedule.spec(prompt: prompt, kind: kind, date: date, zone: zone, interval: interval, now: now)
+        }
         if kind == "Weekly" { spec["kind"]["Weekly"]["weekday"] = .integer(Int64(weekday)) }
         var fields: [String: JSON] = ["spec": spec]
         if let existing {
@@ -91,6 +100,40 @@ public struct AssistantScheduleDraft: Equatable, Sendable {
             spec["writes"] = false; fields["spec"] = spec
         }
         return Payloads.assistant(existing == nil ? "assistant/schedule/create" : "assistant/schedule/update", runtime: runtime, fields: fields)
+    }
+    public func retainsOneShot(_ existing: JSON) -> Bool {
+        guard kind == "Once", case .integer(let at) = existing["spec"]["kind"]["Once"]["at_ms"], at >= 0,
+              zone == existing["spec"]["zone"]["name"].string else { return false }
+        return date == Date(timeIntervalSince1970: Double(at) / 1000)
+    }
+}
+
+public enum AssistantFolder {
+    public static func action(_ folder: String, context: AssistantContext) throws -> WireAction {
+        try validate(folder)
+        return WireAction("assistant/prepare", context.preparation.params.merging(["folder": .string(folder)]))
+    }
+    public static func validate(_ folder: String) throws {
+        let windows = folder.range(of: "^[A-Za-z]:[/\\\\]", options: .regularExpression) != nil
+        let components = (windows ? folder.replacingOccurrences(of: "\\", with: "/") : folder).split(separator: "/")
+        guard !folder.isEmpty, folder.utf8.count <= 4096, folder.rangeOfCharacter(from: .controlCharacters) == nil,
+              !folder.hasPrefix("//"), !folder.hasPrefix("\\\\"), windows || folder.hasPrefix("/"),
+              !components.contains("..") else { throw PocketError.unavailable("请输入电脑上的完整本地目录，不支持相对路径或网络共享。") }
+    }
+    public static func verified(_ snapshot: JSON, requested: String, context: AssistantContext) throws -> String {
+        var state = AssistantState(); state.read(snapshot)
+        guard snapshot["fresh"] == true, state.identity == context.identity,
+              let actual = snapshot["defaultFolder"].optionalString,
+              ProjectCreation.pathKey(actual) == ProjectCreation.pathKey(requested) else {
+            throw PocketError.unavailable("尚未读回所选的默认目录，请读取保存结果；不会再次提交。")
+        }
+        try validate(actual)
+        return actual
+    }
+    @MainActor public static func save(_ folder: String, context: AssistantContext,
+                                       write: (WireAction) async throws -> Void, read: () async throws -> JSON) async throws -> String {
+        try await write(action(folder, context: context))
+        return try verified(await read(), requested: folder, context: context)
     }
 }
 

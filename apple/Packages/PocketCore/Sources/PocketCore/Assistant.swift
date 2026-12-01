@@ -106,8 +106,11 @@ public enum AssistantSchedule {
         }
         return ["name": .string(name), "from_ms": .integer(Int64(from.timeIntervalSince1970 * 1000)), "until_ms": .integer(Int64(until.timeIntervalSince1970 * 1000)), "initial_offset_seconds": .integer(Int64(zone.secondsFromGMT(for: from))), "transitions": .array(transitions)]
     }
-    public static func spec(prompt: String, kind: String, date: Date, zone: String, interval: Int, now: Date = Date()) throws -> JSON {
+    public static func validatePrompt(_ prompt: String) throws {
         guard !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, prompt.utf8.count <= 65_536, !prompt.contains("\0") else { throw PocketError.unavailable("请填写要做的事，最多 64 KiB。") }
+    }
+    public static func spec(prompt: String, kind: String, date: Date, zone: String, interval: Int, now: Date = Date()) throws -> JSON {
+        try validatePrompt(prompt)
         var calendar = Calendar(identifier: .gregorian); calendar.timeZone = TimeZone(identifier: zone) ?? .current
         let parts = calendar.dateComponents([.hour, .minute, .weekday], from: date)
         let payload: JSON
