@@ -87,7 +87,7 @@ struct PocketEmpty: View {
     let title: String
     let detail: String
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) { Image(pocket: icon).resizable().scaledToFit().frame(width: 36, height: 36).foregroundStyle(PColor.accent).accessibilityHidden(true); Text(title).font(.title2.weight(.semibold)); Text(detail).font(.body).foregroundStyle(PColor.muted).fixedSize(horizontal: false, vertical: true) }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 28)
+        ContentUnavailableView { Label(title, systemImage: icon) } description: { Text(detail) }
     }
 }
 struct PocketMark: View {
@@ -134,8 +134,8 @@ struct AssistantFace: View {
 }
 struct QuietWorking: View {
     private var motion = PocketMotionPolicy()
-    var body: some View { if !motion.allowed { Image(pocket: "ellipsis").foregroundStyle(PColor.muted) } else { ProgressView().controlSize(.small).tint(PColor.muted) } }
+    var body: some View { if !motion.allowed { Image(systemName: "ellipsis").foregroundStyle(.secondary) } else { ProgressView().controlSize(.small) } }
 }
 extension View {
-    func pocketScreen() -> some View { self.background(PColor.background).foregroundStyle(PColor.ink).tint(PColor.accent) }
+    func pocketScreen() -> some View { self.background(PColor.background).tint(PColor.accent) }
 }
