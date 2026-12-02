@@ -49,14 +49,20 @@ fi
 # Keep this focused on app behavior and native chrome rather than rerunning
 # every domain and editor scenario already exercised above.
 if [[ ( "$phase" == all || "$phase" == compat ) && -n "${POCKET_IOS_COMPAT_RUNTIME:-}" ]]; then
-  device=$(select_device "${POCKET_IOS_SIMULATOR_RUNTIME:-26.2}")
-  xcrun simctl shutdown "$device"
+  if [[ -n "${POCKET_XCTEST_PRODUCTS:-}" ]]; then
+    plans=("$POCKET_XCTEST_PRODUCTS"/*.xctestrun)
+    [[ ${#plans[@]} == 1 && -f "${plans[0]}" ]]
+    runner=(-xctestrun "${plans[0]}")
+  else
+    device=$(select_device "${POCKET_IOS_SIMULATOR_RUNTIME:-26.2}")
+    xcrun simctl shutdown "$device"
+    runner=(-project apple/CodexPocket.xcodeproj -scheme CodexPocket -derivedDataPath .local/apple-derived CODE_SIGNING_ALLOWED=NO)
+  fi
   compatibility=$(select_device "$POCKET_IOS_COMPAT_RUNTIME")
   xcrun simctl bootstatus "$compatibility" -b
-  xcodebuild -project apple/CodexPocket.xcodeproj -scheme CodexPocket \
+  xcodebuild "${runner[@]}" \
     -destination "platform=iOS Simulator,id=$compatibility" \
     -parallel-testing-enabled NO \
-    -derivedDataPath .local/apple-derived CODE_SIGNING_ALLOWED=NO \
     -only-testing:PocketAppTests -only-testing:PocketUITests/NativeChromeUITests \
     -only-testing:PocketUITests/ConversationImageGalleryUITests \
     -only-testing:PocketUITests/ReadingPositionUITests \

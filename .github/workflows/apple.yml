@@ -84,8 +84,10 @@ jobs:
           retention-days: 7
   iphone:
     if: inputs.live_desktop != true
+    outputs:
+      compat_products: ${{ steps.products.outputs.artifact-id }}
     concurrency:
-      group: apple-iphone-${{ github.ref }}
+      group: apple-iphone26-${{ github.ref }}
       cancel-in-progress: false
     runs-on: macos-15
     timeout-minutes: 100
@@ -126,6 +128,14 @@ jobs:
       - name: Build app, extensions and tests once
         id: iphone-build
         run: bash scripts/apple/test-ios.sh compile-tests
+      - name: Keep the test plan, executables and their permissions together
+        run: COPYFILE_DISABLE=1 tar -czf "$RUNNER_TEMP/simulator-products.tar.gz" -C .local/apple-derived/Build Products
+      - id: products
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: simulator-products
+          path: ${{ runner.temp }}/simulator-products.tar.gz
+          retention-days: 2
       - name: iOS 26 app and interface tests
         run: bash scripts/apple/test-ios.sh run-tests
       - name: Export iOS 26 screenshots
@@ -134,7 +144,7 @@ jobs:
           if [ -d .local/apple-tests.xcresult ]; then
             xcrun xcresulttool export attachments --path .local/apple-tests.xcresult --output-path .local/apple-screenshots
           fi
-      - name: Keep iOS 26 evidence before starting the second simulator
+      - name: Keep iOS 26 evidence
         if: "!cancelled() && steps.iphone-build.outcome == 'success'"
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
@@ -144,9 +154,6 @@ jobs:
             .local/apple-screenshots/
           if-no-files-found: error
           retention-days: 7
-      - name: iOS 18 same-binary compatibility
-        if: ${{ !cancelled() && steps.iphone-build.outcome == 'success' }}
-        run: bash scripts/apple/test-ios.sh compat
       - name: Check Apple release configuration
         run: bash scripts/apple/check-distribution.sh
       - name: Retain compiled native dependencies
@@ -158,14 +165,32 @@ jobs:
             .local/apple-native
             .local/p2p
           key: ${{ steps.native-cache.outputs.cache-primary-key }}
-      - name: Preserve Apple test results
+  iphone-compat:
+    needs: iphone
+    if: ${{ !cancelled() && needs.iphone.outputs.compat_products != '' }}
+    runs-on: macos-15
+    timeout-minutes: 40
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.2.app/Contents/Developer
+      POCKET_IOS_COMPAT_RUNTIME: '18.5'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: simulator-products
+          path: ${{ runner.temp }}
+      - name: Run the iOS 26 build on a fresh iOS 18 simulator
+        timeout-minutes: 30
+        run: |
+          mkdir -p .local
+          tar -xzf "$RUNNER_TEMP/simulator-products.tar.gz" -C "$RUNNER_TEMP"
+          POCKET_XCTEST_PRODUCTS="$RUNNER_TEMP/Products" bash scripts/apple/test-ios.sh compat
+      - name: Preserve compatibility results
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: apple-test-results
-          path: |
-            .local/apple-tests.xcresult/
-            .local/apple-tests-compat.xcresult/
+          path: .local/apple-tests-compat.xcresult/
           if-no-files-found: ignore
           retention-days: 7
       - name: Export simulator screenshots
