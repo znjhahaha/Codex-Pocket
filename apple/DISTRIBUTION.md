@@ -1,5 +1,16 @@
 # Preparing the Apple assets for a joint release
 
+## GitHub test release
+
+Use a GitHub prerelease for an iPhone device IPA that testers sign themselves and an unnotarized Apple Silicon DMG. Testers install updates manually.
+
+1. Create a draft prerelease named `v<version>-preview.<number>`. Upload the same-version, signed Linux helper archive as `linux-runtime.zip`. The IPA build verifies the archive using the repository's runtime public key.
+2. Push the desired source commit to `codex/preview/<draft-tag>`. The **Apple preview packages** workflow builds both packages and checks their contents. To rebuild just one package, use `codex/preview-iphone/<draft-tag>` or `codex/preview-mac/<draft-tag>`. Download the `iphone-preview` and `mac-preview` artifacts from their successful jobs.
+3. Upload the IPA and DMG to the draft, alongside the matching Android APK when included. Link the [iPhone signing instructions](IOS-PREVIEW.md) at the release commit. Remove the staging file `linux-runtime.zip` from the draft and set the release target to the commit used by the successful build.
+4. Publish with **Set as a pre-release** selected and **Set as the latest release** cleared.
+
+## Signed distribution
+
 The release owner calls `.github/workflows/apple-distribution.yml` after the Linux runtime producer has uploaded `apple-linux-runtime-1.0.1` in the same workflow run. Pass `version: 1.0.1`. Both macOS runners check out the existing `v1.0.1` tag. The version check reads Cargo, the desktop package, the Apple transport crate and the iPhone project.
 
 ```yaml
