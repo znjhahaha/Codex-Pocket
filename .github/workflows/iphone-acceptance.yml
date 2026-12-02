@@ -1,0 +1,79 @@
+name: iPhone artifact acceptance
+on:
+  push:
+    branches: ['codex/iphone-acceptance-*']
+  workflow_dispatch:
+    inputs:
+      source_run:
+        description: Run containing simulator-products
+        required: true
+        default: '46848792274'
+      source_sha:
+        description: Exact app source commit in simulator-products
+        required: true
+        default: cbf42a04f525d98cb9bf5f75291c23673092759c
+permissions:
+  contents: read
+  actions: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        runtime: ['26.2', '18.5']
+    name: iPhone ${{ matrix.runtime }}
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.2.app/Contents/Developer
+      SOURCE_RUN: ${{ inputs.source_run || '46848792274' }}
+      SOURCE_SHA: ${{ inputs.source_sha || 'cbf42a04f525d98cb9bf5f75291c23673092759c' }}
+      POCKET_IOS_SIMULATOR_RUNTIME: '26.2'
+      POCKET_IOS_COMPAT_RUNTIME: '18.5'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Bind the existing executable artifact to the candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          test "$(gh api "repos/$GH_REPO/actions/runs/$SOURCE_RUN" --jq .head_sha)" = "$SOURCE_SHA"
+          mkdir -p .local/acceptance
+          printf 'App source: %s\nArtifact run: %s\nRuntime: %s\n' "$SOURCE_SHA" "$SOURCE_RUN" "${{ matrix.runtime }}" | tee .local/acceptance/candidate.txt
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: simulator-products
+          run-id: ${{ env.SOURCE_RUN }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}
+      - name: Run existing executables on a fresh simulator
+        timeout-minutes: 45
+        env:
+          TEST_RUNTIME: ${{ matrix.runtime }}
+        run: |
+          set -o pipefail
+          tar -xzf "$RUNNER_TEMP/simulator-products.tar.gz" -C "$RUNNER_TEMP"
+          phase=run-tests
+          if [[ "$TEST_RUNTIME" == 18.5 ]]; then phase=compat; fi
+          POCKET_XCTEST_PRODUCTS="$RUNNER_TEMP/Products" bash scripts/apple/test-ios.sh "$phase" 2>&1 | tee .local/acceptance/xctest.log
+      - name: Export test summary and screenshots
+        if: always()
+        run: |
+          for result in .local/apple-tests*.xcresult; do
+            if [[ -d "$result" ]]; then
+              xcrun xcresulttool get test-results summary --path "$result" > .local/acceptance/summary.json
+              xcrun xcresulttool get test-results tests --path "$result" > .local/acceptance/tests.json
+              xcrun xcresulttool export attachments --path "$result" --output-path .local/acceptance/screenshots
+            fi
+          done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: iphone-acceptance-${{ matrix.runtime }}
+          path: |
+            .local/acceptance/
+            .local/apple-tests*.xcresult/
+          if-no-files-found: error
+          retention-days: 7

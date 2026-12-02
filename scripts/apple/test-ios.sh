@@ -32,16 +32,25 @@ if [[ "$phase" == compile-tests ]]; then
     -destination "platform=iOS Simulator,id=$device" -derivedDataPath .local/apple-derived \
     CODE_SIGNING_ALLOWED=NO build-for-testing
 fi
+test_runner() {
+  if [[ -n "${POCKET_XCTEST_PRODUCTS:-}" ]]; then
+    plans=("$POCKET_XCTEST_PRODUCTS"/*.xctestrun)
+    [[ ${#plans[@]} == 1 && -f "${plans[0]}" ]]
+    runner=(-xctestrun "${plans[0]}")
+  else
+    runner=(-project apple/CodexPocket.xcodeproj -scheme CodexPocket -derivedDataPath .local/apple-derived CODE_SIGNING_ALLOWED=NO)
+  fi
+}
 if [[ "$phase" == all || "$phase" == test || "$phase" == run-tests ]]; then
 device=$(select_device "${POCKET_IOS_SIMULATOR_RUNTIME:-26.2}")
 xcrun simctl bootstatus "$device" -b
 open -a Simulator
 action=test
 if [[ "$phase" == run-tests ]]; then action=test-without-building; fi
-xcodebuild -project apple/CodexPocket.xcodeproj -scheme CodexPocket \
+test_runner
+xcodebuild "${runner[@]}" \
   -destination "platform=iOS Simulator,id=$device" \
   -parallel-testing-enabled NO \
-  -derivedDataPath .local/apple-derived CODE_SIGNING_ALLOWED=NO \
   -resultBundlePath .local/apple-tests.xcresult "$action"
 fi
 
@@ -49,15 +58,11 @@ fi
 # Keep this focused on app behavior and native chrome rather than rerunning
 # every domain and editor scenario already exercised above.
 if [[ ( "$phase" == all || "$phase" == compat ) && -n "${POCKET_IOS_COMPAT_RUNTIME:-}" ]]; then
-  if [[ -n "${POCKET_XCTEST_PRODUCTS:-}" ]]; then
-    plans=("$POCKET_XCTEST_PRODUCTS"/*.xctestrun)
-    [[ ${#plans[@]} == 1 && -f "${plans[0]}" ]]
-    runner=(-xctestrun "${plans[0]}")
-  else
+  if [[ -z "${POCKET_XCTEST_PRODUCTS:-}" ]]; then
     device=$(select_device "${POCKET_IOS_SIMULATOR_RUNTIME:-26.2}")
     xcrun simctl shutdown "$device"
-    runner=(-project apple/CodexPocket.xcodeproj -scheme CodexPocket -derivedDataPath .local/apple-derived CODE_SIGNING_ALLOWED=NO)
   fi
+  test_runner
   compatibility=$(select_device "$POCKET_IOS_COMPAT_RUNTIME")
   xcrun simctl bootstatus "$compatibility" -b
   xcodebuild "${runner[@]}" \
