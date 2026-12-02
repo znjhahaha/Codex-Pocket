@@ -40,6 +40,7 @@ struct Target {
 #[derive(Clone)]
 pub struct NativeHistory {
     path: PathBuf,
+    viewed_output_profile: Option<(PathBuf, String)>,
     targets: Arc<Vec<Target>>,
     image_roots: Arc<Vec<PathBuf>>,
     scan_bytes: u64,
@@ -61,6 +62,14 @@ struct IndexedItem {
     images: Option<Vec<usize>>,
 }
 impl NativeHistory {
+    pub fn with_viewed_output_profile(mut self, home: &Path, store: &str) -> Self {
+        self.viewed_output_profile = Some((home.into(), store.into()));
+        self
+    }
+    pub(super) fn viewed_rollout(&self) -> Option<PathBuf> {
+        let (home, store) = self.viewed_output_profile.as_ref()?;
+        crate::broker::media_history_path(home, store, &self.path).ok()
+    }
     pub fn from_native_thread(thread: &Value, runtime: &str, connection: &str) -> Result<Self> {
         let id = thread["id"]
             .as_str()
@@ -171,6 +180,7 @@ impl NativeHistory {
         }
         Ok(Self {
             path,
+            viewed_output_profile: None,
             targets: Arc::new(targets),
             image_roots: Arc::new(Vec::new()),
             scan_bytes: MAX_SCAN_BYTES,
@@ -536,7 +546,7 @@ fn linked(metadata: &fs::Metadata) -> bool {
     }
     metadata.file_type().is_symlink()
 }
-fn open_history(path: &Path) -> Result<File> {
+pub(super) fn open_history(path: &Path) -> Result<File> {
     for ancestor in path.ancestors() {
         let metadata = fs::symlink_metadata(ancestor)?;
         if linked(&metadata)

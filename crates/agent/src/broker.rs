@@ -813,7 +813,7 @@ impl MediaHistoryCache {
             }
             let proof =
                 crate::media::NativeHistory::from_native_thread(&skeleton, runtime, connection)
-                    .ok()?.with_image_roots(metadata.image_roots.clone());
+                    .ok()?.with_image_roots(metadata.image_roots.clone()).with_viewed_output_profile(home, store);
             while self.proofs.len() >= 256 {
                 let oldest = self
                     .proofs
@@ -872,7 +872,7 @@ impl MediaHistoryCache {
         Ok(projected)
     }
 }
-fn media_history_path(
+pub(crate) fn media_history_path(
     home: &std::path::Path,
     store: &str,
     path: &std::path::Path,

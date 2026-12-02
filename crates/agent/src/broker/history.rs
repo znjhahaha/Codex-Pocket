@@ -26,7 +26,7 @@ impl Broker {
             return Ok(json!({"notModified":true,"version":current}));
         }
         let native_page=self.native_history_page(store,&thread,cursor.as_deref(),limit).await?;
-        let media=self.media.clone();let runtime=format!("history:{store}");
+        let media=self.media.clone();let runtime=format!("history:{store}");let store=store.to_owned();
         let mut roots=image_roots(&self.state_dir);roots.push(home.join("generated_images"));
         let result=tokio::task::spawn_blocking(move|| -> Result<Value> {
             // history_catalog::read already marks internal context; a second pass
@@ -38,7 +38,8 @@ impl Broker {
             let mut native=result["thread"].clone();native["turns"]=result["data"].clone();
             if let Some(cwd)=native["cwd"].as_str(){roots.push(PathBuf::from(cwd));}
             let roots=roots.into_iter().filter_map(|r|crate::workspace::native_image_root(&r).ok()).take(32).collect();
-            let proof=crate::media::NativeHistory::from_native_thread(&native,&runtime,"persisted").ok().map(|p|p.with_image_roots(roots));
+            let proof=crate::media::NativeHistory::from_native_thread(&native,&runtime,"persisted").ok()
+                .map(|p|p.with_image_roots(roots).with_viewed_output_profile(&home, &store));
             let mut raw=json!({"thread":native});history_questions::sanitize_history(&mut raw);
             let mut projected=match proof {Some(proof)=>media.project_with_history(&raw,&runtime,"persisted",&thread,&proof),None=>media.project(&raw,&runtime,"persisted",&thread)};
             media_connection_refs(&mut projected,&runtime,"persisted",0);
@@ -97,6 +98,161 @@ mod tests {
     use super::*;
     use rusqlite::{Connection,params};
     use std::io::Write;
+    #[tokio::test]
+    async fn nested_view_images_replay_the_exec_result_in_return_order() {
+        use base64::{Engine, engine::general_purpose::STANDARD};
+        let (dir, b) = super::super::tests::fixture().await;
+        let sessions = dir.path().join("sessions");
+        std::fs::create_dir(&sessions).unwrap();
+        let path = sessions.join("fixture.jsonl");
+        let mut output = vec![json!({"type":"input_text","text":"Script completed"})];
+        let pictures: Vec<_> = [178765,134722,35969].into_iter().enumerate().map(|(i, size)| {
+            let mut bytes = vec![i as u8; size];
+            bytes[..3].copy_from_slice(&[0xff,0xd8,0xff]);
+            output.push(json!({"type":"input_image","image_url":format!("data:image/jpeg;base64,{}",STANDARD.encode(&bytes))}));
+            bytes
+        }).collect();
+        let mut records = vec![
+            json!({"type":"session_meta","payload":{"id":"t"}}),
+            json!({"type":"response_item","payload":{"type":"custom_tool_call","name":"exec","call_id":"call-views"}}),
+        ];
+        let mut views = Vec::new();
+        for i in (1..=3).rev() {
+            let source = dir.path().join(format!("review-{i}.jpg"));
+            if i == 2 { std::fs::write(&source, &pictures[i-1]).unwrap(); }
+            let id = format!("exec-{i}");
+            views.push(json!({"type":"imageView","id":id,"path":source}));
+            records.push(json!({"type":"event_msg","payload":{"type":"item_completed","thread_id":"t","turn_id":"u",
+                "item":{"type":"ImageView","id":id,"path":url::Url::from_file_path(&source).unwrap().as_str()}}}));
+        }
+        records.push(json!({"type":"token_usage_record","payload":{"thread_id":"t","turn_id":"u"}}));
+        records.push(json!({"type":"response_item","payload":{"type":"custom_tool_call_output","call_id":"call-views",
+            "internal_chat_message_metadata_passthrough":{"turn_id":"u"},"output":output}}));
+        std::fs::write(
+            &path,
+            records
+                .iter()
+                .map(Value::to_string)
+                .collect::<Vec<_>>()
+                .join("\n")
+                + "\n",
+        )
+        .unwrap();
+        let mut native = super::super::tests::peer(&b, "reader", "cli").await;
+        let request =
+            json!({"threadId":"t","configStoreId":storage::config_store(dir.path()).unwrap()});
+        let serve = async {
+            let q = native.recv().await;
+            native
+                .reply(
+                    &q,
+                    json!({"thread":{"id":"t","path":path,"cwd":dir.path()}}),
+                )
+                .await;
+            let q = native.recv().await;
+            native
+                .reply(&q, json!({"data":[{"id":"u","items":views}]}))
+                .await;
+        };
+        let (result, ()) = tokio::join!(b.request("phone", "threads/history/read", request), serve);
+        let page = result.unwrap();
+        let items = page["data"][0]["items"].as_array().unwrap();
+        assert_eq!(items.len(), 1, "one gallery for the enclosing call");
+        let item = &items[0];
+        assert_eq!(item["id"], "call-views");
+        let blocks = item["toolOutputBlocks"].as_array().unwrap();
+        assert_eq!(blocks.len(), 4);
+        assert_eq!(blocks[0]["text"], "Script completed");
+        assert!(!page.to_string().contains("data:image"));
+        let mut ids = BTreeSet::new();
+        for (image, expected) in blocks[1..].iter().zip(&pictures) {
+            assert!(ids.insert(image["mediaId"].as_str().unwrap()));
+            assert_eq!(image["status"], "ready");
+            assert_eq!(image["byteLength"], expected.len());
+            let mut read = json!({"runtimeId":image["runtimeId"],"threadId":"t","turnId":"u","itemId":item["id"],"mediaId":image["mediaId"],"maxBytes":65536});
+            let mut actual = Vec::new();
+            while actual.len() < expected.len() {
+                read["offset"] = json!(actual.len());
+                let chunk = b
+                    .request("phone", "thread/media/read", read.clone())
+                    .await
+                    .unwrap();
+                assert_eq!(chunk["offset"], actual.len());
+                assert_eq!(chunk["size"], expected.len());
+                assert_eq!(chunk["mimeType"], "image/jpeg");
+                actual.extend(STANDARD.decode(chunk["data"].as_str().unwrap()).unwrap());
+                assert_eq!(chunk["eof"], actual.len() == expected.len());
+            }
+            assert!(actual == *expected);
+            read["itemId"] = json!("exec-1");
+            assert!(b.request("phone", "thread/media/read", read).await.is_err());
+        }
+        // Similar neighboring reads must never borrow an output from a different call/turn.
+        let scope = storage::config_store(dir.path()).unwrap();
+        let mut raw = json!({"thread":{"id":"t","path":path,"turns":[{"id":"u","items":views}]}});
+        for mismatch in ["call", "turn", "path", "interleaved"] {
+            let mut changed = records.clone();
+            match mismatch {
+                "call" => changed[6]["payload"]["call_id"] = json!("other"),
+                "turn" => {
+                    changed[6]["payload"]["internal_chat_message_metadata_passthrough"]["turn_id"] =
+                        json!("other")
+                }
+                "path" => changed[2]["payload"]["item"]["path"] = json!("file:///different.jpg"),
+                _ => changed.insert(
+                    5,
+                    json!({"type":"response_item","payload":{"type":"message"}}),
+                ),
+            }
+            std::fs::write(
+                &path,
+                changed
+                    .iter()
+                    .map(Value::to_string)
+                    .collect::<Vec<_>>()
+                    .join("\n")
+                    + "\n",
+            )
+            .unwrap();
+            let proof =
+                crate::media::NativeHistory::from_native_thread(&raw["thread"], "reader", "one")
+                    .unwrap()
+                    .with_viewed_output_profile(dir.path(), &scope);
+            let projected = b
+                .media
+                .project_with_history(&raw, "reader", "one", "t", &proof);
+            assert!(
+                projected["thread"]["turns"][0]["items"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .all(|i| i["type"] == "imageView" && i["toolOutputBlocks"][0]["status"] != "ready"),
+                "{mismatch}"
+            );
+        }
+        let untrusted = dir.path().join("outside-sessions.jsonl");
+        std::fs::write(
+            &untrusted,
+            records
+                .iter()
+                .map(Value::to_string)
+                .collect::<Vec<_>>()
+                .join("\n")
+                + "\n",
+        )
+        .unwrap();
+        raw["thread"]["path"] = json!(untrusted);
+        let proof = crate::media::NativeHistory::from_native_thread(&raw["thread"], "reader", "one")
+            .unwrap()
+            .with_viewed_output_profile(dir.path(), &scope);
+        let projected = b
+            .media
+            .project_with_history(&raw, "reader", "one", "t", &proof);
+        assert_eq!(
+            projected["thread"]["turns"][0]["items"][0]["type"],
+            "imageView"
+        );
+    }
     #[tokio::test]
     async fn native_history_reads_unowned_reverted_thread_without_resuming() {
         let (dir,b)=super::super::tests::fixture().await;

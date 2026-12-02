@@ -1,6 +1,7 @@
 //! Agent integration for the shared native media projection. Broker supplies proven ownership.
 #[path = "history_media.rs"]
 pub mod history_media;
+mod viewed_outputs;
 #[path = "../../bridge/src/media.rs"]
 mod implementation;
 use anyhow::{Result, bail};
@@ -107,6 +108,7 @@ impl MediaStore {
     ) -> Value {
         let mut projected = self.project(native, runtime_id, connection_id, fallback_thread_id);
         self.register_user_images(&mut projected, runtime_id, connection_id, history, 0);
+        viewed_outputs::restore(self, &mut projected, runtime_id, connection_id, fallback_thread_id, history);
         projected
     }
     fn register_user_images(

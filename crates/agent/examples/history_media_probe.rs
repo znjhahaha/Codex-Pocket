@@ -5,6 +5,9 @@ use serde_json::json;
 use std::path::PathBuf;
 fn main() -> Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
+    if let [home, thread, flag, call] = args.as_slice() && flag == "--call" {
+        return exec_gallery(&PathBuf::from(home), thread, call);
+    }
     ensure!(args.len() == 4, "Pass CODEX_HOME THREAD IMAGE_FILENAME ISOLATED_STATE");
     let home=PathBuf::from(&args[0]);
     let page=history_catalog::read(&home,&args[1],None,20)?;
@@ -35,4 +38,123 @@ fn main() -> Result<()> {
     }
     ensure!(found>0,"Target viewed image absent from current page");
     Ok(())
+}
+
+/// Replay an exec result using only bytes retained in the selected conversation.
+/// The media cache lives for this invocation and the original files are unnecessary.
+fn exec_gallery(home: &std::path::Path, thread: &str, call: &str) -> Result<()> {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    use serde_json::Value;
+    let dir = tempfile::tempdir()?;
+    let store = MediaStore::new(dir.path())?;
+    let mut cursor = None;
+    loop {
+        let page = history_catalog::read(home, thread, cursor.as_deref(), 5)?;
+        let mut native = page["thread"].clone();
+        native["turns"] = page["data"].clone();
+        let proof = NativeHistory::from_native_thread(&native, "history-probe", "persisted")?
+            .with_viewed_output_profile(home, &pocket_agent::storage::config_store(home)?);
+        let projected = store.project_with_history(
+            &json!({"thread":native}),
+            "history-probe",
+            "persisted",
+            thread,
+            &proof,
+        );
+        for turn in projected["thread"]["turns"]
+            .as_array()
+            .context("No turns")?
+        {
+            let Some(item) = turn["items"]
+                .as_array()
+                .context("No items")?
+                .iter()
+                .find(|i| i["id"] == call)
+            else {
+                continue;
+            };
+            let source = pocket_agent::storage::read_physical(
+                std::path::Path::new(native["path"].as_str().context("No rollout")?),
+                64 * 1024 * 1024,
+            )?;
+            let original = source
+                .split(|b| *b == b'\n')
+                .filter_map(|line| serde_json::from_slice::<Value>(line).ok())
+                .find(|r| {
+                    r["type"] == "response_item"
+                        && r["payload"]["type"] == "custom_tool_call_output"
+                        && r["payload"]["call_id"] == call
+                })
+                .context("No call output")?;
+            let original: Vec<_> = original["payload"]["output"]
+                .as_array()
+                .context("No output parts")?
+                .iter()
+                .filter(|b| b["type"] == "input_image")
+                .collect();
+            let blocks: Vec<_> = item["toolOutputBlocks"]
+                .as_array()
+                .context("No projected blocks")?
+                .iter()
+                .filter(|b| b["type"] == "image")
+                .collect();
+            ensure!(
+                !original.is_empty() && blocks.len() == original.len(),
+                "Gallery length differs"
+            );
+            let owner = MediaOwner {
+                runtime_id: "history-probe".into(),
+                connection_id: "persisted".into(),
+                thread_id: thread.into(),
+                turn_id: turn["id"].as_str().context("No turn")?.into(),
+                item_id: call.into(),
+            };
+            for (slot, (block, part)) in blocks.into_iter().zip(original).enumerate() {
+                let uri = part["image_url"].as_str().context("Missing image URL")?;
+                let (mime, data) = uri
+                    .strip_prefix("data:")
+                    .and_then(|s| s.split_once(";base64,"))
+                    .context("Not an inline image")?;
+                let expected = STANDARD.decode(data)?;
+                ensure!(
+                    block["mimeType"] == mime && block["byteLength"] == expected.len(),
+                    "Image metadata mismatch"
+                );
+                let id = block["mediaId"].as_str().context("Missing media ID")?;
+                let mut offset = 0;
+                let mut chunks = 0;
+                while offset < expected.len() {
+                    let chunk = store.read(&owner, id, offset as u64, 65536)?;
+                    ensure!(
+                        chunk["status"] == "ready"
+                            && chunk["mediaId"] == id
+                            && chunk["offset"] == offset
+                            && chunk["size"] == expected.len()
+                            && chunk["mimeType"] == mime,
+                        "Chunk metadata mismatch"
+                    );
+                    let bytes = STANDARD.decode(chunk["data"].as_str().context("Missing data")?)?;
+                    ensure!(
+                        !bytes.is_empty()
+                            && expected.get(offset..offset + bytes.len()) == Some(bytes.as_slice()),
+                        "Image bytes differ"
+                    );
+                    offset += bytes.len();
+                    chunks += 1;
+                    ensure!(chunk["eof"] == (offset == expected.len()), "Incorrect EOF");
+                }
+                println!(
+                    "{}",
+                    json!({"image":slot+1,"mime":mime,"bytes":offset,"chunks":chunks,"sameAsRollout":true})
+                );
+            }
+            return Ok(());
+        }
+        cursor = Some(
+            page["nextCursor"]
+                .as_str()
+                .context("Call gallery absent from history")?
+                .to_owned(),
+        );
+    }
 }
