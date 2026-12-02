@@ -42,6 +42,7 @@ struct Peer:std::enable_shared_from_this<Peer> {
     std::mutex mutex;std::condition_variable cv;std::thread worker;
     int pc=-1,dc=-1,state=0,end=0;bool ready=false,initialized=false,started=false,offerer=false;
     bool closing=false,graceful=false,blocked=false,readable=false,writable=false,opened=false,destroying=false,destroyed=false;
+    bool connection_closed=false;
     size_t tx_bytes=0,rx_bytes=0,buffered=0,tx_offset=0,rx_offset=0;
     size_t peak_tx=0,peak_rx=0,max_message=0,signal_bytes=0,command_bytes=0;
     size_t remote_signal_bytes=0,remote_candidates=0;bool remote_description_seen=false;
@@ -52,11 +53,12 @@ struct Peer:std::enable_shared_from_this<Peer> {
         handle(h),generation(g),bind(addr?addr:""),stun(stun_url?stun_url:""),callback(cb),user(u){}
     void fail() noexcept {
         std::lock_guard<std::mutex> lock(mutex);
-        if(state==P2P_END || state==P2P_ERROR)return;
+        if(end || state==P2P_END || state==P2P_ERROR)return;
         end=P2P_ERROR;closing=true;graceful=false;cv.notify_all();
     }
-    void remote_end() noexcept {
+    void remote_end(bool connection=false) noexcept {
         std::lock_guard<std::mutex> lock(mutex);
+        if(connection){connection_closed=true;cv.notify_all();}
         if(state==P2P_END || state==P2P_ERROR)return;
         if(!end)end=P2P_END;
         closing=true;graceful=false;cv.notify_all();
@@ -77,7 +79,7 @@ struct Peer:std::enable_shared_from_this<Peer> {
     static void state_change(int id,rtcState s,void*) {
         if(auto p=from_rtc(id)){
             if(s==RTC_FAILED || s==RTC_DISCONNECTED)p->fail();
-            else if(s==RTC_CLOSED)p->remote_end();
+            else if(s==RTC_CLOSED)p->remote_end(true);
         }
     }
     static void closed(int id,void*){if(auto p=from_rtc(id))p->remote_end();}
@@ -200,13 +202,13 @@ struct Peer:std::enable_shared_from_this<Peer> {
             for(;;){
                 update_buffer();
                 Item command{},signal{};bool has_command=false,has_signal=false,do_read=false,do_write=false,do_open=false,send=false;
-                int terminal=0;
+                int terminal=0;bool close_transport=false;
                 {
                     std::unique_lock<std::mutex> lock(mutex);
                     if(closing && graceful && Clock::now()>=close_deadline){graceful=false;end=P2P_ERROR;}
                     if(closing && (!graceful || (!tx_bytes && !buffered))){
-                        terminal=end?end:P2P_END;state=terminal;tx.clear();tx_bytes=0;buffered=0;
-                        if(terminal==P2P_ERROR){rx.clear();rx_bytes=0;}
+                        close_transport=graceful && state==P2P_OPEN;
+                        terminal=end?end:P2P_END;end=terminal;tx.clear();tx_bytes=0;buffered=0;
                         signals.clear();signal_bytes=0;
                     }else{
                         if(!commands.empty()){command=std::move(commands.front());commands.pop_front();command_bytes-=command.a.size()+command.b.size();has_command=true;}
@@ -219,7 +221,23 @@ struct Peer:std::enable_shared_from_this<Peer> {
                         }
                     }
                 }
-                if(terminal){cleanup();notify(terminal);break;}
+                if(terminal){
+                    // Channel close queues a stream reset; peer close drains the SCTP association.
+                    // Keep both handles alive until RTC finishes or the existing deadline expires.
+                    if(close_transport && (rtcClose(dc)<0 || rtcClosePeerConnection(pc)<0))
+                        terminal=P2P_ERROR;
+                    {
+                        std::lock_guard<std::mutex> lock(mutex);
+                        state=end=terminal;
+                        if(terminal==P2P_ERROR){rx.clear();rx_bytes=0;}
+                    }
+                    notify(terminal);
+                    if(close_transport && terminal==P2P_END){
+                        std::unique_lock<std::mutex> lock(mutex);
+                        cv.wait_until(lock,close_deadline,[&]{return connection_closed;});
+                    }
+                    cleanup();break;
+                }
                 if(has_command)execute(command);
                 if(has_signal)notify(signal.kind,signal.a.c_str(),signal.b.c_str());
                 if(do_open)notify(P2P_OPEN);

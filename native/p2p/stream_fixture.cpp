@@ -88,8 +88,13 @@ int main(){try{
     check(a.callback_ok && b.callback_ok && a.signal_ok && b.signal_ok,"callbacks/signals");
     p2p_stats sa{},sb{};p2p_get_stats(a.handle,&sa);p2p_get_stats(b.handle,&sb);
     check(sa.max_message<=P2P_CHUNK && sb.max_message<=P2P_CHUNK,"RTC message limit");
-    p2p_close(a.handle,1);wait([&]{return p2p_status(a.handle)==P2P_END;},"graceful close");
-    wait([&]{return p2p_status(b.handle)==P2P_END;},"remote close");
+    // Close with accepted bytes still in flight. The peer must drain those bytes before EOF.
+    check(p2p_write(a.handle,block.data(),int(block.size()))==int(block.size()),"final write");
+    check(p2p_close(a.handle,1)==0,"request graceful close");
+    wait([&]{int state=p2p_status(a.handle);check(state!=P2P_ERROR,"local close failed");return state==P2P_END;},"graceful close");
+    wait([&]{int state=p2p_status(b.handle);check(state!=P2P_ERROR,"remote close failed");return state==P2P_END;},"remote close");
+    std::vector<uint8_t> last(block.size());
+    check(p2p_read(b.handle,last.data(),int(last.size()))==int(last.size()) && last==block,"final bytes before EOF");
     uint8_t byte;check(p2p_read(b.handle,&byte,1)==0,"EOF");
     Endpoint c,d;c.caller=d.caller=std::this_thread::get_id();
     c.handle=p2p_create(c.generation,"127.0.0.1",Endpoint::event,&c);

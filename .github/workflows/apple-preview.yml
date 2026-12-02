@@ -92,6 +92,17 @@ jobs:
           rustup override set 1.93.1
           brew list openssl@3 >/dev/null || brew install openssl@3
           bash scripts/macos/package-preview.sh
+      - name: Preserve package diagnostics on failure
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: mac-preview-diagnostics
+          path: |
+            ${{ runner.temp }}/mac-preview/build/manager.log
+            ${{ runner.temp }}/mac-preview/preview-checks.txt
+            .local/apple-target/p2p-macos/Testing/Temporary/LastTest.log
+          if-no-files-found: ignore
+          retention-days: 3
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: mac-preview
