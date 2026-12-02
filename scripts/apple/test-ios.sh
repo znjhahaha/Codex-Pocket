@@ -3,7 +3,7 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$root"
 phase="${1:-all}"
-case "$phase" in all|build|test|compat) ;; *) echo 'Usage: test-ios.sh [all|build|test|compat]' >&2; exit 2;; esac
+case "$phase" in all|build|compile-tests|run-tests|test|compat) ;; *) echo 'Usage: test-ios.sh [all|build|compile-tests|run-tests|test|compat]' >&2; exit 2;; esac
 
 if [[ "$phase" == all || "$phase" == build ]]; then
 # Parse every app/extension/test source before the expensive native build. The
@@ -26,15 +26,23 @@ device = next((d for d in devices if d["name"] == "iPhone 16"), devices[0])
 print(device["udid"])
 ' "$1"
 }
-if [[ "$phase" == all || "$phase" == test ]]; then
+if [[ "$phase" == compile-tests ]]; then
+  device=$(select_device "${POCKET_IOS_SIMULATOR_RUNTIME:-26.2}")
+  xcodebuild -project apple/CodexPocket.xcodeproj -scheme CodexPocket \
+    -destination "platform=iOS Simulator,id=$device" -derivedDataPath .local/apple-derived \
+    CODE_SIGNING_ALLOWED=NO build-for-testing
+fi
+if [[ "$phase" == all || "$phase" == test || "$phase" == run-tests ]]; then
 device=$(select_device "${POCKET_IOS_SIMULATOR_RUNTIME:-26.2}")
 xcrun simctl bootstatus "$device" -b
 open -a Simulator
+action=test
+if [[ "$phase" == run-tests ]]; then action=test-without-building; fi
 xcodebuild -project apple/CodexPocket.xcodeproj -scheme CodexPocket \
   -destination "platform=iOS Simulator,id=$device" \
   -parallel-testing-enabled NO \
   -derivedDataPath .local/apple-derived CODE_SIGNING_ALLOWED=NO \
-  -resultBundlePath .local/apple-tests.xcresult test
+  -resultBundlePath .local/apple-tests.xcresult "$action"
 fi
 
 # The same SDK-built app must still run at the supported iOS 18 floor.

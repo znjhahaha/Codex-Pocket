@@ -123,9 +123,13 @@ jobs:
         run: |
           export PATH="$PWD/.local/apple-python/bin:$PATH"
           bash scripts/apple/test-ios.sh build
+      - name: Build app, extensions and tests once
+        id: iphone-build
+        run: bash scripts/apple/test-ios.sh compile-tests
       - name: iOS 26 app and interface tests
-        run: bash scripts/apple/test-ios.sh test
+        run: bash scripts/apple/test-ios.sh run-tests
       - name: iOS 18 same-binary compatibility
+        if: ${{ !cancelled() && steps.iphone-build.outcome == 'success' }}
         run: bash scripts/apple/test-ios.sh compat
       - name: Retain compiled native dependencies
         if: always() && steps.native-cache.outputs.cache-hit != 'true'
