@@ -2884,13 +2884,21 @@ class PocketRepositoryTest {
         assertNull(repo.state.value.error)
         val created = repo.state.value.selected!!
         assertEquals("new", created.key.nativeId)
+        // Observe this pending rename before replying, so send readiness cannot match the pre-rename state.
+        server.intercept = { method, params, id ->
+            if (method == "codex/request" && params.string("method") == "thread/name/set") {
+                await { s -> s.unresolvedCommands.any { it.id == id } }
+            }
+            null
+        }
         repo.rename("Phone chat").join()
         repo.editDraft("first turn")
+        await { !it.uncertainSend }
         repo.send().join()
         assertNull(repo.state.value.error)
         assertEquals(created.key, repo.state.value.selected?.key)
         val mutations = server.calls.filter { it.nativeMethod in setOf("thread/start", "thread/name/set", "turn/start") }
-        assertEquals(3, mutations.size)
+        assertEquals(listOf("thread/start", "thread/name/set", "turn/start"), mutations.map { it.nativeMethod })
         assertTrue(mutations.all { it.commandId != null })
         assertTrue(mutations.drop(1).all { it.params.obj("params").string("threadId") == "new" })
     }
