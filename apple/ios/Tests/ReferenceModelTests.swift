@@ -1,5 +1,5 @@
 import XCTest
-import PocketCore
+@testable import PocketCore
 @testable import CodexPocket
 
 final class ReferenceModelTests: XCTestCase {
