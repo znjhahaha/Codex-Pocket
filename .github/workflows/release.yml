@@ -125,10 +125,8 @@ jobs:
     with:
       version: ${{ needs.validate.outputs.version }}
   windows_android:
-    needs: [validate, linux_runtime]
-    if: >-
-      !cancelled() && needs.validate.outputs.build == 'true' &&
-      (needs.validate.outputs.joint != 'true' || needs.linux_runtime.result == 'success')
+    needs: validate
+    if: needs.validate.outputs.build == 'true'
     runs-on: windows-2022
     timeout-minutes: 120
     environment: release
@@ -170,20 +168,10 @@ jobs:
       - name: Stage reviewed on-demand phone bootstrap
         shell: pwsh
         run: python scripts/android-native/fetch_on_demand.py --output (Join-Path $env:RUNNER_TEMP 'phone-bootstrap') --abi arm64-v8a
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        if: needs.validate.outputs.joint == 'true'
-        with:
-          name: apple-linux-runtime-${{ needs.validate.outputs.version }}
-          path: ${{ runner.temp }}/ssh-hosts
-      - name: Stage SSH helpers for Android
-        if: needs.validate.outputs.joint == 'true'
-        shell: pwsh
-        run: Expand-Archive -LiteralPath (Join-Path $env:RUNNER_TEMP 'ssh-hosts/linux-runtime.zip') -DestinationPath .local/execution-runtime/assets
       - name: Build, sign and package
         shell: pwsh
         env:
           POCKET_SIGNING_KEY_BASE64: ${{ secrets.POCKET_SIGNING_KEY_BASE64 }}
-          ORG_GRADLE_PROJECT_pocketLinuxRuntime: ${{ needs.validate.outputs.joint }}
           POCKET_SIGNING_PASSWORD: ${{ secrets.POCKET_SIGNING_PASSWORD }}
           POCKET_EXPECTED_SIGNER: ${{ vars.POCKET_EXPECTED_SIGNER }}
           POCKET_UPDATE_PRIVATE_KEY_PEM: ${{ secrets.POCKET_UPDATE_PRIVATE_KEY_PEM }}
