@@ -12,6 +12,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
@@ -121,11 +122,34 @@ internal fun toolMediaLabel(status: ToolMediaStatus): String = when (status) {
 
 /** Uses exactly the same cells, viewer, zoom gestures and bounded bitmap cache as attachments. */
 @Composable
-internal fun ToolMediaGrid(media: List<ToolMediaRef>, modifier: Modifier = Modifier, alignEnd: Boolean = false) {
+internal fun ToolMediaGrid(media: List<ToolMediaRef>, modifier: Modifier = Modifier, alignEnd: Boolean = false, viewedStrip: Boolean = false) {
     if (media.isEmpty()) return
     val files = remember(media) { media.mapIndexed { index, ref -> MentionedFile("图片 ${index + 1}", "tool-media:${ref.cacheKey}:$index", image = true) } }
     val refs = remember(media, files) { files.zip(media).associate { (file, ref) -> file.path to ref } }
-    CompositionLocalProvider(LocalGalleryToolRefs provides refs) { ImageGrid(files, alignEnd = alignEnd, modifier = modifier.testTag("tool-media-grid")) }
+    CompositionLocalProvider(LocalGalleryToolRefs provides refs) {
+        if (viewedStrip) ViewedImageStrip(files, modifier)
+        else ImageGrid(files, alignEnd = alignEnd, modifier = modifier.testTag("tool-media-grid"))
+    }
+}
+
+@Composable
+private fun ViewedImageStrip(files: List<MentionedFile>, modifier: Modifier) {
+    var viewer by rememberSaveable { mutableStateOf<Int?>(null) }
+    BoxWithConstraints(modifier.fillMaxWidth().testTag("viewed-image-strip")) {
+        val gap = 8.dp
+        val inset = 15.dp
+        val side = minOf(88.dp, ((maxWidth - inset - gap * 2) / 3).coerceAtLeast(1.dp))
+        Box(Modifier.width(1.dp).height(side).background(Pocket.colors.line))
+        LazyRow(
+            modifier = Modifier.padding(start = inset),
+            horizontalArrangement = Arrangement.spacedBy(gap)
+        ) {
+            items(files.size, key = { files[it].path }) { index ->
+                GridCell(files[index], side, RoundedCornerShape(10.dp), 0) { viewer = index }
+            }
+        }
+    }
+    viewer?.let { ImageViewer(files, it.coerceIn(files.indices)) { viewer = null } }
 }
 
 internal val IMAGE_EXTENSIONS = setOf("png", "jpg", "jpeg", "gif", "webp", "bmp")

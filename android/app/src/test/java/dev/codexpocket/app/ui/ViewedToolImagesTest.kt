@@ -84,9 +84,18 @@ class ViewedToolImagesTest {
         val summary = "查看了 3 张图像，调用了 1 个工具"
         compose.waitUntil(5_000) { compose.onAllNodesWithText(summary).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText(summary).performClick()
-        compose.onNodeWithText("查看了 3 张图像").performClick()
-        compose.onNodeWithText("Script completed").assertIsDisplayed()
-        compose.onNodeWithText("展开 3").performScrollTo().performClick()
+        compose.onNodeWithText("已查看 3 张图像").performClick()
+        compose.onNodeWithText("Script completed").assertDoesNotExist()
+        compose.onNodeWithText("展开 3").assertDoesNotExist()
+        val thumbs = (1..3).map { compose.onNodeWithContentDescription("图片 $it").assertIsDisplayed().getUnclippedBoundsInRoot() }
+        assertEquals(thumbs[0].top, thumbs[2].top)
+        assertTrue(thumbs.zipWithNext().all { (a,b) -> a.right < b.left })
+        compose.onNodeWithContentDescription("图片 3").performClick()
+        compose.onNodeWithText("3 / 3").assertIsDisplayed()
+        compose.onNodeWithContentDescription("关闭").performClick()
+        compose.onNodeWithText("已查看 3 张图像").performClick()
+        compose.onNodeWithContentDescription("图片 1").assertDoesNotExist()
+        compose.onNodeWithText("已查看 3 张图像").performClick()
         compose.onNodeWithContentDescription("图片 1").performScrollTo().performClick()
         val viewer = compose.onNodeWithTag("image-viewer")
         for (page in 1..3) {

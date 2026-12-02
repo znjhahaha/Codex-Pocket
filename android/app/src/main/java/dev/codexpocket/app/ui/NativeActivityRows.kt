@@ -237,6 +237,20 @@ private fun NativeToolRow(item: TimelineItem, scope: String, completedTurn: Bool
     var selectedFile by rememberSaveable(scope, item.key) { mutableStateOf<String?>(null) }
     val fileStates = rememberSaveableStateHolder()
     Column(Modifier.fillMaxWidth().testTag("native-activity:${item.key}")) {
+        val viewed = remember(item) { NativeActivityPresentation.viewedGallerySize(item) }
+        if (viewed > 0) {
+            TraceLine(onClick = onExpand, modifier = Modifier.testTag("activity-toggle:${item.key}")
+                .semantics { stateDescription = expansionState }) {
+                TraceGlyph(PocketIcons.Image)
+                PText(stringResource(R.string.v04_trace_viewed_images, viewed), style = Pocket.type.body, fontSize = 14.sp, color = toneText())
+                ActivityExpansionIcon(expanded)
+            }
+            PExpand(expanded) {
+                val pictures = remember(item) { itemMedia(item) }
+                ToolMediaGrid(pictures, Modifier.padding(start = 12.dp, top = 3.dp, bottom = 7.dp), viewedStrip = true)
+            }
+            return@Column
+        }
         val files = remember(item, value?.files) { reviewActivityFiles(item, value?.files.orEmpty()) }
         if (value?.kind == ActivityKind.Files && files.isNotEmpty()) {
             // A file opens its own patch, never the entire multi-file native item.
@@ -302,9 +316,7 @@ private fun NativeToolRow(item: TimelineItem, scope: String, completedTurn: Bool
             if (value?.kind == ActivityKind.Tool) NativeActivityPresentation.codexAppLabel(item, state) else null
         }
         val computer = value?.computer
-        val viewed = remember(item) { NativeActivityPresentation.viewedGallerySize(item) }
         val (verb, subject) = when {
-            viewed > 0 -> stringResource(R.string.v04_trace_sum_images, viewed) to ""
             appAction != null -> appAction.text to ""
             computer != null -> NativeActivityPresentation.computerLabel(computer, state) to ""
             else -> traceSentence(item, value, state)
@@ -316,7 +328,6 @@ private fun NativeToolRow(item: TimelineItem, scope: String, completedTurn: Bool
             modifier = Modifier.testTag("activity-toggle:${item.key}").semantics { stateDescription = "$status · $expansionState" }) {
             // The robot glyph remains recognisable even while its native call is running.
             if (value?.kind == ActivityKind.Agents) TraceGlyph(PocketIcons.RobotOutline)
-            else if (viewed > 0) TraceGlyph(PocketIcons.Image)
             else StatusGlyph(running, appAction?.icon?.let(::codexAppIcon) ?: computer?.let(::computerIcon) ?: kindIcon(value?.kind, value?.webAction))
             ActivityTextFlow(running,item.liveStarted,Modifier.weight(1f,fill=false)) {
             PText(verb, Modifier.then(if (subject.isBlank()) Modifier.weight(1f, fill = false) else Modifier),

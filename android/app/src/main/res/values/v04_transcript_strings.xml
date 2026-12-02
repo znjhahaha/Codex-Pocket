@@ -17,6 +17,7 @@
     <string name="v04_trace_opened">已打开网页</string>
     <string name="v04_trace_found">已在网页中查找</string>
     <string name="v04_trace_viewed_image">已查看图像</string>
+    <string name="v04_trace_viewed_images">已查看 %1$d 张图像</string>
     <string name="v04_trace_generated_image">已生成图像</string>
     <string name="v04_trace_thought">已思考</string>
     <string name="v04_trace_thinking">正在思考</string>
