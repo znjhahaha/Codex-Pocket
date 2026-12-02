@@ -319,6 +319,24 @@ class V06SessionRepositoryTest {
         assertEquals(listOf("r"), starts.map { it.params.string("runtimeId") })
         assertEquals("r", repo.state.value.selected!!.runtimeId)
     }
+    @Test fun selectedCliCanFinishLoadingItsInventoryBeforeCreation() = runBlocking<Unit> {
+        val chosen = repo.state.value.creationRuntimes(SessionMode.Cli).single()
+        server.cliStage = "session_inventory"
+        repo.refresh().join()
+        assertTrue(repo.state.value.creationRuntimes(SessionMode.Cli).isEmpty())
+        server.cliStage = "ready"
+        repo.create(SessionMode.Cli, "/home/projects", chosen.id).join()
+        assertNull(repo.state.value.actionStatus["create"]?.error)
+        assertEquals(listOf(chosen.id), server.calls.filter { it.method == "codex/request" &&
+            it.params.string("method") == "thread/start" }.map { it.params.string("runtimeId") })
+        assertFalse(server.calls.any { it.method == "runtime/ensure" })
+    }
+    @Test fun anAbsentSelectedCliCannotStartOnTheDefaultCli() = runBlocking<Unit> {
+        repo.create(SessionMode.Cli, "/home/projects", "absent").join()
+        assertEquals(PocketFailure.Runtime.label, repo.state.value.actionStatus["create"]?.error)
+        assertFalse(server.calls.any { it.method == "runtime/ensure" ||
+            (it.method == "codex/request" && it.params.string("method") == "thread/start") })
+    }
     @Test fun disconnectedRuntimeDoesNotMakeTheComputerOffline() = runBlocking<Unit> {
         server.runtimeOnline = false
         repo.refresh().join()
@@ -572,6 +590,7 @@ class V06SessionRepositoryTest {
         @Volatile var accessFails = false
         @Volatile var accessCanSend = true
         @Volatile var runtimeOnline = true
+        @Volatile var cliStage: String? = null
         var configuredMode: String? = null
         override suspend fun connect(config: ConnectionConfig) { state.value = LinkState.ONLINE }
         override fun close() { state.value = LinkState.OFFLINE }
@@ -579,6 +598,7 @@ class V06SessionRepositoryTest {
         private fun runtimes() = buildJsonArray {
             listOf("r" to "cli", "d" to "desktop").filter { it.first != "d" || desktop }.forEach { (id, source) -> add(buildJsonObject {
                 put("id", id); put("source", source); put("configStoreId", "store"); put("online", id != "r" || runtimeOnline)
+                if (source == "cli") cliStage?.let { put("readiness", buildJsonObject { put("stage", it) }) }
                 put("loadedThreadIds", buildJsonArray { add("t"); add("new") })
                 put("capabilities", buildJsonArray { listOf("thread/read", "thread/turns/list", "thread/start", "model/list", "collaborationMode/list", "thread/media/read", "workspace/image", "thread/settings/update").forEach { add(it) } })
                 put("capabilityFields", buildJsonObject { put("thread/settings/update", buildJsonArray { add("threadId"); if (fastSupported) add("serviceTier") }) })

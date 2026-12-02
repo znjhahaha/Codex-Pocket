@@ -138,6 +138,7 @@ class PocketRepository(
     private val modelCatalogOverride: () -> ModelCatalogRequest? = { null },
     private val backgroundRetentionMillis: Long = 30_000,
     private val sendAckTimeoutMillis: Long = 15_000,
+    private val phoneProjects: File? = null,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val dao = db.dao()
@@ -2899,19 +2900,27 @@ class PocketRepository(
         return owned
     }
 
-    /** Follow an accepted asynchronous ensure through inventory; do not replay its mutation. */
     private suspend fun prepareRuntime(mode: SessionMode, preferredId: String?): RuntimeInfo {
         val initial = _state.value
         initial.creationRuntimes(mode).firstOrNull { preferredId == null || it.id == preferredId }?.let { return it }
-        if (!initial.canPrepareRuntime(mode) || (mode == SessionMode.Cli && preferredId != null)) throw PocketOperationException(PocketFailure.Runtime)
         val transport = client; val link = connectionGeneration.get()
+        // A selected CLI can still be refreshing its schema or session inventory. An ensure
+        // launches the default profile, so only observe the exact CLI the user selected.
+        val selectedCli = if (mode == SessionMode.Cli && preferredId != null) {
+            sessionRuntimes(initial.runtimes, mode).firstOrNull { it.id == preferredId &&
+                it.readinessStage in setOf("native_schema", "session_inventory") }
+                ?: throw PocketOperationException(PocketFailure.Runtime)
+        } else null
+        if (selectedCli == null && !initial.canPrepareRuntime(mode)) throw PocketOperationException(PocketFailure.Runtime)
         val progress = if (mode == SessionMode.Cli) "正在连接 Codex CLI" else AccessPhase.StartingDesktop.label
         _state.update { it.copy(actionStatus = it.actionStatus + ("create" to ActionStatus(true, progress))) }
-        val response = mutate(BrokerCapability.EnsureRuntime.method, buildJsonObject { put("source", mode.wire) }).asObject()
-        if(response.string("phase")=="integration_required") throw PocketOperationException(PocketFailure.DesktopIntegration)
-        val acceptedId = response.string("runtimeId").takeIf { it.isNotBlank() && it != "null" }
-        val acceptedStore = response.string("configStoreId").takeIf(String::isNotBlank)
-        if (mode == SessionMode.Cli && acceptedStore == null) throw PocketOperationException(PocketFailure.InvalidSnapshot)
+        val (acceptedId, acceptedStore) = if (selectedCli != null) selectedCli.id to selectedCli.configStoreId else {
+            val response = mutate(BrokerCapability.EnsureRuntime.method, buildJsonObject { put("source", mode.wire) }).asObject()
+            if (response.string("phase") == "integration_required") throw PocketOperationException(PocketFailure.DesktopIntegration)
+            val store = response.string("configStoreId").takeIf(String::isNotBlank)
+            if (mode == SessionMode.Cli && store == null) throw PocketOperationException(PocketFailure.InvalidSnapshot)
+            response.string("runtimeId").takeIf { it.isNotBlank() && it != "null" } to store
+        }
         return withTimeoutOrNull(20_000) { while (true) {
             if (client !== transport || connectionGeneration.get() != link) throw WireException("disconnected", "Offline")
             refreshRuntimes()
@@ -2921,8 +2930,11 @@ class PocketRepository(
             delay(500)
         }
             @Suppress("UNREACHABLE_CODE") null
-        // The computer accepted the request and was asked for twenty seconds: this is not a lost connection.
-        } ?: throw PocketOperationException(if (mode == SessionMode.Cli) PocketFailure.CliNotStarted else PocketFailure.DesktopNotJoined)
+        } ?: throw PocketOperationException(when {
+            selectedCli != null -> PocketFailure.Runtime
+            mode == SessionMode.Cli -> PocketFailure.CliNotStarted
+            else -> PocketFailure.DesktopNotJoined
+        })
     }
 
     fun create(runtime: RuntimeInfo, cwd: String) = create(SessionMode.from(runtime.source) ?: SessionMode.Desktop, cwd, runtime.id)
@@ -2957,9 +2969,21 @@ class PocketRepository(
         val runtime = prepareRuntime(mode, runtimeId)
         reconcileCommands()
         dao.uncertain(_state.value.computerId).firstOrNull { it.chatKey == null }?.let { throw UnknownOutcomeException(it.id) }
-        val projectId=if(linkProject && cwd.isNotBlank()) prepareNativeProject(runtime,cwd,createDirectory) else null
+        // Phone projects are directories in the same workspace used by ZIP import/export.
+        val workingDirectory = if (phoneProjects != null && linkProject) {
+            val root = phoneProjects.canonicalFile
+            val dir = if (cwd.isBlank()) root else File(cwd)
+            require(dir.isAbsolute) { "请输入此手机上的完整目录路径" }
+            if (createDirectory) {
+                require(dir.parentFile?.canonicalFile == root && LocalWorkspace.projectName(dir.name) == dir.name) { "请输入有效的手机项目名称" }
+                require(dir.mkdir()) { "手机项目目录已存在或无法创建" }
+            }
+            require(dir.isDirectory) { "此手机上找不到这个目录" }
+            dir.path
+        } else cwd
+        val projectId=if(phoneProjects == null && linkProject && cwd.isNotBlank()) prepareNativeProject(runtime,cwd,createDirectory) else null
         val created = native(runtime.id, "thread/start", buildJsonObject {
-            if (cwd.isNotBlank()) put("cwd", cwd)
+            if (workingDirectory.isNotBlank()) put("cwd", workingDirectory)
             projectId?.let {put("projectId",it)}
         }, mutation = true).asObject().obj("thread")
         val nativeId=created.string("id");check(nativeId.isNotBlank()) { "原生会话未返回有效标识" }
@@ -4211,7 +4235,7 @@ class PocketRepository(
         val message = retry?.copy(commandId = UUID.randomUUID().toString(), phase = "preparing", showPending = true, blockingCommandId = null)
             ?: OutgoingUserMessage(UUID.randomUUID().toString(), chat.key, UUID.randomUUID().toString(),
             System.currentTimeMillis(), text, JsonArray(attachments.map { it.json() }).toString(), draft.references,
-            draft.textRevision)
+            draft.textRevision, afterItemKey = s.timeline.items.keys.lastOrNull().orEmpty())
         outgoingMessages.compute(chat.key) { _, existing -> existing.orEmpty().filterNot { it.clientId == message.clientId } + message }
         _state.update { current -> current.copy(sendBusy = true,
             timeline = if (current.selected?.key == chat.key) withOutgoing(chat.key, current.timeline) else current.timeline) }
@@ -5383,7 +5407,7 @@ class PocketRepository(
             val text = "<send_user_message_question_reply>\n$payload\n</send_user_message_question_reply>"
             val message = retry?.copy(commandId = UUID.randomUUID().toString(), phase = "preparing", blockingCommandId = null)
                 ?: OutgoingUserMessage(UUID.randomUUID().toString(), chat.key, UUID.randomUUID().toString(),
-                    System.currentTimeMillis(), text, "[]", "[]", -1)
+                    System.currentTimeMillis(), text, "[]", "[]", -1, afterItemKey = timeline.items.keys.lastOrNull().orEmpty())
             val running = timeline.activeTurn
             val method = if (running == null) "turn/start" else "turn/steer"
             validateMutation(chat, method)

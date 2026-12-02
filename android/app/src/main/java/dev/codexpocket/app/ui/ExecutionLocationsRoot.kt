@@ -19,6 +19,7 @@ import dev.codexpocket.wire.*
 internal val LocalExecutionLocationPicker = staticCompositionLocalOf<(() -> Unit)?> { null }
 /** The selected location, for screens that say whose data they show. */
 internal val LocalExecutionLocation = staticCompositionLocalOf<ExecutionTarget?> { null }
+internal val LocalPhoneProjectDirectory = staticCompositionLocalOf<java.io.File?> { null }
 /** Set while this phone is the location and has nothing to run yet: opens the page where it is downloaded. */
 internal val LocalThisPhoneSetup = compositionLocalOf<(() -> Unit)?> { null }
 
@@ -52,6 +53,7 @@ internal fun ExecutionLocationsRoot(locations: ExecutionLocations) {
     val phoneNeedsSetup = phoneEnvironment?.let { it.required || it.failed || it.paused } == true
     PocketTheme(state.theme) { PocketTutorialHost(tutorial) { PocketOverlayHost {
         CompositionLocalProvider(LocalExecutionLocationPicker provides { choosing = true }, LocalExecutionLocation provides target,
+            LocalPhoneProjectDirectory provides (if (target.kind == ExecutionTargetKind.ThisPhone) locations.thisPhone.layout.projects else null),
             LocalPocketTutorial provides tutorial, LocalThisPhoneSetup provides (if (phoneNeedsSetup) ({ thisPhone = true }) else null)) {
             pages.SaveableStateProvider(target.id) { PocketRoot(state, repository) }
         }

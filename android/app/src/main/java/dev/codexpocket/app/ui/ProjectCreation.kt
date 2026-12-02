@@ -32,6 +32,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.codexpocket.app.R
 import dev.codexpocket.app.data.*
+import dev.codexpocket.wire.ExecutionTargetKind
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
 
 private enum class CreationPage { Form, Projects }
 
@@ -46,33 +50,58 @@ internal fun ProjectCreationForm(
     onCreate: (SessionMode, String, String?, Boolean) -> Unit,
 ) {
     val context = LocalContext.current
-    val locationKind = LocalExecutionLocation.current?.kind
+    val target = LocalExecutionLocation.current
+    val locationKind = target?.kind
+    val phone = locationKind == ExecutionTargetKind.ThisPhone
+    val phoneRoot = LocalPhoneProjectDirectory.current.takeIf { phone }
+    val owner = target?.id ?: s.computerId.takeIf { it.isNotBlank() }
+    val ownerMatches = s.computerId.isNotBlank() && (target?.endpointId == null || target.endpointId == s.computerId)
+    val locationName = if (phone) "此手机" else s.computerName.ifBlank { target?.label ?: "当前电脑" }
     val focus = LocalFocusManager.current
     val c = Pocket.colors
     val preferences = remember(context) { context.getSharedPreferences("settings", Context.MODE_PRIVATE) }
-    var advanced by rememberSaveable(s.computerId) { mutableStateOf(false) }
-    var mode by rememberSaveable(s.computerId) { mutableStateOf(initialCreationMode(s)) }
+    var advanced by rememberSaveable(owner) { mutableStateOf(false) }
+    val cliOnly = locationKind == ExecutionTargetKind.ThisPhone || locationKind == ExecutionTargetKind.LinuxSsh
+    var chosenMode by rememberSaveable(owner, s.computerId) { mutableStateOf(initialCreationMode(s)) }
+    val mode = if (cliOnly) SessionMode.Cli else chosenMode
     val available = s.creationRuntimes(mode)
-    var runtimeId by rememberSaveable(s.computerId, mode) {
-        mutableStateOf(available.firstOrNull { it.id == preferences.getString("newRuntime", null) }?.id
+    val runtimeKey = owner?.let { "creation.runtime.${mode.wire}.$it" }
+    val savedRuntime = runtimeKey?.let { preferences.getString(it, null) }
+    var runtimeId by rememberSaveable(owner, s.computerId, mode) {
+        mutableStateOf(available.firstOrNull { it.id == savedRuntime }?.id
             ?: available.firstOrNull()?.id)
     }
     val creating = s.actionStatus["create"]?.loading == true
     LaunchedEffect(mode, available.map { it.id }, creating) {
-        if (!creating && available.none { it.id == runtimeId }) runtimeId = available.firstOrNull()?.id
+        if (!creating && available.none { it.id == runtimeId }) runtimeId = available.firstOrNull { it.id == savedRuntime }?.id ?: available.firstOrNull()?.id
     }
-    var existingPath by rememberSaveable(s.computerId) { mutableStateOf(preferences.getString("newCwd", "").orEmpty()) }
-    var newPath by rememberSaveable(s.computerId) { mutableStateOf("") }
-    var createDirectory by rememberSaveable(s.computerId) { mutableStateOf(false) }
-    var query by rememberSaveable(s.computerId) { mutableStateOf("") }
-    var pickingProject by rememberSaveable(s.computerId) { mutableStateOf(false) }
-    var editingPath by rememberSaveable(s.computerId) { mutableStateOf(false) }
-    val projects = remember(s.chats, s.computerId) {
-        s.chats.asSequence().filter { it.key.computerId == s.computerId }
-            .map { it.cwd }.filter(String::isNotBlank).distinctBy(::nativeProjectPathKey).toList()
+    val cwdKey = owner?.let { "creation.cwd.$it" }
+    var existingPath by rememberSaveable(owner) { mutableStateOf(cwdKey?.let { preferences.getString(it, null) }.orEmpty()) }
+    var newPath by rememberSaveable(owner) { mutableStateOf("") }
+    var createDirectory by rememberSaveable(owner) { mutableStateOf(false) }
+    var query by rememberSaveable(owner) { mutableStateOf("") }
+    var pickingProject by rememberSaveable(owner) { mutableStateOf(false) }
+    var editingPath by rememberSaveable(owner) { mutableStateOf(false) }
+    val phoneFolders by produceState(emptyList<String>(), phoneRoot) {
+        value = if (phoneRoot == null) emptyList() else withContext(Dispatchers.IO) {
+            LocalWorkspace.projects(phoneRoot).map { File(phoneRoot, it).path }
+        }
     }
-    val path = if (createDirectory) newPath else existingPath
-    val canCreate = !creating && s.online && (!createDirectory || path.isNotBlank()) &&
+    val projects = remember(s.chats, s.computerId, phoneFolders, ownerMatches) {
+        if (!ownerMatches) emptyList() else (s.chats.asSequence().filter { it.key.computerId == s.computerId }
+            .map { it.cwd }.filter(String::isNotBlank) + phoneFolders.asSequence()).distinctBy(::nativeProjectPathKey).toList()
+    }
+    val path = when {
+        phone && createDirectory -> newPath.trim().takeIf { it.isNotEmpty() && LocalWorkspace.projectName(it) == it && phoneRoot != null }
+            ?.let { File(phoneRoot, it).path }
+        phone && existingPath.isBlank() -> phoneRoot?.path
+        phone && existingPath in phoneFolders -> existingPath
+        locationKind in setOf(ExecutionTargetKind.ThisPhone, ExecutionTargetKind.LinuxSsh) ->
+            (if (createDirectory) newPath else existingPath).takeIf { it.isBlank() || it.startsWith('/') && !it.startsWith("//") }
+        createDirectory -> newPath
+        else -> existingPath
+    }
+    val canCreate = !creating && ownerMatches && s.online && path != null && (!createDirectory || path.isNotBlank()) &&
         (available.any { it.id == runtimeId } || s.canPrepareRuntime(mode))
 
     val motion = rememberPocketMotion()
@@ -94,18 +123,26 @@ internal fun ProjectCreationForm(
                     .scrollEdgeFade({ formScroll.canScrollBackward }, { formScroll.canScrollForward }).verticalScroll(formScroll)
                     .padding(horizontal = 16.dp).padding(top = 4.dp, bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
                     Column(Modifier.pocketEntrance(entrance, 0), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        CreationComputer(s.computerName, s.online, Modifier.testTag("project-computer"))
+                        CreationComputer(locationName, s.online, Modifier.testTag("project-computer"), when (locationKind) {
+                            ExecutionTargetKind.ThisPhone -> PocketIcons.Smartphone
+                            ExecutionTargetKind.LinuxSsh -> PocketIcons.Terminal
+                            else -> PocketIcons.Computer
+                        })
                         CreationDirectorySwitch(createDirectory, !creating) { createDirectory = it; focus.clearFocus() }
                     }
                     // What is asked for depends on the kind of directory; one gives way to the other in place.
                     PSwap(createDirectory, Modifier.fillMaxWidth().pocketEntrance(entrance, 1), Alignment.TopCenter, scale = .97f, slide = .04f,
                         label = "creation-kind") { fresh ->
                         if (fresh) Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            PTextField(newPath, { newPath = it }, Modifier.testTag("project-path"), label = "新项目保存到",
-                                placeholder = "D:\\Projects\\新项目", enabled = !creating, singleLine = true, keyboardOptions = pathKeyboard(),
+                            PTextField(newPath, { newPath = it }, Modifier.testTag("project-path"), label = if (phone) "项目名称" else "新项目保存到",
+                                placeholder = when (locationKind) {
+                                    ExecutionTargetKind.ThisPhone -> "我的项目"
+                                    ExecutionTargetKind.LinuxSsh -> "/home/user/projects/新项目"
+                                    else -> "输入完整路径"
+                                }, enabled = !creating, singleLine = true, keyboardOptions = pathKeyboard(),
                                 keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }),
                                 leading = { PIcon(PocketIcons.FolderOpen, null, Modifier.size(18.dp)) })
-                            PText("输入电脑上的完整路径，创建时会生成目录。", Modifier.padding(horizontal = 4.dp), style = Pocket.type.bodySmall,
+                            PText(if (phone) "保存在此手机的项目目录中。" else "创建时会在「$locationName」上生成目录。", Modifier.padding(horizontal = 4.dp), style = Pocket.type.bodySmall,
                                 color = c.inkMuted)
                             PSection(null) {
                                 Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically,
@@ -114,7 +151,7 @@ internal fun ProjectCreationForm(
                                     Column(Modifier.weight(1f)) {
                                         PText(if (newPath.isBlank()) "你的新项目" else creationProjectName(newPath), style = Pocket.type.body,
                                             maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        PText("${s.computerName.ifBlank { "当前电脑" }} · 创建后开始新对话", style = Pocket.type.caption,
+                                        PText("$locationName · 创建后开始新对话", style = Pocket.type.caption,
                                             color = c.inkMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
                                 }
@@ -185,10 +222,10 @@ internal fun ProjectCreationForm(
                         Column(Modifier.fillMaxWidth().pocketResize()) {
                             if (advanced) {
                                 PDivider(Modifier.padding(horizontal = 10.dp, vertical = 2.dp), c.line.copy(alpha = .55f))
-                                if (s.sessionModes.size > 1) Row(Modifier.fillMaxWidth().padding(6.dp).selectableGroup(),
+                                if (!cliOnly && s.sessionModes.size > 1) Row(Modifier.fillMaxWidth().padding(6.dp).selectableGroup(),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     s.sessionModes.forEach { value ->
-                                        PocketButton(value.label, { mode = value }, Modifier.weight(1f).testTag("session-mode:${value.wire}")
+                                        PocketButton(value.label, { chosenMode = value }, Modifier.weight(1f).testTag("session-mode:${value.wire}")
                                             .semantics { this.selected = mode == value }, enabled = !creating, secondary = mode != value)
                                     }
                                 }
@@ -216,8 +253,9 @@ internal fun ProjectCreationForm(
                     CreationSubmit(if (creating) "正在创建…" else if (createDirectory) "创建项目并开始" else "开始对话", creating, canCreate,
                         Modifier.testTag("project-submit")) {
                         focus.clearFocus()
-                        preferences.edit().putString("newCwd", path).apply()
-                        runtimeId?.let { preferences.edit().putString("newRuntime", it).apply() }
+                        if (path == null || cwdKey == null || runtimeKey == null) return@CreationSubmit
+                        preferences.edit().putString(cwdKey, if (phone && !createDirectory) existingPath else path)
+                            .putString(runtimeKey, runtimeId).apply()
                         onCreate(mode, path, runtimeId, createDirectory)
                     }
                 }

@@ -119,7 +119,7 @@ interface PocketDao {
     @Query("DELETE FROM drafts") suspend fun clearDrafts()
 }
 
-@Database(entities = [ChatEntity::class, ContextEntity::class, ItemEntity::class, DraftEntity::class, CursorEntity::class, SnapshotEntity::class, CommandEntity::class, OutgoingUserMessage::class], version = 4, exportSchema = true)
+@Database(entities = [ChatEntity::class, ContextEntity::class, ItemEntity::class, DraftEntity::class, CursorEntity::class, SnapshotEntity::class, CommandEntity::class, OutgoingUserMessage::class], version = 5, exportSchema = true)
 @TypeConverters(RoomConverters::class)
 abstract class PocketDatabase : RoomDatabase() {
     abstract fun dao(): PocketDao
@@ -146,6 +146,11 @@ abstract class PocketDatabase : RoomDatabase() {
                 db.execSQL("CREATE INDEX IF NOT EXISTS index_outgoing_user_messages_commandId ON outgoing_user_messages(commandId)")
             }
         }
-        fun create(context: Context) = Room.databaseBuilder(context, PocketDatabase::class.java, "pocket.db").addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4).build()
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE outgoing_user_messages ADD COLUMN afterItemKey TEXT")
+            }
+        }
+        fun create(context: Context) = Room.databaseBuilder(context, PocketDatabase::class.java, "pocket.db").addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5).build()
     }
 }

@@ -8,6 +8,8 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.unit.dp
 import dev.codexpocket.app.MainActivity
 import dev.codexpocket.app.data.*
+import dev.codexpocket.wire.ExecutionTarget
+import dev.codexpocket.wire.ExecutionTargetKind
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -24,20 +26,72 @@ class ProjectCreationUiTest {
     private var state by mutableStateOf(PocketState(online = true, computerId = "pc", computerName = "工作电脑",
         runtimes = listOf(runtime("desktop"), runtime("cli")), capabilities = setOf("thread/start")))
     private val submitted = mutableListOf<List<Any?>>()
+    private var location by mutableStateOf<ExecutionTarget?>(null)
+    private var phoneDirectory: java.io.File? = null
     private fun runtime(source: String) = RuntimeInfo(source, source, "0.170.0", "store", true, emptySet(), setOf("thread/start"))
     private fun show(theme: String = "light") {
         compose.activity.getSharedPreferences("settings", 0).edit().clear().commit()
         compose.activity.runOnUiThread {
             compose.activity.setContent { PocketTheme(theme) {
                 PocketBackdrop {
-                NewChatDialog(state, {}) { mode, path, runtime, create -> submitted.add(listOf(mode, path, runtime, create)) }
+                CompositionLocalProvider(LocalExecutionLocation provides location, LocalPhoneProjectDirectory provides phoneDirectory) {
+                    NewChatDialog(state, {}) { mode, path, runtime, create -> submitted.add(listOf(mode, path, runtime, create)) }
+                }
             } } }
         }
         compose.waitForIdle()
     }
     private fun click(text: String) = compose.onNodeWithText(text, substring = false).performScrollTo().performClick()
     private fun submit() = compose.onNodeWithTag("project-submit").performClick()
+
+    @Test fun phoneComputerAndPhoneAgainSubmitOnlyTheirOwnFoldersAndRuntimes() {
+        fun select(phone: Boolean) {
+            val endpoint = if (phone) "phone" else "pc"
+            val kind = if (phone) ExecutionTargetKind.ThisPhone else ExecutionTargetKind.Computer
+            location = ExecutionTarget("location-$endpoint", kind, endpoint, endpoint)
+            state = state.copy(computerId = endpoint, computerName = endpoint,
+                runtimes = listOf(runtime("cli").copy(id = "$endpoint-cli")))
+        }
+        select(true)
+        show()
+        compose.onNodeWithTag("project-path").performTextInput("/home/local/project")
+        submit()
+        compose.runOnIdle { select(false) }
+        compose.onNodeWithTag("project-picker-open").assertTextContains("默认目录")
+        compose.onNodeWithTag("project-path").performTextInput("D:/work")
+        submit()
+        compose.runOnIdle { select(true) }
+        submit()
+        assertEquals(listOf("/home/local/project", "D:/work", "/home/local/project"), submitted.map { it[1] })
+        assertEquals(listOf("phone-cli", "pc-cli", "phone-cli"), submitted.map { it[2] })
+    }
     private fun openProjects() = compose.onNodeWithTag("project-picker-open").performScrollTo().performClick()
+
+    @Test fun onPhoneImportedAndNewProjectsUseTheSameLocalDirectory() {
+        val root = compose.activity.cacheDir.resolve("phone-projects")
+        assertTrue(root.resolve("已导入").mkdirs())
+        phoneDirectory = root
+        location = ExecutionTarget("phone", ExecutionTargetKind.ThisPhone, "此手机", "local")
+        state = state.copy(computerId = "local", chats = listOf(ChatEntity(ThreadKey("pc", "store", "t"),
+            "desktop", "desktop", "电脑项目", "", "D:/work", 0, "idle", false)))
+        show()
+        submit()
+        assertEquals(root.path, submitted.last()[1])
+        assertEquals(SessionMode.Cli, submitted.last()[0])
+        openProjects()
+        compose.onNodeWithText("电脑项目").assertDoesNotExist()
+        chooseProject(root.resolve("已导入").path)
+        submit()
+        assertEquals(root.resolve("已导入").path, submitted.last()[1])
+        click("新建目录")
+        compose.onNodeWithTag("project-path").performTextInput("D:/work")
+        compose.onNodeWithTag("project-submit").assertIsNotEnabled()
+        compose.onNodeWithTag("project-path").performTextReplacement("我的项目")
+        capture("phone-new-project")
+        submit()
+        assertEquals(root.resolve("我的项目").path, submitted.last()[1])
+        assertEquals(true, submitted.last()[3])
+    }
     private fun chooseProject(path: String) {
         compose.onNodeWithTag("project-list").performScrollToNode(hasText(projectPathLabel(path)))
         compose.onNode(hasText(projectPathLabel(path)) and hasAnyAncestor(hasTestTag("project-list"))).performClick()

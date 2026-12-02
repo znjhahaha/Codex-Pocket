@@ -20,6 +20,8 @@ data class OutgoingUserMessage(
     val showPending: Boolean = true,
     val nativeKey: String? = null,
     val blockingCommandId: String? = null,
+    /** Native item immediately before the send. Empty means the conversation was empty; null means an older record. */
+    val afterItemKey: String? = null,
 ) {
     val displayKey: String get() = "pocket-user:$clientId"
     val visible: Boolean get() = phase != "reconciled"
@@ -65,14 +67,26 @@ internal fun NativeTimeline.withOutgoingPresentation(): NativeTimeline {
     if (outgoingMessages.isEmpty()) return this
     val associated = outgoingMessages.map { it.associate(this) }
     val displayKeys = associated.mapNotNull { message -> message.nativeKey?.let { it to message.displayKey } }.toMap()
-    val projected = items.mapValuesTo(linkedMapOf()) { (key, item) ->
-        displayKeys[key]?.let { item.copy(presentationKey = it) } ?: item
+    val native = items.values.toList()
+    val index = native.mapIndexed { i, item -> item.key to i }.toMap()
+    fun position(message: OutgoingUserMessage): Int {
+        if (message.afterItemKey == "") return 0
+        index[message.afterItemKey]?.let { return it + 1 }
+        // Older question replies carry their question's native item ID, including records without turn times.
+        val questions = AsyncQuestions.replies(message.text).mapNotNull { QuestionBatches.nativePosition(it)?.first }.toSet()
+        if (questions.isNotEmpty()) {
+            val question = native.indexOfLast { it.type == "agentMessage" && it.itemId in questions }
+            if (question >= 0) return question + 1
+        }
+        val later = native.indexOfFirst { (turns[it.turnId]?.startedAtMs ?: Long.MIN_VALUE) > message.createdAt }
+        return if (later >= 0) later else native.size
     }
-    // Queued and steered messages are still the user's messages. Older persisted intents
-    // may have showPending=false; that legacy display preference must not hide them now.
-    associated.filter { it.visible && it.nativeKey == null }.forEach { message ->
-        val pending = message.pendingItem()
-        projected[pending.key] = pending
+    val inserts = associated.filter { it.visible && it.nativeKey == null }.sortedBy { it.createdAt }.groupBy(::position)
+    val projected = linkedMapOf<String, TimelineItem>()
+    for (i in 0..native.size) {
+        inserts[i]?.forEach { message -> message.pendingItem().let { projected[it.key] = it } }
+        val item = native.getOrNull(i) ?: break
+        projected[item.key] = displayKeys[item.key]?.let { item.copy(presentationKey = it) } ?: item
     }
     // taskRows recursively calls rows for each task. Project the local intent exactly once.
     return copy(items = projected, outgoingMessages = emptyList())
