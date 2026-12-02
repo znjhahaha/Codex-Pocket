@@ -302,8 +302,13 @@ private fun NativeToolRow(item: TimelineItem, scope: String, completedTurn: Bool
             if (value?.kind == ActivityKind.Tool) NativeActivityPresentation.codexAppLabel(item, state) else null
         }
         val computer = value?.computer
-        val (verb, subject) = appAction?.let { it.text to "" } ?: computer?.let { NativeActivityPresentation.computerLabel(it, state) to "" }
-            ?: traceSentence(item, value, state)
+        val viewed = remember(item) { NativeActivityPresentation.viewedGallerySize(item) }
+        val (verb, subject) = when {
+            viewed > 0 -> stringResource(R.string.v04_trace_sum_images, viewed) to ""
+            appAction != null -> appAction.text to ""
+            computer != null -> NativeActivityPresentation.computerLabel(computer, state) to ""
+            else -> traceSentence(item, value, state)
+        }
         // A finished thought with no recorded text has nothing to open; Codex shows it as a plain label.
         val empty = value?.kind == ActivityKind.Reasoning && value.output.text.isBlank() && !running
         val image = value?.kind == ActivityKind.Image
@@ -311,6 +316,7 @@ private fun NativeToolRow(item: TimelineItem, scope: String, completedTurn: Bool
             modifier = Modifier.testTag("activity-toggle:${item.key}").semantics { stateDescription = "$status · $expansionState" }) {
             // The robot glyph remains recognisable even while its native call is running.
             if (value?.kind == ActivityKind.Agents) TraceGlyph(PocketIcons.RobotOutline)
+            else if (viewed > 0) TraceGlyph(PocketIcons.Image)
             else StatusGlyph(running, appAction?.icon?.let(::codexAppIcon) ?: computer?.let(::computerIcon) ?: kindIcon(value?.kind, value?.webAction))
             ActivityTextFlow(running,item.liveStarted,Modifier.weight(1f,fill=false)) {
             PText(verb, Modifier.then(if (subject.isBlank()) Modifier.weight(1f, fill = false) else Modifier),

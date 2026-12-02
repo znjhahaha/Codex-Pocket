@@ -197,12 +197,19 @@ object NativeActivityPresentation {
         }
     }
 
+    /** The broker marks the outer exec result when it replaces the original image-view steps. */
+    internal fun viewedGallerySize(item: TimelineItem): Int {
+        if (item.type != "functionCallOutput" || !item.raw.flag("pocketViewedImageGallery")) return 0
+        return item.raw.array("toolOutputBlocks").count { it.asObject().string("type") == "image" }
+    }
+
     fun summary(items: List<TimelineItem>): ActivitySummary {
         var result = ActivitySummary()
         val nativeFiles = mutableMapOf<String, Int>()
         val latestDiff = mutableMapOf<String, TimelineItem>()
         items.filter(ConversationPresentation::visible).forEach { item ->
-            result = when (item.type) {
+            val viewed = viewedGallerySize(item)
+            result = if (viewed > 0) result.copy(images = result.images + viewed) else when (item.type) {
                 "commandExecution" -> {
                     val steps = commandSteps(item.raw)
                     if (steps.isNotEmpty() && steps.none { it.kind == StepKind.Unknown }) result.copy(

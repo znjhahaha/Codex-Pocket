@@ -35,6 +35,16 @@ public struct Chat: Codable, Hashable, Identifiable, Sendable {
     public var subagent: Bool { raw["isSubagent"].bool || parent != nil }
     public var archived: Bool { raw["archived"].bool }
     public var conflict: Bool { raw["conflict"].bool }
+    /// A live conversation can display pictures served by its store's history reader.
+    public func mediaOwner(_ block: JSON) throws -> JSON {
+        let runtime = block["runtimeId"].optionalString ?? runtimeID
+        guard runtime == runtimeID || runtime == "history:\(key.store)",
+              block["threadId"].isNull || block["threadId"].string == key.thread,
+              !block["turnId"].string.isEmpty, !block["itemId"].string.isEmpty,
+              !block["mediaId"].string.isEmpty else { throw PocketError.protocolFailure("media_scope") }
+        return ["runtimeId": .string(runtime), "threadId": .string(key.thread), "turnId": block["turnId"],
+                "itemId": block["itemId"], "mediaId": block["mediaId"]]
+    }
     public init(key: ThreadKey, runtimeID: String, raw: JSON) { self.key = key; self.runtimeID = runtimeID; self.raw = raw }
     public init?(computer: String, raw: JSON, runtimes: [Runtime]) {
         let runtime = runtimes.first { $0.id == raw["runtimeId"].string }

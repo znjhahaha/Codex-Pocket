@@ -44,6 +44,62 @@ class ViewedToolImagesTest {
         checkGallery(bytes)
     }
 
+    @Test fun recoveredExecGalleryOpensFromActivityAndSwipesThroughTheEnclosingCallsImages() {
+        val photos = listOf(android.graphics.Color.RED, android.graphics.Color.GREEN, android.graphics.Color.BLUE).map(::jpeg)
+        val call = "call-views"
+        val refs = photos.map { bytes -> ToolMediaRef(java.util.UUID.randomUUID().toString().replace("-", ""),
+            "history:store", "thread", "turn", call, "image/jpeg", bytes.size.toLong(), ToolMediaStatus.Ready) }
+        val blocks = buildJsonArray {
+            add(buildJsonObject { put("type", "text"); put("text", "Script completed") })
+            refs.forEach { ref -> add(buildJsonObject {
+                put("type", "image"); put("mediaId", ref.mediaId); put("runtimeId", ref.runtimeId)
+                put("threadId", ref.threadId); put("turnId", ref.turnId); put("itemId", call)
+                put("mimeType", ref.mimeType); put("byteLength", ref.byteLength); put("status", "ready")
+            }) }
+        }
+        val raw = buildJsonObject {
+            put("id", call); put("type", "functionCallOutput"); put("tool", "exec")
+            put("output", blocks); put("toolOutputBlocks", blocks)
+        }
+        val ordinary = TimelineItem.from("turn", raw)
+        assertEquals(ActivitySummary(tools = 1), NativeActivityPresentation.summary(listOf(ordinary)))
+        val gallery = TimelineItem.from("turn", JsonObject(raw + ("pocketViewedImageGallery" to JsonPrimitive(true))))
+        val other = TimelineItem.from("turn", buildJsonObject {
+            put("id", "previous"); put("type", "functionCallOutput"); put("tool", "exec"); put("output", "Finished")
+        })
+        val row = TranscriptRow("run", TranscriptKind.Activity, listOf(other, gallery), completedTurn = true)
+        val reads = CopyOnWriteArrayList<ToolMediaRef>()
+        val source = ToolMediaImageSource { media, offset, cap ->
+            reads.add(media)
+            val bytes = photos[refs.indexOf(media)]
+            val end = minOf(offset.toInt() + cap, bytes.size)
+            ToolMediaChunk(media.mediaId, ToolMediaStatus.Ready, media.mimeType, bytes.size.toLong(), offset,
+                end == bytes.size, Base64.encodeToString(bytes.copyOfRange(offset.toInt(), end), Base64.NO_WRAP))
+        }
+        compose.activity.runOnUiThread { compose.activity.setContent {
+            PocketTheme("light") { CompositionLocalProvider(LocalToolMediaImages provides source) {
+                NativeActivityTrace(row, "test", false, {}, {})
+            } }
+        } }
+        val summary = "查看了 3 张图像，调用了 1 个工具"
+        compose.waitUntil(5_000) { compose.onAllNodesWithText(summary).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText(summary).performClick()
+        compose.onNodeWithText("查看了 3 张图像").performClick()
+        compose.onNodeWithText("Script completed").assertIsDisplayed()
+        compose.onNodeWithText("展开 3").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("图片 1").performScrollTo().performClick()
+        val viewer = compose.onNodeWithTag("image-viewer")
+        for (page in 1..3) {
+            if (page > 1) viewer.performTouchInput { swipeLeft() }
+            compose.onNodeWithText("$page / 3").assertIsDisplayed()
+            val image = hasContentDescription("图片 $page") and hasAnyAncestor(hasTestTag("image-viewer"))
+            compose.waitUntil(5_000) { compose.onAllNodes(image, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNode(image, useUnmergedTree = true).assertIsDisplayed()
+        }
+        assertEquals(refs.size, reads.size)
+        assertEquals(refs.toSet(), reads.toSet())
+    }
+
     private fun checkGallery(bytes: List<ByteArray>) {
         val ids = bytes.indices.map { java.util.UUID.randomUUID().toString().replace("-", "") }
         fun item(index: Int, failed: Boolean = false) = TimelineItem.from("turn", buildJsonObject {

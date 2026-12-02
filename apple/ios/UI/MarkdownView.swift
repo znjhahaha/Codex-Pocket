@@ -141,8 +141,8 @@ struct RemoteMediaView: View {
             else { ProgressView().frame(height: 140) }
         }.task(id: attempt) {
             do {
-                let data: Data
-                if let chat { data = try await model.childMedia(media, chat: chat) } else { data = try await model.media(media) }
+                let data = try await model.media(media, chat: chat)
+                try Task.checkCancellation()
                 guard let decoded = UIImage(data: data) else { throw PocketError.protocolFailure("image_decode") }; image = decoded
             }
             catch { failure = "图片暂不可用，轻点重试" }

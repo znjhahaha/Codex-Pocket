@@ -33,6 +33,10 @@ public struct TimelineItem: Codable, Identifiable, Hashable, Sendable {
         raw["changes"].array.map { "--- \($0["path"].string)\n\($0["diff"].string)" }.joined(separator: "\n\n")
     }
     public var activityTitle: String {
+        if kind == "functionCallOutput", raw["pocketViewedImageGallery"].bool {
+            let count = raw["toolOutputBlocks"].array.filter { $0["type"].string == "image" }.count
+            if count > 0 { return "已查看 \(count) 张图像" }
+        }
         if kind == "mcpToolCall" {
             let server = raw["server"].string; let tool = raw["tool"].string
             if server.contains("cua") || tool.contains("cua_repl") || server.contains("computer") {

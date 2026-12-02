@@ -56,6 +56,29 @@ final class ProtocolTests: XCTestCase {
         XCTAssertThrowsError(try Payloads.send(chat: chat, text: "change", input: [], activeTurn: nil, steer: true, settings: SendSettings(), clientID: "stable"))
     }
 
+    func testThreeViewedImagesKeepTheirCallAndPersistedHistoryOwner() throws {
+        let chat = Chat(key: ThreadKey(computer: "pc", store: "s", thread: "child"), runtimeID: "desktop", raw: [:])
+        let images: [JSON] = ["one", "two", "three"].map { id in
+            ["type": "image", "status": "ready", "runtimeId": "history:s", "threadId": "child", "mediaId": .string(id)]
+        }
+        let item = TimelineItem(turnID: "turn", raw: ["id": "call", "type": "functionCallOutput", "pocketViewedImageGallery": true,
+            "toolOutputBlocks": .array([["type": "text", "text": "Script completed"]] + images)])
+        XCTAssertEqual(item.activityTitle, "已查看 3 张图像")
+        let reads = try item.media.map { try chat.mediaOwner($0) }
+        XCTAssertEqual(reads.map { $0["mediaId"].string }, ["one", "two", "three"])
+        for read in reads {
+            XCTAssertEqual(read["runtimeId"], "history:s")
+            XCTAssertEqual(read["threadId"], "child")
+            XCTAssertEqual(read["itemId"], "call")
+            XCTAssertEqual(read["turnId"], "turn")
+        }
+        let block = item.media[0]
+        XCTAssertThrowsError(try chat.mediaOwner(block.merging(["runtimeId": "history:other"])))
+        XCTAssertThrowsError(try chat.mediaOwner(block.merging(["threadId": "parent"])))
+        XCTAssertEqual(try chat.mediaOwner(block.merging(["runtimeId": "desktop"]))["runtimeId"], "desktop")
+        XCTAssertEqual(try chat.mediaOwner(block.merging(["runtimeId": .null]))["runtimeId"], "desktop")
+    }
+
     func testMediaRejectsWrongOffsetAndIdentity() throws {
         var accumulator = MediaAccumulator(id: "image", maxBytes: 100)
         try accumulator.append(["mediaId": "image", "offset": 0, "size": 6, "data": "YWJj", "eof": false])

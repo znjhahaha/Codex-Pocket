@@ -285,15 +285,18 @@ extension PocketModel {
         try await store?.finishEdit(scope: chat.id, token: token.string)
         if selection == ticket, self.edit?.preparation["editToken"] == token { self.edit = nil; try await loadHistory() }
     }
-    func media(_ media: JSON) async throws -> Data {
-        guard let chat = selected else { throw PocketError.staleConnection }; let ticket = selection
-        let id = media["mediaId"].string
-        guard !id.isEmpty, ["ready", "recoverable"].contains(media["status"].string) else { throw PocketError.unavailable("这张图片已过期或暂不可读取。") }
-        var accumulator = MediaAccumulator(id: id)
+    func media(_ media: JSON, chat child: Chat? = nil) async throws -> Data {
+        guard let chat = child ?? selected, computer?.id == chat.key.computer else { throw PocketError.staleConnection }
+        let ticket = selection, link = generation
+        let owner = try chat.mediaOwner(media)
+        guard ["ready", "recoverable"].contains(media["status"].string) else { throw PocketError.unavailable("这张图片已过期或暂不可读取。") }
+        var accumulator = MediaAccumulator(id: owner["mediaId"].string)
         while !accumulator.complete {
-            let params: JSON = ["runtimeId": .string(media["runtimeId"].optionalString ?? chat.runtimeID), "threadId": .string(chat.key.thread), "turnId": media["turnId"], "itemId": media["itemId"], "mediaId": .string(id), "offset": .integer(Int64(accumulator.data.count)), "maxBytes": 196608]
+            try Task.checkCancellation()
+            let params = owner.merging(["offset": .integer(Int64(accumulator.data.count)), "maxBytes": 196608])
             let chunk = try await read("thread/media/read", params)
-            guard ticket == selection else { throw PocketError.staleConnection }; try accumulator.append(chunk)
+            guard ticket == selection, generation == link, computer?.id == chat.key.computer else { throw PocketError.staleConnection }
+            try accumulator.append(chunk)
         }
         return accumulator.data
     }

@@ -218,7 +218,8 @@ pub(super) fn restore(
                 continue;
             }
             let wrapper = json!({"threadId":thread,"turnId":turn,"item":{
-                "id":group.call,"type":"functionCallOutput","tool":"exec","output":group.output
+                "id":group.call,"type":"functionCallOutput","tool":"exec","output":group.output,
+                "pocketViewedImageGallery":true
             }});
             let mut projected = store.project(&wrapper, runtime, connection, thread);
             let item = projected["item"].take();

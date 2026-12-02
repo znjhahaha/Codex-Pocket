@@ -97,22 +97,3 @@ struct SubagentReader: View {
         }
     }
 }
-
-extension PocketModel {
-    func childMedia(_ media: JSON, chat: Chat) async throws -> Data {
-        let link = generation
-        guard computer?.id == chat.key.computer, !media["mediaId"].string.isEmpty,
-              ["ready", "recoverable"].contains(media["status"].string),
-              media["runtimeId"].isNull || media["runtimeId"].string == chat.runtimeID else { throw PocketError.protocolFailure("media_scope") }
-        var accumulator = MediaAccumulator(id: media["mediaId"].string)
-        while !accumulator.complete {
-            try Task.checkCancellation()
-            guard generation == link, computer?.id == chat.key.computer else { throw PocketError.staleConnection }
-            let params: JSON = ["runtimeId": .string(chat.runtimeID), "threadId": .string(chat.key.thread), "turnId": media["turnId"], "itemId": media["itemId"], "mediaId": media["mediaId"], "offset": .integer(Int64(accumulator.data.count)), "maxBytes": 196608]
-            let chunk = try await read("thread/media/read", params)
-            guard generation == link, computer?.id == chat.key.computer else { throw PocketError.staleConnection }
-            try accumulator.append(chunk)
-        }
-        return accumulator.data
-    }
-}

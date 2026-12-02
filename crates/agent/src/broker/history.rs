@@ -160,6 +160,7 @@ mod tests {
         assert_eq!(items.len(), 1, "one gallery for the enclosing call");
         let item = &items[0];
         assert_eq!(item["id"], "call-views");
+        assert_eq!(item["pocketViewedImageGallery"], true);
         let blocks = item["toolOutputBlocks"].as_array().unwrap();
         assert_eq!(blocks.len(), 4);
         assert_eq!(blocks[0]["text"], "Script completed");

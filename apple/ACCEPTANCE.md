@@ -25,6 +25,8 @@ The December 1 visual follow-up chooses Apple-native controls and Liquid Glass f
 | `95d370a` / `46667943139` | Mac job and 136 core tests passed, including 14 new permission cases. App compilation rejected the permission entry NavigationLink overload; fixed in `098c20b` with an explicit Label. No app/UI cases ran in this candidate. |
 | `ae49e08` / `46671622713` | Mac checks and 147 PocketCore tests passed. The app tests could not compile their SQLite fixture teardown. The permissions and references test targets now import PocketCore with test access (`fab67e3`). |
 | `fab67e3` / `46799997863` | Mac, 147 core and 26 app-model tests passed. On iOS 26, 24 of 28 UI cases passed, including editing a schedule and choosing catalog entries. Four cases failed across returning to the latest message, cancelling full access, and inserting a note after using the model picker. Simulator screenshots were inspected. |
+| `1e049a5` / `46801787419` | 150 core tests passed. The same build passed all 35 app-model tests on both iOS 26.2 and 18.5. On 26.2 five of 29 UI cases failed across permissions, the model picker, note links and reading position. On 18.5 six of seven UI cases passed, with the model picker still failing. |
+| `8c54831` / `46809503703` | Windows and Android CI passed with the broker change that recovers recorded tool images. Replaying the affected conversation returned all three original JPEGs in order (178,765, 134,722 and 35,969 bytes). |
 
 Retained local evidence is under `.local/apple-ci/`. Actual simulator screenshots from `7a4db06` were inspected, including conversation, code, approval, Stash, assistant, settings and tutorial. They led to fixes for accidental navigation dismissal, missing composer placeholder and tutorial contrast. Mac browser screenshots cover the management UI fixture; they are not installed native-app screenshots.
 
@@ -48,5 +50,7 @@ Retained local evidence is under `.local/apple-ci/`. Actual simulator screenshot
 ## Current validation scope
 
 The user selected hosted CI first on December 2. The branch is authorized for CI pushes. The `1e049a5` candidate adds a revision check between catalog validation and dispatch, draft restoration fixes, and a deterministic Android first-send test. Its Windows, Android and macOS jobs passed. Both iOS runtimes use the same Xcode test build.
+
+The phone gallery regression follows one tool output from a persisted conversation. Android expanded that output and paged through all three recorded pictures. On iPhone, both readers now construct the media request with the runtime that issued the reference, including the current store's history alias when a child conversation has a live runtime. The Swift regression covers the three distinct IDs, their shared call, native references and foreign-owner rejection.
 
 The Mac live startup probe stopped before a socket was available. Its unfinished tests stay separate. Installed Mac same-thread operation, signed distribution, physical iPhone journeys, APNs and system accessibility settings require the device and release stage.
