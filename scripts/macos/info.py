@@ -12,7 +12,7 @@ with open(sys.argv[1], "wb") as output:
         "NSHighResolutionCapable": True,
         "NSLocalNetworkUsageDescription": "Codex Pocket connects your paired phone to this Mac on your local network.",
         "NSBonjourServices": ["_codex-pocket._tcp"],
-        "SUFeedURL": os.environ["POCKET_UPDATE_BASE_URL"].rstrip("/") + "/appcast.xml",
+        "SUFeedURL": os.environ.get("POCKET_SPARKLE_FEED_URL") or os.environ["POCKET_UPDATE_BASE_URL"].rstrip("/") + "/appcast.xml",
         "SUPublicEDKey": os.environ["POCKET_SPARKLE_PUBLIC_KEY"],
         "SUEnableAutomaticChecks": True, "SUAutomaticallyUpdate": True,
         "SUVerifyUpdateBeforeExtraction": True,

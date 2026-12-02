@@ -131,6 +131,8 @@ jobs:
       - name: iOS 18 same-binary compatibility
         if: ${{ !cancelled() && steps.iphone-build.outcome == 'success' }}
         run: bash scripts/apple/test-ios.sh compat
+      - name: Check Apple release configuration
+        run: bash scripts/apple/check-distribution.sh
       - name: Retain compiled native dependencies
         if: always() && steps.native-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684

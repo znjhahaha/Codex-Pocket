@@ -20,6 +20,7 @@ jobs:
       version: ${{ steps.version.outputs.version }}
       tag: ${{ steps.version.outputs.tag }}
       build: ${{ steps.state.outputs.build }}
+      joint: ${{ steps.version.outputs.joint }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - id: state
@@ -47,11 +48,87 @@ jobs:
           version=tomllib.load(open('Cargo.toml','rb'))['workspace']['package']['version']
           assert tag=='v'+version, 'Tag and source version differ'
           assert json.load(open('desktop/package.json'))['version']==version
-          with open(os.environ['GITHUB_OUTPUT'],'a') as f:f.write(f'version={version}\ntag={tag}\n')
+          joint = '-' not in version and os.path.isfile('.github/workflows/apple-distribution.yml')
+          with open(os.environ['GITHUB_OUTPUT'],'a') as f:f.write(f'version={version}\ntag={tag}\njoint={str(joint).lower()}\n')
           PY
-  windows_android:
+  linux_hosts:
     needs: validate
-    if: needs.validate.outputs.build == 'true'
+    if: needs.validate.outputs.joint == 'true'
+    strategy:
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 70
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: refs/tags/${{ needs.validate.outputs.tag }}
+          persist-credentials: false
+      - name: Build static Linux helpers
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          docker run --rm -v "$PWD:/src" -w /src -e CARGO_TARGET_DIR=/src/target/linux \
+            rust:1.93.1-alpine sh -ec 'apk add --no-cache build-base perl cmake linux-headers; cargo build --release --locked -p pocket-agent --bin pocket-agent; cargo build --release --locked --manifest-path crates/runtime-host/Cargo.toml --bin pocket-runtime-host'
+          mkdir -p "bin/$ARCH"
+          cp target/linux/release/{pocket-agent,pocket-runtime-host} "bin/$ARCH/"
+          for binary in "bin/$ARCH/"*; do
+            if readelf -l "$binary" | grep -F 'Requesting program interpreter'; then exit 1; fi
+          done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: raw-linux-${{ matrix.arch }}
+          path: bin/${{ matrix.arch }}/*
+          retention-days: 1
+  linux_runtime:
+    needs: [validate, linux_hosts]
+    runs-on: ubuntu-24.04
+    environment: release
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: refs/tags/${{ needs.validate.outputs.tag }}
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: raw-linux-*
+          path: input
+      - name: Sign same-version Linux helpers
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+          SIGNER: ${{ secrets.POCKET_UPDATE_PRIVATE_KEY_PEM }}
+        run: |
+          set -euo pipefail
+          umask 077
+          key=$(mktemp)
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "$SIGNER" > "$key"
+          unset SIGNER
+          for arch in x86_64 aarch64; do
+            /usr/bin/python3 scripts/linux/package-runtime.py --bin "input/raw-linux-$arch" --host-bin "input/raw-linux-$arch" --output "linux-runtime/$arch" --architecture "$arch" --version "$VERSION" --signing-key "$key"
+          done
+          zip -q -r linux-runtime.zip linux-runtime
+          /usr/bin/python3 scripts/apple/stage-linux-runtime.py --input linux-runtime.zip --output "$RUNNER_TEMP/verified" --required-version "$VERSION"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: apple-linux-runtime-${{ needs.validate.outputs.version }}
+          path: linux-runtime.zip
+          retention-days: 7
+  apple:
+    needs: [validate, linux_runtime]
+    uses: ./.github/workflows/apple-distribution.yml
+    with:
+      version: ${{ needs.validate.outputs.version }}
+  windows_android:
+    needs: [validate, linux_runtime]
+    if: >-
+      !cancelled() && needs.validate.outputs.build == 'true' &&
+      (needs.validate.outputs.joint != 'true' || needs.linux_runtime.result == 'success')
     runs-on: windows-2022
     timeout-minutes: 120
     environment: release
@@ -93,10 +170,20 @@ jobs:
       - name: Stage reviewed on-demand phone bootstrap
         shell: pwsh
         run: python scripts/android-native/fetch_on_demand.py --output (Join-Path $env:RUNNER_TEMP 'phone-bootstrap') --abi arm64-v8a
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        if: needs.validate.outputs.joint == 'true'
+        with:
+          name: apple-linux-runtime-${{ needs.validate.outputs.version }}
+          path: ${{ runner.temp }}/ssh-hosts
+      - name: Stage SSH helpers for Android
+        if: needs.validate.outputs.joint == 'true'
+        shell: pwsh
+        run: Expand-Archive -LiteralPath (Join-Path $env:RUNNER_TEMP 'ssh-hosts/linux-runtime.zip') -DestinationPath .local/execution-runtime/assets
       - name: Build, sign and package
         shell: pwsh
         env:
           POCKET_SIGNING_KEY_BASE64: ${{ secrets.POCKET_SIGNING_KEY_BASE64 }}
+          ORG_GRADLE_PROJECT_pocketLinuxRuntime: ${{ needs.validate.outputs.joint }}
           POCKET_SIGNING_PASSWORD: ${{ secrets.POCKET_SIGNING_PASSWORD }}
           POCKET_EXPECTED_SIGNER: ${{ vars.POCKET_EXPECTED_SIGNER }}
           POCKET_UPDATE_PRIVATE_KEY_PEM: ${{ secrets.POCKET_UPDATE_PRIVATE_KEY_PEM }}
@@ -141,8 +228,11 @@ jobs:
           if-no-files-found: error
           retention-days: 14
   draft:
-    needs: [validate, windows_android, relay]
-    if: needs.validate.outputs.build == 'true'
+    needs: [validate, windows_android, relay, apple]
+    if: >-
+      !cancelled() && needs.validate.outputs.build == 'true' &&
+      needs.windows_android.result == 'success' && needs.relay.result == 'success' &&
+      (needs.validate.outputs.joint != 'true' || needs.apple.result == 'success')
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -150,7 +240,16 @@ jobs:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           path: release
-          merge-multiple: true
+          name: desktop-android-release
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          path: release
+          name: relay-release
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        if: needs.validate.outputs.joint == 'true'
+        with:
+          path: release
+          name: apple-macos-${{ needs.validate.outputs.version }}
       - name: Create draft only
         env:
           GH_TOKEN: ${{ github.token }}
@@ -158,6 +257,11 @@ jobs:
           RELEASE_TAG: ${{ needs.validate.outputs.tag }}
         run: |
           set -euo pipefail
+          if [[ "${{ needs.validate.outputs.joint }}" == true ]]; then
+            test -s "release/Codex-Pocket-${{ needs.validate.outputs.version }}-arm64.dmg"
+            test -s release/appcast.xml
+            (cd release && sha256sum -- *.dmg appcast.xml >> SHA256SUMS.txt)
+          fi
           if gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft > existing.txt 2>/dev/null; then
             test "$(cat existing.txt)" = true || { echo 'Published release is immutable'; exit 1; }
             gh release upload "$RELEASE_TAG" release/*

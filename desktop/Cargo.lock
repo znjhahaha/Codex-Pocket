@@ -2699,7 +2699,7 @@ dependencies = [
 
 [[package]]
 name = "pocket-desktop"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -2717,7 +2717,7 @@ dependencies = [
 
 [[package]]
 name = "pocket-desktop-runtime"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -2755,7 +2755,7 @@ dependencies = [
 
 [[package]]
 name = "pocket-runtime-ipc"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "anyhow",
  "pocket-core",

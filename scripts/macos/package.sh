@@ -79,16 +79,30 @@ while IFS= read -r -d '' binary; do
   if file "$binary" | grep -q 'Mach-O'; then
     codesign --force --options runtime --timestamp --sign "$POCKET_SIGN_IDENTITY" "$binary"
   fi
-done < <(find "$contents" -type f -print0)
-while IFS= read -r nested; do
-  codesign --force --options runtime --timestamp --sign "$POCKET_SIGN_IDENTITY" "$nested"
-done < <(find "$contents/Frameworks" -depth \( -name '*.xpc' -o -name '*.app' -o -name '*.framework' \))
+done < <(find "$contents/MacOS" "$payload" -type f -print0)
+# Sign the embedded helpers before sealing the framework. The downloader carries its own entitlements.
+framework="$contents/Frameworks/Sparkle.framework"
+helpers="$framework/Versions/Current"
+sign=(codesign --force --options runtime --timestamp --sign "$POCKET_SIGN_IDENTITY")
+for helper in "$helpers"/XPCServices/*.xpc; do
+  [[ -d "$helper" ]] || continue
+  if [[ "$helper" == */Downloader.xpc ]]; then
+    "${sign[@]}" --preserve-metadata=entitlements "$helper"
+  else
+    "${sign[@]}" "$helper"
+  fi
+done
+"${sign[@]}" "$helpers/Autoupdate"
+"${sign[@]}" "$helpers/Updater.app"
+"${sign[@]}" "$framework"
 python3 scripts/macos/manifest.py "$payload" "$version" "$POCKET_BUILD_ID"
 codesign --force --options runtime --timestamp --sign "$POCKET_SIGN_IDENTITY" "$app"
 codesign --verify --deep --strict --verbose=2 "$app"
+codesign --verify --strict -R "=anchor apple generic and certificate leaf[subject.OU] = \"$POCKET_TEAM_ID\" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists" "$app"
 ditto -c -k --keepParent "$app" "$out/notarize.zip"
 xcrun notarytool submit "$out/notarize.zip" --keychain-profile "$POCKET_NOTARY_PROFILE" --wait
 xcrun stapler staple "$app"
+xcrun stapler validate "$app"
 spctl --assess --type execute --verbose "$app"
 # Every executable dependency must be bundled or provided by macOS.
 python3 scripts/macos/dependencies.py "$app"
@@ -100,8 +114,11 @@ hdiutil create -volname 'Codex Pocket' -srcfolder "$out/disk" -format UDZO "$dmg
 codesign --sign "$POCKET_SIGN_IDENTITY" --timestamp "$dmg"
 xcrun notarytool submit "$dmg" --keychain-profile "$POCKET_NOTARY_PROFILE" --wait
 xcrun stapler staple "$dmg"
+xcrun stapler validate "$dmg"
 mkdir "$out/feed"; cp "$dmg" "$out/feed/"
-# generate_appcast reads the private signing key from the login Keychain.
-"$POCKET_SPARKLE_DIR/bin/generate_appcast" --download-url-prefix "${POCKET_UPDATE_BASE_URL%/}/" "$out/feed"
+# Local signing uses the existing Keychain. Hosted runners supply the same Sparkle identity.
+appcast=("$POCKET_SPARKLE_DIR/bin/generate_appcast" --download-url-prefix "${POCKET_UPDATE_BASE_URL%/}/")
+if [[ -n "${POCKET_SPARKLE_KEY_FILE:-}" ]]; then appcast+=(--ed-key-file "$POCKET_SPARKLE_KEY_FILE"); fi
+"${appcast[@]}" "$out/feed"
 test -s "$out/feed/appcast.xml"
 printf 'Signed artifacts: %s\n' "$out"
