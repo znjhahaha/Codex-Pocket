@@ -34,8 +34,7 @@ final class WireConnection: PocketTransport, @unchecked Sendable {
     }
     func disconnect() async { let client = client; await Task.detached { client.disconnect() }.value }
     func retire() async {
-        activity.retire()
-        while !activity.idle { try? await Task.sleep(for: .milliseconds(50)) }
+        await activity.drain()
         await disconnect()
     }
     func routeKind() async -> String? { let client = client; return await Task.detached { client.activeRouteKind() }.value }

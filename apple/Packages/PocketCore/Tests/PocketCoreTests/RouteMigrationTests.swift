@@ -2,6 +2,28 @@ import XCTest
 @testable import PocketCore
 
 final class RouteMigrationTests: XCTestCase {
+    func testCancelledRouteSwitchStillDrainsTheOriginalReceipt() async throws {
+        let old = TransportActivity()
+        try old.begin()
+        let closed = Task {
+            await old.drain()
+            return old.idle
+        }
+        closed.cancel()
+        // Let the draining task close admission while the original request is still outstanding.
+        let deadline = ContinuousClock.now + .seconds(2)
+        while ContinuousClock.now < deadline {
+            do { try old.begin() } catch { break }
+            old.end()
+            await Task.yield()
+        }
+        XCTAssertThrowsError(try old.begin())
+        XCTAssertFalse(old.idle)
+        old.end()
+        let wasIdleAtClose = await closed.value
+        XCTAssertTrue(wasIdleAtClose)
+        await old.drain()
+    }
     func testRetiringRouteKeepsBothOutstandingRequestsUntilTheyFinish() throws {
         let activity = TransportActivity()
         try activity.begin(); try activity.begin()
