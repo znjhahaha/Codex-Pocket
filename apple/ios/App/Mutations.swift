@@ -285,19 +285,12 @@ extension PocketModel {
         try await store?.finishEdit(scope: chat.id, token: token.string)
         if selection == ticket, self.edit?.preparation["editToken"] == token { self.edit = nil; try await loadHistory() }
     }
-    func media(_ media: JSON, chat child: Chat? = nil) async throws -> Data {
-        guard let chat = child ?? selected, computer?.id == chat.key.computer else { throw PocketError.staleConnection }
+    func media(_ media: JSON, in item: TimelineItem, chat child: Chat? = nil) async throws -> Data {
+        guard let chat = child ?? selected, let transport = connection, computer?.id == chat.key.computer else { throw PocketError.staleConnection }
         let ticket = selection, link = generation
-        let owner = try chat.mediaOwner(media)
-        guard ["ready", "recoverable"].contains(media["status"].string) else { throw PocketError.unavailable("这张图片已过期或暂不可读取。") }
-        var accumulator = MediaAccumulator(id: owner["mediaId"].string)
-        while !accumulator.complete {
-            try Task.checkCancellation()
-            let params = owner.merging(["offset": .integer(Int64(accumulator.data.count)), "maxBytes": 196608])
-            let chunk = try await read("thread/media/read", params)
-            guard ticket == selection, generation == link, computer?.id == chat.key.computer else { throw PocketError.staleConnection }
-            try accumulator.append(chunk)
-        }
-        return accumulator.data
+        let paged = runtimes.first { $0.id == chat.runtimeID }?.supports("thread/turns/list") == true
+        let bytes = try await HistoryMedia.read(media, in: item, chat: chat, transport: transport, nativePaging: paged)
+        guard ticket == selection, generation == link, connection === transport, computer?.id == chat.key.computer else { throw PocketError.staleConnection }
+        return bytes
     }
 }

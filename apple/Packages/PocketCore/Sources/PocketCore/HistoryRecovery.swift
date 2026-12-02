@@ -34,7 +34,8 @@ public enum HistoryReader {
     private static func readSource(transport: any PocketTransport, chat: Chat, source: HistorySource,
                             cursor: JSON = .null, knownTurns: Set<String> = [], nativePaging: Bool = false) async throws -> HistoryPage {
         func request(_ method: String, _ params: JSON) async throws -> JSON {
-            try await transport.request(method: method, params: params, commandID: nil, timeout: 15_000)
+            try Task.checkCancellation()
+            return try await transport.request(method: method, params: params, commandID: nil, timeout: 15_000)
         }
         func native(_ method: String, _ params: JSON) async throws -> JSON {
             try await request("codex/request", ["runtimeId": .string(chat.runtimeID), "method": .string(method), "params": params])

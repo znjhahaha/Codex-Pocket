@@ -130,6 +130,7 @@ struct CodeBlock: View {
 struct RemoteMediaView: View {
     @EnvironmentObject private var model: PocketModel
     let media: JSON
+    let item: TimelineItem
     var chat: Chat? = nil
     @State private var image: UIImage?
     @State private var failure: String?
@@ -141,11 +142,13 @@ struct RemoteMediaView: View {
             else { ProgressView().frame(height: 140) }
         }.task(id: attempt) {
             do {
-                let data = try await model.media(media, chat: chat)
+                failure = nil
+                let data = try await model.media(media, in: item, chat: chat)
                 try Task.checkCancellation()
                 guard let decoded = UIImage(data: data) else { throw PocketError.protocolFailure("image_decode") }; image = decoded
             }
-            catch { failure = "图片暂不可用，轻点重试" }
+            catch is CancellationError { }
+            catch { if !Task.isCancelled { failure = "图片暂不可用，轻点重试" } }
         }
     }
 }

@@ -204,7 +204,7 @@ struct TimelineRow: View {
     var body: some View {
         if model.edit?.item.id == item.id { InlineEditView() }
         else if item.kind == "userMessage" {
-            HStack { Spacer(minLength: 30); VStack(alignment: .leading, spacing: 10) { ReferenceMessage(text: StashText.displayed(item.text)); ForEach(item.media, id: \.["mediaId"]) { RemoteMediaView(media: $0) } }.padding(15).background(PColor.fill, in: RoundedRectangle(cornerRadius: 21)) }
+            HStack { Spacer(minLength: 30); VStack(alignment: .leading, spacing: 10) { ReferenceMessage(text: StashText.displayed(item.text)); ForEach(item.media, id: \.["mediaId"]) { RemoteMediaView(media: $0, item: item) } }.padding(15).background(PColor.fill, in: RoundedRectangle(cornerRadius: 21)) }
                 .contextMenu { Button("复制", systemImage: "doc.on.doc") { UIPasteboard.general.string = StashText.displayed(item.text) }; if model.supports("thread/edit/prepare") { Button("编辑", systemImage: "pencil") { model.run("prepare-edit") { try await model.prepareEdit(item) } }.disabled(model.timeline.activeTurn != nil) } }
         } else if item.kind == "agentMessage" || item.kind == "plan" {
             MarkdownView(text: item.text.replacingOccurrences(of: #"(?m)^::browser-complete\{[^\n]*\}\s*$"#, with: "", options: .regularExpression))
@@ -214,7 +214,7 @@ struct TimelineRow: View {
                 VStack(alignment: .leading, spacing: 10) {
                     if !item.diff.isEmpty { CodeBlock(text: item.diff, language: "diff") }
                     else if !item.text.isEmpty { if item.kind == "commandExecution" { CodeBlock(text: item.text, language: "shell") } else { MarkdownView(text: item.text) } }
-                    ForEach(item.media, id: \.["mediaId"]) { RemoteMediaView(media: $0) }
+                    ForEach(item.media, id: \.["mediaId"]) { RemoteMediaView(media: $0, item: item) }
                 }.padding(.top, 10)
             } label: {
                 HStack(spacing: 9) { if !item.complete { QuietWorking() } else { Image(systemName: item.kind == "fileChange" ? "doc.text" : item.kind == "reasoning" ? "sparkle" : "terminal").font(.footnote) }; Text((item.raw["status"].string == "failed" ? "没成功 · " : "") + item.activityTitle).font(.subheadline) }.foregroundStyle(PColor.muted)
