@@ -77,21 +77,20 @@ final class StashEditingUITests: XCTestCase {
 
     func testFollowCompletedNoteLinkAndReturnToSource() {
         let app = launch()
-        create("Garden", title: "Garden", app: app)
-        app.navigationBars.buttons.element(boundBy: 0).tap()
         create("See", title: "See", app: app)
         let words = app.textViews["stash-editor-prose:0"]
         words.tap()
         for _ in 0..<3 { app.typeKey(.rightArrow, modifierFlags: []) }
-        app.typeText(" [[Gar")
-        let suggestion = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'stash-complete-link-' AND label CONTAINS 'Garden'")).firstMatch
+        app.typeText(" [[2")
+        let suggestion = app.buttons["stash-complete-link-2"]
         XCTAssertTrue(suggestion.waitForExistence(timeout: 5)); suggestion.tap()
-        expect(words, value: "See [[Garden]] ")
-        let link = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'stash-linked-note-' AND label CONTAINS 'Garden'")).firstMatch
+        expect(words, value: "See [[周末去看展]] ")
+        let link = app.buttons["stash-linked-note-2"]
         XCTAssertTrue(link.waitForExistence(timeout: 5)); link.tap()
-        expect(app.textViews["stash-editor-prose:0"], value: "Garden")
+        XCTAssertTrue(app.navigationBars["周末去看展"].waitForExistence(timeout: 5))
+        expect(app.textViews["stash-editor-prose:0"], value: "周末去看展\n带上相机，记下喜欢的构图。\n#生活")
         app.navigationBars.buttons.element(boundBy: 0).tap()
-        expect(words, value: "See [[Garden]] ")
+        expect(words, value: "See [[周末去看展]] ")
     }
 
     func testEnterContinuesTodoAndTransfersFocusToNewWords() {
