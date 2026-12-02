@@ -61,6 +61,8 @@ targets:
     info:
       path: ios/Configuration/App-Info.plist
       properties:
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         CFBundleDisplayName: Codex Pocket
         UILaunchScreen: {}
         UIApplicationSupportsIndirectInputEvents: true
@@ -100,6 +102,8 @@ targets:
     info:
       path: ios/Configuration/Widgets-Info.plist
       properties:
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         CFBundleDisplayName: Pocket 灵感
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
@@ -126,6 +130,8 @@ targets:
     info:
       path: ios/Configuration/Share-Info.plist
       properties:
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         CFBundleDisplayName: 存到灵感
         NSExtension:
           NSExtensionPointIdentifier: com.apple.share-services
