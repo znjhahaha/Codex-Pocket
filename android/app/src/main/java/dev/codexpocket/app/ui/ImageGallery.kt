@@ -218,19 +218,19 @@ private fun mediaFailureStatus(failure: PocketFailure?) = when (failure) {
 }
 
 @Composable
-private fun GalleryRetry(file: MentionedFile) {
+private fun GalleryRetry(file: MentionedFile, tint: Color = Color.Unspecified) {
     val source = LocalDesktopImages.current
     val toolSource = LocalToolMediaImages.current
     val media = LocalGalleryToolRefs.current[file.path]
     val scope = rememberCoroutineScope()
-    PocketTextButton({ scope.launch {
+    PTextAction("重试图片", { scope.launch {
         try { if (media == null) source?.retry(file.path) else toolSource?.refresh(media, manual = true) }
         catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { /* Retry stays attached to this image, without a global error. */ }
         val identity = "${source?.ownerKey}:${media?.cacheKey ?: file.path}"
         if (galleryRetries.size > 512) galleryRetries.clear()
         galleryRetries[identity] = (galleryRetries[identity] ?: 0) + 1
-    } }, Modifier.heightIn(min=48.dp).testTag("image-retry:${media?.mediaId ?: file.path}")) { PText("重试图片") }
+    } }, Modifier.testTag("image-retry:${media?.mediaId ?: file.path}"), tint = tint)
 }
 
 /**
@@ -546,7 +546,7 @@ private fun ZoomableImage(file: MentionedFile, drag: Float, enter: Float, onDrag
             }
             is ImageLoad.MediaUnavailable -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 PText(toolMediaLabel(load.status), Modifier.padding(32.dp), color = Color.White.copy(alpha = .8f), style = Pocket.type.body)
-                GalleryRetry(file)
+                GalleryRetry(file, tint = Color.White)
             }
         }
     }
