@@ -30,6 +30,12 @@ final class StashTests: XCTestCase {
         XCTAssertEqual(StashText.title(body), "A thought  remains")
         XCTAssertEqual(StashText.preview("![photo](12/p.png)\n[file](12/file.pdf)"), "")
     }
+    func testCardExcerptOmitsTitleAndStandaloneTagsWhileKeepingProse() {
+        XCTAssertEqual(StashText.cardExcerpt("# Heading\nBring the #garden list\n#work #ideas"), "Bring the #garden list")
+        XCTAssertEqual(StashText.cardExcerpt("Just a thought"), "")
+        let long = String(repeating: "a", count: 81)
+        XCTAssertEqual(StashText.cardExcerpt(long + "\nNext"), "a\nNext")
+    }
     func testTaskIgnoresFencedCodeAndCompletesOnlyTaskNotes() {
         let body = "```\n- [ ] example\n```\n- [ ] real"
         XCTAssertEqual(StashText.tasks(body).map(\.words), ["real"])

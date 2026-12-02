@@ -79,7 +79,10 @@ public enum StashText {
     }
     public static func title(_ body: String) -> String {
         let text = preview(body).components(separatedBy: "\n").first { !$0.trimmingCharacters(in: .whitespaces).isEmpty } ?? "灵感"
-        return String(text.replacingOccurrences(of: #"^\s*(?:[-*+] \[[ xX]\] |[#>*-]+\s*)"#, with: "", options: .regularExpression).prefix(80))
+        return String(titleWords(text).prefix(80))
+    }
+    private static func titleWords(_ line: String) -> String {
+        line.replacingOccurrences(of: #"^\s*(?:[-*+] \[[ xX]\] |[#>*-]+\s*)"#, with: "", options: .regularExpression)
     }
     public static func preview(_ body: String) -> String {
         body.replacingOccurrences(of: #"!?\[[^\]\n]*\]\(\d{1,9}/[A-Za-z0-9._-]{1,80}\)"#, with: "", options: .regularExpression)
@@ -88,6 +91,17 @@ public enum StashText {
     public static func tags(_ body: String) -> [String] {
         var seen = Set<String>()
         return matches(#"(?<![\w#&/])#([\p{L}_][\p{L}\p{N}_/-]{0,23})"#, body).map { part($0, 1, body) }.filter { seen.insert($0).inserted }
+    }
+    public static func cardExcerpt(_ body: String) -> String {
+        var lines = preview(body).components(separatedBy: "\n")
+        let overflow = titleWords(lines.removeFirst()).dropFirst(80)
+        if !overflow.isEmpty { lines.insert(String(overflow), at: 0) }
+        return lines.filter { line in
+            let words = line.split(whereSeparator: \.isWhitespace)
+            return !words.allSatisfy { word in
+                word.first == "#" && tags(String(word)).first == String(word.dropFirst())
+            }
+        }.joined(separator: "\n")
     }
     public static func linkedNotes(in body: String, notes: [StashNote], excluding current: Int) -> [StashNote] {
         let titles = matches(#"\[\[([^\[\]\n]{1,80})\]\]"#, body).map { part($0, 1, body).trimmingCharacters(in: .whitespaces) }

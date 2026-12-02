@@ -85,7 +85,10 @@ struct StashHomeView: View {
                     if note.pinned { Image(systemName: "pin.fill").font(.caption).foregroundStyle(PColor.muted) }
                     if !StashText.onlyTasks(note.body) { Button { if !selectedIDs.isEmpty { toggleSelection(note.id) } else { var next = note; next.done.toggle(); model.run { try await model.saveNote(next) } } } label: { Image(systemName: note.done ? "checkmark.circle.fill" : "circle").frame(width: 44, height: 44) }.buttonStyle(.plain).foregroundStyle(PColor.muted).onLongPressGesture { toggleSelection(note.id) } }
                 }
-                if note.tasks.isEmpty, !StashText.preview(note.body).isEmpty { Text(StashText.preview(note.body)).font(.subheadline).foregroundStyle(PColor.muted).lineLimit(3) }
+                if note.tasks.isEmpty {
+                    let excerpt = StashText.cardExcerpt(note.body)
+                    if !excerpt.isEmpty { Text(excerpt).font(.subheadline).foregroundStyle(PColor.muted).lineLimit(3) }
+                }
                 else {
                     ForEach(note.tasks.prefix(5)) { task in
                         HStack(spacing: 5) {
