@@ -65,17 +65,23 @@ final class NativeChromeUITests: XCTestCase {
         app.buttons["conversation-menu"].tap(); app.buttons["模型与思考"].tap()
         let picker = app.buttons["conversation-model-picker"]
         XCTAssertTrue(picker.waitForExistence(timeout: 5)); picker.tap()
-        XCTAssertTrue(app.staticTexts["测试模型"].firstMatch.waitForExistence(timeout: 5))
+        let option = app.buttons["测试模型"]
+        XCTAssertTrue(option.waitForExistence(timeout: 5))
+        XCTAssertTrue(option.isSelected)
         capture("glass-09-model-picker", app)
-        app.navigationBars.buttons.element(boundBy: 0).tap()
-        app.buttons["完成"].tap()
+        option.tap()
+        let modelPage = app.navigationBars["模型"]
+        if modelPage.exists { modelPage.buttons["BackButton"].tap() }
+        let done = app.navigationBars["模型与思考"].buttons["完成"]
+        XCTAssertTrue(done.waitForExistence(timeout: 5))
+        done.tap()
         app.buttons["添加与设置"].tap(); app.buttons["引用灵感"].tap()
         let note = app.staticTexts["周末去看展"].firstMatch
         XCTAssertTrue(note.waitForExistence(timeout: 5))
         capture("glass-10-note-picker", app)
         note.tap()
         XCTAssertTrue(composer.waitForExistence(timeout: 5))
-        XCTAssertTrue((composer.value as? String)?.contains("[Stash #") == true)
+        XCTAssertEqual(composer.value as? String, "[Stash #2]")
     }
 
     private func launch(_ appearance: String) -> XCUIApplication {

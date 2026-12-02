@@ -80,7 +80,7 @@ struct ConversationPermissionsView: View {
         .navigationTitle("会话权限")
         .navigationBarTitleDisplayMode(.inline)
         .accessibilityIdentifier("conversation-permissions")
-        .confirmationDialog("授予完全访问权限？", isPresented: Binding(get: { fullAccess != nil }, set: { if !$0 { fullAccess = nil } }), titleVisibility: .visible, presenting: fullAccess) { snapshot in
+        .alert("授予完全访问权限？", isPresented: Binding(get: { fullAccess != nil }, set: { if !$0 { fullAccess = nil } }), presenting: fullAccess) { snapshot in
             Button("授予完全访问权限", role: .destructive) {
                 fullAccess = nil; submit("full", snapshot: snapshot, confirmed: true)
             }
