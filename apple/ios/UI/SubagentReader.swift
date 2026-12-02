@@ -56,18 +56,20 @@ struct SubagentReader: View {
                 Spacer(minLength: 30)
                 VStack(alignment: .leading, spacing: 10) {
                     Text(StashText.displayed(item.text)).textSelection(.enabled)
-                    ForEach(item.media, id: \.["mediaId"]) { RemoteMediaView(media: $0, item: item, chat: chat) }
+                    ConversationImages(item: item, chat: chat)
                 }.padding(15).background(PColor.fill, in: RoundedRectangle(cornerRadius: 21))
             }
         } else if item.kind == "agentMessage" || item.kind == "plan" {
             MarkdownView(text: item.text)
+        } else if item.isViewedGallery {
+            ViewedImageRecord(item: item, chat: chat)
         } else if !item.text.isEmpty || !item.diff.isEmpty || !item.media.isEmpty {
             DisclosureGroup {
                 VStack(alignment: .leading, spacing: 10) {
                     if !item.diff.isEmpty { CodeBlock(text: item.diff, language: "diff") }
                     else if item.kind == "commandExecution" { CodeBlock(text: item.text, language: "shell") }
                     else { MarkdownView(text: item.text) }
-                    ForEach(item.media, id: \.["mediaId"]) { RemoteMediaView(media: $0, item: item, chat: chat) }
+                    ConversationImages(item: item, chat: chat)
                 }.padding(.top, 10)
             } label: { Text(item.activityTitle).font(.subheadline).foregroundStyle(PColor.muted) }
         }

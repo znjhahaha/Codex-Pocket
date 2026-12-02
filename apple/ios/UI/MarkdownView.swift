@@ -126,29 +126,3 @@ struct CodeBlock: View {
         return output + Text(String(text[cursor...]))
     }
 }
-
-struct RemoteMediaView: View {
-    @EnvironmentObject private var model: PocketModel
-    let media: JSON
-    let item: TimelineItem
-    var chat: Chat? = nil
-    @State private var image: UIImage?
-    @State private var failure: String?
-    @State private var attempt = 0
-    var body: some View {
-        Group {
-            if let image { Image(uiImage: image).resizable().scaledToFit().clipShape(RoundedRectangle(cornerRadius: 12)).accessibilityLabel("对话图片") }
-            else if let failure { Button { attempt += 1 } label: { Label(failure, systemImage: "photo") }.frame(minHeight: 44) }
-            else { ProgressView().frame(height: 140) }
-        }.task(id: attempt) {
-            do {
-                failure = nil
-                let data = try await model.media(media, in: item, chat: chat)
-                try Task.checkCancellation()
-                guard let decoded = UIImage(data: data) else { throw PocketError.protocolFailure("image_decode") }; image = decoded
-            }
-            catch is CancellationError { }
-            catch { if !Task.isCancelled { failure = "图片暂不可用，轻点重试" } }
-        }
-    }
-}

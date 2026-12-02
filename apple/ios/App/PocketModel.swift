@@ -24,6 +24,7 @@ final class PocketModel: ObservableObject {
     @Published var draftReferences: [ReferenceSpan] = []
     #if DEBUG
     var referenceFixture: ReferenceFixture?
+    var galleryFixture: GalleryFixture?
     #endif
     @Published var assistantDraft = ""
     @Published var settings = SendSettings()

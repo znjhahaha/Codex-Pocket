@@ -286,10 +286,15 @@ extension PocketModel {
         if selection == ticket, self.edit?.preparation["editToken"] == token { self.edit = nil; try await loadHistory() }
     }
     func media(_ media: JSON, in item: TimelineItem, chat child: Chat? = nil) async throws -> Data {
-        guard let chat = child ?? selected, let transport = connection, computer?.id == chat.key.computer else { throw PocketError.staleConnection }
+        let transport = connection
+        var reader: (any PocketTransport)? = transport
+        #if DEBUG
+        if let galleryFixture { reader = galleryFixture }
+        #endif
+        guard let chat = child ?? selected, let reader, computer?.id == chat.key.computer else { throw PocketError.staleConnection }
         let ticket = selection, link = generation
         let paged = runtimes.first { $0.id == chat.runtimeID }?.supports("thread/turns/list") == true
-        let bytes = try await HistoryMedia.read(media, in: item, chat: chat, transport: transport, nativePaging: paged)
+        let bytes = try await HistoryMedia.read(media, in: item, chat: chat, transport: reader, nativePaging: paged)
         guard ticket == selection, generation == link, connection === transport, computer?.id == chat.key.computer else { throw PocketError.staleConnection }
         return bytes
     }

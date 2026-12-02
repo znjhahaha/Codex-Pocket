@@ -58,6 +58,7 @@ if [[ ( "$phase" == all || "$phase" == compat ) && -n "${POCKET_IOS_COMPAT_RUNTI
     -parallel-testing-enabled NO \
     -derivedDataPath .local/apple-derived CODE_SIGNING_ALLOWED=NO \
     -only-testing:PocketAppTests -only-testing:PocketUITests/NativeChromeUITests \
+    -only-testing:PocketUITests/ConversationImageGalleryUITests \
     -only-testing:PocketUITests/ReadingPositionUITests \
     -only-testing:PocketUITests/ConversationPermissionsUITests \
     -only-testing:PocketUITests/StashEditingUITests/testFollowCompletedNoteLinkAndReturnToSource \

@@ -49,6 +49,11 @@ extension PocketModel {
             }
             if screen == "approval", let approval = PendingApproval(wrapper: ["runtimeId": "runtime", "event": ["id": 7, "method": "item/commandExecution/requestApproval", "params": ["threadId": "thread", "command": "swift test", "reason": "运行修改后的领域测试。", "cwd": "/Users/pocket/Projects/Pocket"]]]) { approvals = [approval] }
         }
+        if screen == "gallery" || screen == "gallery-message" {
+            galleryFixture = GalleryFixture()
+            selected = chat
+            timeline.snapshot([GalleryFixture.turn(child: false, message: screen == "gallery-message")])
+        }
         if screen == "stash" { tab = 1 }
         if reading, let store {
             online = false
@@ -83,6 +88,10 @@ extension PocketModel {
     func fixtureChildHistory(_ id: String) -> Timeline? {
         guard testFixture, id == "child-task" else { return nil }
         var history = Timeline()
+        if galleryFixture != nil {
+            history.snapshot([GalleryFixture.turn(child: true)])
+            return history
+        }
         history.snapshot([["id": "child-turn", "status": "completed", "items": [
             ["id": "child-result", "type": "agentMessage", "text": "子任务保留了原始结果。\n\n- 已检查输入与输出\n- 主对话的草稿保持原样"]
         ]]])
