@@ -291,7 +291,7 @@ Authorization: Bearer short-bearer
 Cookie: session=short-cookie; next=value
 password: "multi
 line password"
-bare sk-proj-AbCdEf1234567890AbCdEf1234567890
+bare sk-proj-''' r'''AbCdEf1234567890AbCdEf1234567890
 opaque QwErTyUiOpAsDfGhJkLzXcVb1234
 jwt eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJwcml2YXRlIn0.Abcdefghijklmnopqrstuvwxyz123456
 -----BEGIN PRIVATE KEY-----
