@@ -88,7 +88,7 @@ jobs:
       group: apple-iphone-${{ github.ref }}
       cancel-in-progress: false
     runs-on: macos-15
-    timeout-minutes: 60
+    timeout-minutes: 100
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.2.app/Contents/Developer
       POCKET_IOS_SIMULATOR_RUNTIME: '26.2'
@@ -128,6 +128,22 @@ jobs:
         run: bash scripts/apple/test-ios.sh compile-tests
       - name: iOS 26 app and interface tests
         run: bash scripts/apple/test-ios.sh run-tests
+      - name: Export iOS 26 screenshots
+        if: "!cancelled() && steps.iphone-build.outcome == 'success'"
+        run: |
+          if [ -d .local/apple-tests.xcresult ]; then
+            xcrun xcresulttool export attachments --path .local/apple-tests.xcresult --output-path .local/apple-screenshots
+          fi
+      - name: Keep iOS 26 evidence before starting the second simulator
+        if: "!cancelled() && steps.iphone-build.outcome == 'success'"
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: apple-ios26-evidence
+          path: |
+            .local/apple-tests.xcresult/
+            .local/apple-screenshots/
+          if-no-files-found: error
+          retention-days: 7
       - name: iOS 18 same-binary compatibility
         if: ${{ !cancelled() && steps.iphone-build.outcome == 'success' }}
         run: bash scripts/apple/test-ios.sh compat
@@ -155,9 +171,6 @@ jobs:
       - name: Export simulator screenshots
         if: always()
         run: |
-          if [ -d .local/apple-tests.xcresult ]; then
-            xcrun xcresulttool export attachments --path .local/apple-tests.xcresult --output-path .local/apple-screenshots
-          fi
           if [ -d .local/apple-tests-compat.xcresult ]; then
             xcrun xcresulttool export attachments --path .local/apple-tests-compat.xcresult --output-path .local/apple-screenshots/ios18
           fi
