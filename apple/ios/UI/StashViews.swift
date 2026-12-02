@@ -157,6 +157,7 @@ struct StashEditorView: View {
     @StateObject private var audio = NoteAudio()
     @StateObject private var dictation = StashDictation()
     @State private var insertion: StashInsertionAnchor?
+    @State private var linkSelection: NSRange?
     @State private var inputFocus: StashInputFocus?
     @State private var savingRecordings = false
     @State private var saveTask: Task<Void, Never>?
@@ -193,6 +194,7 @@ struct StashEditorView: View {
                             .font(.body).foregroundStyle(PColor.muted).frame(minHeight: 44)
                     }
                 }
+                noteLinks
                 if audio.recording { HStack { Image(systemName: "record.circle").foregroundStyle(PColor.danger); Text("正在录音"); Spacer(); Button("完成录音") { finishRecording() } }.padding().background(PColor.sunken, in: RoundedRectangle(cornerRadius: 14)) }
                 if !audio.pending.isEmpty {
                     HStack { Text("已保留 \(audio.pending.count) 段录音"); Spacer(); Button(savingRecordings ? "正在保存…" : "存入灵感") { saveRecordings() }.disabled(savingRecordings) }
@@ -252,6 +254,40 @@ struct StashEditorView: View {
             .quickLookPreview($preview)
             .sheet(isPresented: $sharing) { PocketTextShare(text: shareText) }
     }
+    @ViewBuilder private var noteLinks: some View {
+        if let selection = linkSelection, let query = StashText.linkQuery(in: bodyText, selection: selection) {
+            let options = model.notes.filter {
+                $0.id != noteID && (query.text.isEmpty || $0.title.localizedCaseInsensitiveContains(query.text) || String($0.id) == query.text)
+            }
+            ScrollView(.horizontal) {
+                HStack {
+                    ForEach(options.prefix(8)) { target in
+                        Button("#\(target.id) \(target.title)") {
+                            let ambiguous = model.notes.contains { $0.id != target.id && $0.title.caseInsensitiveCompare(target.title) == .orderedSame }
+                            guard let edit = query.completing(with: target, in: bodyText, useID: ambiguous) else { return }
+                            bodyText = edit.text
+                            focusSelection(NSRange(location: edit.caret, length: 0))
+                        }.buttonStyle(.bordered).accessibilityIdentifier("stash-complete-link-\(target.id)")
+                    }
+                }
+            }.scrollIndicators(.hidden)
+        }
+        let linked = StashText.linkedNotes(in: bodyText, notes: model.notes, excluding: noteID)
+        if !linked.isEmpty {
+            GroupBox("提到的灵感") {
+                VStack(alignment: .leading) {
+                    ForEach(linked) { target in
+                        NavigationLink {
+                            StashEditorView(noteID: target.id)
+                        } label: {
+                            Label("#\(target.id) \(target.title)", systemImage: "lightbulb")
+                                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        }.accessibilityIdentifier("stash-linked-note-\(target.id)")
+                    }
+                }
+            }
+        }
+    }
     private var menuActions: [PocketMenuAction] {
         [
             PocketMenuAction("附加图片或文件", icon: "paperclip") { importing = true },
@@ -291,6 +327,7 @@ struct StashEditorView: View {
     }
     private func rememberSelection(_ selection: NSRange) {
         insertion = StashInsertionAnchor(text: bodyText, utf16Offset: selection.location)
+        linkSelection = selection
     }
     private func focusSelection(_ selection: NSRange) {
         rememberSelection(selection)

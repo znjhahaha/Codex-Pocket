@@ -2,6 +2,28 @@ import XCTest
 @testable import PocketCore
 
 final class StashTests: XCTestCase {
+    func testNoteLinksResolveTitlesAndIDsWithoutConfusingDraftMarkersOrTags() {
+        let notes = [
+            StashNote(id: 1, body: "Me"), StashNote(id: 2, body: "Garden"),
+            StashNote(id: 3, body: "周末去看展"), StashNote(id: 4, body: "Hidden")
+        ]
+        let text = "🌱 [[ garden ]] #3 [[周末去看展]] #2 #1 [[Me]] [Stash #4] ##4 &#4 a#4 #4ever #标签 #999"
+        XCTAssertEqual(StashText.linkedNotes(in: text, notes: notes, excluding: 1).map(\.id), [2, 3])
+    }
+    func testNoteCompletionReplacesOnlyTheQueryAtTheUTF16Caret() throws {
+        let text = "🎨 [[花 后文"
+        let caret = NSRange(location: "🎨 [[花".utf16.count, length: 0)
+        let query = try XCTUnwrap(StashText.linkQuery(in: text, selection: caret))
+        XCTAssertEqual(query.text, "花")
+        let result = try XCTUnwrap(query.completing(with: StashNote(id: 2, body: "花园"), in: text))
+        XCTAssertEqual(result.text, "🎨 [[花园]] 后文")
+        XCTAssertEqual(result.caret, "🎨 [[花园]] ".utf16.count)
+        XCTAssertNil(query.completing(with: StashNote(id: 2, body: "花园"), in: "new text"))
+        for finished in ["[[花]]", "[[花\n", "[[" + String(repeating: "花", count: 41)] {
+            XCTAssertNil(StashText.linkQuery(in: finished, selection: NSRange(location: finished.utf16.count, length: 0)))
+        }
+        XCTAssertNil(StashText.linkQuery(in: text, selection: NSRange(location: caret.location, length: 1)))
+    }
     func testCardPreviewHidesAttachmentPathsButKeepsAdjacentWordsAndOrdinaryLinks() {
         let body = "A thought ![photo](12/p.png) remains\n[voice](12/voice.m4a)\nRead [the guide](https://example.com)"
         XCTAssertEqual(StashText.preview(body), "A thought  remains\nRead [the guide](https://example.com)")

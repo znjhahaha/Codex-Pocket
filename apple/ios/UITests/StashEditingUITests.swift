@@ -75,6 +75,25 @@ final class StashEditingUITests: XCTestCase {
         reopenAndCheck("alpha ", markdown: "alpha \nbeta omega", app: app)
     }
 
+    func testFollowCompletedNoteLinkAndReturnToSource() {
+        let app = launch()
+        create("Garden", title: "Garden", app: app)
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        create("See", title: "See", app: app)
+        let words = app.textViews["stash-editor-prose:0"]
+        words.tap()
+        for _ in 0..<3 { app.typeKey(.rightArrow, modifierFlags: []) }
+        app.typeText(" [[Gar")
+        let suggestion = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'stash-complete-link-' AND label CONTAINS 'Garden'")).firstMatch
+        XCTAssertTrue(suggestion.waitForExistence(timeout: 5)); suggestion.tap()
+        expect(words, value: "See [[Garden]] ")
+        let link = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'stash-linked-note-' AND label CONTAINS 'Garden'")).firstMatch
+        XCTAssertTrue(link.waitForExistence(timeout: 5)); link.tap()
+        expect(app.textViews["stash-editor-prose:0"], value: "Garden")
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        expect(words, value: "See [[Garden]] ")
+    }
+
     func testEnterContinuesTodoAndTransfersFocusToNewWords() {
         let app = launch()
         create("[] first", title: "first", app: app)

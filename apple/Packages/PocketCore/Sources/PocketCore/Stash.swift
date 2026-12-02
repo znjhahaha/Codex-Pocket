@@ -89,6 +89,39 @@ public enum StashText {
         var seen = Set<String>()
         return matches(#"(?<![\w#&/])#([\p{L}_][\p{L}\p{N}_/-]{0,23})"#, body).map { part($0, 1, body) }.filter { seen.insert($0).inserted }
     }
+    public static func linkedNotes(in body: String, notes: [StashNote], excluding current: Int) -> [StashNote] {
+        let titles = matches(#"\[\[([^\[\]\n]{1,80})\]\]"#, body).map { part($0, 1, body).trimmingCharacters(in: .whitespaces) }
+        let ids = matches(#"(?<![\w#&])(?<!Stash )#(\d{1,9})\b"#, body).compactMap { Int(part($0, 1, body)) }
+        let candidates = notes.filter { $0.id != current }
+        let named = titles.compactMap { title in candidates.first { $0.title.caseInsensitiveCompare(title) == .orderedSame } }
+        let numbered = ids.compactMap { id in candidates.first { $0.id == id } }
+        var seen = Set<Int>()
+        return (named + numbered).filter { seen.insert($0.id).inserted }
+    }
+
+    public struct LinkQuery {
+        public let text: String
+        fileprivate let range: NSRange
+
+        public func completing(with note: StashNote, in body: String, useID: Bool = false) -> (text: String, caret: Int)? {
+            guard let replaced = Range(range, in: body), body[replaced] == "[[" + text else { return nil }
+            let prefix = body[..<replaced.lowerBound]
+            let suffix = body[replaced.upperBound...]
+            let needsID = useID || note.title.rangeOfCharacter(from: CharacterSet(charactersIn: "[]\n")) != nil
+            let token = needsID ? ((prefix.last.map { !$0.isWhitespace } == true ? " " : "") + "#\(note.id)") : "[[\(note.title)]]"
+            let space = suffix.first?.isWhitespace == true ? "" : " "
+            let inserted = String(prefix) + token + space
+            return (inserted + suffix, inserted.utf16.count + (suffix.first == " " ? 1 : 0))
+        }
+    }
+    public static func linkQuery(in body: String, selection: NSRange) -> LinkQuery? {
+        guard selection.length == 0, let caret = Range(selection, in: body)?.lowerBound else { return nil }
+        let before = body[..<caret].suffix(42)
+        guard let open = before.range(of: "[[", options: .backwards) else { return nil }
+        let search = before[open.upperBound...]
+        guard search.utf16.count <= 40, search.rangeOfCharacter(from: CharacterSet(charactersIn: "[]\r\n")) == nil else { return nil }
+        return LinkQuery(text: String(search), range: NSRange(open.lowerBound..<caret, in: body))
+    }
     public static func attachments(_ body: String) -> [StashAttachment] {
         matches(#"(!?)\[([^\]\n]*)\]\((\d{1,9}/[A-Za-z0-9._-]{1,80})\)"#, body).map { StashAttachment(name: part($0, 2, body), path: part($0, 3, body), image: part($0, 1, body) == "!") }
     }
