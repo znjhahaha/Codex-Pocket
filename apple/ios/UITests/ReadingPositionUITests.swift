@@ -4,7 +4,7 @@ final class ReadingPositionUITests: XCTestCase {
     func testReadingCachedHistorySurvivesFinishingTheNetworkRead() throws {
         let app = XCUIApplication()
         app.launchArguments = ["--ui-testing", "--ui-fixture", "reading-loading", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
-        app.launch()
+        openFromDirectory(app)
         let tail = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "阅读位置 59")).firstMatch
         expectVisible(tail)
         let scroll = app.scrollViews["conversation-history"]
@@ -34,7 +34,7 @@ final class ReadingPositionUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["--ui-testing", "--ui-fixture", "reading", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
         app.launchEnvironment["POCKET_READING_TEST_STORE"] = UUID().uuidString
-        app.launch()
+        openFromDirectory(app)
         let middle = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "阅读位置 20")).firstMatch
         expectVisible(middle)
         app.navigationBars.buttons.element(boundBy: 0).tap()
@@ -46,7 +46,7 @@ final class ReadingPositionUITests: XCTestCase {
         XCTAssertFalse(middle.isHittable)
         let chosen = try visibleMarker(in: scroll)
         app.terminate()
-        app.launch()
+        openFromDirectory(app)
         expectVisible(app.staticTexts[chosen].firstMatch)
         let latest = app.buttons["回到最新消息"]
         XCTAssertTrue(latest.waitForExistence(timeout: 5)); latest.tap()
@@ -55,11 +55,17 @@ final class ReadingPositionUITests: XCTestCase {
         app.navigationBars.buttons.element(boundBy: 0).tap(); chat.tap()
         expectVisible(tail)
         app.terminate()
-        app.launch()
+        openFromDirectory(app)
         expectVisible(tail)
         XCTAssertFalse(latest.exists)
         let screenshot = XCTAttachment(screenshot: app.screenshot())
         screenshot.name = "conversation-reading-position"; screenshot.lifetime = .keepAlways; add(screenshot)
+    }
+    private func openFromDirectory(_ app: XCUIApplication) {
+        app.launch()
+        let chat = app.staticTexts["让灵感收件箱更顺手"].firstMatch
+        XCTAssertTrue(chat.waitForExistence(timeout: 15)); chat.tap()
+        XCTAssertTrue(app.scrollViews["conversation-history"].waitForExistence(timeout: 10))
     }
     private func visibleMarker(in scroll: XCUIElement) throws -> String {
         let viewport = scroll.frame

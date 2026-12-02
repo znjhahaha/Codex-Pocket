@@ -71,7 +71,7 @@ final class NativeChromeUITests: XCTestCase {
         capture("glass-09-model-picker", app)
         option.tap()
         let modelPage = app.navigationBars["模型"]
-        if modelPage.exists { modelPage.buttons["BackButton"].tap() }
+        if modelPage.exists { modelPage.buttons.firstMatch.tap() }
         let done = app.navigationBars["模型与思考"].buttons["完成"]
         XCTAssertTrue(done.waitForExistence(timeout: 5))
         done.tap()

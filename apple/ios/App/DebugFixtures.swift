@@ -20,7 +20,9 @@ extension PocketModel {
         runtimes = [runtime]
         installReferenceFixtureIfRequested()
         let chat = Chat(key: ThreadKey(computer: pair.id, store: runtime.storeID, thread: "thread"), runtimeID: runtime.id, raw: ["id": "thread", "name": "让灵感收件箱更顺手", "preview": "待办的文字打开笔记，只有方框负责勾选。", "cwd": "/Users/pocket/Projects/Pocket"])
-        chats = [chat, Chat(key: ThreadKey(computer: pair.id, store: runtime.storeID, thread: "second"), runtimeID: runtime.id, raw: ["id": "second", "name": "整理本周的项目进展", "preview": "把完成的事、剩下的问题和下一步分别写清楚。", "cwd": "/Users/pocket/Projects/Notes"])]
+        let fixtureChats = [chat, Chat(key: ThreadKey(computer: pair.id, store: runtime.storeID, thread: "second"), runtimeID: runtime.id, raw: ["id": "second", "name": "整理本周的项目进展", "preview": "把完成的事、剩下的问题和下一步分别写清楚。", "cwd": "/Users/pocket/Projects/Notes"])]
+        let reading = screen == "reading" || screen == "reading-loading"
+        if !reading { chats = fixtureChats }
         for body in ["- [ ] 试一下新的手机界面\n- [x] 整理项目目录\n#Pocket", "周末去看展\n带上相机，记下喜欢的构图。\n#生活", "把零散的想法变成下一步\n每条笔记只放一个想法，之后再交给助理。 #工作"] { _ = try await createNote(body) }
         models = [NativeModel(["id": "model", "model": "fixture-model", "displayName": "测试模型", "description": "仅供界面测试", "supportedReasoningEfforts": [["reasoningEffort": "medium"], ["reasoningEffort": "high"]], "defaultReasoningEffort": "medium", "serviceTiers": ["fast"]])]
         modes = [["mode": "plan"]]; settings = SendSettings(model: "fixture-model", effort: "medium")
@@ -48,7 +50,7 @@ extension PocketModel {
             if screen == "approval", let approval = PendingApproval(wrapper: ["runtimeId": "runtime", "event": ["id": 7, "method": "item/commandExecution/requestApproval", "params": ["threadId": "thread", "command": "swift test", "reason": "运行修改后的领域测试。", "cwd": "/Users/pocket/Projects/Pocket"]]]) { approvals = [approval] }
         }
         if screen == "stash" { tab = 1 }
-        if (screen == "reading" || screen == "reading-loading"), let store {
+        if reading, let store {
             online = false
             if try await store.get(Timeline.self, bucket: "timeline", key: chat.id) == nil {
                 var cached = Timeline()
@@ -57,8 +59,7 @@ extension PocketModel {
                 try await store.put(saved, bucket: "reading", key: chat.id)
                 try await store.put(cached, bucket: "timeline", key: chat.id)
             }
-            try await open(chat)
-            historyLoading = screen == "reading-loading"
+            chats = fixtureChats
         }
         if screen == "assistant" { tab = 2 }
         if screen == "settings" { tab = 3 }

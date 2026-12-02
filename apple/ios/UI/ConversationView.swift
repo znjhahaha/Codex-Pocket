@@ -38,6 +38,7 @@ struct ConversationView: View {
             .accessibilityIdentifier("conversation-history")
             .scrollPosition($position, anchor: .top)
             .defaultScrollAnchor(.bottom, for: .initialOffset)
+            .defaultScrollAnchor(follow && !userScrolling ? .bottom : nil, for: .sizeChanges)
             .defaultScrollAnchor(.top, for: .alignment)
             .onScrollPhaseChange { _, phase, context in
                 if phase == .interacting, !model.timeline.items.isEmpty {

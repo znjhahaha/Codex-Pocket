@@ -57,7 +57,12 @@ extension PocketModel {
                                    revertCommandID: saved["revertCommandId"].optionalString, sendCommandID: saved["sendCommandId"].optionalString, requiresStatus: true)
             }
         } else { restoringDraft = nil }
-        guard ticket == selection else { return }; historyLoading = false
+        guard ticket == selection else { return }
+        #if DEBUG
+        // The reading fixture delivers the remote page from its menu after the reader has scrolled.
+        if testFixture && ProcessInfo.processInfo.arguments.contains("reading-loading") { return }
+        #endif
+        historyLoading = false
         if online { try await refreshSelected() }
     }
     func closeChat() async { await saveDrafts(); selection &+= 1; selected = nil; timeline = Timeline(); edit = nil; historyLoading = false; bufferedEvents = []; liveTurns = [] }
