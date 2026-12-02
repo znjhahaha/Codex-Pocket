@@ -79,9 +79,11 @@ final class StashEditingUITests: XCTestCase {
         let app = launch()
         create("See", title: "See", app: app)
         let words = app.textViews["stash-editor-prose:0"]
-        words.tap()
-        for _ in 0..<3 { app.typeKey(.rightArrow, modifierFlags: []) }
-        app.typeText(" [[2")
+        expect(words, value: "See")
+        // Tap inside the line, just beyond the seed text, to place the insertion point at its end.
+        words.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5)).tap()
+        words.typeText(" [[2")
+        expect(words, value: "See [[2")
         let suggestion = app.buttons["stash-complete-link-2"]
         XCTAssertTrue(suggestion.waitForExistence(timeout: 5)); suggestion.tap()
         expect(words, value: "See [[周末去看展]] ")

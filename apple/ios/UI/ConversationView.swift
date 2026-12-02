@@ -38,8 +38,15 @@ struct ConversationView: View {
             .accessibilityIdentifier("conversation-history")
             .scrollPosition($position, anchor: .top)
             .defaultScrollAnchor(.bottom, for: .initialOffset)
-            .defaultScrollAnchor(follow && !userScrolling ? .bottom : nil, for: .sizeChanges)
             .defaultScrollAnchor(.top, for: .alignment)
+            .onScrollGeometryChange(for: CGFloat.self) { geometry in
+                max(0, geometry.contentSize.height + geometry.contentInsets.bottom - geometry.containerSize.height)
+            } action: { _, bottomOffset in
+                // A streamed paragraph can grow the same lazy row by more than a screen.
+                // Follow its measured layout, including changes in the composer's height.
+                guard follow, !userScrolling, let scope = readingScope, scope == model.selected?.id else { return }
+                position.scrollTo(y: bottomOffset)
+            }
             .onScrollPhaseChange { _, phase, context in
                 if phase == .interacting, !model.timeline.items.isEmpty {
                     readingScope = model.selected?.id
@@ -117,7 +124,6 @@ struct ConversationView: View {
         userScrolling = false
         follow = true
         model.readingPositions[scope] = ReadingPosition()
-        // An edge position stays at the bottom as the streaming row grows.
         position.scrollTo(edge: .bottom)
         persistReading()
     }
