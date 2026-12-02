@@ -59,6 +59,8 @@ if [[ ( "$phase" == all || "$phase" == compat ) && -n "${POCKET_IOS_COMPAT_RUNTI
     -derivedDataPath .local/apple-derived CODE_SIGNING_ALLOWED=NO \
     -only-testing:PocketAppTests -only-testing:PocketUITests/NativeChromeUITests \
     -only-testing:PocketUITests/ReadingPositionUITests \
+    -only-testing:PocketUITests/ConversationPermissionsUITests \
+    -only-testing:PocketUITests/StashEditingUITests/testFollowCompletedNoteLinkAndReturnToSource \
     -only-testing:PocketUITests/PocketUITests/testChildReaderPreservesParentDraft \
     -resultBundlePath .local/apple-tests-compat.xcresult test-without-building
 fi

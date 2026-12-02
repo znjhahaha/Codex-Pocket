@@ -89,6 +89,8 @@ final class StashEditingUITests: XCTestCase {
         XCTAssertTrue(link.waitForExistence(timeout: 5)); link.tap()
         XCTAssertTrue(app.navigationBars["周末去看展"].waitForExistence(timeout: 5))
         expect(app.textViews["stash-editor-prose:0"], value: "周末去看展\n带上相机，记下喜欢的构图。\n#生活")
+        let destination = XCTAttachment(screenshot: app.screenshot())
+        destination.name = "stash-link-destination"; destination.lifetime = .keepAlways; add(destination)
         app.navigationBars.buttons.element(boundBy: 0).tap()
         expect(words, value: "See [[周末去看展]] ")
     }
