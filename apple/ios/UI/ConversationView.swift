@@ -4,13 +4,11 @@ import PocketCore
 
 struct ConversationView: View {
     @EnvironmentObject private var model: PocketModel
+    @Environment(\.scenePhase) private var scenePhase
     @State private var follow = true
     @State private var position = ScrollPosition(idType: String.self)
     @State private var readingScope: String?
-    @State private var restored = false
     @State private var userScrolling = false
-    @State private var nearBottom = true
-    @State private var readingSave: Task<Void, Never>?
     @State private var controls = false
     @State private var importing = false
     @State private var references = false
@@ -19,7 +17,7 @@ struct ConversationView: View {
     @State private var name = ""
     @State private var children = false
     @State private var workspace = false
-    var body: some View {
+    private var history: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 22) {
                 if !model.nextTurns.isNull { Button("更早的消息") { model.run("history") { try await model.loadHistory(older: true) } }.buttonStyle(PocketButtonStyle()) }
@@ -35,43 +33,49 @@ struct ConversationView: View {
                 ForEach(model.approvals.filter { $0.threadID == model.selected?.key.thread }) { ApprovalView(approval: $0) }
                 if !model.queue.isEmpty { QueueView() }
                 if model.timeline.activeTurn != nil { HStack(spacing: 8) { QuietWorking(); Text("正在处理").font(.footnote).foregroundStyle(PColor.muted) } }
-                Color.clear.frame(height: 1).id("bottom")
             }.scrollTargetLayout().padding(20).frame(maxWidth: 760)
         }.background(PColor.background)
             .accessibilityIdentifier("conversation-history")
             .scrollPosition($position, anchor: .top)
             .defaultScrollAnchor(.bottom, for: .initialOffset)
             .defaultScrollAnchor(.top, for: .alignment)
-            .onScrollGeometryChange(for: Bool.self) { geometry in
-                ReadingPosition.isNearLatest(contentHeight: geometry.contentSize.height, offset: geometry.contentOffset.y,
-                                             viewportHeight: geometry.containerSize.height, bottomInset: geometry.contentInsets.bottom)
-            } action: { _, value in
-                nearBottom = value
-                if restored, userScrolling { follow = value; saveReading() }
-            }
-            .onScrollPhaseChange { _, phase in
-                if phase == .tracking || phase == .interacting || phase == .decelerating {
-                    // Once someone moves the cached rows, a later history read must
-                    // not restore an older checkpoint over that reading choice.
-                    if !restored, !model.timeline.items.isEmpty { readingScope = model.selected?.id; restored = true; follow = nearBottom }
+            .onScrollPhaseChange { _, phase, context in
+                if phase == .interacting, !model.timeline.items.isEmpty {
+                    readingScope = model.selected?.id
                     userScrolling = true
+                } else if phase == .idle, userScrolling {
+                    userScrolling = false
+                    let geometry = context.geometry
+                    if ReadingPosition.isNearLatest(contentHeight: geometry.contentSize.height, offset: geometry.contentOffset.y,
+                                                    viewportHeight: geometry.containerSize.height, bottomInset: geometry.contentInsets.bottom) {
+                        returnToLatest()
+                    } else {
+                        rememberReadingRow(position.viewID(type: String.self))
+                        persistReading()
+                    }
                 }
-                else if phase == .idle, userScrolling { follow = nearBottom; userScrolling = false; saveReading() }
             }
-            .onChange(of: position.viewID(type: String.self)) { _, _ in if restored, userScrolling { saveReading() } }
-            .task(id: "\(model.historyLoading):\(model.timeline.items.first?.id ?? "")") {
-                guard !restored, !model.timeline.items.isEmpty || !model.historyLoading, let chat = model.selected else { return }
-                let saved = (model.readingPositions[chat.id] ?? ReadingPosition()).restored(in: model.timeline.items.map(\.id))
-                readingScope = chat.id; follow = saved.followsLatest
-                if follow { position.scrollTo(edge: .bottom) }
-                else if let row = saved.rowID { position.scrollTo(id: row, anchor: .top) }
-                restored = true
+            .onChange(of: position.viewID(type: String.self)) { _, row in
+                if userScrolling { rememberReadingRow(row) }
             }
-            .onChange(of: model.timeline.items.last?.text) { _, _ in if restored, follow { position.scrollTo(edge: .bottom) } }
-            .onChange(of: model.timeline.items.count) { _, _ in if restored, follow { position.scrollTo(edge: .bottom) } }
-            .overlay(alignment: .bottomTrailing) {
-                if !follow { Button { position.scrollTo(edge: .bottom); follow = true; saveReading() } label: { Image(systemName: "arrow.down").frame(width: 44, height: 44).pocketGlass(in: Circle(), interactive: true) }.buttonStyle(.plain).padding(16).accessibilityLabel("回到最新消息") }
+            .onChange(of: model.timeline.items.first?.id, initial: true) { _, first in
+                if first != nil { restoreReading() }
             }
+            .onChange(of: model.historyLoading) { _, loading in
+                if !loading { restoreReading() }
+            }
+    }
+    var body: some View {
+        ZStack(alignment: .bottomTrailing) {
+            history
+            if !follow {
+                Button("回到最新消息", systemImage: "arrow.down", action: returnToLatest)
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(PocketButtonStyle())
+                    .buttonBorderShape(.circle)
+                    .padding(16)
+            }
+        }
             .safeAreaInset(edge: .bottom, spacing: 0) { composer }
             .navigationTitle(model.selected?.title ?? "对话").navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -84,23 +88,50 @@ struct ConversationView: View {
             .sheet(item: $referenceCatalog) { context in NavigationStack { ReferenceCatalogPicker(context: context) } }
             .alert("重命名", isPresented: $rename) { TextField("名称", text: $name); Button("保存") { if let chat = model.selected { model.run("rename") { try await model.rename(chat, name: name) } } }; Button("取消", role: .cancel) {} }
             .fileImporter(isPresented: $importing, allowedContentTypes: [.image, .plainText, .sourceCode, .json, .commaSeparatedText], allowsMultipleSelection: true) { result in model.run("attachment") { for url in try result.get() { try await model.addInputAttachment(url: url) } } }
-            .onDisappear { saveReading(immediate: true); Task { await model.saveDrafts() } }
+            .onDisappear { persistReading(); Task { await model.saveDrafts() } }
+            .onChange(of: scenePhase) { _, phase in if phase == .background { persistReading() } }
             .navigationDestination(isPresented: $children) { SubagentsView() }
             .navigationDestination(isPresented: $workspace) { WorkspaceView() }
     }
-    private func saveReading(immediate: Bool = false) {
-        guard restored, let scope = readingScope, let store = model.store else { return }
-        let previous = model.readingPositions[scope] ?? ReadingPosition()
-        let row = position.viewID(type: String.self).flatMap { candidate in model.timeline.items.contains(where: { $0.id == candidate }) ? candidate : nil } ?? previous.rowID
-        let saved = model.selected?.id == scope ? ReadingPosition(rowID: row, followsLatest: follow) : previous
-        model.readingPositions[scope] = saved
-        readingSave?.cancel()
-        readingSave = Task {
-            do {
-                if !immediate { try await Task.sleep(for: .milliseconds(250)) }
-                try Task.checkCancellation()
-                try await store.put(saved, bucket: "reading", key: scope)
-            } catch is CancellationError {} catch { model.storageError = PocketModel.friendly(error) }
+    private func restoreReading() {
+        guard !userScrolling, let chat = model.selected, !model.timeline.items.isEmpty else { return }
+        let previous = model.readingPositions[chat.id] ?? ReadingPosition()
+        let saved = previous.restored(in: model.timeline.items.map(\.id))
+        // Refreshing or prepending history keeps the current viewport. Only a
+        // removed checkpoint needs a new target after the initial restoration.
+        guard readingScope == nil || (!model.historyLoading && saved != previous) else { return }
+        follow = saved.followsLatest
+        // A partial cache may not contain the saved row yet. Show its first
+        // row provisionally until the read finishes or the reader takes over.
+        if !model.historyLoading || previous.followsLatest || saved == previous {
+            readingScope = chat.id
+            model.readingPositions[chat.id] = saved
+        }
+        if follow { position.scrollTo(edge: .bottom) }
+        else if let row = saved.rowID { position.scrollTo(id: row, anchor: .top) }
+    }
+    private func returnToLatest() {
+        guard let scope = model.selected?.id, readingScope == nil || readingScope == scope else { return }
+        readingScope = scope
+        userScrolling = false
+        follow = true
+        model.readingPositions[scope] = ReadingPosition()
+        // An edge position stays at the bottom as the streaming row grows.
+        position.scrollTo(edge: .bottom)
+        persistReading()
+    }
+    private func rememberReadingRow(_ row: String?) {
+        guard let scope = readingScope, scope == model.selected?.id,
+              let row, model.timeline.items.contains(where: { $0.id == row }) else { return }
+        follow = false
+        model.readingPositions[scope] = ReadingPosition(rowID: row, followsLatest: false)
+    }
+    private func persistReading() {
+        guard let scope = readingScope, let store = model.store else { return }
+        Task {
+            guard let saved = model.readingPositions[scope] else { return }
+            do { try await store.put(saved, bucket: "reading", key: scope) }
+            catch { model.storageError = PocketModel.friendly(error) }
         }
     }
     private var menuActions: [PocketMenuAction] {
@@ -112,8 +143,12 @@ struct ConversationView: View {
         actions.append(PocketMenuAction("子任务", icon: "person.2") { children = true })
         actions.append(PocketMenuAction("项目文件", icon: "folder") { workspace = true })
         #if DEBUG
-        if model.testFixture, ProcessInfo.processInfo.arguments.contains("reading-loading"), model.historyLoading {
-            actions.append(PocketMenuAction("完成历史读取（测试）", icon: "checkmark") { model.finishReadingFixture() })
+        if model.testFixture, ProcessInfo.processInfo.arguments.contains("reading-loading") {
+            if model.historyLoading {
+                actions.append(PocketMenuAction("完成历史读取（测试）", icon: "checkmark") { model.finishReadingFixture() })
+            } else {
+                actions.append(PocketMenuAction("追加流式内容（测试）", icon: "text.append") { model.streamReadingFixture() })
+            }
         }
         #endif
         return actions

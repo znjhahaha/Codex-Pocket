@@ -9,7 +9,8 @@ extension PocketModel {
         let args = ProcessInfo.processInfo.arguments
         let index = args.firstIndex(of: "--ui-fixture")!
         let screen = args.indices.contains(index + 1) ? args[index + 1] : "home"
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("PocketUITests-" + UUID().uuidString)
+        let readingSession = screen == "reading" ? ProcessInfo.processInfo.environment["POCKET_READING_TEST_STORE"].flatMap(UUID.init(uuidString:)) : nil
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("PocketUITests-" + (readingSession ?? UUID()).uuidString)
         store = try PocketStore(root: root)
         if screen == "first-run" { return }
         let code: JSON = ["v": 1, "expiresAt": .integer(Int64(Date().timeIntervalSince1970) + 3600), "relayUrl": "wss://fixture.invalid", "room": "test", "phoneToken": "test-token", "certificateSha256": .string(String(repeating: "a", count: 64)), "pairingToken": "test", "computerName": "我的 Mac"]
@@ -47,26 +48,36 @@ extension PocketModel {
             if screen == "approval", let approval = PendingApproval(wrapper: ["runtimeId": "runtime", "event": ["id": 7, "method": "item/commandExecution/requestApproval", "params": ["threadId": "thread", "command": "swift test", "reason": "运行修改后的领域测试。", "cwd": "/Users/pocket/Projects/Pocket"]]]) { approvals = [approval] }
         }
         if screen == "stash" { tab = 1 }
-        if screen == "reading" || screen == "reading-loading" {
-            selected = chat; online = false
-            timeline.snapshot((0..<60).map { index -> JSON in
-                ["id": .string("reading-\(index)"), "status": "completed", "items": [["id": "answer", "type": "agentMessage", "text": .string("阅读位置 \(index)\n\n这是一段保留在电脑上的工作记录。离开后回来，仍然从正在看的消息继续阅读。")]]]
-            })
-            let saved = screen == "reading-loading" ? ReadingPosition() : ReadingPosition(rowID: timeline.items[20].id, followsLatest: false)
+        if (screen == "reading" || screen == "reading-loading"), let store {
+            online = false
+            if try await store.get(Timeline.self, bucket: "timeline", key: chat.id) == nil {
+                var cached = Timeline()
+                cached.snapshot((0..<60).map(readingFixtureTurn))
+                let saved = screen == "reading-loading" ? ReadingPosition() : ReadingPosition(rowID: cached.items[20].id, followsLatest: false)
+                try await store.put(saved, bucket: "reading", key: chat.id)
+                try await store.put(cached, bucket: "timeline", key: chat.id)
+            }
+            try await open(chat)
             historyLoading = screen == "reading-loading"
-            readingPositions[chat.id] = saved
-            try await store?.put(timeline, bucket: "timeline", key: chat.id)
-            try await store?.put(saved, bucket: "reading", key: chat.id)
         }
         if screen == "assistant" { tab = 2 }
         if screen == "settings" { tab = 3 }
     }
     func finishReadingFixture() {
         guard testFixture, ProcessInfo.processInfo.arguments.contains("reading-loading") else { return }
-        timeline.snapshot((0..<61).map { index -> JSON in
-            ["id": .string("reading-\(index)"), "status": "completed", "items": [["id": "answer", "type": "agentMessage", "text": .string("阅读位置 \(index)\n\n这是一段保留在电脑上的工作记录。离开后回来，仍然从正在看的消息继续阅读。")]]]
-        })
+        timeline.snapshot((-8...60).map(readingFixtureTurn))
         historyLoading = false
+    }
+    private func readingFixtureTurn(_ index: Int) -> JSON {
+        ["id": .string("reading-\(index)"), "status": .string(index == 60 ? "inProgress" : "completed"),
+         "items": [["id": "answer", "type": "agentMessage", "text": .string("阅读位置 \(index)\n\n这是一段保留在电脑上的工作记录。离开后回来，仍然从正在看的消息继续阅读。")]]]
+    }
+    func streamReadingFixture() {
+        guard testFixture, timeline.activeTurn == "reading-60" else { return }
+        let delta = timeline.items.last?.text.hasSuffix("流式开始") == true
+            ? String(repeating: "\n\n会话中持续送达的内容。", count: 40) + "\n\n流式末尾"
+            : "\n\n流式开始"
+        timeline.apply(["method": "item/agentMessage/delta", "params": ["turnId": "reading-60", "itemId": "answer", "delta": .string(delta)]])
     }
     func fixtureChildHistory(_ id: String) -> Timeline? {
         guard testFixture, id == "child-task" else { return nil }
