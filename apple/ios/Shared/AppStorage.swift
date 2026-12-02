@@ -2,7 +2,9 @@ import Foundation
 import PocketCore
 
 enum AppStorageLocation {
-    static let group = "group.dev.codexpocket.ios"
+    // Self-signed previews carry the tester's provisioned group in each signed bundle.
+    static let group = Bundle.main.object(forInfoDictionaryKey: "PocketPreviewAppGroup") as? String
+        ?? "group.dev.codexpocket.ios"
     static func root() throws -> URL {
         guard let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group) else {
             throw PocketError.storage("app_group_unavailable")

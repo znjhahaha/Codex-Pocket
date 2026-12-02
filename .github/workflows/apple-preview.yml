@@ -1,0 +1,100 @@
+name: Apple preview packages
+on:
+  push:
+    branches: ['codex/preview/v*-preview.*', 'codex/preview-iphone/v*-preview.*', 'codex/preview-mac/v*-preview.*']
+permissions:
+  contents: read
+
+jobs:
+  input:
+    if: ${{ !startsWith(github.ref_name, 'codex/preview-mac/') }}
+    runs-on: ubuntu-24.04
+    # GitHub only exposes draft assets to users with push access. Keep that
+    # token in this job, which never checks out or executes repository code.
+    permissions:
+      contents: write
+    outputs:
+      version: ${{ steps.draft.outputs.version }}
+    steps:
+      - id: draft
+        name: Read signed runtime from the preview draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          tag="${GITHUB_REF_NAME##*/}"
+          [[ "$tag" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)-preview\.[0-9]+$ ]]
+          echo "version=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
+          test "$(gh release view "$tag" --json isDraft,isPrerelease --jq '.isDraft and .isPrerelease')" = true
+          gh release download "$tag" --pattern linux-runtime.zip
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: preview-runtime
+          path: linux-runtime.zip
+          if-no-files-found: error
+          retention-days: 2
+
+  ios:
+    needs: input
+    runs-on: macos-15
+    timeout-minutes: 70
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.2.app/Contents/Developer
+      VERSION: ${{ needs.input.outputs.version }}
+      BUILD_NUMBER: ${{ github.run_number }}
+      POCKET_CODEX_TEAM_ID: 2DC432GLL2
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {persist-credentials: false}
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: preview-runtime
+          path: ${{ runner.temp }}/linux-input
+      - name: Build and inspect the iPhone device IPA
+        env:
+          POCKET_LINUX_RUNTIME_INPUT: ${{ runner.temp }}/linux-input/linux-runtime.zip
+          POCKET_PREVIEW_OUT: ${{ runner.temp }}/iphone
+        run: |
+          brew install xcodegen ninja
+          rustup toolchain install 1.93.1 --profile minimal
+          rustup override set 1.93.1
+          python3 -m venv "$RUNNER_TEMP/preview-python"
+          source "$RUNNER_TEMP/preview-python/bin/activate"
+          pip install cryptography==46.0.3
+          python3 scripts/apple/distribution-check.py version "$VERSION"
+          bash scripts/apple/package-preview-ios.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: iphone-preview
+          path: ${{ runner.temp }}/iphone/*.ipa
+          if-no-files-found: error
+          retention-days: 14
+
+  mac:
+    if: ${{ !startsWith(github.ref_name, 'codex/preview-iphone/') }}
+    runs-on: macos-15
+    timeout-minutes: 100
+    env:
+      POCKET_CODEX_TEAM_ID: 2DC432GLL2
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with: {node-version: '22'}
+      - name: Build, mount and inspect the Apple Silicon package
+        env:
+          POCKET_MACOS_OUTPUT: ${{ runner.temp }}/mac-preview
+        run: |
+          tag="${GITHUB_REF_NAME##*/v}"
+          export VERSION="${tag%-preview.*}"
+          python3 scripts/apple/distribution-check.py version "$VERSION"
+          rustup toolchain install 1.93.1 --profile minimal
+          rustup override set 1.93.1
+          brew list openssl@3 >/dev/null || brew install openssl@3
+          bash scripts/macos/package-preview.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: mac-preview
+          path: ${{ runner.temp }}/mac-preview/*.dmg
+          if-no-files-found: error
+          retention-days: 14
