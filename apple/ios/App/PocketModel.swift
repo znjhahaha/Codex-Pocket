@@ -78,7 +78,7 @@ final class PocketModel: ObservableObject {
     var draftAcceptanceFloor: [String: UInt64] = [:]
     var draftChanges: UInt64 = 0
     var assistantDraftChanges: UInt64 = 0
-    var restoringDraftScope: String?
+    var restoringDraft: DraftRestoreTicket?
     var restoringAssistantDraftScope: String?
     var reconcilingEdit = false
     @Published var initialized = false

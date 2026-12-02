@@ -2,6 +2,7 @@ import SwiftUI
 import PocketCore
 
 struct ReferenceCatalogPicker: View {
+    let context: ReferenceContext
     @EnvironmentObject private var model: PocketModel
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
@@ -13,6 +14,7 @@ struct ReferenceCatalogPicker: View {
     @State private var parents: [String?] = []
     @State private var directories: [ReferenceDirectory] = []
     private let groups = [("file", "文件", "doc"), ("skill", "技能", "sparkles"), ("mention", "插件", "puzzlepiece.extension")]
+    init(context: ReferenceContext) { self.context = context }
 
     var body: some View {
         List {
@@ -26,7 +28,7 @@ struct ReferenceCatalogPicker: View {
                     Button("重新读取") { reload += 1 }
                 }
             }
-            if let reading {
+            if let reading, reading.path == path, reading.query == ReferenceCatalog.query(query) {
                 if query.isEmpty, !directories.isEmpty {
                     Section("文件夹") {
                         ForEach(directories) { directory in
@@ -40,7 +42,7 @@ struct ReferenceCatalogPicker: View {
                     let entries = reading.catalog.entries.filter { $0.type == group.0 }
                     if !entries.isEmpty {
                         Section(group.1) {
-                            ForEach(entries) { entry in
+                            ForEach(entries, id: \.wireID) { entry in
                                 Button {
                                     do { try model.insertReference(entry, from: reading); dismiss() }
                                     catch { self.failure = PocketModel.friendly(error) }
@@ -69,20 +71,22 @@ struct ReferenceCatalogPicker: View {
         .navigationTitle("引用文件、技能或插件").navigationBarTitleDisplayMode(.inline)
         .searchable(text: $query, prompt: "搜索名称或路径")
         .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } } }
-        .task(id: "\(path ?? "")|\(query)|\(reload)|\(model.generation)|\(model.selection)|\(model.selected?.runtimeID ?? "")|\(model.online)") {
+        .task(id: Request(path: path, query: query, reload: reload)) {
             reading = nil; directories = []; failure = nil; loading = true
             do {
-                #if DEBUG
-                model.installReferenceFixtureIfRequested()
-                #endif
-                let context = try model.referenceContext()
                 try await Task.sleep(for: .milliseconds(180))
                 let loaded = try await model.loadReferenceCatalog(context: context, path: path, query: query)
-                let folders = query.isEmpty ? try await model.loadReferenceDirectories(context: context, path: path) : []
+                reading = loaded; loading = false
+                guard query.isEmpty else { return }
+                let folders = try await model.loadReferenceDirectories(context: context, path: path)
                 try Task.checkCancellation()
-                reading = loaded; directories = folders; loading = false
+                directories = folders
             } catch is CancellationError { }
             catch { if !Task.isCancelled { failure = PocketModel.friendly(error); loading = false } }
         }
+        .onChange(of: (try? model.checkReferenceContext(context)) != nil, initial: true) { _, current in
+            if !current { dismiss() }
+        }
     }
+    private struct Request: Equatable { let path: String?; let query: String; let reload: Int }
 }

@@ -97,14 +97,16 @@ extension PocketModel {
         if !entry.draft.isEmpty, let revision = entry.draftRevision { admitDraftReceipt(scope: entry.scope, nextRevision: revision &+ 1) }
         try await acknowledgeAttachments(entry)
         guard !entry.draft.isEmpty else { return }
-        if let next = try await store.consumeDraft(scope: entry.scope, sent: entry.draft, revision: entry.draftRevision) {
+        // Receipts from before versioned drafts can only consume an unedited legacy draft.
+        let sentRevision = entry.draftRevision ?? 0
+        if let next = try await store.consumeDraft(scope: entry.scope, sent: entry.draft, revision: sentRevision) {
             admitDraftReceipt(scope: entry.scope, nextRevision: next)
         }
         guard computer?.id == entry.computer else { return }
-        if selected?.id == entry.scope, draft == entry.draft, entry.draftRevision == nil || entry.draftRevision == draftRevision {
+        if selected?.id == entry.scope, draft == entry.draft, sentRevision == draftRevision, restoringDraft == nil {
             updateDraft("")
         }
-        if assistantScope == entry.scope, assistantDraft == entry.draft, entry.draftRevision == nil || entry.draftRevision == assistantDraftRevision {
+        if assistantScope == entry.scope, assistantDraft == entry.draft, sentRevision == assistantDraftRevision, restoringAssistantDraftScope == nil {
             updateAssistantDraft("")
         }
     }
@@ -112,7 +114,7 @@ extension PocketModel {
         guard let selected else { return }
         let ticket = selection, text = draft, attachments = attachmentDraft, sendSettings = settings, sentRevision = draftRevision
         let references = ReferenceDraft(text: text, spans: draftReferences)
-        let referenceContext = references.spans.isEmpty ? nil : try self.referenceContext()
+        let referenceContext = references.spans.isEmpty ? nil : try self.referenceContext(draftRevision: sentRevision)
         let chat = try await requireAccess(selected)
         guard selection == ticket else { throw PocketError.staleConnection }
         let model = models.first { $0.id == settings.model }
@@ -123,7 +125,7 @@ extension PocketModel {
         else { prepared = references.prepared }
         let action = try Payloads.send(chat: chat, text: StashText.wire(prepared.text, notes: notes), input: prepared.native + attachments.items.map(\.input), activeTurn: timeline.activeTurn, steer: steer, settings: sendSettings, clientID: UUID().uuidString)
         guard supports(action.params["method"].string) else { throw PocketError.unavailable("电脑端暂不支持这次发送方式。") }
-        await saveDrafts()
+        if referenceContext != nil { try await persistDrafts() } else { await saveDrafts() }
         guard selection == ticket, self.selected?.id == chat.id, computer?.id == chat.key.computer else { throw PocketError.staleConnection }
         let reply = try await mutate(action, scope: chat.id, draft: text, draftRevision: sentRevision, attachmentIDs: Set(attachments.items.map(\.id)), referenceContext: referenceContext)
         if self.selected?.id == chat.id {

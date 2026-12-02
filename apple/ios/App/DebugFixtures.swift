@@ -17,6 +17,7 @@ extension PocketModel {
         computer = pair; computers = [pair]; online = true
         let runtime = Runtime(["id": "runtime", "configStoreId": "account", "source": "desktop", "online": true, "capabilities": ["thread/start", "turn/start", "turn/steer", "thread/queue/add", "turn/interrupt", "model/list", "thread/edit/prepare"], "capabilityFields": ["thread/settings/update": ["serviceTier"]]])
         runtimes = [runtime]
+        installReferenceFixtureIfRequested()
         let chat = Chat(key: ThreadKey(computer: pair.id, store: runtime.storeID, thread: "thread"), runtimeID: runtime.id, raw: ["id": "thread", "name": "让灵感收件箱更顺手", "preview": "待办的文字打开笔记，只有方框负责勾选。", "cwd": "/Users/pocket/Projects/Pocket"])
         chats = [chat, Chat(key: ThreadKey(computer: pair.id, store: runtime.storeID, thread: "second"), runtimeID: runtime.id, raw: ["id": "second", "name": "整理本周的项目进展", "preview": "把完成的事、剩下的问题和下一步分别写清楚。", "cwd": "/Users/pocket/Projects/Notes"])]
         for body in ["- [ ] 试一下新的手机界面\n- [x] 整理项目目录\n#Pocket", "周末去看展\n带上相机，记下喜欢的构图。\n#生活", "把零散的想法变成下一步\n每条笔记只放一个想法，之后再交给助理。 #工作"] { _ = try await createNote(body) }

@@ -24,7 +24,6 @@ extension PocketModel {
         await saveDrafts(); selection &+= 1; let ticket = selection
         selected = chat; timeline = Timeline(); nextTurns = .null; queue = []; models = []; modes = []; edit = nil; historyLoading = true
         let draftTicket = beginDraftRestoration(scope: chat.id)
-        defer { if ticket == selection { restoringDraftScope = nil } }
         liveTurns = []; bufferedEvents = []
         pendingSettings = false
         attachmentDraft = AttachmentDraft(); historyError = nil
@@ -57,7 +56,7 @@ extension PocketModel {
                                    phase: EditPhase(rawValue: saved["phase"].string) ?? (saved["reverted"].bool ? .reverted : .prepared),
                                    revertCommandID: saved["revertCommandId"].optionalString, sendCommandID: saved["sendCommandId"].optionalString, requiresStatus: true)
             }
-        }
+        } else { restoringDraft = nil }
         guard ticket == selection else { return }; historyLoading = false
         if online { try await refreshSelected() }
     }
@@ -172,7 +171,7 @@ extension PocketModel {
         draftReferences = references
         draft = text; draftRevision &+= 1; draftChanges &+= 1; draftTask?.cancel()
         guard let scope = selected?.id, let store else { return }
-        guard restoringDraftScope != scope else { return }
+        guard restoringDraft?.scope != scope else { return }
         let revision = draftRevision
         draftTask = Task {
             do { try await Task.sleep(for: .milliseconds(200)); try await store.saveDraft(text, scope: scope, revision: revision, references: references) }
@@ -190,23 +189,36 @@ extension PocketModel {
         }
     }
     func saveDrafts() async {
+        do { try await persistDrafts() } catch { storageError = Self.friendly(error) }
+    }
+    func persistDrafts() async throws {
         draftTask?.cancel(); assistantDraftTask?.cancel()
         guard let store else { return }
-        let chat: Chat? = selected.flatMap { restoringDraftScope == $0.id ? nil : $0 }
+        let pending = restoringDraft, window = selection
+        let chat: Chat? = selected.flatMap { restoringDraft?.scope == $0.id ? nil : $0 }
         let text = draft, revision = draftRevision, savedSettings = settings, references = draftReferences
         let attachments = attachmentDraft
         let assistantText = assistantDraft, assistantRevision = assistantDraftRevision
         let savedAssistantScope = assistant.known && restoringAssistantDraftScope != assistantScope ? assistantScope : nil
         let savedEdit = edit.map { ($0.scope, editRecord($0)) }
-        do {
-            if let chat {
-                try await store.saveDraft(text, scope: chat.id, revision: revision, references: references)
-                try await store.put(savedSettings, bucket: "settings", key: chat.id)
-                try await store.saveAttachmentDraft(attachments, scope: chat.id)
+        // Closing can overtake the initial read. Flush new words and selections
+        // without publishing the still-unloaded settings and attachments.
+        if let pending, pending.scope == selected?.id, pending.changes != draftChanges {
+            let saved = try await store.readDraft(scope: pending.scope)
+            if selection == window, selected?.id == pending.scope {
+                if restoringDraft == pending {
+                    draftRevision = max(draftRevision, saved.revision, draftAcceptanceFloor[pending.scope] ?? 0) &+ 1
+                }
+                try await store.saveDraft(draft, scope: pending.scope, revision: draftRevision, references: draftReferences)
             }
-            if let savedAssistantScope { try await store.saveDraft(assistantText, scope: savedAssistantScope, revision: assistantRevision) }
-            if let savedEdit { try await store.saveEdit(savedEdit.1, scope: savedEdit.0) }
-        } catch { storageError = Self.friendly(error) }
+        }
+        if let chat {
+            try await store.saveDraft(text, scope: chat.id, revision: revision, references: references)
+            try await store.put(savedSettings, bucket: "settings", key: chat.id)
+            try await store.saveAttachmentDraft(attachments, scope: chat.id)
+        }
+        if let savedAssistantScope { try await store.saveDraft(assistantText, scope: savedAssistantScope, revision: assistantRevision) }
+        if let savedEdit { try await store.saveEdit(savedEdit.1, scope: savedEdit.0) }
     }
     func createChat(runtime: Runtime, cwd: String, project: String?, register: Bool = false, makeDirectory: Bool = false) async throws {
         guard let owner = computer?.id else { throw PocketError.staleConnection }

@@ -12,6 +12,10 @@ public struct ReferenceScope: Codable, Hashable, Sendable {
     public var cwd: String
     public init(key: ThreadKey, runtime: String, cwd: String) { self.key = key; self.runtime = runtime; self.cwd = cwd }
     public init(chat: Chat) { self.init(key: chat.key, runtime: chat.runtimeID, cwd: chat.cwd) }
+    // The broker compares wire strings exactly, including distinct Unicode paths.
+    private var identityBytes: [Data] { [key.computer, key.store, key.thread, runtime, cwd].map { Data($0.utf8) } }
+    public static func == (lhs: Self, rhs: Self) -> Bool { lhs.identityBytes == rhs.identityBytes }
+    public func hash(into hasher: inout Hasher) { hasher.combine(identityBytes) }
 }
 
 public struct CatalogReference: Codable, Hashable, Identifiable, Sendable {
@@ -35,6 +39,7 @@ public struct CatalogReference: Codable, Hashable, Identifiable, Sendable {
     public var detail: String { raw["description"].optionalString ?? path }
     public var identity: JSON { ["type": .string(type), "name": .string(name), "path": .string(path)] }
     public var id: String { (try? identity.encoded()) ?? "" }
+    public var wireID: Data { Data(id.utf8) }
     public var token: String { type == "file" ? "@" + path : (type == "skill" ? "$" : "@") + name }
     public var native: JSON? { type == "file" ? nil : identity }
 }
@@ -45,8 +50,8 @@ public struct ReferenceCatalog: Equatable, Sendable {
     public let unsupported: Set<String>
     public init(_ raw: JSON) throws {
         guard case .array = raw["data"] else { throw PocketError.protocolFailure("reference_catalog") }
-        var seen: Set<String> = []
-        entries = raw["data"].array.compactMap(CatalogReference.init).filter { seen.insert($0.id).inserted }
+        var seen: Set<Data> = []
+        entries = raw["data"].array.compactMap(CatalogReference.init).filter { seen.insert($0.wireID).inserted }
         truncated = raw["truncated"].bool
         unsupported = Set(raw["unsupported"].array.compactMap(\.optionalString))
     }
@@ -60,7 +65,7 @@ public struct ReferenceCatalog: Equatable, Sendable {
         }
         return result
     }
-    public func contains(_ reference: CatalogReference) -> Bool { entries.contains { $0.identity == reference.identity } }
+    public func contains(_ reference: CatalogReference) -> Bool { entries.contains { $0.wireID == reference.wireID } }
 }
 
 public struct ReferenceSpan: Codable, Equatable, Sendable {
@@ -95,7 +100,7 @@ public struct ReferenceDraft: Equatable, Sendable {
         let valid = spans.filter {
             $0.start >= 0 && $0.end > $0.start && $0.end <= source.length &&
             CatalogReference($0.reference.raw) != nil &&
-            source.substring(with: $0.range) == $0.reference.displayName
+            source.substring(with: $0.range).utf16.elementsEqual($0.reference.displayName.utf16)
         }.sorted { $0.start < $1.start }
         self.spans = valid.filter { span in valid.filter { $0.start < span.end && $0.end > span.start }.count == 1 }
     }
@@ -111,13 +116,13 @@ public struct ReferenceDraft: Equatable, Sendable {
         let before = text as NSString, next = after as NSString
         if let edit {
             guard edit.start >= 0, edit.end >= edit.start, edit.end <= before.length,
-                  before.replacingCharacters(in: NSRange(location: edit.start, length: edit.end - edit.start), with: edit.inserted) == after else {
+                  before.replacingCharacters(in: NSRange(location: edit.start, length: edit.end - edit.start), with: edit.inserted).utf16.elementsEqual(after.utf16) else {
                 return ReferenceDraft(text: after)
             }
             if edit.start == edit.end, edit.inserted.isEmpty { return self }
             return rebasing(after, spans: spans, start: edit.start, end: edit.end)
         }
-        if text == after { return self }
+        if text.utf16.elementsEqual(after.utf16) { return self }
         // Programmatic edits (for example appending a Stash marker) have no native range.
         // Revoke every span that any equally minimal repeated-text edit could touch.
         var start = 0, oldEnd = before.length, newEnd = next.length
@@ -140,8 +145,11 @@ public struct ReferenceDraft: Equatable, Sendable {
     public var prepared: PreparedReferences {
         let wire = NSMutableString(string: text)
         for span in spans.reversed() { wire.replaceCharacters(in: span.range, with: span.reference.token) }
-        var seen: Set<JSON> = []
-        let native = spans.compactMap { $0.reference.native }.filter { seen.insert($0).inserted }
+        var seen: Set<Data> = []
+        let native = spans.compactMap { span -> JSON? in
+            guard let input = span.reference.native, seen.insert(span.reference.wireID).inserted else { return nil }
+            return input
+        }
         return PreparedReferences(text: wire as String, native: native)
     }
     public func revalidated(scope: ReferenceScope, read: (String?, String) async throws -> ReferenceCatalog) async throws -> PreparedReferences {

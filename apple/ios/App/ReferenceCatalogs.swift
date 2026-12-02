@@ -1,11 +1,13 @@
 import Foundation
 import PocketCore
 
-struct ReferenceContext {
+struct ReferenceContext: Identifiable {
     let scope: ReferenceScope
     let generation: UInt64
     let selection: UInt64
     let connection: WireConnection?
+    let draftRevision: UInt64?
+    var id: UInt64 { selection }
 }
 struct ReferenceCatalogReading {
     let context: ReferenceContext
@@ -17,13 +19,13 @@ struct ReferenceCatalogReading {
 struct ReferenceDirectory: Identifiable {
     let name: String
     let path: String
-    var id: String { path }
+    var id: Data { Data(path.utf8) }
 }
 
 extension PocketModel {
-    func referenceContext() throws -> ReferenceContext {
+    func referenceContext(draftRevision: UInt64? = nil) throws -> ReferenceContext {
         guard let chat = selected, chat.key.computer == computer?.id else { throw PocketError.staleConnection }
-        let context = ReferenceContext(scope: ReferenceScope(chat: chat), generation: generation, selection: selection, connection: connection)
+        let context = ReferenceContext(scope: ReferenceScope(chat: chat), generation: generation, selection: selection, connection: connection, draftRevision: draftRevision)
         try checkReferenceContext(context)
         return context
     }
@@ -32,6 +34,9 @@ extension PocketModel {
         guard online, generation == context.generation, selection == context.selection,
               connection === context.connection, let chat = selected, ReferenceScope(chat: chat) == context.scope,
               computer?.id == context.scope.key.computer else { throw PocketError.staleConnection }
+        if let revision = context.draftRevision, revision != draftRevision {
+            throw PocketError.unavailable("草稿已修改，请重新发送。")
+        }
         guard !chat.conflict, runtimes.contains(where: { $0.id == context.scope.runtime && $0.storeID == context.scope.key.store && $0.online }),
               supports("references/list") else { throw PocketError.unavailable("这段会话暂未提供引用目录，请在电脑上打开后再试。") }
         #if DEBUG
@@ -56,8 +61,8 @@ extension PocketModel {
     }
     func insertReference(_ reference: CatalogReference, from reading: ReferenceCatalogReading) throws {
         try checkReferenceContext(reading.context)
-        guard reading.catalog.entries.contains(reference) else { throw PocketError.unavailable("请从当前目录选择引用。") }
-        let value = try ReferenceDraft(text: draft, spans: draftReferences).inserting(reference, scope: reading.context.scope, catalogPath: reading.path)
+        guard let selected = reading.catalog.entries.first(where: { $0.wireID == reference.wireID }) else { throw PocketError.unavailable("请从当前目录选择引用。") }
+        let value = try ReferenceDraft(text: draft, spans: draftReferences).inserting(selected, scope: reading.context.scope, catalogPath: reading.path)
         keepReferenceDraft(value)
     }
     func loadReferenceDirectories(context: ReferenceContext, path: String?) async throws -> [ReferenceDirectory] {

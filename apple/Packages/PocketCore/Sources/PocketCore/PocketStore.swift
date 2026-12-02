@@ -202,7 +202,9 @@ public actor PocketStore {
             for entry in accepted where !entry.draft.isEmpty && entry.draftRevision != nil {
                 _ = try consumeDraftRecord(scope: scope, sent: entry.draft, revision: entry.draftRevision)
             }
-            let archive = try? get(ReferenceArchive.self, bucket: "draftReferences", key: scope)
+            let archive: ReferenceArchive?
+            do { archive = try get(ReferenceArchive.self, bucket: "draftReferences", key: scope) }
+            catch is DecodingError { archive = nil }
             let value = DraftSnapshot(text: try get(String.self, bucket: "draft", key: scope) ?? "",
                                       revision: try get(UInt64.self, bucket: "draftRevision", key: scope) ?? 0,
                                       references: archive?.version == 1 ? archive?.spans ?? [] : [])
@@ -231,7 +233,7 @@ public actor PocketStore {
     }
     private func consumeDraftRecord(scope: String, sent: String, revision: UInt64?) throws -> UInt64? {
         let stored = try get(UInt64.self, bucket: "draftRevision", key: scope)
-        guard (revision == nil || revision == stored), try get(String.self, bucket: "draft", key: scope) == sent else { return nil }
+        guard (revision == nil || revision == (stored ?? 0)), try get(String.self, bucket: "draft", key: scope) == sent else { return nil }
         try remove(bucket: "draft", key: scope)
         try remove(bucket: "draftReferences", key: scope)
         let next = (stored ?? 0) &+ 1

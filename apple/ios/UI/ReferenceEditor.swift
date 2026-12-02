@@ -20,11 +20,7 @@ struct ReferenceEditor: UIViewRepresentable {
     }
     func updateUIView(_ view: UITextView, context: Context) {
         context.coordinator.parent = self
-        if view.text != text {
-            let selection = view.selectedRange
-            view.text = text
-            view.selectedRange = NSRange(location: min(selection.location, (text as NSString).length), length: 0)
-        }
+        context.coordinator.syncText(view)
         context.coordinator.decorate(view)
         (view as? PocketComposerTextView)?.placeholder = placeholder
     }
@@ -36,11 +32,29 @@ struct ReferenceEditor: UIViewRepresentable {
     final class Coordinator: NSObject, UITextViewDelegate {
         var parent: ReferenceEditor
         var pendingEdit: (before: String, edit: ReferenceTextEdit)?
-        init(_ parent: ReferenceEditor) { self.parent = parent }
+        var displayedText: String
+        init(_ parent: ReferenceEditor) { self.parent = parent; displayedText = parent.text }
+        func syncText(_ view: UITextView) {
+            displayedText = parent.text
+            if !(view.text ?? "").utf16.elementsEqual(displayedText.utf16) {
+                pendingEdit = nil
+                let caret = min(view.selectedRange.location, displayedText.utf16.count)
+                view.text = displayedText
+                view.selectedRange = NSRange(location: caret, length: 0)
+            }
+        }
         func textViewDidChange(_ view: UITextView) {
-            let edit = pendingEdit.flatMap { $0.before == parent.text ? $0.edit : nil }
+            let pending = pendingEdit
             pendingEdit = nil
-            if let changed = parent.onReferenceEdit { changed(view.text ?? "", edit) }
+            if let changed = parent.onReferenceEdit {
+                // A picker or another window may have changed the model before UIKit
+                // delivers this edit. Its old buffer must not replace that newer draft.
+                guard (pending?.before ?? displayedText).utf16.elementsEqual(parent.text.utf16) else {
+                    syncText(view); decorate(view); return
+                }
+                displayedText = view.text ?? ""
+                changed(displayedText, pending?.edit)
+            }
             else { parent.text = view.text }
             decorate(view); (view as? PocketComposerTextView)?.refreshPlaceholder()
         }

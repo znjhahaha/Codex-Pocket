@@ -42,7 +42,7 @@ extension PocketModel {
             await saveDrafts()
         }
     }
-    struct DraftRestoreTicket {
+    struct DraftRestoreTicket: Equatable {
         var scope: String
         var assistant: Bool
         var changes: UInt64
@@ -54,9 +54,10 @@ extension PocketModel {
             restoringAssistantDraftScope = scope
         } else {
             draft = ""; draftReferences = []; draftRevision = floor; draftChanges &+= 1
-            restoringDraftScope = scope
         }
-        return DraftRestoreTicket(scope: scope, assistant: assistant, changes: assistant ? assistantDraftChanges : draftChanges)
+        let ticket = DraftRestoreTicket(scope: scope, assistant: assistant, changes: assistant ? assistantDraftChanges : draftChanges)
+        if !assistant { restoringDraft = ticket }
+        return ticket
     }
     func publishDraft(_ snapshot: DraftSnapshot, ticket: DraftRestoreTicket) {
         guard ticket.assistant ? assistantScope == ticket.scope : selected?.id == ticket.scope else { return }
@@ -72,9 +73,13 @@ extension PocketModel {
                 updateAssistantDraft(assistantDraft)
             }
         } else {
-            restoringDraftScope = nil
+            guard restoringDraft == ticket else { return }
+            restoringDraft = nil
             if draftChanges == ticket.changes { draft = admitted.text; draftReferences = admitted.references; draftRevision = admitted.revision }
-            else { draftRevision = max(draftRevision, admitted.revision); updateDraft(draft) }
+            else {
+                draftRevision = max(draftRevision, admitted.revision)
+                keepReferenceDraft(ReferenceDraft(text: draft, spans: draftReferences))
+            }
         }
     }
     func admitDraftReceipt(scope: String, nextRevision: UInt64) {
