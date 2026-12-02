@@ -64,7 +64,7 @@ fn supervisor_command(bin:&Path,state:&Path)->Result<Command> {
         let root=bin.parent().and_then(Path::parent).context("Missing installation root")?;
         let (current,installed_state)=resolve_release(root)?;
         if current!=bin||installed_state!=state {bail!("Supervisor installation changed")}
-        if root!=storage::local_app_data()?.join("CodexPocket") {
+        if root!=storage::install_root()? {
             command.arg("--owner-directory").arg(root.join("control"));
         }
     }

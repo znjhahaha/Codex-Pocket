@@ -14,6 +14,17 @@ pub fn home() -> Result<PathBuf> {
 }
 pub fn application_support() -> Result<PathBuf> { Ok(home()?.join("Library/Application Support")) }
 
+/// Selected when compiling every component of the ad-hoc test bundle.
+pub fn is_preview() -> bool { option_env!("POCKET_MACOS_PREVIEW") == Some("1") }
+
+pub fn install_root() -> Result<PathBuf> {
+    Ok(application_support()?.join(if is_preview() { "CodexPocketPreview" } else { "CodexPocket" }))
+}
+
+fn pairing_service() -> &'static str {
+    if is_preview() { "dev.codexpocket.preview.pairing" } else { "dev.codexpocket.pairing" }
+}
+
 /// Pairing bootstrap tokens are resolved only on the execution device. JSON
 /// journals retain stable references, so checkpoints do not depend on a login
 /// Keychain being available to an unrelated process.
@@ -23,7 +34,7 @@ pub fn store_pairing(value: &mut serde_json::Value) -> Result<()> {
     for field in ["helperToken", "phoneToken"] {
         let token=value[field].as_str().filter(|s|!s.is_empty() && !s.starts_with("keychain:")).context("pairing_token_invalid")?;
         let account=format!("{id}:{field}");
-        security_framework::passwords::set_generic_password("dev.codexpocket.pairing", &account, token.as_bytes())
+        security_framework::passwords::set_generic_password(pairing_service(), &account, token.as_bytes())
             .map_err(|_|anyhow::anyhow!("macos_keychain_write_failed"))?;
         value[field]=serde_json::Value::String(format!("keychain:v1:{account}"));
     }
@@ -35,7 +46,7 @@ pub fn load_pairing(value: &mut serde_json::Value) -> Result<()> {
     for field in ["helperToken", "phoneToken"] {
         let account=format!("{id}:{field}");
         ensure!(value[field].as_str()==Some(format!("keychain:v1:{account}").as_str()), "macos_pairing_keychain_reference_invalid");
-        let token=security_framework::passwords::get_generic_password("dev.codexpocket.pairing", &account)
+        let token=security_framework::passwords::get_generic_password(pairing_service(), &account)
             .map_err(|_|anyhow::anyhow!("macos_keychain_read_failed"))?;
         value[field]=serde_json::Value::String(String::from_utf8(token).context("pairing_token_encoding_invalid")?);
     }
@@ -110,7 +121,7 @@ mod tests {
         impl Drop for Cleanup {
             fn drop(&mut self) {
                 for field in ["helperToken","phoneToken"] {
-                    let _=security_framework::passwords::delete_generic_password("dev.codexpocket.pairing",&format!("{}:{field}",self.0));
+                    let _=security_framework::passwords::delete_generic_password(pairing_service(),&format!("{}:{field}",self.0));
                 }
             }
         }

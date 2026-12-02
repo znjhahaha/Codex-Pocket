@@ -31,10 +31,22 @@ fn main(){
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             macos::start_updater();
         }
-        let root=pocket_desktop_runtime::storage::local_app_data()?.join("CodexPocket");
+        let root=pocket_desktop_runtime::storage::install_root()?;
         let explicit=args.iter().position(|a|a=="--state").and_then(|i|args.get(i+1)).map(std::path::PathBuf::from);
-        // Even an invalid/redirected installation must open the diagnostic UI.
-        let installed=if root.join("desktop-install.json").exists(){pocket_desktop_runtime::launcher::resolve_release(&root).ok()}else{None};
+        #[cfg(target_os = "macos")]
+        if pocket_desktop_runtime::macos::is_preview() {
+            if explicit.as_ref().is_some_and(|s| *s != root.join("agent")) {
+                return Err("macos_preview_state_changed".into());
+            }
+            // A preview must never start helpers from a prior install if its own seal failed.
+            preparation.as_ref().map_err(|e| format!("Preview startup failed: {e:#}"))?;
+        }
+        // An invalid official installation can still open its diagnostic UI.
+        #[cfg(target_os = "macos")]
+        let prepared=preparation.as_ref().ok().cloned();
+        #[cfg(not(target_os = "macos"))]
+        let prepared=None;
+        let installed=prepared.or_else(||pocket_desktop_runtime::launcher::resolve_release(&root).ok());
         let state=explicit.or_else(||installed.as_ref().map(|(_,s)|s.clone())).unwrap_or(root.join("agent"));
         pocket_desktop_runtime::storage::plain(&state)?;
         let bin=installed.map(|(b,_)|b).unwrap_or(std::env::current_exe()?.parent().unwrap().to_owned());

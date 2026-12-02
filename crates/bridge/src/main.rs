@@ -91,7 +91,7 @@ async fn run() -> Result<i32> {
     let runtime_id = uuid::Uuid::new_v4().to_string();
     #[cfg(target_os = "macos")]
     let directory = std::env::var_os("POCKET_RUNTIME_DIR").map(PathBuf::from)
-        .unwrap_or(pocket_core::macos::application_support()?.join("CodexPocket/runtimes"));
+        .unwrap_or(pocket_core::macos::install_root()?.join("runtimes"));
     #[cfg(not(target_os = "macos"))]
     let directory = std::env::var_os("POCKET_RUNTIME_DIR")
         .map(PathBuf::from)

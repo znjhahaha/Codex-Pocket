@@ -100,7 +100,7 @@ pub(crate) fn verified_runtime(value:&Value,name:&str)->bool{
     }
     let Some(g)=value["generation"].as_str().filter(|g|g.len()==64) else{return false};
     // The current-user install tree and immutable generation are independently checked.
-    let Ok(root)=crate::storage::local_app_data().map(|p|p.join("CodexPocket/bin").join(g)) else{return false};
+    let Ok(root)=crate::storage::install_root().map(|p|p.join("bin").join(g)) else{return false};
     if bin!=root||generation(bin).ok().as_deref()!=Some(g){return false}
     let Some(digest)=value["executableSha256"].as_str() else{return false};
     let Ok(manifest)=crate::storage::read::<Value>(&bin.join(crate::platform::MANIFEST)) else{return false};

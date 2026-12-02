@@ -125,7 +125,7 @@ impl Args {
             .unwrap_or_else(|| {
                 #[cfg(target_os = "macos")]
                 {
-                    return pocket_core::macos::application_support().expect("macOS account home unavailable").join("CodexPocket/agent");
+                    return pocket_core::macos::install_root().expect("macOS account home unavailable").join("agent");
                 }
                 #[cfg(not(any(windows, target_os = "macos")))]
                 {

@@ -317,7 +317,7 @@ pub fn run(state: &Path, agent: &Path, owner_directory: Option<PathBuf>) -> Resu
     let control = storage::control(state);
     storage::private_dir(&control)?;
     let installed_owner = owner_directory.is_none();
-    let owner = owner_directory.unwrap_or(storage::local_app_data()?.join("CodexPocket/control"));
+    let owner = owner_directory.unwrap_or(storage::install_root()?.join("control"));
     storage::private_dir(&owner)?;
     let _user = Lock::acquire(&owner.join("supervisor.lock"))?;
     let _state = Lock::acquire(&control.join("supervisor.lock"))?;

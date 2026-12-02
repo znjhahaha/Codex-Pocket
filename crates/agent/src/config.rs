@@ -35,11 +35,11 @@ impl Config {
             .map(PathBuf::from)
             .ok_or_else(|| anyhow::anyhow!("Home directory missing"))?;
         #[cfg(target_os = "macos")]
-        let local = pocket_core::macos::application_support()?;
+        let install_root = pocket_core::macos::install_root()?;
         #[cfg(not(target_os = "macos"))]
-        let local = std::env::var_os("LOCALAPPDATA")
+        let install_root = std::env::var_os("LOCALAPPDATA")
             .map(PathBuf::from)
-            .unwrap_or_else(|| user.join(".local/share"));
+            .unwrap_or_else(|| user.join(".local/share")).join("CodexPocket");
         let route_preferences = if relay_url.is_empty() {
             let mut p = RoutePreferences::default();
             p.auto_lan = true;
@@ -58,7 +58,7 @@ impl Config {
             room: uuid::Uuid::new_v4().simple().to_string(),
             helper_token: storage::secret(),
             phone_token: storage::secret(),
-            runtime_directories: vec![local.join("CodexPocket/runtimes")],
+            runtime_directories: vec![install_root.join("runtimes")],
             codex_homes: vec![
                 std::env::var_os("CODEX_HOME")
                     .map(PathBuf::from)

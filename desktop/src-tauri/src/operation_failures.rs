@@ -45,12 +45,12 @@ pub fn record_result<T>(c:&crate::commands::Context,result:Result<T,OperationErr
   let mut entry=serde_json::to_value(error).unwrap_or(Value::Null);entry["recordedAt"]=json!(storage::now());
   let clean=public_history(&json!([entry]));
   if let Ok(mut history)=c.action_failures.lock(){if let Some(item)=clean[0].as_object(){history.push(Value::Object(item.clone()));if history.len()>LIMIT{history.remove(0);}}}
-  if let Ok(root)=storage::local_app_data(){let _=persist(&root.join("CodexPocketDiagnostics"),&entry);}
+  if let Ok(root)=storage::diagnostics_root(){let _=persist(&root,&entry);}
  }
  result
 }
 pub fn history(c:&crate::commands::Context)->Value{
- let mut entries=storage::local_app_data().ok().and_then(|root|read(&root.join("CodexPocketDiagnostics")).ok()).and_then(|v|v.as_array().cloned()).unwrap_or_default();
+ let mut entries=storage::diagnostics_root().ok().and_then(|root|read(&root).ok()).and_then(|v|v.as_array().cloned()).unwrap_or_default();
  if let Ok(current)=c.action_failures.lock(){for item in current.iter(){entries.retain(|e|e["operationId"]!=item["operationId"]);entries.push(item.clone());}}
  public_history(&json!(entries))
 }

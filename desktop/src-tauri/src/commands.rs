@@ -29,7 +29,7 @@ pub(crate) fn fail(stage:&str,error:anyhow::Error)->OperationError{OperationErro
 pub(crate) fn join_error(_:impl std::fmt::Display)->OperationError{OperationError::new("desktop","unavailable",true)}
 
 fn core_preflight(c:&Context)->Result<(),OperationError>{
-    let root=storage::local_app_data().map_err(|e|fail("installation",e))?.join("CodexPocket");
+    let root=storage::install_root().map_err(|e|fail("installation",e))?;
     let (bin,state)=launcher::resolve_release(&root).map_err(|e|fail("installation",e))?;
     if bin!=c.bin||state!=c.state{return Err(OperationError::new("installation","installation_changed",false))}
     for name in ["config.json","agent.lock","control.json","status.json","devices.json","desktop/desired.json","desktop/supervisor.json","pairing-qr.json"] {
@@ -293,7 +293,7 @@ pub async fn check_updates(context:State<'_,Context>,app:tauri::AppHandle)->Resu
     #[cfg(not(target_os = "macos"))]
     {let _=app;
     let c=context.inner().clone();tauri::async_runtime::spawn_blocking(move||{
-        core_preflight(&c)?;let root=storage::local_app_data().map_err(|e|fail("updates",e))?.join("CodexPocket");
+        core_preflight(&c)?;let root=storage::install_root().map_err(|e|fail("updates",e))?;
         pocket_desktop_runtime::updates::check_and_stage(&root,&c.state).map_err(|e|fail("updates",e))?;
         #[cfg(windows)]
         {
@@ -309,7 +309,7 @@ pub async fn restart_update(context:State<'_,Context>,operation_id:String)->Resu
     let c=context.inner().clone();tauri::async_runtime::spawn_blocking(move||{
         let _guard=c.operation.try_lock().map_err(|_|OperationError::new("updates","operation_busy",true))?;
         let current=current_context(&c);core_preflight(&current)?;
-        let root=storage::local_app_data().map_err(|e|fail("updates",e))?.join("CodexPocket");
+        let root=storage::install_root().map_err(|e|fail("updates",e))?;
         pocket_desktop_runtime::local_update::request_restart(&root,&c.state,&operation_id).map_err(|e|fail("updates",e))?;
         Ok(pocket_desktop_runtime::updates::public_status(&c.state))
     }).await.map_err(join_error)?
@@ -350,7 +350,7 @@ pub async fn repair_assistant(context:State<'_,Context>)->Result<Value,Operation
 }
 fn current_context(c:&Context)->Context {
     let mut current=c.clone();
-    if let Ok(root)=storage::local_app_data(){if let Ok((bin,state))=launcher::resolve_release(&root.join("CodexPocket")){
+    if let Ok(root)=storage::install_root(){if let Ok((bin,state))=launcher::resolve_release(&root){
         if state==c.state{current.bin=bin;}
     }}
     current
@@ -377,7 +377,7 @@ pub async fn request_upgrade(context:State<'_,Context>)->Result<Value,OperationE
             return Err(OperationError::new("upgrade","upgrade_unverified",false));
         }
         let from=source["generation"].as_str().ok_or_else(||OperationError::new("upgrade","upgrade_unverified",false))?;
-        let root=storage::local_app_data().map_err(|e|fail("installation",e))?.join("CodexPocket");
+        let root=storage::install_root().map_err(|e|fail("installation",e))?;
         supervisor::upgrade::request_upgrade(&root,&c.state,from).map(|s|public_upgrade(&json!(s))).map_err(|e|fail("upgrade",e))
     }).await.map_err(join_error)?
 }
@@ -415,7 +415,7 @@ fn start_control_with(c:&Context,explicit_retry:bool,launch:impl FnOnce()->anyho
 fn start_local_control(c:&Context,explicit_retry:bool)->anyhow::Result<Value>{
     // Manual control uses only the current installed core. Optional scripts and
     // Task Scheduler do not gate this path, and desired.json is untouched here.
-    let root=storage::local_app_data()?.join("CodexPocket");
+    let root=storage::install_root()?;
     let (bin,state)=launcher::resolve_release(&root)?;
     anyhow::ensure!(bin==c.bin&&state==c.state,"Installation changed");
     start_control_with(c,explicit_retry,||launcher::start_supervisor(&bin,&state))
@@ -546,7 +546,7 @@ pub async fn export_diagnostics(context:State<'_,Context>)->Result<String,Operat
     tauri::async_runtime::spawn_blocking(move||{
         let report=snapshot(&c);
         let clean=diagnostics(&report,storage::now());
-        let root=storage::local_app_data().map_err(|e|fail("export",e))?.join("CodexPocketDiagnostics");
+        let root=storage::diagnostics_root().map_err(|e|fail("export",e))?;
         storage::private_dir(&root).map_err(|e|fail("export",e))?;
         let path=root.join(format!("diagnostics-{}.json",storage::now()));storage::atomic(&path,&clean).map_err(|e|fail("export",e))?;Ok(path.display().to_string())
     }).await.map_err(join_error)?
@@ -920,7 +920,7 @@ pub async fn open_codex(context:State<'_,Context>)->Result<(),OperationError>{
   #[cfg(target_os = "macos")]
   return pocket_desktop_runtime::macos::open_codex().map_err(|e|fail("runtime",e));
   #[cfg(not(target_os = "macos"))]
-  {let root=storage::local_app_data().map_err(|e|fail("installation",e))?.join("CodexPocket");
+  {let root=storage::install_root().map_err(|e|fail("installation",e))?;
   let mut command=Command::new(root.join("pocket-launcher.exe"));command.arg("--pocket-desktop");process::hidden(&mut command);command.spawn().map_err(|e|fail("runtime",e.into()))?;Ok(())
   }
  }).await.map_err(join_error)?

@@ -5,7 +5,7 @@ use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::{path::{Path, PathBuf}, process::Command};
 
-fn root() -> Result<PathBuf> { Ok(storage::local_app_data()?.join("CodexPocket")) }
+pub use pocket_core::macos::is_preview;
 fn bundle() -> Result<PathBuf> {
     let exe=std::env::current_exe()?;
     let contents=exe.parent().filter(|p|p.file_name().is_some_and(|n|n=="MacOS"))
@@ -13,14 +13,32 @@ fn bundle() -> Result<PathBuf> {
         .context("macos_manager_bundle_required")?;
     Ok(contents.parent().context("macos_manager_bundle_required")?.to_owned())
 }
-fn verify_bundle(app:&Path)->Result<()> {
+// The private relaunch record pins the seal observed when the manager prepared
+// its own app. A replacement preview must first be opened by the tester.
+fn verify_bundle(app:&Path)->Result<Option<String>> {
+    if is_preview() {
+        ensure!(app.is_absolute() && app.extension().is_some_and(|ext| ext == "app"), "macos_manager_bundle_required");
+        let mut verify = Command::new("/usr/bin/codesign");
+        verify.args(["--verify", "--deep", "--strict"]).arg(app);
+        process::run_bounded(verify, 30).context("macos_preview_seal_invalid")?;
+        let output = Command::new("/usr/bin/codesign").args(["--display", "--verbose=3"]).arg(app).output()?;
+        let details = String::from_utf8_lossy(&output.stderr);
+        ensure!(output.status.success()
+            && details.lines().any(|line| line == "Signature=adhoc")
+            && details.lines().any(|line| line == "Identifier=dev.codexpocket.desktop.preview"),
+            "macos_preview_identity_invalid");
+        let hash = details.lines().find_map(|line| line.strip_prefix("CDHash="))
+            .filter(|h| h.len() == 40 && h.bytes().all(|b| b.is_ascii_hexdigit()))
+            .context("macos_preview_cdhash_missing")?;
+        return Ok(Some(hash.to_owned()));
+    }
     let team=option_env!("POCKET_TEAM_ID").context("macos_publisher_not_configured")?;
     ensure!(team.len()==10 && team.bytes().all(|b|b.is_ascii_uppercase()||b.is_ascii_digit()),"macos_publisher_invalid");
     let requirement=format!("=anchor apple generic and identifier \"dev.codexpocket.desktop\" and certificate leaf[subject.OU] = \"{team}\"");
     let mut verify=Command::new("/usr/bin/codesign");
     verify.args(["--verify","--deep","--strict","-R",&requirement]).arg(app);
     process::run_bounded(verify,30)?;
-    Ok(())
+    Ok(None)
 }
 fn pointer(root:&Path,state:&Path,generation:&str)->Result<Value> {
     let launcher=root.join("pocket-launcher");
@@ -32,8 +50,9 @@ fn journal(state:&Path)->PathBuf { storage::control(state).join("macos-install.j
 /// Called at manager launch. A partial initial install retries immutable staging;
 /// an existing state is never initialized again. An update records intent first.
 pub fn prepare()->Result<(PathBuf,PathBuf)> {
-    let app=bundle()?; verify_bundle(&app)?;
-    let root=root()?;storage::private_dir(&root)?;
+    let app=bundle()?;
+    let cdhash=verify_bundle(&app)?;
+    let root=storage::install_root()?;storage::private_dir(&root)?;
     storage::private_dir(&root.join("control"))?;
     let _lock=storage::Lock::acquire(&root.join("control/macos-install.lock"))?;
     let source=app.join("Contents/Resources/runtime");
@@ -57,7 +76,12 @@ pub fn prepare()->Result<(PathBuf,PathBuf)> {
         std::fs::rename(staging.path(),&target)?;
     }
     upgrade::local::verify_generation_inventory(&target)?;
-    storage::atomic(&root.join("macos-manager.json"),&json!({"bundle":app}))?;
+    let mut manager=json!({"bundle":app});
+    if let Some(hash)=cdhash {
+        ensure!(installation::generation(&target)? == generation, "macos_preview_staged_manifest_changed");
+        manager["cdhash"]=json!(hash);
+    }
+    storage::atomic(&root.join("macos-manager.json"),&manager)?;
     let record=root.join("desktop-install.json");
     if !record.exists() {
         // Stable entry retains its ABI; subsequent updates select an immutable
@@ -185,9 +209,13 @@ pub fn finish_handoff(root:&Path,state:&Path,status:&upgrade::UpgradeStatus)->Re
     storage::atomic(&journal(state),&record)
 }
 pub fn open_manager(state:&Path,background:bool)->Result<Command> {
-    let record:Value=storage::read(&root()?.join("macos-manager.json"))?;
+    let root=storage::install_root()?;
+    let record:Value=storage::read(&root.join("macos-manager.json"))?;
     let app=PathBuf::from(record["bundle"].as_str().context("macos_manager_path_missing")?);
-    verify_bundle(&app)?;
+    if let Some(hash)=verify_bundle(&app)? {
+        ensure!(record["cdhash"].as_str()==Some(hash.as_str()), "macos_preview_bundle_changed");
+        ensure!(state==root.join("agent"), "macos_preview_state_changed");
+    }
     let mut command=Command::new("/usr/bin/open");
     command.arg("-a").arg(app).arg("--args").arg("--state").arg(state);
     if background{command.arg("--background");}

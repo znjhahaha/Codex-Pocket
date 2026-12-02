@@ -83,6 +83,16 @@ pub fn local_app_data()->Result<PathBuf>{
     #[cfg(target_os = "macos")] { pocket_core::macos::application_support() }
     #[cfg(not(any(windows, target_os = "macos")))] { Ok(std::env::temp_dir()) }
 }
+pub fn install_root() -> Result<PathBuf> {
+    #[cfg(target_os = "macos")] { pocket_core::macos::install_root() }
+    #[cfg(not(target_os = "macos"))] { Ok(local_app_data()?.join("CodexPocket")) }
+}
+
+pub fn diagnostics_root() -> Result<PathBuf> {
+    #[cfg(target_os = "macos")]
+    if pocket_core::macos::is_preview() { return Ok(install_root()?.join("diagnostics")); }
+    Ok(local_app_data()?.join("CodexPocketDiagnostics"))
+}
 pub fn powershell()->PathBuf { PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(||"C:\\Windows".into())).join("System32/WindowsPowerShell/v1.0/powershell.exe") }
 pub fn private_dir(path:&Path)->Result<()> {
     unredirected(path).context("Validate state directory location")?;
