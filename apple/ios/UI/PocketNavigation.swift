@@ -78,7 +78,8 @@ private struct PocketNativeBackGesture: UIViewControllerRepresentable {
         private func trace(_ phase: String) {
             guard ProcessInfo.processInfo.arguments.contains("--ui-testing") else { return }
             let navigation = navigationController
-            let state = "\(phase) parent=\(parent.map { String(describing: type(of: $0)) } ?? "none") count=\(navigation?.viewControllers.count ?? -1) hidden=\(navigation?.isNavigationBarHidden ?? false) enabled=\(navigation?.interactivePopGestureRecognizer?.isEnabled ?? false) owner=\(navigation?.interactivePopGestureRecognizer?.delegate === self)"
+            let pop = navigation?.interactivePopGestureRecognizer
+            let state = "\(phase) parent=\(parent.map { String(describing: type(of: $0)) } ?? "none") count=\(navigation?.viewControllers.count ?? -1) hidden=\(navigation?.isNavigationBarHidden ?? false) enabled=\(pop?.isEnabled ?? false) owner=\(pop?.delegate === self) delegate=\(pop?.delegate.map { String(describing: type(of: $0)) } ?? "none") window=\(pop?.view?.window != nil) interactive=\(pop?.view?.isUserInteractionEnabled ?? false) state=\(pop?.state.rawValue ?? -1)"
             if state != lastTrace { print("PocketBack \(state)"); lastTrace = state }
         }
         #endif
@@ -90,6 +91,15 @@ private struct PocketNativeBackGesture: UIViewControllerRepresentable {
         override func viewDidAppear(_ animated: Bool) {
             super.viewDidAppear(animated)
             install()
+            #if DEBUG
+            if ProcessInfo.processInfo.arguments.contains("--ui-testing") {
+                for seconds in [1.0, 3.0, 8.0] {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in
+                        self?.trace("after-\(seconds)")
+                    }
+                }
+            }
+            #endif
         }
         override func viewDidLayoutSubviews() {
             super.viewDidLayoutSubviews()
