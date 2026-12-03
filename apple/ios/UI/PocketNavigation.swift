@@ -101,8 +101,21 @@ private struct PocketNativeBackGesture: UIViewControllerRepresentable {
             #endif
             guard let navigation = navigationController, navigation.isNavigationBarHidden,
                   navigation.viewControllers.count > 1, let pop = navigation.interactivePopGestureRecognizer else { return }
+            // An outgoing page can lay out again during a push. Only the page
+            // at the top may own the shared navigation controller's recognizer.
+            var page: UIViewController = self
+            while let parent = page.parent, parent !== navigation { page = parent }
+            guard page === navigation.topViewController else { return }
             guard pop.delegate !== self else { return }
-            gesture = pop; original = pop.delegate; wasEnabled = pop.isEnabled
+            if let previous = pop.delegate as? Controller {
+                // Transfer the original UIKit delegate, never another Pocket
+                // proxy: forwarding between page proxies can recurse forever.
+                original = previous.original; wasEnabled = previous.wasEnabled
+                previous.gesture = nil; previous.original = nil
+            } else {
+                original = pop.delegate; wasEnabled = pop.isEnabled
+            }
+            gesture = pop
             pop.delegate = self; pop.isEnabled = true
         }
         override func viewDidDisappear(_ animated: Bool) {
