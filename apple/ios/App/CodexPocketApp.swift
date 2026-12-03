@@ -32,10 +32,10 @@ struct PocketRoot: View {
                 VStack(spacing: 20) { PocketMark(); Text("资料暂时无法打开").font(PFont.titleLarge); Text(failure); Button("重新打开") { model.storageError = nil; Task { await model.initialize() } }.buttonStyle(PocketButtonStyle(primary: true)) }.padding(30)
             } else {
                 TabView(selection: Binding(get: { model.tab == 2 ? previousHomeTab : model.tab }, set: { model.tab = $0 })) {
-                    NavigationStack { SessionsView() }.tag(0)
-                    NavigationStack { StashHomeView() }.tag(1)
-                    NavigationStack { SettingsView() }.tag(3)
-                }.toolbar(.hidden, for: .tabBar)
+                    NavigationStack { SessionsView() }.toolbar(.hidden, for: .tabBar).tag(0)
+                    NavigationStack { StashHomeView() }.toolbar(.hidden, for: .tabBar).tag(1)
+                    NavigationStack { SettingsView() }.toolbar(.hidden, for: .tabBar).tag(3)
+                }
                     .safeAreaInset(edge: .bottom, spacing: 0) {
                         if model.tab != 0 || model.selected == nil {
                             PocketHomeDock(selection: $model.tab) {

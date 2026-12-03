@@ -20,7 +20,9 @@ final class AssistantFlowUITests: XCTestCase {
     }
     private func replaceFolder(_ field: XCUIElement, with value: String) {
         let old = field.value as? String ?? ""
-        field.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+        // Tap the editable trailing edge, inside Pocket's field padding.
+        field.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))
+            .withOffset(CGVector(dx: -24, dy: 0)).tap()
         field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: old.count) + value + "\n")
         XCTAssertEqual(field.value as? String, value)
     }

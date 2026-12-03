@@ -75,8 +75,8 @@ private struct PocketBackdropBlur: UIViewRepresentable {
             view.effect = nil
             let effect = UIBlurEffect(style: dark ? .dark : .light)
             let next = UIViewPropertyAnimator(duration: 1, curve: .linear) { view.effect = effect }
-            next.startAnimation()
-            next.pauseAnimation()
+            // Scrub directly to a static effect. Starting then pausing registers
+            // an unfinished animation and makes UI automation wait on every tap.
             next.fractionComplete = amount
             animator = next
             self.dark = dark

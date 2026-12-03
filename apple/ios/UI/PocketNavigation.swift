@@ -96,6 +96,6 @@ struct PocketHomeDock: View {
                 AssistantFace(lively: true).frame(width: 48, height: 48)
                     .frame(width: 60, height: 60).pocketGlass(in: Circle(), interactive: true)
             }.buttonStyle(.plain).accessibilityLabel("助理").accessibilityIdentifier("home-assistant")
-        }.padding(.horizontal, 18).padding(.vertical, 10).accessibilityIdentifier("home-navigation")
+        }.padding(.horizontal, 18).padding(.vertical, 10)
     }
 }

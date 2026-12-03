@@ -137,15 +137,21 @@ jobs:
           path: ${{ runner.temp }}/simulator-products.tar.gz
           retention-days: 2
       - name: iOS 26 app and interface tests
+        timeout-minutes: 40
+        env:
+          POCKET_IOS_TEST_TIME_LIMIT: '180'
         run: bash scripts/apple/test-ios.sh run-tests
       - name: Export iOS 26 screenshots
-        if: "!cancelled() && steps.iphone-build.outcome == 'success'"
+        if: always() && steps.iphone-build.outcome == 'success'
         run: |
+          mkdir -p .local/apple-screenshots
+          xcrun simctl io booted screenshot .local/apple-screenshots/simulator-last-screen.png || true
           if [ -d .local/apple-tests.xcresult ]; then
-            xcrun xcresulttool export attachments --path .local/apple-tests.xcresult --output-path .local/apple-screenshots
+            xcrun xcresulttool get test-results summary --path .local/apple-tests.xcresult > .local/apple-screenshots/summary.json || true
+            xcrun xcresulttool export attachments --path .local/apple-tests.xcresult --output-path .local/apple-screenshots || true
           fi
       - name: Keep iOS 26 evidence
-        if: "!cancelled() && steps.iphone-build.outcome == 'success'"
+        if: always() && steps.iphone-build.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: apple-ios26-evidence
@@ -182,6 +188,8 @@ jobs:
           path: ${{ runner.temp }}
       - name: Run the iOS 26 build on a fresh iOS 18 simulator
         timeout-minutes: 30
+        env:
+          POCKET_IOS_TEST_TIME_LIMIT: '180'
         run: |
           mkdir -p .local
           tar -xzf "$RUNNER_TEMP/simulator-products.tar.gz" -C "$RUNNER_TEMP"

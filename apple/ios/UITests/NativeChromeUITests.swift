@@ -20,6 +20,7 @@ final class NativeChromeUITests: XCTestCase {
         let tabs = app
         XCTAssertTrue(tabs.buttons["home-tab-chats"].waitForExistence(timeout: 10))
         XCTAssertTrue(tabs.buttons["home-tab-chats"].isSelected)
+        XCTAssertFalse(app.tabBars.firstMatch.exists, "Pocket draws the home dock; the system bar must stay hidden")
         capture("pocket-01-sessions", app)
         tabs.buttons["home-tab-stash"].tap()
         XCTAssertTrue(app.textFields["stash-quick-input"].waitForExistence(timeout: 5))
@@ -33,6 +34,7 @@ final class NativeChromeUITests: XCTestCase {
         tabs.buttons["home-tab-devices"].tap()
         XCTAssertTrue(app.staticTexts["管理"].firstMatch.waitForExistence(timeout: 5))
         XCTAssertTrue(tabs.buttons["home-tab-devices"].isSelected)
+        XCTAssertFalse(app.tabBars.firstMatch.exists)
         capture("pocket-04-settings", app)
         tabs.buttons["home-tab-chats"].tap()
         XCTAssertTrue(app.staticTexts["让灵感收件箱更顺手"].firstMatch.waitForExistence(timeout: 5))
