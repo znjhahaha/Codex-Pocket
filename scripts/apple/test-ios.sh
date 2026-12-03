@@ -59,7 +59,7 @@ test_runner
 xcodebuild "${runner[@]}" \
   -destination "platform=iOS Simulator,id=$device" \
   -parallel-testing-enabled NO \
-  "${test_options[@]}" -resultBundlePath .local/apple-tests.xcresult "$action"
+  ${test_options[@]+"${test_options[@]}"} -resultBundlePath .local/apple-tests.xcresult "$action"
 fi
 
 # The same SDK-built app must still run at the supported iOS 18 floor.
@@ -85,6 +85,6 @@ if [[ ( "$phase" == all || "$phase" == compat ) && -n "${POCKET_IOS_COMPAT_RUNTI
   xcodebuild "${runner[@]}" \
     -destination "platform=iOS Simulator,id=$compatibility" \
     -parallel-testing-enabled NO \
-    "${test_options[@]}" "${compatibility_options[@]}" \
+    ${test_options[@]+"${test_options[@]}"} ${compatibility_options[@]+"${compatibility_options[@]}"} \
     -resultBundlePath .local/apple-tests-compat.xcresult test-without-building
 fi
