@@ -54,7 +54,6 @@ pub fn private_directory(path: &Path) -> Result<()> {
     #[cfg(windows)]
     {
         use std::os::windows::ffi::OsStrExt;
-        use std::os::windows::process::CommandExt;
         use windows_sys::Win32::{
             Foundation::LocalFree,
             Security::{
@@ -64,27 +63,7 @@ pub fn private_directory(path: &Path) -> Result<()> {
                 DACL_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION, SetFileSecurityW,
             },
         };
-        let id = std::process::Command::new("whoami.exe")
-            .args(["/user", "/fo", "csv", "/nh"])
-            .creation_flags(0x08000000)
-            .output()?;
-        if !id.status.success() {
-            bail!("Cannot determine current Windows user for private state");
-        }
-        let output = String::from_utf8(id.stdout)?;
-        let sid = output
-            .split(',')
-            .nth(1)
-            .unwrap_or_default()
-            .trim()
-            .trim_matches('"');
-        if !sid.starts_with("S-1-")
-            || !sid
-                .chars()
-                .all(|c| c.is_ascii_digit() || c == '-' || c == 'S')
-        {
-            bail!("Cannot determine current Windows user for private state");
-        }
+        let sid = windows_process_user_sid()?;
         // Replace the complete DACL: /grant:r only replaces the named trustees
         // and leaves explicit grants to Everyone or other users in place.
         let sddl: Vec<u16> = format!("D:P(A;OICI;FA;;;{sid})(A;OICI;FA;;;SY)")
@@ -121,6 +100,74 @@ pub fn private_directory(path: &Path) -> Result<()> {
     }
     Ok(())
 }
+
+#[cfg(windows)]
+fn windows_process_user_sid() -> Result<String> {
+    use std::{
+        os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
+        ptr::null_mut,
+    };
+    use windows_sys::Win32::{
+        Foundation::{ERROR_INSUFFICIENT_BUFFER, LocalFree},
+        Security::{
+            Authorization::ConvertSidToStringSidW, GetTokenInformation, TOKEN_QUERY, TOKEN_USER,
+            TokenUser,
+        },
+        System::Threading::{GetCurrentProcess, OpenProcessToken},
+    };
+
+    // whoami's child process used this same process user, but its account-name
+    // output is localized and is not necessarily UTF-8. Read the SID directly.
+    let mut token = null_mut();
+    if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
+        return Err(std::io::Error::last_os_error()).context("Open Windows process token");
+    }
+    let token = unsafe { OwnedHandle::from_raw_handle(token) };
+    let mut size = 0;
+    let queried = unsafe {
+        GetTokenInformation(token.as_raw_handle(), TokenUser, null_mut(), 0, &mut size)
+    };
+    if queried == 0 {
+        let error = std::io::Error::last_os_error();
+        if error.raw_os_error() != Some(ERROR_INSUFFICIENT_BUFFER as i32) {
+            return Err(error).context("Size Windows process user information");
+        }
+    }
+    if (size as usize) < std::mem::size_of::<TOKEN_USER>() {
+        bail!("Windows process token has no user information");
+    }
+    // TOKEN_USER contains a pointer. Keep both it and its SID in an aligned
+    // allocation until the system has converted the SID to its canonical text.
+    let mut data = vec![0usize; (size as usize).div_ceil(std::mem::size_of::<usize>())];
+    if unsafe {
+        GetTokenInformation(
+            token.as_raw_handle(),
+            TokenUser,
+            data.as_mut_ptr().cast(),
+            size,
+            &mut size,
+        )
+    } == 0
+    {
+        return Err(std::io::Error::last_os_error()).context("Read Windows process user");
+    }
+    let sid = unsafe { (*data.as_ptr().cast::<TOKEN_USER>()).User.Sid };
+    let mut text = null_mut();
+    if unsafe { ConvertSidToStringSidW(sid, &mut text) } == 0 {
+        return Err(std::io::Error::last_os_error()).context("Convert Windows process user SID");
+    }
+    let result = unsafe {
+        let mut length = 0;
+        while *text.add(length) != 0 {
+            length += 1;
+        }
+        let result = String::from_utf16(std::slice::from_raw_parts(text, length));
+        LocalFree(text.cast());
+        result
+    };
+    result.context("Decode Windows process user SID")
+}
+
 pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<()> {
     let parent = path.parent().context("Missing state parent")?;
     fs::create_dir_all(parent)?;
