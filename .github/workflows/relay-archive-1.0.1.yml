@@ -66,13 +66,21 @@ jobs:
       - name: Check loaded relay on the disposable runner
         run: |
           set -euo pipefail
-          printf '%s\n' '{"bind":"0.0.0.0:8080","queue_capacity":8,"rooms":[]}' > "$RUNNER_TEMP/relay-smoke.json"
+          python3 - <<'PY'
+          import json, os, pathlib
+          config = {'bind': '0.0.0.0:8080', 'queue_capacity': 8, 'rooms': [{
+              'id': 'archive-smoke',
+              'helper_token_sha256': '0' * 64,
+              'phone_token_sha256': '1' * 64,
+          }]}
+          pathlib.Path(os.environ['RUNNER_TEMP'], 'relay-smoke.json').write_text(json.dumps(config))
+          PY
           chmod 644 "$RUNNER_TEMP/relay-smoke.json"
           docker run --detach --name relay-archive-smoke \
             --publish 127.0.0.1::8080 \
             --mount "type=bind,src=$RUNNER_TEMP/relay-smoke.json,dst=/run/pocket/relay.json,readonly" \
             "codex-pocket-relay:$VERSION"
-          trap 'docker logs relay-archive-smoke > release/evidence/container.log 2>&1; docker rm --force relay-archive-smoke >/dev/null' EXIT
+          trap 'docker logs relay-archive-smoke 2>&1 | tee release/evidence/container.log; docker rm --force relay-archive-smoke >/dev/null' EXIT
           port=$(docker port relay-archive-smoke 8080/tcp | cut -d: -f2)
           for attempt in $(seq 1 60); do
             state=$(docker inspect --format '{{.State.Health.Status}}' relay-archive-smoke)
