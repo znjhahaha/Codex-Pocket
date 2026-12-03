@@ -6,6 +6,10 @@ on:
         description: Probe the signed Mac desktop on an isolated disposable runner
         type: boolean
         default: false
+      only_test:
+        description: Optional iPhone XCTest identifier for a focused diagnostic build
+        required: false
+        default: ''
   push:
     branches: ['codex/apple-port']
   pull_request:
@@ -14,7 +18,7 @@ permissions:
   contents: read
 jobs:
   protocols:
-    if: inputs.live_desktop != true
+    if: inputs.live_desktop != true && !inputs.only_test
     concurrency:
       group: apple-macos-${{ github.ref }}
       cancel-in-progress: false
@@ -87,7 +91,7 @@ jobs:
     outputs:
       compat_products: ${{ steps.products.outputs.artifact-id }}
     concurrency:
-      group: apple-iphone26-${{ github.ref }}
+      group: apple-iphone26-${{ github.ref }}${{ inputs.only_test && '-focused' || '' }}
       cancel-in-progress: false
     runs-on: macos-15
     timeout-minutes: 100
@@ -137,9 +141,10 @@ jobs:
           path: ${{ runner.temp }}/simulator-products.tar.gz
           retention-days: 2
       - name: iOS 26 app and interface tests
-        timeout-minutes: 40
+        timeout-minutes: ${{ inputs.only_test != '' && 15 || 40 }}
         env:
           POCKET_IOS_TEST_TIME_LIMIT: '180'
+          POCKET_IOS_ONLY_TEST: ${{ inputs.only_test }}
         run: bash scripts/apple/test-ios.sh run-tests
       - name: Export iOS 26 screenshots
         if: always() && steps.iphone-build.outcome == 'success'
@@ -174,7 +179,7 @@ jobs:
           key: ${{ steps.native-cache.outputs.cache-primary-key }}
   iphone-compat:
     needs: iphone
-    if: ${{ !cancelled() && needs.iphone.outputs.compat_products != '' }}
+    if: ${{ !cancelled() && !inputs.only_test && needs.iphone.outputs.compat_products != '' }}
     runs-on: macos-15
     timeout-minutes: 40
     env:
@@ -221,7 +226,7 @@ jobs:
   desktop-evidence:
     # The verified artifact/version is retained in CODEX-DESKTOP-EVIDENCE.json.
     # Refresh that external evidence explicitly, rather than on every UI edit.
-    if: github.event_name == 'workflow_dispatch' && inputs.live_desktop != true
+    if: github.event_name == 'workflow_dispatch' && inputs.live_desktop != true && !inputs.only_test
     runs-on: macos-15
     timeout-minutes: 15
     steps:
