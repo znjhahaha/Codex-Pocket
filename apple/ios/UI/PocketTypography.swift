@@ -76,8 +76,8 @@ enum PFont {
 
 private struct PocketTextMetrics: ViewModifier {
     let style: PocketTextStyle
-    @ScaledMetric(relativeTo: .body) private var leading: CGFloat
-    @ScaledMetric(relativeTo: .body) private var tracking: CGFloat
+    @ScaledMetric(relativeTo: .body) private var leading: CGFloat = 0
+    @ScaledMetric(relativeTo: .body) private var tracking: CGFloat = 0
 
     init(_ style: PocketTextStyle) {
         self.style = style

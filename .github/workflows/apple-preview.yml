@@ -1,5 +1,19 @@
 name: Apple preview packages
 on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Three-component iPhone package version
+        required: true
+        default: '1.0.1'
+      source_release:
+        description: Release containing the signed Linux runtime or Android APK
+        required: true
+        default: 'v1.0.1-preview.1'
+      source_asset:
+        description: Signed runtime ZIP or Android APK asset in that release
+        required: true
+        default: 'Codex-Pocket-1.0.1-arm64.apk'
   push:
     branches: ['codex/preview/v*-preview.*', 'codex/preview-iphone/v*-preview.*', 'codex/preview-mac/v*-preview.*']
 permissions:
@@ -15,22 +29,35 @@ jobs:
       contents: write
     outputs:
       version: ${{ steps.draft.outputs.version }}
+      asset: ${{ steps.draft.outputs.asset }}
     steps:
       - id: draft
-        name: Read signed runtime from the preview draft
+        name: Read signed runtime for the device package
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          REQUEST_VERSION: ${{ inputs.version }}
+          REQUEST_RELEASE: ${{ inputs.source_release }}
+          REQUEST_ASSET: ${{ inputs.source_asset }}
         run: |
-          tag="${GITHUB_REF_NAME##*/}"
-          [[ "$tag" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)-preview\.[0-9]+$ ]]
-          echo "version=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
-          test "$(gh release view "$tag" --json isDraft,isPrerelease --jq '.isDraft and .isPrerelease')" = true
-          gh release download "$tag" --pattern linux-runtime.zip
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            [[ "$REQUEST_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+            [[ "$REQUEST_RELEASE" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$ ]]
+            [[ "$REQUEST_ASSET" =~ ^[A-Za-z0-9._-]+\.(apk|zip)$ ]]
+            version="$REQUEST_VERSION"; tag="$REQUEST_RELEASE"; asset="$REQUEST_ASSET"
+          else
+            tag="${GITHUB_REF_NAME##*/}"
+            [[ "$tag" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)-preview\.[0-9]+$ ]]
+            version="${BASH_REMATCH[1]}"; asset=linux-runtime.zip
+            test "$(gh release view "$tag" --json isDraft,isPrerelease --jq '.isDraft and .isPrerelease')" = true
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "asset=$asset" >> "$GITHUB_OUTPUT"
+          gh release download "$tag" --pattern "$asset" --dir signed-runtime
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: preview-runtime
-          path: linux-runtime.zip
+          path: signed-runtime/*
           if-no-files-found: error
           retention-days: 2
 
@@ -52,7 +79,7 @@ jobs:
           path: ${{ runner.temp }}/linux-input
       - name: Build and inspect the iPhone device IPA
         env:
-          POCKET_LINUX_RUNTIME_INPUT: ${{ runner.temp }}/linux-input/linux-runtime.zip
+          POCKET_LINUX_RUNTIME_INPUT: ${{ runner.temp }}/linux-input/${{ needs.input.outputs.asset }}
           POCKET_PREVIEW_OUT: ${{ runner.temp }}/iphone
         run: |
           brew install xcodegen ninja
@@ -71,7 +98,7 @@ jobs:
           retention-days: 14
 
   mac:
-    if: ${{ !startsWith(github.ref_name, 'codex/preview-iphone/') }}
+    if: ${{ github.event_name != 'workflow_dispatch' && !startsWith(github.ref_name, 'codex/preview-iphone/') }}
     runs-on: macos-15
     timeout-minutes: 100
     env:
