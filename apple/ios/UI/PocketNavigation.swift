@@ -160,35 +160,9 @@ private struct PocketNativeBackGesture: UIViewControllerRepresentable {
             if navigation.isNavigationBarHidden { return true }
             return original?.gestureRecognizerShouldBegin?(gestureRecognizer) ?? true
         }
-        // UIKit can reject the input before asking shouldBegin when its bar is
-        // hidden. Keep the native recognizer and transition, but admit that input
-        // for a pushed Pocket page as well as admitting the eventual gesture.
-        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-            let accepted = original?.gestureRecognizer?(gestureRecognizer, shouldReceive: touch) ?? true
-            #if DEBUG
-            trace("touch original=\(accepted)")
-            #endif
-            return admitsHiddenBarPop || accepted
-        }
-        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive event: UIEvent) -> Bool {
-            let accepted = original?.gestureRecognizer?(gestureRecognizer, shouldReceive: event) ?? true
-            #if DEBUG
-            trace("event original=\(accepted)")
-            #endif
-            return admitsHiddenBarPop || accepted
-        }
-        private var admitsHiddenBarPop: Bool {
-            guard let navigation = navigationController else { return false }
-            return navigation.isNavigationBarHidden && navigation.viewControllers.count > 1
-                && navigation.transitionCoordinator == nil
-        }
-        override func responds(to selector: Selector!) -> Bool {
-            super.responds(to: selector) || original?.responds(to: selector) == true
-        }
-        override func forwardingTarget(for selector: Selector!) -> Any? {
-            if original?.responds(to: selector) == true { return original }
-            return super.forwardingTarget(for: selector)
-        }
+        // Do not forward arbitrary selectors to UIKit's private transition
+        // delegate. Its internal input gates include the hidden navigation bar.
+        // The native recognizer retains its target and failure relationships.
     }
 }
 
