@@ -1,0 +1,111 @@
+name: Relay 1.0.1 archive
+on:
+  push:
+    branches: ['relay-archive/1.0.1-c43dba0']
+    paths: ['.github/workflows/relay-archive-1.0.1.yml']
+permissions:
+  contents: read
+concurrency:
+  group: relay-archive-1.0.1
+  cancel-in-progress: false
+env:
+  VERSION: '1.0.1'
+  SOURCE_REF: c43dba084147e0c5db9f5793559bad128fa99be6
+jobs:
+  relay:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ env.SOURCE_REF }}
+          persist-credentials: false
+      - name: Verify release source and version
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_REF"
+          python3 - <<'PY'
+          import json, os, tomllib
+          version = os.environ['VERSION']
+          assert tomllib.load(open('Cargo.toml', 'rb'))['workspace']['package']['version'] == version
+          assert json.load(open('desktop/package.json'))['version'] == version
+          PY
+      - name: Build relay archive from release source
+        run: |
+          set -euo pipefail
+          docker build --platform linux/amd64 -f deploy/relay.Dockerfile \
+            --label "org.opencontainers.image.revision=$SOURCE_REF" \
+            --label "org.opencontainers.image.version=$VERSION" \
+            --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
+            -t "codex-pocket-relay:$VERSION" .
+          mkdir -p release/evidence
+          docker save "codex-pocket-relay:$VERSION" | gzip -n > "release/codex-pocket-$VERSION-relay-amd64.tar.gz"
+          (cd release && sha256sum *.tar.gz > relay-SHA256SUMS.txt)
+      - name: Load exact archive and verify image metadata
+        run: |
+          set -euo pipefail
+          (cd release && sha256sum --check relay-SHA256SUMS.txt)
+          docker image rm "codex-pocket-relay:$VERSION"
+          gzip -dc "release/codex-pocket-$VERSION-relay-amd64.tar.gz" | docker load | tee release/evidence/docker-load.txt
+          docker image inspect "codex-pocket-relay:$VERSION" > release/evidence/image-inspect.json
+          python3 - <<'PY'
+          import json, os
+          image = json.load(open('release/evidence/image-inspect.json'))[0]
+          config = image['Config']
+          labels = config['Labels']
+          assert image['Os'] == 'linux' and image['Architecture'] == 'amd64'
+          assert labels['org.opencontainers.image.version'] == os.environ['VERSION']
+          assert labels['org.opencontainers.image.revision'] == os.environ['SOURCE_REF']
+          assert labels['org.opencontainers.image.source'] == 'https://github.com/' + os.environ['GITHUB_REPOSITORY']
+          assert config['User'] == '65532:65532'
+          assert config['Entrypoint'] == ['/usr/local/bin/pocket-relay']
+          assert config['Cmd'] == ['/run/pocket/relay.json']
+          assert config['Healthcheck']['Test'][-1] == 'http://127.0.0.1:8080/healthz'
+          assert 'codex-pocket-relay:' + os.environ['VERSION'] in image['RepoTags']
+          PY
+      - name: Check loaded relay on the disposable runner
+        run: |
+          set -euo pipefail
+          printf '%s\n' '{"bind":"0.0.0.0:8080","queue_capacity":8,"rooms":[]}' > "$RUNNER_TEMP/relay-smoke.json"
+          chmod 644 "$RUNNER_TEMP/relay-smoke.json"
+          docker run --detach --name relay-archive-smoke \
+            --publish 127.0.0.1::8080 \
+            --mount "type=bind,src=$RUNNER_TEMP/relay-smoke.json,dst=/run/pocket/relay.json,readonly" \
+            "codex-pocket-relay:$VERSION"
+          trap 'docker logs relay-archive-smoke > release/evidence/container.log 2>&1; docker rm --force relay-archive-smoke >/dev/null' EXIT
+          port=$(docker port relay-archive-smoke 8080/tcp | cut -d: -f2)
+          for attempt in $(seq 1 60); do
+            state=$(docker inspect --format '{{.State.Health.Status}}' relay-archive-smoke)
+            if [ "$state" = healthy ]; then break; fi
+            if [ "$(docker inspect --format '{{.State.Running}}' relay-archive-smoke)" != true ]; then exit 1; fi
+            sleep 1
+          done
+          test "$state" = healthy
+          curl --fail --silent --show-error "http://127.0.0.1:$port/healthz" > release/evidence/healthz.json
+          docker inspect relay-archive-smoke > release/evidence/container-inspect.json
+          python3 - <<'PY'
+          import json, os, pathlib
+          assert json.load(open('release/evidence/healthz.json')) == {'status': 'ok'}
+          image = json.load(open('release/evidence/image-inspect.json'))[0]
+          checksum, filename = pathlib.Path('release/relay-SHA256SUMS.txt').read_text().split()
+          report = {
+              'version': os.environ['VERSION'],
+              'sourceCommit': os.environ['SOURCE_REF'],
+              'workflowCommit': os.environ['GITHUB_SHA'],
+              'runId': os.environ['GITHUB_RUN_ID'],
+              'runAttempt': os.environ['GITHUB_RUN_ATTEMPT'],
+              'runUrl': f"{os.environ['GITHUB_SERVER_URL']}/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{os.environ['GITHUB_RUN_ID']}",
+              'archive': filename, 'sha256': checksum,
+              'imageId': image['Id'], 'platform': 'linux/amd64',
+              'checks': ['source-and-version', 'archive-sha256', 'docker-load', 'oci-labels', 'non-root-entrypoint', 'docker-healthcheck', 'http-healthz'],
+              'result': 'passed',
+          }
+          pathlib.Path('release/relay-build-evidence.json').write_text(json.dumps(report, indent=2) + '\n')
+          print(json.dumps(report, indent=2))
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: relay-1.0.1-c43dba0
+          path: release/*
+          if-no-files-found: error
+          retention-days: 14
