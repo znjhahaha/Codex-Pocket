@@ -73,14 +73,18 @@ if [[ ( "$phase" == all || "$phase" == compat ) && -n "${POCKET_IOS_COMPAT_RUNTI
   test_runner
   compatibility=$(select_device "$POCKET_IOS_COMPAT_RUNTIME")
   xcrun simctl bootstatus "$compatibility" -b
+  compatibility_options=()
+  if [[ -z "${POCKET_IOS_ONLY_TEST:-}" ]]; then
+    compatibility_options=(-only-testing:PocketAppTests -only-testing:PocketUITests/NativeChromeUITests
+      -only-testing:PocketUITests/ConversationImageGalleryUITests
+      -only-testing:PocketUITests/ReadingPositionUITests
+      -only-testing:PocketUITests/ConversationPermissionsUITests
+      -only-testing:PocketUITests/StashEditingUITests/testFollowCompletedNoteLinkAndReturnToSource
+      -only-testing:PocketUITests/PocketUITests/testChildReaderPreservesParentDraft)
+  fi
   xcodebuild "${runner[@]}" \
     -destination "platform=iOS Simulator,id=$compatibility" \
     -parallel-testing-enabled NO \
-    -only-testing:PocketAppTests -only-testing:PocketUITests/NativeChromeUITests \
-    -only-testing:PocketUITests/ConversationImageGalleryUITests \
-    -only-testing:PocketUITests/ReadingPositionUITests \
-    -only-testing:PocketUITests/ConversationPermissionsUITests \
-    -only-testing:PocketUITests/StashEditingUITests/testFollowCompletedNoteLinkAndReturnToSource \
-    -only-testing:PocketUITests/PocketUITests/testChildReaderPreservesParentDraft \
+    "${test_options[@]}" "${compatibility_options[@]}" \
     -resultBundlePath .local/apple-tests-compat.xcresult test-without-building
 fi

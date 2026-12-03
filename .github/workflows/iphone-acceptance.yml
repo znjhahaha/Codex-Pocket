@@ -58,7 +58,7 @@ jobs:
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}
       - name: Run existing executables on a fresh simulator
-        timeout-minutes: 45
+        timeout-minutes: ${{ inputs.only_test != '' && 12 || 45 }}
         env:
           TEST_RUNTIME: ${{ matrix.runtime }}
           POCKET_IOS_ONLY_TEST: ${{ inputs.only_test }}
@@ -72,14 +72,14 @@ jobs:
       - name: Export test summary and screenshots
         if: always()
         run: |
+          xcrun simctl io booted screenshot .local/acceptance/simulator-last-screen.png || true
           for result in .local/apple-tests*.xcresult; do
             if [[ -d "$result" ]]; then
-              xcrun xcresulttool get test-results summary --path "$result" > .local/acceptance/summary.json
-              xcrun xcresulttool get test-results tests --path "$result" > .local/acceptance/tests.json
-              xcrun xcresulttool export attachments --path "$result" --output-path .local/acceptance/screenshots
+              xcrun xcresulttool get test-results summary --path "$result" > .local/acceptance/summary.json || true
+              xcrun xcresulttool get test-results tests --path "$result" > .local/acceptance/tests.json || true
+              xcrun xcresulttool export attachments --path "$result" --output-path .local/acceptance/screenshots || true
             fi
           done
-          xcrun simctl io booted screenshot .local/acceptance/simulator-last-screen.png || true
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
