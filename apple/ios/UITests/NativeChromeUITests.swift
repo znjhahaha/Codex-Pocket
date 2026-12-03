@@ -7,9 +7,12 @@ final class NativeChromeUITests: XCTestCase {
         app.launchArguments = ["--ui-testing", "--ui-fixture", "chat", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
         app.launch()
         XCTAssertTrue(app.textViews["conversation-composer"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.textViews["conversation-composer"].isHittable)
+        capture("pocket-back-before", app)
         let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.005, dy: 0.5))
         let finish = app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5))
         start.press(forDuration: 0.05, thenDragTo: finish)
+        capture("pocket-back-after", app)
         let home = app.buttons["home-tab-chats"]
         XCTAssertTrue(home.waitForExistence(timeout: 5))
         XCTAssertTrue(home.isHittable)

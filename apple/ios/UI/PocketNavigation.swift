@@ -81,6 +81,18 @@ private struct PocketNativeBackGesture: UIViewControllerRepresentable {
             let pop = navigation?.interactivePopGestureRecognizer
             let state = "\(phase) parent=\(parent.map { String(describing: type(of: $0)) } ?? "none") count=\(navigation?.viewControllers.count ?? -1) hidden=\(navigation?.isNavigationBarHidden ?? false) enabled=\(pop?.isEnabled ?? false) owner=\(pop?.delegate === self) delegate=\(pop?.delegate.map { String(describing: type(of: $0)) } ?? "none") window=\(pop?.view?.window != nil) interactive=\(pop?.view?.isUserInteractionEnabled ?? false) state=\(pop?.state.rawValue ?? -1)"
             if state != lastTrace { print("PocketBack \(state)"); lastTrace = state }
+            if phase == "after-3.0", let surface = pop?.view, let window = surface.window {
+                let point = CGPoint(x: 2, y: window.bounds.midY)
+                let hit = window.hitTest(point, with: nil)
+                var chain: [String] = []
+                var ancestor = hit
+                while let current = ancestor {
+                    chain.append("\(type(of: current)) frame=\(current.frame) enabled=\(current.isUserInteractionEnabled) hidden=\(current.isHidden)")
+                    ancestor = current.superview
+                }
+                print("PocketBack hit=\(chain.joined(separator: " -> "))")
+                print("PocketBack surface=\(type(of: surface)) bounds=\(surface.bounds) frame=\(surface.convert(surface.bounds, to: window)) hitInside=\(hit?.isDescendant(of: surface) ?? false) recognizer=\(String(describing: pop))")
+            }
         }
         #endif
 
