@@ -9,11 +9,11 @@ on:
       source_release:
         description: Release containing the signed Linux runtime or Android APK
         required: true
-        default: 'v1.0.1-preview.1'
+        default: 'v1.0.1-preview.2'
       source_asset:
         description: Signed runtime ZIP or Android APK asset in that release
         required: true
-        default: 'Codex-Pocket-1.0.1-arm64.apk'
+        default: 'linux-runtime.zip'
   push:
     branches: ['codex/preview/v*-preview.*', 'codex/preview-iphone/v*-preview.*', 'codex/preview-mac/v*-preview.*']
 permissions:

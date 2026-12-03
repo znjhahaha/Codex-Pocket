@@ -3,6 +3,14 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$root"
 phase="${1:-all}"
+test_options=()
+if [[ -n "${POCKET_IOS_ONLY_TEST:-}" ]]; then
+  test_options+=("-only-testing:$POCKET_IOS_ONLY_TEST")
+fi
+if [[ -n "${POCKET_IOS_TEST_TIME_LIMIT:-}" ]]; then
+  [[ "$POCKET_IOS_TEST_TIME_LIMIT" =~ ^[1-9][0-9]*$ ]] || exit 2
+  test_options+=(-test-timeouts-enabled YES -default-test-execution-time-allowance "$POCKET_IOS_TEST_TIME_LIMIT" -maximum-test-execution-time-allowance "$POCKET_IOS_TEST_TIME_LIMIT")
+fi
 case "$phase" in all|build|compile-tests|run-tests|test|compat) ;; *) echo 'Usage: test-ios.sh [all|build|compile-tests|run-tests|test|compat]' >&2; exit 2;; esac
 
 if [[ "$phase" == all || "$phase" == build ]]; then
@@ -51,7 +59,7 @@ test_runner
 xcodebuild "${runner[@]}" \
   -destination "platform=iOS Simulator,id=$device" \
   -parallel-testing-enabled NO \
-  -resultBundlePath .local/apple-tests.xcresult "$action"
+  "${test_options[@]}" -resultBundlePath .local/apple-tests.xcresult "$action"
 fi
 
 # The same SDK-built app must still run at the supported iOS 18 floor.

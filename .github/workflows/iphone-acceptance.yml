@@ -12,6 +12,15 @@ on:
         description: Exact app source commit in simulator-products
         required: true
         default: cbf42a04f525d98cb9bf5f75291c23673092759c
+      only_test:
+        description: Optional XCTest identifier for a focused existing-binary check
+        required: false
+        default: ''
+      runtime:
+        description: Runtime to check, or both
+        type: choice
+        options: ['both', '26.2', '18.5']
+        default: both
 permissions:
   contents: read
   actions: read
@@ -20,7 +29,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runtime: ['26.2', '18.5']
+        runtime: ${{ fromJSON(inputs.runtime == '26.2' && '["26.2"]' || inputs.runtime == '18.5' && '["18.5"]' || '["26.2","18.5"]') }}
     name: iPhone ${{ matrix.runtime }}
     runs-on: macos-15
     timeout-minutes: 60
@@ -52,6 +61,8 @@ jobs:
         timeout-minutes: 45
         env:
           TEST_RUNTIME: ${{ matrix.runtime }}
+          POCKET_IOS_ONLY_TEST: ${{ inputs.only_test }}
+          POCKET_IOS_TEST_TIME_LIMIT: '180'
         run: |
           set -o pipefail
           tar -xzf "$RUNNER_TEMP/simulator-products.tar.gz" -C "$RUNNER_TEMP"
@@ -68,6 +79,7 @@ jobs:
               xcrun xcresulttool export attachments --path "$result" --output-path .local/acceptance/screenshots
             fi
           done
+          xcrun simctl io booted screenshot .local/acceptance/simulator-last-screen.png || true
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
