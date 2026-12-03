@@ -364,7 +364,8 @@ struct ConversationControls: View {
                             Button { chooseModel(item.id); modelPicker = false } label: {
                                 PRow(title: item.name, subtitle: item.raw["description"].optionalString,
                                      icon: model.settings.model == item.id ? "checkmark.circle" : "circle", chevron: false)
-                            }.accessibilityAddTraits(model.settings.model == item.id ? [.isSelected] : [])
+                            }.accessibilityIdentifier("conversation-model-option-" + item.id)
+                                .accessibilityAddTraits(model.settings.model == item.id ? [.isSelected] : [])
                         }
                     }
                 }.pocketNavigation(title: "模型")

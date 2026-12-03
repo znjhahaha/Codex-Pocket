@@ -73,6 +73,15 @@ private struct PocketNativeBackGesture: UIViewControllerRepresentable {
         private weak var gesture: UIGestureRecognizer?
         private weak var original: UIGestureRecognizerDelegate?
         private var wasEnabled = true
+        #if DEBUG
+        private var lastTrace = ""
+        private func trace(_ phase: String) {
+            guard ProcessInfo.processInfo.arguments.contains("--ui-testing") else { return }
+            let navigation = navigationController
+            let state = "\(phase) parent=\(parent.map { String(describing: type(of: $0)) } ?? "none") count=\(navigation?.viewControllers.count ?? -1) hidden=\(navigation?.isNavigationBarHidden ?? false) enabled=\(navigation?.interactivePopGestureRecognizer?.isEnabled ?? false) owner=\(navigation?.interactivePopGestureRecognizer?.delegate === self)"
+            if state != lastTrace { print("PocketBack \(state)"); lastTrace = state }
+        }
+        #endif
 
         override func loadView() {
             view = UIView()
@@ -80,6 +89,16 @@ private struct PocketNativeBackGesture: UIViewControllerRepresentable {
         }
         override func viewDidAppear(_ animated: Bool) {
             super.viewDidAppear(animated)
+            install()
+        }
+        override func viewDidLayoutSubviews() {
+            super.viewDidLayoutSubviews()
+            if view.window != nil { install() }
+        }
+        private func install() {
+            #if DEBUG
+            trace("install")
+            #endif
             guard let navigation = navigationController, navigation.isNavigationBarHidden,
                   navigation.viewControllers.count > 1, let pop = navigation.interactivePopGestureRecognizer else { return }
             guard pop.delegate !== self else { return }
@@ -98,6 +117,9 @@ private struct PocketNativeBackGesture: UIViewControllerRepresentable {
             gesture = nil; original = nil
         }
         func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            #if DEBUG
+            trace("begin")
+            #endif
             guard let navigation = navigationController, navigation.viewControllers.count > 1,
                   navigation.transitionCoordinator == nil else { return false }
             if navigation.isNavigationBarHidden { return true }

@@ -47,6 +47,7 @@ final class NativeChromeUITests: XCTestCase {
         tabs.buttons["home-tab-stash"].tap()
         let field = app.textFields["stash-quick-input"]
         XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertLessThanOrEqual(field.frame.maxY, tabs.buttons["home-tab-stash"].frame.minY)
         field.tap(); field.typeText("Pocket keeps this idea")
         XCTAssertTrue(app.buttons["stash-save"].isHittable)
         capture("pocket-05-dark-keyboard", app)
@@ -83,7 +84,7 @@ final class NativeChromeUITests: XCTestCase {
         XCTAssertTrue(modelAction.waitForExistence(timeout: 5)); modelAction.tap()
         let picker = app.buttons["conversation-model-picker"]
         XCTAssertTrue(picker.waitForExistence(timeout: 5)); picker.tap()
-        let option = app.buttons["测试模型"]
+        let option = app.buttons["conversation-model-option-fixture-model"]
         XCTAssertTrue(option.waitForExistence(timeout: 5))
         XCTAssertTrue(option.isSelected)
         capture("pocket-09-model-picker", app)

@@ -32,18 +32,13 @@ struct PocketRoot: View {
                 VStack(spacing: 20) { PocketMark(); Text("资料暂时无法打开").font(PFont.titleLarge); Text(failure); Button("重新打开") { model.storageError = nil; Task { await model.initialize() } }.buttonStyle(PocketButtonStyle(primary: true)) }.padding(30)
             } else {
                 TabView(selection: Binding(get: { model.tab == 2 ? previousHomeTab : model.tab }, set: { model.tab = $0 })) {
-                    NavigationStack { SessionsView() }.toolbar(.hidden, for: .tabBar).tag(0)
-                    NavigationStack { StashHomeView() }.toolbar(.hidden, for: .tabBar).tag(1)
-                    NavigationStack { SettingsView() }.toolbar(.hidden, for: .tabBar).tag(3)
+                    NavigationStack { SessionsView().safeAreaInset(edge: .bottom, spacing: 0) { homeDock } }
+                        .toolbar(.hidden, for: .tabBar).tag(0)
+                    NavigationStack { StashHomeView().safeAreaInset(edge: .bottom, spacing: 0) { homeDock } }
+                        .toolbar(.hidden, for: .tabBar).tag(1)
+                    NavigationStack { SettingsView().safeAreaInset(edge: .bottom, spacing: 0) { homeDock } }
+                        .toolbar(.hidden, for: .tabBar).tag(3)
                 }
-                    .safeAreaInset(edge: .bottom, spacing: 0) {
-                        if model.tab != 0 || model.selected == nil {
-                            PocketHomeDock(selection: $model.tab) {
-                                previousHomeTab = model.tab
-                                model.tab = 2
-                            }
-                        }
-                    }
                     .fullScreenCover(isPresented: Binding(get: { model.tab == 2 }, set: { if !$0 { model.tab = previousHomeTab } })) {
                         NavigationStack { AssistantView() }.pocketScreen()
                     }
@@ -52,5 +47,13 @@ struct PocketRoot: View {
             .alert("暂时无法完成", isPresented: Binding(get: { model.error != nil }, set: { if !$0 { model.error = nil } })) { Button("好") { model.error = nil } } message: { Text(model.error ?? "") }
             .sheet(isPresented: $tutorial, onDismiss: { tutorialVersion = 1 }) { TutorialView() }
             .task { if tutorialVersion < 1 && !ProcessInfo.processInfo.arguments.contains("--ui-testing") { tutorial = true } }
+    }
+    @ViewBuilder private var homeDock: some View {
+        if model.tab != 0 || model.selected == nil {
+            PocketHomeDock(selection: $model.tab) {
+                previousHomeTab = model.tab
+                model.tab = 2
+            }
+        }
     }
 }
