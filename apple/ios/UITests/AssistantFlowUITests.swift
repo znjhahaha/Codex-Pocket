@@ -20,9 +20,8 @@ final class AssistantFlowUITests: XCTestCase {
     }
     private func replaceFolder(_ field: XCUIElement, with value: String) {
         let old = field.value as? String ?? ""
-        // Tap the editable trailing edge, inside Pocket's field padding.
-        field.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))
-            .withOffset(CGVector(dx: -24, dy: 0)).tap()
+        // The visible trailing padding must focus the native field too.
+        field.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
         field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: old.count) + value + "\n")
         XCTAssertEqual(field.value as? String, value)
     }
@@ -44,7 +43,33 @@ final class AssistantFlowUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["assistant-folder-feedback"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["assistant-folder-save"].exists)
         XCTAssertEqual(path.value as? String, "/Users/pocket/Chosen")
+        XCTAssertFalse(path.isEnabled)
+        path.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+        XCTAssertFalse(app.keyboards.firstMatch.exists)
         capture("assistant-default-folder-awaiting-readback", app)
+    }
+    func testFolderPaddingSharesCallerFocusAndPreservesSelection() {
+        let app = launchControls(), path = openFolder(app)
+        let original = "/Users/pocket/Conversations"
+        let keyboard = app.keyboards.firstMatch
+        for point in [CGVector(dx: 0.95, dy: 0.5), CGVector(dx: 0.05, dy: 0.5),
+                      CGVector(dx: 0.5, dy: 0.1), CGVector(dx: 0.5, dy: 0.9)] {
+            path.coordinate(withNormalizedOffset: point).tap()
+            XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+            path.typeText("\n")
+            // onSubmit clears the caller's editingPath, not a second focus state.
+            XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
+            XCTAssertEqual(path.value as? String, original)
+        }
+        path.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+        for _ in original { app.typeKey(.rightArrow, modifierFlags: []) }
+        for _ in 0..<3 { app.typeKey(.leftArrow, modifierFlags: [.shift]) }
+        // A padding tap while editing must not reset the native selection.
+        path.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+        path.typeText("XYZ\n")
+        XCTAssertEqual(path.value as? String, String(original.dropLast(3)) + "XYZ")
+        XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
     }
     func testExpiredOneShotEditorRetainsTimeWhileChangingPrompt() {
         let app = launchControls()

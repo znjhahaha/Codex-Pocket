@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 private struct PocketBackActionKey: EnvironmentKey {
     static let defaultValue: (() -> Void)? = nil
@@ -37,6 +38,7 @@ extension View {
     func pocketHeader<Title: View, Trailing: View>(back: Bool = true,
         @ViewBuilder title: () -> Title, @ViewBuilder trailing: () -> Trailing) -> some View {
         toolbar(.hidden, for: .navigationBar)
+            .background { if back { PocketNativeBackGesture().allowsHitTesting(false) } }
             .safeAreaInset(edge: .top, spacing: 0) {
                 PocketNavigationBar(back: back, title: title, trailing: trailing)
             }
@@ -56,6 +58,58 @@ extension View {
     }
     func pocketNavigation(title: String, subtitle: String? = nil, back: Bool = true) -> some View {
         pocketNavigation(title: title, subtitle: subtitle, back: back) { EmptyView() }
+    }
+}
+
+/// Retain UINavigationController's interactive pop when Pocket draws its header.
+/// The system gesture and transition remain in charge; only the hidden-bar gate
+/// is replaced while a pushed Pocket page is visible.
+private struct PocketNativeBackGesture: UIViewControllerRepresentable {
+    func makeUIViewController(context: Context) -> Controller { Controller() }
+    func updateUIViewController(_ controller: Controller, context: Context) {}
+    static func dismantleUIViewController(_ controller: Controller, coordinator: ()) { controller.restore() }
+
+    final class Controller: UIViewController, UIGestureRecognizerDelegate {
+        private weak var gesture: UIGestureRecognizer?
+        private weak var original: UIGestureRecognizerDelegate?
+        private var wasEnabled = true
+
+        override func loadView() {
+            view = UIView()
+            view.isUserInteractionEnabled = false
+        }
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            guard let navigation = navigationController, navigation.isNavigationBarHidden,
+                  navigation.viewControllers.count > 1, let pop = navigation.interactivePopGestureRecognizer else { return }
+            guard pop.delegate !== self else { return }
+            gesture = pop; original = pop.delegate; wasEnabled = pop.isEnabled
+            pop.delegate = self; pop.isEnabled = true
+        }
+        override func viewDidDisappear(_ animated: Bool) {
+            super.viewDidDisappear(animated)
+            restore()
+        }
+        func restore() {
+            if let gesture, gesture.delegate === self {
+                gesture.delegate = original
+                gesture.isEnabled = wasEnabled
+            }
+            gesture = nil; original = nil
+        }
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            guard let navigation = navigationController, navigation.viewControllers.count > 1,
+                  navigation.transitionCoordinator == nil else { return false }
+            if navigation.isNavigationBarHidden { return true }
+            return original?.gestureRecognizerShouldBegin?(gestureRecognizer) ?? true
+        }
+        override func responds(to selector: Selector!) -> Bool {
+            super.responds(to: selector) || original?.responds(to: selector) == true
+        }
+        override func forwardingTarget(for selector: Selector!) -> Any? {
+            if original?.responds(to: selector) == true { return original }
+            return super.forwardingTarget(for: selector)
+        }
     }
 }
 

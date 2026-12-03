@@ -37,7 +37,7 @@ struct TutorialView: View {
                     }.buttonStyle(PocketButtonStyle(primary: true)).accessibilityIdentifier("tutorial-next")
                 }.frame(maxWidth: 520)
             }.padding(.horizontal, 22).padding(.top, 10).padding(.bottom, 14)
-        }.pocketScreen().toolbar(.hidden, for: .navigationBar).accessibilityIdentifier("tutorial")
+        }.pocketScreen().toolbar(.hidden, for: .navigationBar)
     }
     private func move(_ step: Int) { withAnimation(motion.animation(PocketMotion.page)) { page += step } }
 }

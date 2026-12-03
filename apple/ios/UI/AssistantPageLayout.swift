@@ -34,7 +34,7 @@ struct AssistantSearchField: View {
     var body: some View {
         HStack(spacing: 10) {
             Image(pocket: "magnifyingglass").resizable().scaledToFit().frame(width: 18, height: 18).foregroundStyle(PColor.muted)
-            TextField("查找工作对话", text: $text).textFieldStyle(PocketTextFieldStyle(bare: true))
+            TextField("查找工作对话", text: $text).pocketTextField(bare: true)
                 .accessibilityIdentifier("assistant-tasks-search")
         }.padding(15).background(PColor.sunken, in: RoundedRectangle(cornerRadius: PRadii.field))
             .overlay { RoundedRectangle(cornerRadius: PRadii.field).strokeBorder(PColor.line.opacity(0.5), lineWidth: 1) }

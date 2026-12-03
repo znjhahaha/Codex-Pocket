@@ -18,7 +18,7 @@ struct ReferenceCatalogPicker: View {
 
     var body: some View {
         PocketForm {
-            TextField("搜索名称或路径", text: $query).textFieldStyle(PocketTextFieldStyle())
+            TextField("搜索名称或路径", text: $query).pocketTextField()
             if !parents.isEmpty {
                 Button("上一级", systemImage: "arrow.turn.up.left") { path = parents.removeLast(); query = "" }
             }

@@ -65,20 +65,19 @@ private struct PocketBackdropBlur: UIViewRepresentable {
     let amount: CGFloat
 
     final class Coordinator {
-        var animator: UIViewPropertyAnimator?
         var dark: Bool?
         var amount: CGFloat?
 
         func update(_ view: UIVisualEffectView, dark: Bool, amount: CGFloat) {
             guard self.dark != dark || self.amount != amount else { return }
-            animator?.stopAnimation(true)
             view.effect = nil
             let effect = UIBlurEffect(style: dark ? .dark : .light)
             let next = UIViewPropertyAnimator(duration: 1, curve: .linear) { view.effect = effect }
-            // Scrub directly to a static effect. Starting then pausing registers
-            // an unfinished animation and makes UI automation wait on every tap.
+            // Finish at the chosen intensity so no active animator keeps the
+            // interface waiting for an animation that is only a static backdrop.
             next.fractionComplete = amount
-            animator = next
+            next.stopAnimation(false)
+            next.finishAnimation(at: .current)
             self.dark = dark
             self.amount = amount
         }
@@ -96,7 +95,6 @@ private struct PocketBackdropBlur: UIViewRepresentable {
         context.coordinator.update(view, dark: dark, amount: amount)
     }
     static func dismantleUIView(_ view: UIVisualEffectView, coordinator: Coordinator) {
-        coordinator.animator?.stopAnimation(true)
         view.effect = nil
     }
 }

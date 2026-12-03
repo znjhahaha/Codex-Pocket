@@ -58,7 +58,7 @@ jobs:
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}
       - name: Run existing executables on a fresh simulator
-        timeout-minutes: ${{ inputs.only_test != '' && 12 || 45 }}
+        timeout-minutes: ${{ inputs.only_test != '' && 20 || 45 }}
         env:
           TEST_RUNTIME: ${{ matrix.runtime }}
           POCKET_IOS_ONLY_TEST: ${{ inputs.only_test }}

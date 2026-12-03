@@ -131,7 +131,7 @@ struct AssistantQuestionView: View {
                 if operation["question"]["kind"].string == "Approval" {
                     HStack { Button("允许") { respond(["Approval": ["approved": true]]) }.buttonStyle(PocketButtonStyle(primary: true)); Button("拒绝") { respond(["Approval": ["approved": false]]) }.buttonStyle(PocketButtonStyle()) }
                 } else if operation["question"]["kind"].string == "Input" {
-                    TextField("你的回答", text: $answer, axis: .vertical).textFieldStyle(PocketTextFieldStyle())
+                    TextField("你的回答", text: $answer, axis: .vertical).pocketTextField()
                     Button("回答") { respond(["Answer": .string(answer)]) }.buttonStyle(PocketButtonStyle(primary: true)).disabled(answer.isEmpty)
                 } else { Text("请在电脑上处理这项请求。").foregroundStyle(PColor.muted) }
             }.padding(16).disabled(!model.online || model.busy.contains("asst-question:" + operation["id"].string))

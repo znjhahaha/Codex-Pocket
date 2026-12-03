@@ -23,6 +23,22 @@ final class PocketUITests: XCTestCase {
         XCTAssertTrue(app.textViews["pairing-code"].waitForExistence(timeout: 5))
         capture("02-pairing", app: app)
     }
+    func testSecureFieldPaddingKeepsNativeSecureInput() {
+        let app = launch("first-run")
+        app.buttons["pair-computer"].tap()
+        let ssh = app.staticTexts["Linux SSH 主机"]
+        XCTAssertTrue(ssh.waitForExistence(timeout: 5)); ssh.tap()
+        let password = app.secureTextFields["密码"]
+        XCTAssertTrue(password.waitForExistence(timeout: 5))
+        for _ in 0..<4 { if password.isHittable { break }; app.swipeUp() }
+        XCTAssertTrue(password.isHittable)
+        password.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        password.typeText("test-only")
+        XCTAssertFalse(app.textFields["密码"].exists)
+        XCTAssertNotEqual(password.value as? String, "test-only")
+        XCTAssertNotEqual(password.value as? String, "密码")
+    }
     func testConversationCodeAndInlineControls() {
         let app = launch("chat")
         XCTAssertTrue(app.textViews["conversation-composer"].waitForExistence(timeout: 5))

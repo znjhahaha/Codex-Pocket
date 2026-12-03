@@ -106,8 +106,8 @@ private struct PocketIconButtonStyle: ButtonStyle {
     }
 }
 
-/// The editable TextField/SecureField stays native. Callers that own focus may pass it
-/// to the style; the style never replaces their FocusState binding.
+/// Pocket drawing for a native TextField/SecureField. pocketTextField connects
+/// this surface and its native editor to one focus binding.
 struct PocketTextFieldStyle: TextFieldStyle {
     var bare = false
     var focused: Bool? = nil
@@ -132,9 +132,60 @@ struct PocketTextFieldStyle: TextFieldStyle {
                     RoundedRectangle(cornerRadius: PRadii.field, style: .circular).fill(PColor.sunken)
                         .overlay(RoundedRectangle(cornerRadius: PRadii.field, style: .circular)
                             .strokeBorder(active ? PColor.accent.opacity(0.7) : PColor.line.opacity(0.5), lineWidth: 1))
+                        .allowsHitTesting(false)
                 }
             }
             .animation(motion.animation(PocketMotion.color), value: active)
+    }
+}
+
+extension View {
+    /// Apply to one native field, after any padding that belongs to its touch area.
+    func pocketTextField(bare: Bool = false) -> some View {
+        modifier(PocketOwnedTextFieldFocus(bare: bare))
+    }
+
+    /// Use the caller's binding here instead of adding a second .focused modifier.
+    func pocketTextField(focus: FocusState<Bool>.Binding, bare: Bool = false) -> some View {
+        modifier(PocketTextFieldFocus(focus: focus, bare: bare))
+    }
+}
+
+private struct PocketOwnedTextFieldFocus: ViewModifier {
+    let bare: Bool
+    @FocusState private var focus: Bool
+
+    init(bare: Bool) { self.bare = bare }
+
+    func body(content: Content) -> some View {
+        content.modifier(PocketTextFieldFocus(focus: $focus, bare: bare))
+    }
+}
+
+private struct PocketTextFieldFocus: ViewModifier {
+    let focus: FocusState<Bool>.Binding
+    let bare: Bool
+    @Environment(\.isEnabled) private var enabled
+
+    init(focus: FocusState<Bool>.Binding, bare: Bool) {
+        self.focus = focus
+        self.bare = bare
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .textFieldStyle(PocketTextFieldStyle(bare: bare, focused: focus.wrappedValue))
+            .focused(focus)
+            .background {
+                // Only the space outside the native editor handles this tap. Text
+                // selection, caret placement and secure entry stay with the field.
+                Color.clear.contentShape(Rectangle())
+                    .onTapGesture {
+                        if enabled && !focus.wrappedValue { focus.wrappedValue = true }
+                    }
+                    .allowsHitTesting(enabled)
+                    .accessibilityHidden(true)
+            }
     }
 }
 

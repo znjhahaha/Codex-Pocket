@@ -36,7 +36,7 @@ struct StashHomeView: View {
                 if searching {
                     HStack(spacing: 8) {
                         Image(pocket: "magnifyingglass").resizable().scaledToFit().frame(width: 18, height: 18)
-                        TextField("搜索灵感", text: $search).textFieldStyle(PocketTextFieldStyle(bare: true)).accessibilityIdentifier("stash-search")
+                        TextField("搜索灵感", text: $search).pocketTextField(bare: true).accessibilityIdentifier("stash-search")
                         if !search.isEmpty { PocketIconButton(icon: "xmark", label: "清除搜索") { search = "" } }
                     }.padding(.leading, 14).frame(minHeight: 48).pocketPanel().padding(.horizontal, 6).padding(.vertical, 4)
                 }
@@ -93,7 +93,7 @@ struct StashHomeView: View {
                                     .frame(width: 36, height: 36).background(todo || todoOnly ? PColor.accentSoft : .clear, in: Circle())
                                     .frame(width: 48, height: 48).foregroundStyle(todo || todoOnly ? PColor.accent : PColor.muted)
                             }.buttonStyle(.plain).accessibilityLabel("记为待办").accessibilityIdentifier("stash-quick-todo")
-                            TextField(todo || todoOnly ? "要做的事，一行一件" : "想到什么，记一笔", text: $quick, axis: .vertical).textFieldStyle(PocketTextFieldStyle(bare: true)).lineLimit(1...5).padding(.horizontal, 4).padding(.vertical, 11).accessibilityIdentifier("stash-quick-input")
+                            TextField(todo || todoOnly ? "要做的事，一行一件" : "想到什么，记一笔", text: $quick, axis: .vertical).lineLimit(1...5).padding(.horizontal, 4).padding(.vertical, 11).pocketTextField(bare: true).accessibilityIdentifier("stash-quick-input")
                             PocketIconButton(icon: "arrow.up", label: "保存灵感", solid: true) { capture() }
                                 .disabled(quick.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty).accessibilityIdentifier("stash-save")
                         }.padding(4).background(PColor.surface, in: RoundedRectangle(cornerRadius: PRadii.panel))
@@ -172,7 +172,7 @@ struct NoteReferencePicker: View {
         PocketPage {
             HStack(spacing: 10) {
                 Image(pocket: "magnifyingglass").resizable().scaledToFit().frame(width: 18, height: 18)
-                TextField("找一条灵感", text: $search).textFieldStyle(PocketTextFieldStyle(bare: true))
+                TextField("找一条灵感", text: $search).pocketTextField(bare: true)
             }.padding(14).pocketPanel()
             if notes.isEmpty { PocketEmpty(icon: "lightbulb", title: search.isEmpty ? "还没有未完成的灵感" : "没有找到灵感", detail: "") }
             PSection {

@@ -25,8 +25,8 @@ struct ApprovalView: View {
                             ForEach(q["options"].array, id: \.["label"]) { option in
                                 Button { answers[q["id"].string] = option["label"].string } label: { PRow(title: option["label"].string, subtitle: option["description"].optionalString, icon: answers[q["id"].string] == option["label"].string ? "checkmark.circle.fill" : "circle", chevron: false) }.background(PColor.sunken, in: RoundedRectangle(cornerRadius: 12))
                             }
-                            if q["isSecret"].bool { SecureField("输入回答", text: answer(q["id"].string)).textFieldStyle(PocketTextFieldStyle()) }
-                            else { TextField("填写回答或补充说明", text: answer(q["id"].string), axis: .vertical).textFieldStyle(PocketTextFieldStyle()) }
+                            if q["isSecret"].bool { SecureField("输入回答", text: answer(q["id"].string)).pocketTextField() }
+                            else { TextField("填写回答或补充说明", text: answer(q["id"].string), axis: .vertical).pocketTextField() }
                         }
                     }
                     Button("提交回答") {

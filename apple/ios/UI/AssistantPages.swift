@@ -246,9 +246,9 @@ struct AssistantSettingsView: View {
             }
             PSection("怎么与你相处") {
                 VStack(alignment: .leading, spacing: 12) {
-                    TextField("角色定位", text: $personality, axis: .vertical).lineLimit(3...8)
-                    TextField("说话风格", text: $tone, axis: .vertical).lineLimit(2...5)
-                    TextField("口头禅（可选）", text: $catchphrase)
+                    TextField("角色定位", text: $personality, axis: .vertical).lineLimit(3...8).pocketTextField()
+                    TextField("说话风格", text: $tone, axis: .vertical).lineLimit(2...5).pocketTextField()
+                    TextField("口头禅（可选）", text: $catchphrase).pocketTextField()
                 }.padding(6)
             }
             PSection("执行与通知") {

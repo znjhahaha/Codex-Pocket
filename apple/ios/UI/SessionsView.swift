@@ -26,7 +26,7 @@ struct SessionsView: View {
                 VStack(alignment: .leading, spacing: 10) {
                     if searching {
                         HStack {
-                            TextField("搜索对话", text: $search).textFieldStyle(PocketTextFieldStyle())
+                            TextField("搜索对话", text: $search).pocketTextField()
                             Menu { Toggle("已归档", isOn: $archived) } label: {
                                 Image(pocket: "line.3.horizontal.decrease").resizable().scaledToFit().frame(width: 21, height: 21).frame(width: 48, height: 48)
                             }.accessibilityLabel("筛选对话")
@@ -147,7 +147,7 @@ struct CreateConversationView: View {
                 }
             }
             PSection("项目与目录") {
-                TextField("电脑上的工作目录（可选）", text: $cwd).textInputAutocapitalization(.never).autocorrectionDisabled()
+                TextField("电脑上的工作目录（可选）", text: $cwd).textInputAutocapitalization(.never).autocorrectionDisabled().pocketTextField()
                 if let target, ProjectCreation.canRegister(target) {
                     Toggle("登记为项目", isOn: $register)
                     if register, project == nil, target.supports("fs/createDirectory") {

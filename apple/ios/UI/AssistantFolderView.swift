@@ -19,7 +19,7 @@ struct AssistantFolderEditor: View {
             PSection("电脑上的目录") {
                 TextField("完整本地目录", text: $folder)
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
-                    .focused($editingPath).submitLabel(.done).onSubmit { editingPath = false }
+                    .pocketTextField(focus: $editingPath).submitLabel(.done).onSubmit { editingPath = false }
                     .disabled(working || pending != nil).accessibilityIdentifier("assistant-folder-path").padding(6)
             }
             Text("之后的新对话把资料存到这里；已有对话继续使用各自的目录。").font(PFont.bodySmall).foregroundStyle(PColor.muted)
