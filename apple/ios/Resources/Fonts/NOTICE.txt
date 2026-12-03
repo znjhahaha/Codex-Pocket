@@ -1,0 +1,7 @@
+Codex Pocket 使用 MiSans 字体。
+Codex Pocket uses MiSans fonts.
+
+The four font files are unmodified copies of Android's bundled reading family:
+misans_regular.ttf, misans_medium.ttf, misans_semibold.ttf, misans_bold.ttf.
+
+Copyright and license: see misans-license.txt and misans-license.pdf in this bundle.

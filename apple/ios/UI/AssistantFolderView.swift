@@ -15,15 +15,15 @@ struct AssistantFolderEditor: View {
     }
     private var current: Bool { (try? model.checkAssistantFolderScope(context)) != nil }
     var body: some View {
-        PocketForm {
+        AssistantPage {
             PSection("电脑上的目录") {
                 TextField("完整本地目录", text: $folder)
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
                     .focused($editingPath).submitLabel(.done).onSubmit { editingPath = false }
-                    .disabled(working || pending != nil).accessibilityIdentifier("assistant-folder-path")
+                    .disabled(working || pending != nil).accessibilityIdentifier("assistant-folder-path").padding(6)
             }
-            Text("之后的新对话把资料存到这里；已有对话继续使用各自的目录。").font(.footnote).foregroundStyle(PColor.muted)
-            if let feedback { Text(feedback).font(.footnote).foregroundStyle(PColor.muted).accessibilityIdentifier("assistant-folder-feedback") }
+            Text("之后的新对话把资料存到这里；已有对话继续使用各自的目录。").font(PFont.bodySmall).foregroundStyle(PColor.muted)
+            if let feedback { Text(feedback).font(PFont.bodySmall).foregroundStyle(PColor.muted).accessibilityIdentifier("assistant-folder-feedback") }
             if pending != nil {
                 Button("读取保存结果") { submit(readOnly: true) }
                     .buttonStyle(PocketButtonStyle(primary: true)).accessibilityIdentifier("assistant-folder-readback")
@@ -33,8 +33,7 @@ struct AssistantFolderEditor: View {
                     .buttonStyle(PocketButtonStyle(primary: true)).accessibilityIdentifier("assistant-folder-save")
                     .disabled(working || !current || !model.online || folder.isEmpty || folder == model.assistant.raw["defaultFolder"].string)
             }
-        }.navigationTitle("默认资料目录").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } } }
+        }.pocketNavigation(title: "默认资料目录")
             .task {
                 if let entry = model.outbox.last(where: { $0.computer == context.computer && $0.method == "assistant/prepare" && $0.params["scopeId"].string == context.identity && $0.params["folder"].optionalString != nil && $0.state.unresolved }) {
                     folder = entry.params["folder"].string; pending = folder

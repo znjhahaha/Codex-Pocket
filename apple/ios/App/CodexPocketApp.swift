@@ -25,20 +25,28 @@ struct PocketRoot: View {
     @EnvironmentObject private var model: PocketModel
     @AppStorage("tutorial-version") private var tutorialVersion = 0
     @State private var tutorial = false
+    @State private var previousHomeTab = 0
     var body: some View {
         Group {
             if let failure = model.storageError {
-                VStack(spacing: 20) { PocketMark(); Text("资料暂时无法打开").font(.title2.bold()); Text(failure); Button("重新打开") { model.storageError = nil; Task { await model.initialize() } }.buttonStyle(PocketButtonStyle(primary: true)) }.padding(30)
+                VStack(spacing: 20) { PocketMark(); Text("资料暂时无法打开").font(PFont.titleLarge); Text(failure); Button("重新打开") { model.storageError = nil; Task { await model.initialize() } }.buttonStyle(PocketButtonStyle(primary: true)) }.padding(30)
             } else {
-                TabView(selection: $model.tab) {
-                    Tab("对话", systemImage: "bubble.left.and.bubble.right", value: 0) {
-                        NavigationStack { SessionsView() }
-                            .toolbar(model.selected == nil ? .visible : .hidden, for: .tabBar)
+                TabView(selection: Binding(get: { model.tab == 2 ? previousHomeTab : model.tab }, set: { model.tab = $0 })) {
+                    NavigationStack { SessionsView() }.tag(0)
+                    NavigationStack { StashHomeView() }.tag(1)
+                    NavigationStack { SettingsView() }.tag(3)
+                }.toolbar(.hidden, for: .tabBar)
+                    .safeAreaInset(edge: .bottom, spacing: 0) {
+                        if model.tab != 0 || model.selected == nil {
+                            PocketHomeDock(selection: $model.tab) {
+                                previousHomeTab = model.tab
+                                model.tab = 2
+                            }
+                        }
                     }
-                    Tab("灵感", systemImage: "lightbulb", value: 1) { NavigationStack { StashHomeView() } }
-                    Tab("助理", systemImage: "bubble.left.and.text.bubble.right", value: 2) { NavigationStack { AssistantView() } }
-                    Tab("设置", systemImage: "slider.horizontal.3", value: 3) { NavigationStack { SettingsView() } }
-                }
+                    .fullScreenCover(isPresented: Binding(get: { model.tab == 2 }, set: { if !$0 { model.tab = previousHomeTab } })) {
+                        NavigationStack { AssistantView() }.pocketScreen()
+                    }
             }
         }.pocketScreen()
             .alert("暂时无法完成", isPresented: Binding(get: { model.error != nil }, set: { if !$0 { model.error = nil } })) { Button("好") { model.error = nil } } message: { Text(model.error ?? "") }

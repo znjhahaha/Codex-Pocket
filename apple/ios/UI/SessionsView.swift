@@ -9,68 +9,115 @@ struct SessionsView: View {
     @State private var pairing = false
     @State private var creation = false
     @State private var opening: String?
+    @State private var searching = false
+    private var motion = PocketMotionPolicy()
+    @Namespace private var projectPill
     var shown: [Chat] { model.chats.filter { !$0.subagent && (project.isEmpty || $0.project == project) }.sorted { model.pinned.contains($0.id) && !model.pinned.contains($1.id) } }
     var body: some View {
-        List {
+        ScrollView {
+          LazyVStack(alignment: .leading, spacing: 0) {
             if model.computer == nil {
                 VStack(alignment: .leading, spacing: 18) {
                     PocketMark(size: 72).padding(.top, 30)
                     PocketEmpty(icon: "iphone.and.arrow.forward", title: "把电脑上的事，带在身边", detail: "接着聊、看进展，或把一个念头交给助理。连接你的 Windows、Mac 或 Linux SSH 主机就能开始。")
                     Button("连接电脑") { pairing = true }.buttonStyle(PocketButtonStyle(primary: true)).accessibilityIdentifier("pair-computer")
-                }.listRowBackground(Color.clear).listRowSeparator(.hidden)
+                }.padding(20)
             } else {
-                Section {
-                    HStack {
-                        Menu {
-                            ForEach(model.computers) { computer in Button(computer.name) { model.run("switch-computer") { try await model.chooseComputer(computer) } } }
-                            Divider(); Button("连接另一台电脑", systemImage: "plus") { pairing = true }
-                        } label: { Label(model.computer?.name ?? "电脑", systemImage: "desktopcomputer").font(.subheadline.weight(.medium)) }
-                        Spacer()
-                        TimelineView(.periodic(from: .now, by: 1)) { _ in
-                            if let label = model.offlineLabel { Text(label).font(.footnote).foregroundStyle(.secondary) }
-                            else if !model.online { QuietWorking() }
-                        }
-                    }.buttonStyle(.borderless)
+                VStack(alignment: .leading, spacing: 10) {
+                    if searching {
+                        HStack {
+                            TextField("搜索对话", text: $search).textFieldStyle(PocketTextFieldStyle())
+                            Menu { Toggle("已归档", isOn: $archived) } label: {
+                                Image(pocket: "line.3.horizontal.decrease").resizable().scaledToFit().frame(width: 21, height: 21).frame(width: 48, height: 48)
+                            }.accessibilityLabel("筛选对话")
+                        }.padding(.horizontal, 20)
+                    }
                     let projects = Array(Set(model.chats.map(\.project).filter { !$0.isEmpty })).sorted()
                     if !projects.isEmpty {
-                        Picker("项目", selection: $project) {
-                            Text("全部项目").tag("")
-                            ForEach(projects, id: \.self) { item in Text(URL(fileURLWithPath: item).lastPathComponent).tag(item) }
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 6) {
+                                projectChip("", title: "全部项目")
+                                ForEach(projects, id: \.self) { item in projectChip(item, title: URL(fileURLWithPath: item).lastPathComponent) }
+                            }.padding(.horizontal, 20).padding(.vertical, 10)
                         }
                     }
                 }
-                Section {
+                HStack(spacing: 22) {
+                    ForEach([false, true], id: \.self) { value in
+                        Button { archived = value } label: {
+                            VStack(spacing: 10) {
+                                Text(value ? "已归档" : "最近聊天").font(PFont.label)
+                                    .foregroundStyle(archived == value ? PColor.ink : PColor.muted)
+                                Capsule().fill(archived == value ? PColor.ink : Color.clear).frame(width: 24, height: 2)
+                            }
+                        }.buttonStyle(.plain).accessibilityAddTraits(archived == value ? [.isSelected] : [])
+                    }
+                    Spacer()
+                    Text("\(shown.count) 个").font(PFont.labelSmall).foregroundStyle(PColor.muted)
+                }.padding(.horizontal, 22).padding(.top, 14).padding(.bottom, 16)
+                if !shown.isEmpty {
+                    HStack(spacing: 8) {
+                        Text(archived ? "已归档" : "最近").font(PFont.label).foregroundStyle(PColor.muted)
+                        Text("\(shown.count)").font(PFont.labelSmall).foregroundStyle(PColor.inkFaint)
+                    }.padding(.horizontal, 22).padding(.bottom, 8)
+                }
+                Group {
                     if shown.isEmpty { PocketEmpty(icon: "bubble.left", title: search.isEmpty ? "从一个新对话开始" : "没有找到对话", detail: search.isEmpty ? "电脑上已有的对话会出现在这里。" : "换个词，或看看已归档的对话。") }
                     ForEach(shown) { chat in
                         Button {
                             opening = chat.id
                             model.run("open-chat") { defer { opening = nil }; try await model.open(chat) }
                         } label: {
-                            VStack(alignment: .leading, spacing: 8) {
-                                HStack(alignment: .firstTextBaseline) { Text(chat.title).font(.headline).foregroundStyle(PColor.ink); Spacer(); if opening == chat.id { QuietWorking() } }
-                                if !chat.preview.isEmpty { Text(chat.preview).font(.subheadline).foregroundStyle(PColor.muted).lineLimit(2).multilineTextAlignment(.leading) }
-                                if !chat.cwd.isEmpty { Text(URL(fileURLWithPath: chat.cwd).lastPathComponent).font(.caption).foregroundStyle(PColor.muted) }
-                            }.padding(.vertical, 7).frame(maxWidth: .infinity, alignment: .leading)
+                            VStack(alignment: .leading, spacing: 3) {
+                                HStack(spacing: 6) {
+                                    if model.pinned.contains(chat.id) { Image(pocket: "pin").resizable().frame(width: 14, height: 14).foregroundStyle(PColor.muted) }
+                                    Text(chat.title).font(PFont.body.weight(.medium)).foregroundStyle(PColor.ink).lineLimit(1)
+                                    Spacer(); if opening == chat.id { QuietWorking() }
+                                }
+                                if !chat.preview.isEmpty { Text(chat.preview).font(PFont.body).foregroundStyle(PColor.muted).lineLimit(1) }
+                            }.frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                                .padding(.horizontal, 12).padding(.vertical, 10).contentShape(RoundedRectangle(cornerRadius: 16))
                         }
+                            .buttonStyle(.plain).padding(.horizontal, 10)
                             .contextMenu { Button(model.pinned.contains(chat.id) ? "取消置顶" : "置顶", systemImage: "pin") { model.run { try await model.togglePin(chat) } } }
                     }
                     if !model.nextChats.isNull { Button("更多对话") { model.run("more-chats") { try await model.loadChats(more: true) } }.buttonStyle(PocketButtonStyle()) }
                 }
             }
-        }.listStyle(.insetGrouped).navigationTitle("对话")
-            .searchable(text: $search, prompt: "搜索对话")
+          }.padding(.bottom, 16)
+        }.pocketScreen()
+            .pocketHeader(back: false) {
+                Menu {
+                    ForEach(model.computers) { computer in Button(computer.name) { model.run("switch-computer") { try await model.chooseComputer(computer) } } }
+                    Divider(); Button("连接另一台电脑", systemImage: "plus") { pairing = true }
+                } label: {
+                    HStack(spacing: 8) {
+                        Text("Codex").font(PFont.titleLarge).foregroundStyle(PColor.ink)
+                        Circle().fill(model.online ? PColor.positive : PColor.inkFaint).frame(width: 6, height: 6)
+                        Text(model.computer?.name ?? "选择电脑").font(PFont.bodySmall).foregroundStyle(PColor.muted).lineLimit(1)
+                        Spacer(minLength: 0)
+                        Image(pocket: "chevron.down").resizable().scaledToFit().frame(width: 14, height: 14).foregroundStyle(PColor.muted)
+                    }.padding(.horizontal, 16).frame(minHeight: 48).pocketGlass(in: Capsule(), clear: true)
+                }.accessibilityIdentifier("home-host")
+            } trailing: {
+                PocketIconButton(icon: searching ? "xmark" : "magnifyingglass", label: "搜索对话") { searching.toggle() }
+                PocketIconButton(icon: "pencil", label: "新对话", solid: true) { creation = true }.disabled(!model.online)
+            }
             .task(id: search) { do { try await Task.sleep(for: .milliseconds(300)); if model.online { try await model.loadChats(search: search, archived: archived) } } catch {} }
             .refreshable { do { if model.online { try await model.loadChats(search: search, archived: archived) } else { model.startConnection() } } catch { model.error = PocketModel.friendly(error) } }
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) { Menu { Toggle("已归档", isOn: $archived) } label: { Image(systemName: "line.3.horizontal.decrease") }.accessibilityLabel("筛选对话") }
-                ToolbarItem(placement: .topBarTrailing) { Button { creation = true } label: { Image(systemName: "square.and.pencil") }.disabled(!model.online).accessibilityLabel("新对话") }
-            }
             .onChange(of: archived) { _, value in model.run("filter") { try await model.loadChats(search: search, archived: value) } }
             .sheet(isPresented: $pairing) { NavigationStack { PairingView() } }
-            .sheet(isPresented: $creation) { NavigationStack { CreateConversationView() } }
+            .navigationDestination(isPresented: $creation) { CreateConversationView() }
             .navigationDestination(isPresented: Binding(get: { model.selected != nil }, set: { if !$0 { Task { await model.closeChat() } } })) {
                 ConversationView().id(model.selected?.id)
             }
+    }
+    private func projectChip(_ value: String, title: String) -> some View {
+        Button { withAnimation(motion.animation(PocketMotion.follow)) { project = value } } label: {
+            Text(title).font(PFont.labelSmall).foregroundStyle(project == value ? PColor.ink : PColor.muted)
+                .padding(.horizontal, 14).padding(.vertical, 8)
+                .background { if project == value { Capsule().fill(PColor.fillStrong).matchedGeometryEffect(id: "project", in: projectPill) } }
+        }.buttonStyle(.plain)
     }
 }
 
@@ -89,7 +136,7 @@ struct CreateConversationView: View {
     var body: some View {
         PocketForm {
             PSection("运行端") {
-                ForEach(available) { item in Button { runtime = item.id } label: { HStack { PRow(title: item.label, subtitle: item.id, icon: "desktopcomputer", chevron: false); if runtime == item.id { Image(systemName: "checkmark").padding(.trailing, 16) } } } }
+                ForEach(available) { item in Button { runtime = item.id } label: { HStack { PRow(title: item.label, subtitle: item.id, icon: "desktopcomputer", chevron: false); if runtime == item.id { Image(pocket: "checkmark").padding(.trailing, 16) } } } }
                 if available.isEmpty {
                     Text("电脑尚未启动运行端。").padding()
                     Picker("会话方式", selection: $mode) { if !model.capabilities.contains("runtime.desktop.unavailable") { Text("跟随桌面").tag("desktop") }; Text("独立 CLI").tag("cli") }
@@ -115,8 +162,7 @@ struct CreateConversationView: View {
                 guard let target = available.first(where: { $0.id == runtime }) else { return }
                 try await model.createChat(runtime: target, cwd: cwd, project: project, register: register, makeDirectory: register && makeDirectory); dismiss()
             } }.buttonStyle(PocketButtonStyle(primary: true)).disabled(runtime.isEmpty || (register && cwd.isEmpty) || model.busy.contains("create-chat"))
-        }.navigationTitle("新对话").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } } }
+        }.pocketNavigation(title: "新对话")
             .task { runtime = available.first?.id ?? "" }
             .task(id: runtime) {
                 projects = []; project = nil; register = false; makeDirectory = false

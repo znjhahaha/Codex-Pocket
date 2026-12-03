@@ -37,7 +37,7 @@ final class ReadingPositionUITests: XCTestCase {
         openFromDirectory(app)
         let middle = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "阅读位置 20")).firstMatch
         expectVisible(middle)
-        app.navigationBars.buttons.element(boundBy: 0).tap()
+        app.buttons["pocket-back"].firstMatch.tap()
         let chat = app.staticTexts["让灵感收件箱更顺手"].firstMatch
         XCTAssertTrue(chat.waitForExistence(timeout: 5)); chat.tap()
         expectVisible(middle)
@@ -52,7 +52,7 @@ final class ReadingPositionUITests: XCTestCase {
         XCTAssertTrue(latest.waitForExistence(timeout: 5)); latest.tap()
         let tail = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "阅读位置 59")).firstMatch
         expectVisible(tail)
-        app.navigationBars.buttons.element(boundBy: 0).tap(); chat.tap()
+        app.buttons["pocket-back"].firstMatch.tap(); chat.tap()
         expectVisible(tail)
         app.terminate()
         openFromDirectory(app)

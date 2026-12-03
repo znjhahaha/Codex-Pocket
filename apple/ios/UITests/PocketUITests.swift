@@ -7,7 +7,8 @@ final class PocketUITests: XCTestCase {
         app.launch()
         if ["chat", "approval", "markdown", "child"].contains(screen) {
             XCTAssertTrue(app.textViews["conversation-composer"].waitForExistence(timeout: 10))
-        } else { XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 10)) }
+        } else if screen == "assistant" { XCTAssertTrue(app.textViews["assistant-composer"].waitForExistence(timeout: 10)) }
+        else { XCTAssertTrue(app.buttons["home-tab-chats"].waitForExistence(timeout: 10)) }
         return app
     }
     private func capture(_ name: String, app: XCUIApplication) {
@@ -25,7 +26,7 @@ final class PocketUITests: XCTestCase {
     func testConversationCodeAndInlineControls() {
         let app = launch("chat")
         XCTAssertTrue(app.textViews["conversation-composer"].waitForExistence(timeout: 5))
-        XCTAssertFalse(app.tabBars.firstMatch.isHittable)
+        XCTAssertFalse(app.buttons["home-tab-chats"].isHittable)
         capture("03-conversation", app: app)
         app.swipeUp()
         capture("04-conversation-code", app: app)
@@ -52,7 +53,7 @@ final class PocketUITests: XCTestCase {
         XCTAssertTrue(app.textViews["assistant-composer"].waitForExistence(timeout: 5))
         capture("08-assistant", app: app)
         app.buttons["assistant-title-menu"].tap()
-        XCTAssertTrue(app.staticTexts["工作与计划"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["工作对话"].waitForExistence(timeout: 5))
         capture("09-assistant-overview", app: app)
     }
     func testSettingsScreenshot() {
@@ -77,28 +78,28 @@ final class PocketUITests: XCTestCase {
         app.staticTexts["Ada"].tap()
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "子任务保留了原始结果")).firstMatch.waitForExistence(timeout: 5))
         XCTAssertFalse(composer.isHittable)
-        XCTAssertFalse(app.tabBars.firstMatch.isHittable)
+        XCTAssertFalse(app.buttons["home-tab-chats"].isHittable)
         capture("15-child-reader", app: app)
-        app.navigationBars.buttons.element(boundBy: 0).tap()
-        app.navigationBars.buttons.element(boundBy: 0).tap()
+        app.buttons["pocket-back"].firstMatch.tap()
+        app.buttons["pocket-back"].firstMatch.tap()
         XCTAssertTrue(composer.waitForExistence(timeout: 5))
         XCTAssertEqual(composer.value as? String, "Keep my draft")
-        XCTAssertFalse(app.tabBars.firstMatch.isHittable)
-        app.navigationBars.buttons.element(boundBy: 0).tap()
-        XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 5))
-        XCTAssertTrue(app.tabBars.firstMatch.isHittable)
+        XCTAssertFalse(app.buttons["home-tab-chats"].isHittable)
+        app.buttons["pocket-back"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["home-tab-chats"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["home-tab-chats"].isHittable)
     }
     func testTutorialScenesAndCompletion() {
         let app = launch("settings")
         let entry = app.staticTexts["使用教程"]
         for _ in 0..<6 { if entry.isHittable { break }; app.swipeUp() }
         XCTAssertTrue(entry.isHittable); entry.tap()
-        XCTAssertTrue(app.staticTexts["把电脑带在身边"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["把 Codex 装进口袋"].waitForExistence(timeout: 5))
         capture("13-tutorial-pairing", app: app)
-        for _ in 0..<6 { app.buttons["继续"].tap() }
+        for _ in 0..<9 { app.buttons["tutorial-next"].tap() }
         XCTAssertTrue(app.buttons["开始使用"].waitForExistence(timeout: 5))
         capture("14-tutorial-capture", app: app)
         app.buttons["开始使用"].tap()
-        XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["home-tab-chats"].waitForExistence(timeout: 5))
     }
 }

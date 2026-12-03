@@ -26,59 +26,54 @@ struct ConversationPermissionsView: View {
     private var identity: String { "\(context?.key.encoded ?? ""):\(context?.runtime ?? ""):\(context?.selection ?? 0):\(context?.generation ?? 0):\(model.online)" }
 
     var body: some View {
-        Form {
-            Section {
+        PocketForm {
+            PSection {
+              VStack(alignment: .leading, spacing: 10) {
                 LabeledContent("当前权限", value: current?.permissions.label ?? "尚未读取")
                     .accessibilityElement(children: .combine)
                     .accessibilityValue(current?.permissions.label ?? "尚未读取")
                     .accessibilityIdentifier("permission-current")
                 if saving { ProgressView("等待电脑确认").accessibilityIdentifier("permission-updating") }
                 else if loading { ProgressView("正在读取会话权限") }
-                if let notice = current?.permissions.notice { Text(notice).foregroundStyle(.secondary).accessibilityIdentifier("permission-status") }
+                if let notice = current?.permissions.notice { Text(notice).foregroundStyle(PColor.muted).accessibilityIdentifier("permission-status") }
                 if let notice = current?.controlNotice, notice != current?.permissions.notice {
-                    Text(notice).foregroundStyle(.secondary).accessibilityIdentifier("permission-needs-desktop")
+                    Text(notice).foregroundStyle(PColor.muted).accessibilityIdentifier("permission-needs-desktop")
                 }
-                if !model.online { Text("连接电脑后可读取和选择权限。").foregroundStyle(.secondary) }
-                if unresolved { Text("上次更改的结果尚未确认，正在等待电脑；可以重新读取当前权限。").foregroundStyle(.secondary).accessibilityIdentifier("permission-uncertain") }
-                if let feedback { Text(feedback).foregroundStyle(.secondary).accessibilityIdentifier("permission-feedback") }
+                if !model.online { Text("连接电脑后可读取和选择权限。").foregroundStyle(PColor.muted) }
+                if unresolved { Text("上次更改的结果尚未确认，正在等待电脑；可以重新读取当前权限。").foregroundStyle(PColor.muted).accessibilityIdentifier("permission-uncertain") }
+                if let feedback { Text(feedback).foregroundStyle(PColor.muted).accessibilityIdentifier("permission-feedback") }
+              }.padding(12)
             }
             if let snapshot = current?.permissions, !snapshot.presets.isEmpty {
-                Section {
-                    Picker("选择权限", selection: Binding<String?>(get: { snapshot.currentPresetID }, set: { id in
-                        if let id { choose(id, snapshot: snapshot) }
-                    })) {
+                PSection("会话权限") {
+                    VStack(alignment: .leading, spacing: 0) {
                         // An unlisted custom state remains visible without inventing a selectable preset.
                         if !snapshot.presets.contains(where: { $0.id == snapshot.currentPresetID }) {
-                            Text(snapshot.label).tag(snapshot.currentPresetID).disabled(true)
+                            PRow(title: snapshot.label, chevron: false).foregroundStyle(PColor.muted)
                         }
                         ForEach(snapshot.presets) { preset in
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(preset.label)
-                                if !preset.description.isEmpty { Text(preset.description).font(.footnote).foregroundStyle(.secondary) }
-                                if !preset.enabled {
-                                    Text(preset.reason ?? "当前运行端不允许此权限").font(.footnote).foregroundStyle(.secondary)
-                                }
-                            }
-                            .tag(Optional(preset.id))
+                            Button { choose(preset.id, snapshot: snapshot) } label: {
+                                PRow(title: preset.label,
+                                     subtitle: preset.enabled ? preset.description : [preset.description, preset.reason ?? "当前运行端不允许此权限"].filter { !$0.isEmpty }.joined(separator: "\n"),
+                                     icon: preset.id == snapshot.currentPresetID ? "checkmark.circle" : "circle", chevron: false)
+                            }.accessibilityAddTraits(preset.id == snapshot.currentPresetID ? [.isSelected] : [])
                             .disabled(!preset.enabled)
                             .accessibilityIdentifier("permission-preset:" + preset.id)
                         }
                     }
-                    .pickerStyle(.inline)
                     .disabled(!canChoose)
                     .accessibilityIdentifier("permission-picker")
-                } header: { Text("会话权限") } footer: {
                     Text(model.timeline.activeTurn == nil ? "仅影响当前会话。" : "后续回合生效，当前审批保持不变。")
+                        .font(PFont.bodySmall).foregroundStyle(PColor.muted).padding(12)
                 }
             }
-            Section {
+            PSection {
                 Button("重新读取", systemImage: "arrow.clockwise") { Task { await reload() } }
                     .disabled(loading || saving || !model.online || context == nil)
                     .accessibilityIdentifier("permission-refresh")
             }
         }
-        .navigationTitle("会话权限")
-        .navigationBarTitleDisplayMode(.inline)
+        .pocketNavigation(title: "会话权限")
         .accessibilityIdentifier("conversation-permissions")
         .alert("授予完全访问权限？", isPresented: Binding(get: { fullAccess != nil }, set: { if !$0 { fullAccess = nil } }), presenting: fullAccess) { snapshot in
             Button("授予完全访问权限", role: .destructive) {

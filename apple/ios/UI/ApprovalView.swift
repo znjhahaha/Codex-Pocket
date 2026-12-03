@@ -11,22 +11,22 @@ struct ApprovalView: View {
     var body: some View {
         PSection {
             VStack(alignment: .leading, spacing: 14) {
-                Label(command ? "需要你的允许" : question ? "想请你补充一点信息" : "请在电脑上处理这项请求", systemImage: command ? "checkmark.shield" : "questionmark.bubble").font(.headline)
+                PocketLabel(command ? "需要你的允许" : question ? "想请你补充一点信息" : "请在电脑上处理这项请求", icon: command ? "checkmark.shield" : "bubble.left").font(PFont.title)
                 if command {
                     if !approval.params["reason"].string.isEmpty { Text(approval.params["reason"].string) }
                     if !approval.params["command"].string.isEmpty { CodeBlock(text: approval.params["command"].string, language: "shell") }
                     ForEach(approval.params["changes"].array, id: \.["path"]) { change in Text(change["path"].string).font(.system(.footnote, design: .monospaced)) }
-                    if !approval.params["cwd"].string.isEmpty { Text(approval.params["cwd"].string).font(.caption).foregroundStyle(PColor.muted) }
+                    if !approval.params["cwd"].string.isEmpty { Text(approval.params["cwd"].string).font(PFont.caption).foregroundStyle(PColor.muted) }
                     ViewThatFits(in: .horizontal) { decisions; VStack(alignment: .leading, spacing: 8) { decision("accept", "允许一次"); decision("acceptForSession", "本会话允许"); decision("decline", "拒绝"); decision("cancel", "取消任务") } }
                 } else if question {
                     ForEach(approval.params["questions"].array, id: \.["id"]) { q in
                         VStack(alignment: .leading, spacing: 9) {
-                            Text(q["question"].optionalString ?? q["header"].string).font(.body.weight(.medium))
+                            Text(q["question"].optionalString ?? q["header"].string).font(PFont.body.weight(.medium))
                             ForEach(q["options"].array, id: \.["label"]) { option in
                                 Button { answers[q["id"].string] = option["label"].string } label: { PRow(title: option["label"].string, subtitle: option["description"].optionalString, icon: answers[q["id"].string] == option["label"].string ? "checkmark.circle.fill" : "circle", chevron: false) }.background(PColor.sunken, in: RoundedRectangle(cornerRadius: 12))
                             }
-                            if q["isSecret"].bool { SecureField("输入回答", text: answer(q["id"].string)).textFieldStyle(.roundedBorder) }
-                            else { TextField("填写回答或补充说明", text: answer(q["id"].string), axis: .vertical).textFieldStyle(.roundedBorder) }
+                            if q["isSecret"].bool { SecureField("输入回答", text: answer(q["id"].string)).textFieldStyle(PocketTextFieldStyle()) }
+                            else { TextField("填写回答或补充说明", text: answer(q["id"].string), axis: .vertical).textFieldStyle(PocketTextFieldStyle()) }
                         }
                     }
                     Button("提交回答") {
@@ -34,7 +34,7 @@ struct ApprovalView: View {
                         model.run("approval:" + approval.id) { try await model.respond(approval, response: ["answers": .object(values)]) }
                     }.buttonStyle(PocketButtonStyle(primary: true)).disabled(!enabled || approval.params["questions"].array.contains { (answers[$0["id"].string] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
                 }
-                if approval.deliveryPending { Label("回答已送出，等待确认", systemImage: "clock").font(.footnote).foregroundStyle(PColor.muted) }
+                if approval.deliveryPending { PocketLabel("回答已送出，等待确认", icon: "clock").font(PFont.bodySmall).foregroundStyle(PColor.muted) }
             }.padding(16)
         }
     }
@@ -57,14 +57,14 @@ struct SubagentsView: View {
         return ChildRoster.chats(parent: root, timeline: observed ?? model.timeline, directory: model.chats)
     }
     var body: some View {
-        List {
+        PocketForm {
             if children.isEmpty { PocketEmpty(icon: "person.2", title: "子任务会在这里出现", detail: "这段对话派出的任务，可在这里查看原始进展。") }
             ForEach(children) { child in
                 NavigationLink { SubagentReader(chat: child) } label: {
-                    Label { VStack(alignment: .leading, spacing: 4) { Text(child.title); if !child.preview.isEmpty { Text(child.preview).font(.subheadline).foregroundStyle(.secondary).lineLimit(2) } } } icon: { Image(systemName: "person") }
+                    Label { VStack(alignment: .leading, spacing: 4) { Text(child.title); if !child.preview.isEmpty { Text(child.preview).font(PFont.bodySmall).foregroundStyle(PColor.muted).lineLimit(2) } } } icon: { Image(pocket: "person") }
                 }
             }
-        }.navigationTitle("子任务")
+        }.pocketNavigation(title: "子任务")
     }
 }
 
@@ -78,18 +78,18 @@ struct WorkspaceView: View {
     var body: some View {
         Group {
             if directory {
-                List {
-                    if let failure { Text(failure).foregroundStyle(.secondary) }
+                PocketForm {
+                    if let failure { Text(failure).foregroundStyle(PColor.muted) }
                     ForEach(entries, id: \.["path"]) { entry in
                         NavigationLink { WorkspaceView(path: entry["path"].string, directory: entry["kind"].string == "directory") } label: {
-                            Label(entry["name"].optionalString ?? URL(fileURLWithPath: entry["path"].string).lastPathComponent, systemImage: entry["kind"].string == "directory" ? "folder" : "doc.text")
+                            PRow(title: entry["name"].optionalString ?? URL(fileURLWithPath: entry["path"].string).lastPathComponent, icon: entry["kind"].string == "directory" ? "folder" : "doc.text")
                         }
                     }
                 }
             } else {
-                PocketPage { if let content { MarkdownView(text: content) }; if let failure { Text(failure).foregroundStyle(.secondary) } }
+                PocketPage { if let content { MarkdownView(text: content) }; if let failure { Text(failure).foregroundStyle(PColor.muted) } }
             }
-        }.navigationTitle(path.isEmpty ? "项目文件" : URL(fileURLWithPath: path).lastPathComponent)
+        }.pocketNavigation(title: path.isEmpty ? "项目文件" : URL(fileURLWithPath: path).lastPathComponent)
             .task { await load() }
     }
     private func load() async {

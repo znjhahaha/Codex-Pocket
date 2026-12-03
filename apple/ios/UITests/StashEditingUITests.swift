@@ -29,7 +29,7 @@ final class StashEditingUITests: XCTestCase {
     private func reopenAndCheck(_ title: String, markdown: String, app: XCUIApplication) {
         // Pop the editor so its local body/focus state is discarded. The inbox is
         // refreshed from PocketStore by saveNote; reopening must show that value.
-        app.navigationBars.buttons.element(boundBy: 0).tap()
+        app.buttons["pocket-back"].firstMatch.tap()
         let saved = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", title.trimmingCharacters(in: .whitespaces))).firstMatch
         XCTAssertTrue(saved.waitForExistence(timeout: 5)); saved.tap()
         app.buttons["灵感工具"].tap(); app.buttons["编辑 Markdown"].tap()
@@ -89,11 +89,13 @@ final class StashEditingUITests: XCTestCase {
         expect(words, value: "See [[周末去看展]] ")
         let link = app.buttons["stash-linked-note-2"]
         XCTAssertTrue(link.waitForExistence(timeout: 5)); link.tap()
-        XCTAssertTrue(app.navigationBars["周末去看展"].waitForExistence(timeout: 5))
+        let heading = app.descendants(matching: .any).matching(identifier: "pocket-navigation-title").firstMatch
+        XCTAssertTrue(heading.waitForExistence(timeout: 5))
+        XCTAssertEqual(heading.label, "周末去看展")
         expect(app.textViews["stash-editor-prose:0"], value: "周末去看展\n带上相机，记下喜欢的构图。\n#生活")
         let destination = XCTAttachment(screenshot: app.screenshot())
         destination.name = "stash-link-destination"; destination.lifetime = .keepAlways; add(destination)
-        app.navigationBars.buttons.element(boundBy: 0).tap()
+        app.buttons["pocket-back"].firstMatch.tap()
         expect(words, value: "See [[周末去看展]] ")
     }
 

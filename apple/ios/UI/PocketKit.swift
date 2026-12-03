@@ -5,35 +5,35 @@ enum PColor {
     static func adaptive(_ light: UInt32, _ dark: UInt32) -> Color {
         Color(uiColor: UIColor { trait in UIColor(rgb: trait.userInterfaceStyle == .dark ? dark : light) })
     }
-    static let background = adaptive(0xFAFAFA, 0x19191B)
+    static let bg = adaptive(0xFAFAFA, 0x19191B)
+    static let background = bg
     static let surface = adaptive(0xFFFFFF, 0x242426)
     static let sunken = adaptive(0xF6F6F6, 0x252527)
     static let fill = adaptive(0xF0F0F0, 0x303033)
+    static let fillStrong = adaptive(0xEAEAEA, 0x37373A)
+    static let fillStrongest = adaptive(0xE2E2E4, 0x404044)
     static let ink = adaptive(0x242426, 0xEEEEF0)
-    static let muted = adaptive(0x67676C, 0xACACB3)
+    static let inkMuted = adaptive(0x67676C, 0xACACB3)
+    static let inkFaint = adaptive(0x8A8A90, 0x84848C)
+    static let muted = inkMuted
+    static let faint = inkFaint
     static let line = adaptive(0xE3E3E5, 0x39393D)
+    static let solid = adaptive(0x242426, 0xF0F0F2)
+    static let onSolid = adaptive(0xFFFFFF, 0x242426)
     static let accent = adaptive(0x70568D, 0xC5AAE0)
     static let accentSoft = adaptive(0xEDE8F5, 0x393044)
+    static let onAccentSoft = adaptive(0x5C477E, 0xD4BCEB)
     static let positive = adaptive(0x1F7A47, 0x7FD6A2)
+    static let positiveSoft = adaptive(0xE3F3E9, 0x233A2D)
     static let danger = adaptive(0xB3261E, 0xF2B8B5)
+    static let onDanger = adaptive(0xFFFFFF, 0x601410)
+    static let dangerSoft = adaptive(0xF9DEDC, 0x8C1D18)
+    static let onDangerSoft = adaptive(0x8C1D18, 0xF9DEDC)
     static let warning = adaptive(0x96600A, 0xEFC06A)
+    static let warningSoft = adaptive(0xFBF0DC, 0x3D3220)
 }
 extension UIColor {
     convenience init(rgb: UInt32) { self.init(red: CGFloat((rgb >> 16) & 255) / 255, green: CGFloat((rgb >> 8) & 255) / 255, blue: CGFloat(rgb & 255) / 255, alpha: 1) }
-}
-
-struct PocketButtonStyle: PrimitiveButtonStyle {
-    var primary = false
-    init(primary: Bool = false) { self.primary = primary }
-    @ViewBuilder func makeBody(configuration: Configuration) -> some View {
-        if #available(iOS 26.0, *) {
-            if primary { Button(configuration).buttonStyle(.glassProminent).controlSize(.large) }
-            else { Button(configuration).buttonStyle(.glass).controlSize(.large) }
-        } else {
-            if primary { Button(configuration).buttonStyle(.borderedProminent).controlSize(.large) }
-            else { Button(configuration).buttonStyle(.bordered).controlSize(.large) }
-        }
-    }
 }
 
 private struct PocketFormKey: EnvironmentKey { static let defaultValue = false }
@@ -45,21 +45,35 @@ extension EnvironmentValues {
 }
 struct PocketForm<Content: View>: View {
     @ViewBuilder var content: Content
-    var body: some View { Form { content }.environment(\.pocketForm, true) }
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) { content }
+                .padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 24)
+                .frame(maxWidth: 760)
+                .frame(maxWidth: .infinity, alignment: .top)
+        }
+        .environment(\.pocketForm, true)
+        .scrollDismissesKeyboard(.interactively)
+        .pocketScreen()
+    }
 }
 
 struct PSection<Content: View>: View {
     var title: String?
     @ViewBuilder var content: Content
-    @Environment(\.pocketForm) private var inForm
     init(_ title: String? = nil, @ViewBuilder content: () -> Content) { self.title = title; self.content = content() }
-    @ViewBuilder var body: some View {
-        if inForm {
-            Section { content } header: { if let title { Text(title) } }
-        } else {
-            GroupBox {
-                VStack(alignment: .leading, spacing: 0) { content }.frame(maxWidth: .infinity, alignment: .leading)
-            } label: { if let title { Text(title) } }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let title {
+                Text(title).pocketText(PType.titleSmall).foregroundStyle(PColor.ink)
+                    .padding(.horizontal, 4).accessibilityAddTraits(.isHeader)
+            }
+            VStack(alignment: .leading, spacing: 0) { content }
+                .padding(6).frame(maxWidth: .infinity, alignment: .leading)
+                .pocketPanel()
+                .buttonStyle(PocketRowButtonStyle())
+                .toggleStyle(PocketToggleStyle())
+                .textFieldStyle(PocketTextFieldStyle())
         }
     }
 }
@@ -68,26 +82,58 @@ struct PRow: View {
     var subtitle: String? = nil
     var icon: String? = nil
     var chevron = true
-    @Environment(\.pocketForm) private var inForm
+    @Environment(\.isEnabled) private var enabled
     var body: some View {
         HStack(spacing: 12) {
-            if let icon { Image(systemName: icon).font(.body).foregroundStyle(.secondary).frame(width: 22).accessibilityHidden(true) }
-            VStack(alignment: .leading, spacing: 4) { Text(title).foregroundStyle(PColor.ink); if let subtitle, !subtitle.isEmpty { Text(subtitle).font(.footnote).foregroundStyle(PColor.muted).lineLimit(2) } }
+            if let icon {
+                Image(pocket: icon).resizable().scaledToFit().frame(width: 19, height: 19)
+                    .accessibilityHidden(true)
+            }
+            VStack(alignment: .leading, spacing: 0) {
+                Text(title).pocketText(PType.body).lineLimit(1)
+                if let subtitle, !subtitle.isEmpty {
+                    Text(subtitle).pocketText(PType.caption).foregroundStyle(PColor.inkMuted)
+                        .lineLimit(enabled ? 2 : nil).fixedSize(horizontal: false, vertical: true)
+                }
+            }
             Spacer(minLength: 4)
-            if chevron { Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary).accessibilityHidden(true) }
-        }.padding(inForm ? 0 : 12).frame(minHeight: inForm ? 32 : 44).contentShape(Rectangle())
+            if chevron {
+                Image(pocket: "ChevronRight").resizable().scaledToFit().frame(width: 17, height: 17)
+                    .foregroundStyle(PColor.inkMuted).accessibilityHidden(true)
+            }
+        }
+        .padding(.horizontal, 12).padding(.vertical, 8)
+        .frame(maxWidth: .infinity, minHeight: PSpace.touch, alignment: .leading)
+        .opacity(enabled ? 1 : 0.7)
+        .contentShape(RoundedRectangle(cornerRadius: PRadii.control, style: .circular))
     }
 }
 struct PocketPage<Content: View>: View {
     @ViewBuilder var content: Content
-    var body: some View { ScrollView { VStack(alignment: .leading, spacing: 22) { content }.padding(20).frame(maxWidth: 760) }.environment(\.pocketForm, false).background(PColor.background) }
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) { content }
+                .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 24)
+                .frame(maxWidth: 760)
+                .frame(maxWidth: .infinity, alignment: .top)
+        }
+        .environment(\.pocketForm, false)
+        .scrollDismissesKeyboard(.interactively)
+        .pocketScreen()
+    }
 }
 struct PocketEmpty: View {
     let icon: String
     let title: String
     let detail: String
     var body: some View {
-        ContentUnavailableView { Label(title, systemImage: icon) } description: { Text(detail) }
+        VStack(alignment: .leading, spacing: 12) {
+            Image(pocket: icon).resizable().scaledToFit().frame(width: 36, height: 36)
+                .foregroundStyle(PColor.accent).accessibilityHidden(true)
+            Text(title).pocketText(PType.titleLarge).accessibilityAddTraits(.isHeader)
+            Text(detail).pocketText(PType.body).foregroundStyle(PColor.inkMuted)
+                .fixedSize(horizontal: false, vertical: true)
+        }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 28)
     }
 }
 struct PocketMark: View {
@@ -134,8 +180,23 @@ struct AssistantFace: View {
 }
 struct QuietWorking: View {
     private var motion = PocketMotionPolicy()
-    var body: some View { if !motion.allowed { Image(systemName: "ellipsis").foregroundStyle(.secondary) } else { ProgressView().controlSize(.small) } }
+    var body: some View { if !motion.allowed { Image(pocket: "ellipsis").foregroundStyle(PColor.inkMuted) } else { ProgressView().controlSize(.small).tint(PColor.inkMuted) } }
 }
 extension View {
-    func pocketScreen() -> some View { self.background(PColor.background).tint(PColor.accent) }
+    func pocketScreen() -> some View {
+        background(PColor.background).foregroundStyle(PColor.ink).tint(PColor.accent)
+            .font(PFont.body)
+            .buttonStyle(PocketRowButtonStyle())
+            .toggleStyle(PocketToggleStyle())
+            .textFieldStyle(PocketTextFieldStyle())
+    }
+
+    /// Opaque Android reading surface; padding belongs to the content or PSection.
+    func pocketPanel() -> some View {
+        background(PColor.surface, in: RoundedRectangle(cornerRadius: PRadii.card, style: .circular))
+            .overlay(RoundedRectangle(cornerRadius: PRadii.card, style: .circular)
+                .strokeBorder(PColor.line.opacity(0.55), lineWidth: 1).allowsHitTesting(false))
+            .clipShape(RoundedRectangle(cornerRadius: PRadii.card, style: .circular))
+            .foregroundStyle(PColor.ink)
+    }
 }

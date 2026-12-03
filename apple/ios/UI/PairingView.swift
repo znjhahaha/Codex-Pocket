@@ -10,20 +10,20 @@ struct PairingView: View {
     @State private var text = ""
     @State private var scanner = false
     var body: some View {
-        Form {
-            Section {
-                HStack(spacing: 16) { PocketMark(size: 60); Text("在电脑上的 Pocket 管理页打开配对码。").foregroundStyle(.secondary) }.padding(.vertical, 8)
-                Button { scanner = true } label: { Label("扫描配对二维码", systemImage: "qrcode.viewfinder") }
-            } footer: { Text("账号和模型密钥留在电脑上。") }
-            Section("也可以粘贴配对码") {
+        PocketForm {
+            PSection {
+                HStack(spacing: 16) { PocketMark(size: 60); Text("在电脑上的 Pocket 管理页打开配对码。").foregroundStyle(PColor.muted) }.padding(.vertical, 8)
+                Button { scanner = true } label: { PRow(title: "扫描配对二维码", icon: "qrcode.viewfinder") }
+                Text("账号和模型密钥留在电脑上。").font(PFont.bodySmall).foregroundStyle(PColor.muted).padding(12)
+            }
+            PSection("也可以粘贴配对码") {
                 TextEditor(text: $text).frame(minHeight: 130).font(.system(.footnote, design: .monospaced)).textInputAutocapitalization(.never).autocorrectionDisabled().privacySensitive().accessibilityIdentifier("pairing-code")
                 Button(model.busy.contains("pair") ? "正在连接…" : "配对") { pair() }.disabled(text.isEmpty || model.busy.contains("pair"))
             }
-            Section {
-                NavigationLink { SSHPairingView() } label: { Label("Linux SSH 主机", systemImage: "terminal") }
+            PSection {
+                NavigationLink { SSHPairingView() } label: { PRow(title: "Linux SSH 主机", icon: "terminal") }
             }
-        }.navigationTitle("连接电脑").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } } }
+        }.pocketNavigation(title: "连接电脑")
             .sheet(isPresented: $scanner) { QRScanner { code in scanner = false; text = code; pair() } }
     }
     private func pair() { model.run("pair") { try await model.pair(text: text); text = ""; dismiss() } }
@@ -68,11 +68,11 @@ struct SSHPairingView: View {
                     SecureField("私钥口令（可选）", text: $passphrase)
                 } else { SecureField("密码", text: $password) }
             }
-            if let architecture { Text("主机架构 · \(architecture)").font(.footnote).foregroundStyle(PColor.muted) }
-            if !stage.isEmpty { HStack { QuietWorking(); Text(stage).font(.subheadline) } }
+            if let architecture { Text("主机架构 · \(architecture)").font(PFont.bodySmall).foregroundStyle(PColor.muted) }
+            if !stage.isEmpty { HStack { QuietWorking(); Text(stage).font(PFont.bodySmall) } }
             Button("准备并连接") { prepare() }.buttonStyle(PocketButtonStyle(primary: true)).disabled(!fingerprintConfirmed || username.isEmpty || (key ? pem.isEmpty : password.isEmpty) || model.busy.contains("ssh-prepare"))
-            Button(folder == nil ? "选择其他已签名运行包" : "已选择：\(folder!.lastPathComponent)") { importing = true }.font(.footnote)
-        }.navigationTitle("Linux SSH").navigationBarTitleDisplayMode(.inline)
+            Button(folder == nil ? "选择其他已签名运行包" : "已选择：\(folder!.lastPathComponent)") { importing = true }.font(PFont.bodySmall)
+        }.pocketNavigation(title: "Linux SSH")
             .onChange(of: host) { _, _ in fingerprint = nil; fingerprintConfirmed = false }
             .onChange(of: port) { _, _ in fingerprint = nil; fingerprintConfirmed = false }
             .fileImporter(isPresented: $importing, allowedContentTypes: [.folder]) { result in do { folder = try result.get() } catch { model.error = PocketModel.friendly(error) } }

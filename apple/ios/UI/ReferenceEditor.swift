@@ -11,7 +11,7 @@ struct ReferenceEditor: UIViewRepresentable {
     var onReferenceEdit: ((String, ReferenceTextEdit?) -> Void)?
     func makeUIView(context: Context) -> UITextView {
         let view = PocketComposerTextView(frame: .zero, textContainer: nil); view.delegate = context.coordinator
-        view.backgroundColor = .clear; view.font = .preferredFont(forTextStyle: .body)
+        view.backgroundColor = .clear; view.font = PFont.uiBody; view.textColor = UIColor(PColor.ink); view.tintColor = UIColor(PColor.accent)
         view.adjustsFontForContentSizeCategory = true; view.isScrollEnabled = true
         view.textContainerInset = UIEdgeInsets(top: 10, left: 6, bottom: 10, right: 6)
         view.accessibilityLabel = placeholder; view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -62,7 +62,8 @@ struct ReferenceEditor: UIViewRepresentable {
             guard view.markedTextRange == nil else { return }
             let value = view.text ?? "", full = NSRange(location: 0, length: (value as NSString).length)
             view.textStorage.beginEditing()
-            view.textStorage.addAttributes([.font: UIFont.preferredFont(forTextStyle: .body), .foregroundColor: UIColor(PColor.ink)], range: full)
+            view.textStorage.addAttributes(PFont.uiAttributes(PType.body, compatibleWith: view.traitCollection), range: full)
+            view.textStorage.addAttribute(.foregroundColor, value: UIColor(PColor.ink), range: full)
             view.textStorage.removeAttribute(.backgroundColor, range: full)
             if let regex = try? NSRegularExpression(pattern: #"\[Stash #\d{1,9}\]"#) {
                 for match in regex.matches(in: value, range: full) { view.textStorage.addAttributes([.backgroundColor: UIColor(PColor.accent).withAlphaComponent(0.12), .foregroundColor: UIColor(PColor.muted)], range: match.range) }

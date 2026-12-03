@@ -18,14 +18,16 @@ struct PocketActionMenu: UIViewRepresentable {
     func makeUIView(context: Context) -> UIButton {
         let button = UIButton(type: .system)
         button.showsMenuAsPrimaryAction = true
-        button.setImage(UIImage(systemName: "ellipsis"), for: .normal)
+        button.setImage(UIImage(named: "Pocket.MoreHoriz"), for: .normal)
         return button
     }
     func updateUIView(_ button: UIButton, context: Context) {
         button.accessibilityLabel = title; button.accessibilityIdentifier = identifier
         button.tintColor = UIColor(PColor.ink)
         button.menu = UIMenu(children: actions.map { action in
-            let image = UIImage(systemName: action.icon)
+            let image = PocketSymbols.drawnImage(for: action.icon)
+                ?? PocketSymbols.assetName(for: action.icon).flatMap { UIImage(named: $0) }
+                ?? UIImage(systemName: action.icon)
             return UIAction(title: action.title, image: image, attributes: action.enabled ? [] : [.disabled]) { _ in action.perform() }
         })
     }

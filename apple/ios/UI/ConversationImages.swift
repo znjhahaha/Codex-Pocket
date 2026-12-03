@@ -17,12 +17,12 @@ struct ViewedImageRecord: View {
         VStack(alignment: .leading, spacing: 0) {
             Button { expanded.toggle() } label: {
                 HStack(spacing: 9) {
-                    Image(systemName: "photo.on.rectangle.angled").frame(width: 18)
+                    Image(pocket: "photo.on.rectangle.angled").frame(width: 18)
                     Text(item.activityTitle)
-                    Image(systemName: expanded ? "chevron.down" : "chevron.right")
-                        .font(.caption2)
+                    Image(pocket: expanded ? "chevron.down" : "chevron.right")
+                        .font(PFont.labelSmall)
                 }
-                .font(.subheadline)
+                .font(PFont.bodySmall)
                 .foregroundStyle(PColor.muted)
                 .frame(minHeight: 44)
                 .contentShape(Rectangle())
@@ -169,8 +169,8 @@ private struct PhotoContent<Content: View>: View {
             if let image = photo.image { content(image) }
             else if photo.failed {
                 Button { photo.load(using: model) } label: {
-                    if compact { Image(systemName: "arrow.clockwise") }
-                    else { Label("图片暂不可用，轻点重试", systemImage: "photo") }
+                    if compact { Image(pocket: "arrow.clockwise") }
+                    else { PocketLabel("图片暂不可用，轻点重试", icon: "photo") }
                 }.accessibilityLabel("图片暂不可用，轻点重试")
                     .frame(minHeight: 44)
             } else { ProgressView().frame(height: compact ? 44 : 140) }
@@ -206,15 +206,15 @@ private struct GalleryViewer: View {
             HStack {
                 Spacer()
                 Button { dismiss() } label: {
-                    Image(systemName: "xmark").font(.headline).frame(width: 44, height: 44)
-                        .background(.ultraThinMaterial, in: Circle())
+                    Image(pocket: "xmark").font(PFont.title).frame(width: 44, height: 44)
+                        .pocketGlass(in: Circle(), interactive: true)
                 }.accessibilityLabel("关闭").accessibilityIdentifier("gallery-close")
             }
             .overlay {
                 Text(verbatim: "\(page + 1) / \(album.photos.count)")
-                    .font(.subheadline.weight(.semibold)).monospacedDigit()
+                    .font(PFont.label).monospacedDigit()
                     .padding(.horizontal, 12).padding(.vertical, 7)
-                    .background(.ultraThinMaterial, in: Capsule())
+                    .pocketGlass(in: Capsule())
                     .accessibilityIdentifier("gallery-position")
             }
             .padding(.horizontal, 16)

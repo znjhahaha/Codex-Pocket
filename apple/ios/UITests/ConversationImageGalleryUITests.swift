@@ -58,7 +58,7 @@ final class ConversationImageGalleryUITests: XCTestCase {
         assertPage(1, of: 3, channel: 2, in: app)
         capture("gallery-child-tool-01-blue", app)
         app.buttons["gallery-close"].tap()
-        XCTAssertTrue(app.navigationBars["Ada"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Ada"].firstMatch.waitForExistence(timeout: 5))
         XCTAssertTrue(thumbnail.isHittable)
         XCTAssertFalse(app.textViews["conversation-composer"].isHittable)
     }

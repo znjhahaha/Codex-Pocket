@@ -51,7 +51,7 @@ final class ConversationPermissionsUITests: XCTestCase {
         XCTAssertTrue(controls.waitForExistence(timeout: 5)); controls.tap()
         let permissions = app.buttons["会话权限"].firstMatch
         XCTAssertTrue(permissions.waitForExistence(timeout: 5)); permissions.tap()
-        XCTAssertTrue(app.navigationBars["会话权限"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["会话权限"].firstMatch.waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["完全访问权限"].firstMatch.waitForExistence(timeout: 5))
         return app
     }

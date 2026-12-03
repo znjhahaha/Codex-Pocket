@@ -18,8 +18,8 @@ struct TaskFollowupComposer: View {
         PSection(["done", "failed"].contains(task["status"].string) ? "基于成果继续" : "补充要求") {
             VStack(alignment: .leading, spacing: 12) {
                 ForEach(entries) { entry in
-                    Text(entry.draft).font(.subheadline)
-                    Text(entry.state == .waiting ? "已保存，等待这项任务的原对话就绪" : entry.state == .rejected ? "这条补充未被接收" : "正在确认发送结果").font(.footnote).foregroundStyle(PColor.muted)
+                    Text(entry.draft).font(PFont.bodySmall)
+                    Text(entry.state == .waiting ? "已保存，等待这项任务的原对话就绪" : entry.state == .rejected ? "这条补充未被接收" : "正在确认发送结果").font(PFont.bodySmall).foregroundStyle(PColor.muted)
                     if entry.state == .rejected { Button("取回编辑") { edit(entry.draft) } }
                     if entry.state == .waiting { Button("撤回") { model.run { try await model.store?.cancelWaiting(entry.id); try await model.refreshOutbox(); if current { edit(entry.draft) } } } }
                 }
@@ -72,13 +72,13 @@ struct TaskMemoryControls: View {
                     })).disabled(!model.online || !context.matches(computer: model.computer?.id, state: model.assistant, generation: model.generation) || model.busy.contains("task-memory:" + taskID) || (blocker != nil && blocker != taskID))
                 }
                 if let blocker, blocker != taskID {
-                    Text("原任务已停用记忆；继续任务沿用这个选择。").font(.footnote).foregroundStyle(PColor.muted)
+                    Text("原任务已停用记忆；继续任务沿用这个选择。").font(PFont.bodySmall).foregroundStyle(PColor.muted)
                     NavigationLink("打开原任务") { AssistantTaskView(taskID: blocker) }
                 }
-                if used.isEmpty { Text("尚未记录使用过的记忆。").font(.footnote).foregroundStyle(PColor.muted) }
+                if used.isEmpty { Text("尚未记录使用过的记忆。").font(PFont.bodySmall).foregroundStyle(PColor.muted) }
                 ForEach(used, id: \.self) { id in
                     if let memory = model.assistant.raw["memories"].array.first(where: { $0["id"].string == id }) { MarkdownView(text: memory["text"].string) }
-                    else { Text("使用过的记忆已移除").font(.footnote).foregroundStyle(PColor.muted) }
+                    else { Text("使用过的记忆已移除").font(PFont.bodySmall).foregroundStyle(PColor.muted) }
                 }
             }.padding(16)
         }.accessibilityIdentifier("assistant-task-memory")

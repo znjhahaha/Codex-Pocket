@@ -161,7 +161,17 @@ struct StashTextInput: UIViewRepresentable {
             let caret = StashInsertionAnchor(text: view.text, utf16Offset: view.selectedRange.location).inserting("", into: text).utf16Offset
             view.text = text; view.selectedRange = NSRange(location: caret, length: 0)
         }
-        view.font = monospaced ? UIFontMetrics(forTextStyle: .body).scaledFont(for: .monospacedSystemFont(ofSize: 17, weight: .regular)) : .preferredFont(forTextStyle: .body)
+        if view.markedTextRange == nil {
+            let savedSelection = view.selectedRange
+            var attributes = PFont.uiAttributes(compatibleWith: view.traitCollection)
+            if monospaced {
+                attributes[.font] = UIFont.monospacedSystemFont(ofSize: PFont.uiBody.pointSize, weight: .regular)
+            }
+            view.font = attributes[.font] as? UIFont
+            view.textStorage.addAttributes(attributes, range: NSRange(location: 0, length: view.textStorage.length))
+            view.typingAttributes.merge(attributes) { _, new in new }
+            if view.selectedRange != savedSelection { view.selectedRange = savedSelection }
+        }
         view.textColor = UIColor(PColor.ink)
         view.tintColor = UIColor(PColor.accent)
         view.accessibilityLabel = placeholder

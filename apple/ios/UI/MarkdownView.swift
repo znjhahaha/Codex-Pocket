@@ -13,9 +13,9 @@ struct MarkdownView: View {
     }
     @ViewBuilder private func blockView(_ block: MarkdownBlock) -> some View {
         switch block {
-        case .paragraph(let value): inline(value).font(.body)
+        case .paragraph(let value): inline(value).font(PFont.body)
         case .heading(let level, let value):
-            inline(value).font(level == 1 ? .title2.weight(.semibold) : level == 2 ? .title3.weight(.semibold) : .headline)
+            inline(value).font(level == 1 ? PFont.headline : level == 2 ? PFont.titleLarge : PFont.title)
                 .accessibilityAddTraits(.isHeader)
         case .quote(let value):
             HStack(alignment: .top, spacing: 12) {
@@ -69,7 +69,7 @@ private struct MarkdownTable: View {
     }
     private func cell(_ value: String, column: Int) -> some View {
         Text((try? AttributedString(markdown: value, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(value))
-            .font(.subheadline).textSelection(.enabled).padding(.horizontal, 12).padding(.vertical, 10)
+            .font(PFont.bodySmall).textSelection(.enabled).padding(.horizontal, 12).padding(.vertical, 10)
             .frame(minWidth: 80, maxWidth: 260, alignment: alignment[column] > 0 ? .trailing : alignment[column] == 0 ? .center : .leading)
             .gridColumnAlignment(alignment[column] > 0 ? .trailing : alignment[column] == 0 ? .center : .leading)
     }
@@ -94,7 +94,7 @@ struct CodeBlock: View {
     @State private var copied = false
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack { Text(language == "code" ? "代码" : language).font(.caption.weight(.medium)); Spacer(); Button { UIPasteboard.general.string = text; copied = true } label: { PocketLabel(copied ? "已复制" : "复制", icon: copied ? "checkmark" : "doc.on.doc").font(.caption) }.frame(minHeight: 44) }.foregroundStyle(PColor.muted).padding(.horizontal, 12)
+            HStack { Text(language == "code" ? "代码" : language).font(PFont.labelSmall); Spacer(); Button { UIPasteboard.general.string = text; copied = true } label: { PocketLabel(copied ? "已复制" : "复制", icon: copied ? "checkmark" : "doc.on.doc").font(PFont.caption) }.frame(minHeight: 44) }.foregroundStyle(PColor.muted).padding(.horizontal, 12)
             Divider()
             ScrollView(.horizontal) {
                 if language == "diff" || language == "patch" {

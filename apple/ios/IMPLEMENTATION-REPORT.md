@@ -1,8 +1,10 @@
 # iPhone implementation and evidence
 
-Updated December 2, 2026. Worktree: `C:\Users\82206\.codex\worktrees\apple-port\codex2`, branch `codex/apple-port`.
+Updated December 3, 2026. Worktree: `C:\Users\82206\.codex\worktrees\apple-port\codex2`, branch `codex/apple-port`.
 
 ## Current checkpoint
+
+The December 3 revision follows the user's Android appearance requirement: shared Pocket colors, MiSans fonts, icons, controls and page layout, while preserving native input and platform integrations. The new source requires its own simulator build, interaction tests and render inspection. Results below describe earlier candidates unless a commit is named.
 
 The Xcode 26.2 simulator run at `fab67e3` passed 147 PocketCore and 26 app tests. Twenty-four of 28 iOS 26 interface cases passed, including schedule editing, native tabs, dark keyboard input and reference catalog navigation. Four cases failed across returning to the latest message, dismissing a permission confirmation and inserting a note after using the model picker. The run retained screenshots of all three surfaces. See `../ACCEPTANCE.md` for candidate-specific results.
 
@@ -12,7 +14,7 @@ Recovery now has passing core/app evidence for metadata-only desktop history, na
 
 The automatic public-route P2P policy keeps in-flight requests on their original route until receipts return. Rust/native P2P, Mac and Swift policy/activity tests passed. Durable attachment identities, accepted-receipt tombstones, atomic draft migration and scoped import persistence now have seven passing core and three passing app-model cases at `1bd029c`. Actual device route transitions and remote attachment expiry remain unverified.
 
-The current source uses native Liquid Glass navigation and floating controls on iOS 26, with regular-material/opaque accessibility fallbacks on iOS 18. CI now selects Xcode 26.2 and the iOS 26.2 runtime, followed by a focused same-binary iOS 18.5 check. `LIQUID-GLASS.md` records the exact surfaces and pending render checks. Saved anchors restore correctly; the return-to-latest correction uses a single native ScrollPosition and awaits simulator verification.
+The current source uses Pocket headers, home dock, grouped rows and floating controls on both iOS 26 and iOS 18, with opaque accessibility fallbacks. CI now selects Xcode 26.2 and the iOS 26.2 runtime, followed by a focused same-binary iOS 18.5 check. `LIQUID-GLASS.md` records the exact surfaces and pending render checks. Saved anchors restore correctly; the return-to-latest correction uses a single native ScrollPosition and awaits simulator verification.
 
 Stash dictation, interrupted audio retention, share retry deduplication and bounded reminder batches are implemented. Nine capture recovery cases passed before `f1864c9`; all seven new core cases passed in that run, while the three editor UI cases exposed the failures above. Reminder delivery beyond queued batches while the app stays suspended is still an Android-parity gap. Shortcut metadata training emitted diagnostics even though the extensions built; actual Shortcut/Control Center hosting is not accepted yet.
 
@@ -90,7 +92,7 @@ Settings exposes direct connection and its automatic-selection preference. Eligi
 - Share extension accepts text, URL, image and file inputs into the real store. Errors are visible; no production sample notes are created.
 - APNs registration requires `push.apns.v1`, `push/register` and configured `push/status`; old Huawei-only helpers do not receive an iPhone token. Failure to configure push does not stop foreground use.
 - Notification event IDs resolve through the authenticated broker; deep links open bounded local destinations/conversations rather than accepting executable RPC methods.
-- Pocket light/dark palette, native typography/Dynamic Type, section/card controls, brand drawing, assistant face, quiet progress, native sheets and push navigation. Reduced motion/low-power/high-contrast checks cover custom animated controls; broader motion parity is still incomplete.
+- Pocket light/dark palette, Android MiSans typography with Dynamic Type, section/card controls, brand drawing, assistant face, quiet progress, native sheets and push navigation. Reduced motion/low-power/high-contrast checks cover custom animated controls; broader motion parity is still incomplete.
 - Tutorial, appearance settings and an opaque App Store-sized icon.
 
 ## Tests prepared for CI
@@ -101,7 +103,7 @@ App unit tests cover APNs build configuration, composer admission without owners
 
 UI tests capture first run, pairing, conversation, code, approval, Stash inbox, Stash editor, assistant, assistant overview and settings. Each attachment uses `.keepAlways`. Fixtures exist only inside `#if DEBUG` and only after `--ui-fixture`; fixtures use a temporary database and do not connect or touch Keychain. The fixture Stash test performs capture and opens the saved note. Other fixture tests establish navigation/render checkpoints, not remote behavior.
 
-The coordinator inspected retained simulator screenshots, including the initial iOS 26 glass controls. The child menu round trip and all Stash editor cases passed. Expanded native Form/List/glass-button and accessibility renders await inspection; fixture rendering does not establish remote behavior.
+The coordinator inspected retained simulator screenshots, including the initial iOS 26 glass controls. The child menu round trip and all Stash editor cases passed. The December 3 Pocket-styled page and accessibility renders await inspection; fixture rendering does not establish remote behavior.
 
 ## Remaining gaps against the acceptance matrix
 
@@ -120,7 +122,7 @@ The coordinator inspected retained simulator screenshots, including the initial 
 | Stash reminders/audio | Interrupted recordings are retained until saved. Reminders use bounded batches and replenish while active/on return; notifications beyond the queued batch are not guaranteed while suspended. Notification delivery, permission denial, overdue batches, DST/time changes and audio interruptions require device checks. | Parent and real iPhone acceptance. |
 | Extensions | Share retries keep one note and reuse accepted assets within the current extension invocation; successful writes reload widgets. Widget/control/share hosting, App Intent routing and actual extension execution remain unverified. | Parent runs Xcode and extension/device scenarios. |
 | APNs/deep links | Renewal and cold-launch buffering are implemented; APNs registration, rotation, foreground/background delivery and routing need device/account validation. Renewal needs a foreground connection before expiry. No service extension is included. | Parent APNs provider owner + iPhone owner + signed device build. |
-| Visual/motion | User selected Apple-native controls over Android-specific control styling/motion. Native glass buttons/tabs/toolbars, floating composers, Form/Section, List/Picker, GroupBox and page controls are in source. iOS 26/18 final render checks, landscape, large type, VoiceOver and reduced-motion/transparency behavior remain unverified. | Parent reviews `.xcresult` screenshots and navigation/keyboard tests. |
+| Visual/motion | User requires Android appearance while retaining native platform capabilities. Shared Pocket fonts, colors, icons, controls, headers and home dock replace system control styling. UIKit backdrop blur approximates Android diffusion; its lens refraction remains a visual difference. iOS 26/18 final render checks, landscape, large type, VoiceOver and reduced-motion/transparency behavior remain unverified. | Parent reviews `.xcresult` screenshots and navigation/keyboard tests. |
 | Cross-platform/release | No iPhone↔Windows/macOS/Linux flow executed. Staged Linux RC47 is trusted but not current-version parity. Apple signing, APNs entitlement, TestFlight installation, upgrade persistence and App Store review/privacy questionnaire are pending. Privacy manifest declarations require release review of dependencies and actual data handling. | Parent/release owner with Apple tools/account/hardware. |
 
 ## Current integration

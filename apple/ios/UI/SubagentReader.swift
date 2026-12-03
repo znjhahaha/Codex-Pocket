@@ -22,7 +22,7 @@ struct SubagentReader: View {
                     if !next.isNull {
                         Button("更早的消息") { Task { await load(older: true) } }.buttonStyle(PocketButtonStyle()).disabled(reading)
                     }
-                    if let failure { Text(failure).foregroundStyle(PColor.muted).font(.footnote) }
+                    if let failure { Text(failure).foregroundStyle(PColor.muted).font(PFont.bodySmall) }
                     if timeline.items.isEmpty {
                         if loaded { PocketEmpty(icon: "person.2", title: "子任务还没有消息", detail: "这里会显示它的工作进展。") }
                         else { QuietWorking().frame(maxWidth: .infinity, minHeight: 120) }
@@ -34,11 +34,10 @@ struct SubagentReader: View {
             }.background(PColor.background)
                 .onChange(of: timeline.items.last?.text) { _, _ in if follow { proxy.scrollTo("child-bottom", anchor: .bottom) } }
                 .onChange(of: timeline.items.count) { previous, _ in if previous == 0 || follow { proxy.scrollTo("child-bottom", anchor: .bottom) } }
-        }.navigationTitle(chat.title).navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    NavigationLink { SubagentsView(parent: chat, observed: timeline) } label: { Image(pocket: "person.2") }.accessibilityLabel("此任务的子任务")
-                }
+        }.pocketNavigation(title: chat.title) {
+                NavigationLink { SubagentsView(parent: chat, observed: timeline) } label: {
+                    Image(pocket: "person.2").resizable().scaledToFit().frame(width: 21, height: 21).frame(width: 48, height: 48).pocketGlass(in: Circle())
+                }.accessibilityLabel("此任务的子任务")
             }
             .task(id: model.generation) {
                 #if DEBUG
@@ -71,7 +70,7 @@ struct SubagentReader: View {
                     else { MarkdownView(text: item.text) }
                     ConversationImages(item: item, chat: chat)
                 }.padding(.top, 10)
-            } label: { Text(item.activityTitle).font(.subheadline).foregroundStyle(PColor.muted) }
+            } label: { Text(item.activityTitle).font(PFont.bodySmall).foregroundStyle(PColor.muted) }
         }
     }
     @MainActor private func load(older: Bool = false) async {

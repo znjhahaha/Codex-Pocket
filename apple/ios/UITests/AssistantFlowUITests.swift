@@ -46,10 +46,10 @@ final class AssistantFlowUITests: XCTestCase {
     }
     func testExpiredOneShotEditorRetainsTimeWhileChangingPrompt() {
         let app = launchControls()
-        let schedules = app.staticTexts["定时事项"]
+        let schedules = app.staticTexts["计划与提醒"]
         XCTAssertTrue(schedules.waitForExistence(timeout: 5)); schedules.tap()
         XCTAssertTrue(app.buttons["编辑"].waitForExistence(timeout: 5)); app.buttons["编辑"].tap()
-        XCTAssertTrue(app.navigationBars["编辑定时事项"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["编辑定时事项"].firstMatch.waitForExistence(timeout: 5))
         let prompt = app.textViews["schedule-prompt"]
         XCTAssertTrue(prompt.waitForExistence(timeout: 5))
         XCTAssertEqual(prompt.value as? String, "整理昨天的项目记录")
@@ -76,7 +76,7 @@ final class AssistantFlowUITests: XCTestCase {
         app.launch()
         XCTAssertTrue(app.buttons["assistant-title-menu"].waitForExistence(timeout: 10))
         app.buttons["assistant-title-menu"].tap()
-        let tasks = app.staticTexts["工作与计划"]
+        let tasks = app.staticTexts["工作对话"]
         XCTAssertTrue(tasks.waitForExistence(timeout: 5)); tasks.tap()
         let task = app.staticTexts["检查 Pocket 的日常使用流程"]
         XCTAssertTrue(task.waitForExistence(timeout: 5)); task.tap()
@@ -87,7 +87,7 @@ final class AssistantFlowUITests: XCTestCase {
         for _ in 0..<4 { if composer.isHittable { break }; app.swipeUp() }
         composer.tap(); composer.typeText("Keep this task follow-up")
         capture("assistant-task-continuation", app)
-        app.navigationBars.buttons.element(boundBy: 0).tap()
+        app.buttons["pocket-back"].firstMatch.tap()
         XCTAssertTrue(task.waitForExistence(timeout: 5)); task.tap()
         XCTAssertTrue(composer.waitForExistence(timeout: 5))
         let saved = NSPredicate(format: "value == %@", "Keep this task follow-up")
