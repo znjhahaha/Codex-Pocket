@@ -54,6 +54,13 @@ jobs:
           cargo +1.93.1 check --locked --manifest-path desktop/Cargo.toml --workspace
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo +1.93.1 test --locked -p pocket-core
+      - name: Windows control file ownership and permissions
+        env:
+          POCKET_TEST_REQUIRE_ADMIN_OWNER: '1'
+        run: |
+          cargo +1.93.1 test --locked -p pocket-agent --lib storage::tests:: -- --nocapture
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo +1.93.1 test --locked --manifest-path desktop/Cargo.toml -p pocket-desktop-runtime --lib private_file_ -- --nocapture
       - name: Release routing and signing fixtures
         shell: pwsh
         run: |

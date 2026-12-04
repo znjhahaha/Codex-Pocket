@@ -520,12 +520,18 @@ pub fn resume_upgrade(root: &Path, state: &Path) -> Result<UpgradeStatus> {
 }
 
 pub fn run(root: &Path, state: &Path, operation_id: &str) -> Result<UpgradeStatus> {
+    run_with_migration(root, state, operation_id, None)
+}
+pub(crate) fn run_with_migration(root: &Path, state: &Path, operation_id: &str, migration: Option<&crate::local_update::file_owner::Migration>) -> Result<UpgradeStatus> {
     let mut c = Coordinator::open(root, state)?;
     ensure!(
         c.status().operation_id == operation_id,
         "Stale upgrade operation"
     );
-    c.execute(&mut LocalBackend)
+    match migration {
+        Some(migration) => local::execute_installer(&mut c, migration),
+        None => c.execute(&mut LocalBackend),
+    }
 }
 
 /// Complete a failed, already-cancelled pre-release inventory. Unlike execute,

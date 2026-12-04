@@ -84,15 +84,21 @@ impl OperationError {
         let io=error.chain().filter_map(|e|e.downcast_ref::<std::io::Error>()).find(|e|e.raw_os_error().is_some())
             .or_else(||error.chain().filter_map(|e|e.downcast_ref::<std::io::Error>()).last());
         let policy=error.chain().find_map(|e|e.downcast_ref::<crate::storage::DirectoryPolicyError>());
+        let file_policy=error.chain().find_map(|e|e.downcast_ref::<crate::supervisor::maintenance::PrivateFilePolicyError>());
         let code=if error.chain().any(|e|e.is::<crate::storage::RedirectedPath>()){ "path_redirected" }
-        else if policy==Some(&crate::storage::DirectoryPolicyError::UnexpectedOwner){"permission_denied"}
+        else if policy==Some(&crate::storage::DirectoryPolicyError::UnexpectedOwner)||file_policy.is_some(){"permission_denied"}
         else if stage=="route_lock"&&io.is_some_and(|e|e.kind()==std::io::ErrorKind::WouldBlock||e.raw_os_error().is_some()&&e.raw_os_error()==fs2::lock_contended_error().raw_os_error()){ "route_operation_busy" }
         else if io.is_some_and(|e|e.kind()==std::io::ErrorKind::PermissionDenied){"permission_denied"}
         else if stage=="route_apply"&&io.is_some_and(|e|e.kind()==std::io::ErrorKind::NotFound){"helper_start_failed"}
         else if stage=="route_apply"&&error.downcast_ref::<serde_json::Error>().is_some(){"control_invalid_response"}
         else {match stage {"installation"=>"installation_invalid","startup"=>"startup_failed","pairing_payload"=>"pairing_payload_invalid","network"=>"network_detection_failed","routes"=>"route_configuration_failed","routes_read"=>"route_read_failed","route_prepare"=>"route_prepare_failed","route_lock"=>"route_lock_failed","route_request_write"=>"route_request_write_failed","route_apply"=>"route_apply_failed","connectivity"|"cloudflare"=>"tunnel_failed","ssh"=>"deployment_failed",_=>"helper_unavailable"}};
         let mut result=Self::new(stage,code,!matches!(code,"path_redirected"|"installation_invalid"|"permission_denied"));
-        if let Some(policy)=policy {
+        if let Some(file_policy)=file_policy {
+            result.message=match file_policy {
+                crate::supervisor::maintenance::PrivateFilePolicyError::UnexpectedOwner=>"本机控制文件的所有者与当前 Windows 用户不一致，无法安全读取。请使用原安装账户打开 Pocket，或用完整安装包修复当前账户的安装。",
+                crate::supervisor::maintenance::PrivateFilePolicyError::UnsafePermissions=>"本机控制文件的访问权限不符合安全要求，无法安全读取。请用完整安装包修复当前账户的文件权限。",
+            }.into();
+        } else if let Some(policy)=policy {
             result.message=match policy {
                 crate::storage::DirectoryPolicyError::UnexpectedOwner=>"本机状态目录的所有者与当前 Windows 用户不一致。请使用原安装账户打开 Pocket，或用完整安装包修复当前账户的安装；反复重试不会改变目录所有者。",
                 crate::storage::DirectoryPolicyError::NotDirectory=>"本机状态目录的位置被文件占用。请保留现有文件，导出诊断并通过完整安装包修复安装路径。",

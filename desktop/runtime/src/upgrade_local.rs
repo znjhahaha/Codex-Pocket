@@ -509,6 +509,29 @@ trait Adapter {
     }
 }
 struct Windows;
+
+/// Carries one verified explicit install through synchronous legacy readbacks.
+struct Installer<'a, A> {
+    inner: A,
+    migration: &'a crate::local_update::file_owner::Migration,
+    status: UpgradeStatus,
+}
+impl<A: Adapter> Adapter for Installer<'_, A> {
+    fn capture(&mut self, pid: u32) -> Result<ProcessIdentity> { self.inner.capture(pid) }
+    fn presence(&mut self, p: &ProcessIdentity) -> maintenance::Presence { self.inner.presence(p) }
+    fn read(&mut self, p: &Path, limit: u64) -> Result<Vec<u8>> { self.inner.read(p, limit) }
+    fn rpc(&mut self, s: &Path, method: &str, params: Value) -> Result<Value> { self.inner.rpc(s, method, params) }
+    fn tick(&mut self) { self.inner.tick(); }
+    fn spawn(&mut self, s: &UpgradeStatus, g: &str, cp: &CheckpointRef, remote: bool) -> Result<u32> { self.inner.spawn(s, g, cp, remote) }
+    fn submit(&mut self, s: &Path, r: &Request) -> Result<()> { self.inner.submit(s, r) }
+    fn ack(&mut self, state: &Path) -> Result<Option<Journal>> {
+        ensure!(state == self.status.state_directory, "restart_owner_changed");
+        self.migration.maintenance_ack(&self.status)
+    }
+    fn save(&mut self, s: &UpgradeStatus, d: &Durable) -> Result<()> { self.inner.save(s, d) }
+    fn locks_free(&mut self, s: &UpgradeStatus) -> Result<()> { self.inner.locks_free(s) }
+}
+
 impl Adapter for Windows {
     fn capture(&mut self, pid: u32) -> Result<ProcessIdentity> {
         ProcessIdentity::capture(pid)
@@ -1599,28 +1622,45 @@ pub(crate) fn predecessor_release_proven(state: &Path, r: &Request) -> Result<()
 /// Unsupported legacy agents never enter maintenance and remain waiting_restart.
 pub struct LocalBackend;
 impl HandoffBackend for LocalBackend {
+    fn supports_handoff(&mut self, s: &UpgradeStatus) -> Result<bool> { Backend(Windows).supports_handoff(s) }
+    fn quiesce(&mut self, s: &UpgradeStatus) -> Result<Checkpoint> { Backend(Windows).quiesce(s) }
+    fn release_old(&mut self, s: &UpgradeStatus) -> Result<()> { Backend(Windows).release_old(s) }
+    fn released_checkpoint(&mut self, s: &UpgradeStatus) -> Result<Option<Checkpoint>> { Backend(Windows).released_checkpoint(s) }
+    fn start_new(&mut self, s: &UpgradeStatus) -> Result<()> { Backend(Windows).start_new(s) }
+    fn verify_new(&mut self, s: &UpgradeStatus) -> Result<Verification> { Backend(Windows).verify_new(s) }
+    fn rollback(&mut self, s: &UpgradeStatus) -> Result<Verification> { Backend(Windows).rollback(s) }
+}
+
+pub(super) fn execute_installer(c: &mut super::Coordinator, migration: &crate::local_update::file_owner::Migration) -> Result<UpgradeStatus> {
+    migration.validate_handoff(c.status())?;
+    let adapter = Installer { inner: Windows, migration, status: c.status().clone() };
+    c.execute(&mut Backend(adapter))
+}
+
+struct Backend<A>(A);
+impl<A: Adapter> HandoffBackend for Backend<A> {
     fn supports_handoff(&mut self, s: &UpgradeStatus) -> Result<bool> {
-        match begin(&mut Windows, s) {
+        match begin(&mut self.0, s) {
             Ok(_) => Ok(true),
             Err(e) if e.is::<Unsupported>() => Ok(false),
             Err(e) => Err(e),
         }
     }
     fn quiesce(&mut self, s: &UpgradeStatus) -> Result<Checkpoint> {
-        let mut a = Windows;
-        let mut d = load(&mut a, s)?;
-        save_stage(&mut a, s, &mut d, "entering")?;
-        ack(&mut a, s, &d, Action::Enter)?;
-        save_stage(&mut a, s, &mut d, "quiescing")?;
-        let cp = ready(&mut a, s, &d)?;
+        let a = &mut self.0;
+        let mut d = load(a, s)?;
+        save_stage(a, s, &mut d, "entering")?;
+        ack(a, s, &d, Action::Enter)?;
+        save_stage(a, s, &mut d, "quiescing")?;
+        let cp = ready(a, s, &d)?;
         d.ready = Some(cp.clone());
-        save_stage(&mut a, s, &mut d, "ready")?;
+        save_stage(a, s, &mut d, "ready")?;
         Ok(checkpoint(s, &cp))
     }
     fn release_old(&mut self, s: &UpgradeStatus) -> Result<()> {
-        let mut a = Windows;
-        let mut d = load(&mut a, s)?;
-        let result = stopped(&mut a, s, &mut d);
+        let a = &mut self.0;
+        let mut d = load(a, s)?;
+        let result = stopped(a, s, &mut d);
         if let Err(error) = &result {
             // Preserve the FIRST failure before Coordinator rollback replaces
             // this context. Diagnostic failure must not change the release Err.
@@ -1633,24 +1673,24 @@ impl HandoffBackend for LocalBackend {
         result
     }
     fn released_checkpoint(&mut self, s: &UpgradeStatus) -> Result<Option<Checkpoint>> {
-        let mut a = Windows;
-        let d = load(&mut a, s)?;
+        let a = &mut self.0;
+        let d = load(a, s)?;
         let cp = d.final_checkpoint.context("Final checkpoint missing")?;
-        image(&mut a, &s.state_directory, &cp, &d.computer_id)?;
+        image(a, &s.state_directory, &cp, &d.computer_id)?;
         Ok(Some(checkpoint(s, &cp)))
     }
     fn start_new(&mut self, s: &UpgradeStatus) -> Result<()> {
-        let mut a = Windows;
-        let mut d = load(&mut a, s)?;
-        launch(&mut a, s, &mut d, &s.to_generation)
+        let a = &mut self.0;
+        let mut d = load(a, s)?;
+        launch(a, s, &mut d, &s.to_generation)
     }
     fn verify_new(&mut self, s: &UpgradeStatus) -> Result<Verification> {
-        let mut a = Windows;
-        let mut d = load(&mut a, s)?;
-        verify(&mut a, s, &mut d, &s.to_generation)
+        let a = &mut self.0;
+        let mut d = load(a, s)?;
+        verify(a, s, &mut d, &s.to_generation)
     }
     fn rollback(&mut self, s: &UpgradeStatus) -> Result<Verification> {
-        rollback(&mut Windows, s)
+        rollback(&mut self.0, s)
     }
 }
 
@@ -1963,3 +2003,7 @@ pub(crate) fn routes_may_reconcile(state: &Path) -> bool {
 #[cfg(test)]
 #[path = "../tests/upgrade_local/unit.rs"]
 mod tests;
+
+#[cfg(all(test, windows))]
+#[path = "../test_support/private_file_ack.rs"]
+pub(crate) mod owner_tests;

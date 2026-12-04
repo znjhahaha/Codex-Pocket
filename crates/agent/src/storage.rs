@@ -171,6 +171,9 @@ fn windows_process_user_sid() -> Result<String> {
 pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<()> {
     let parent = path.parent().context("Missing state parent")?;
     fs::create_dir_all(parent)?;
+    #[cfg(windows)]
+    let mut file = pocket_core::windows_file::staging_file(parent).context("Create state staging file")?;
+    #[cfg(not(windows))]
     let mut file = tempfile::NamedTempFile::new_in(parent).context("Create state staging file")?;
     file.write_all(bytes).context("Write staged state")?;
     file.as_file().sync_all().context("Flush staged state")?;
@@ -251,6 +254,131 @@ pub fn config_store(path: &Path) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(windows)]
+    fn windows_owner(path: &Path) -> String {
+        use std::{os::windows::io::AsRawHandle, ptr::null_mut};
+        use windows_sys::Win32::{
+            Foundation::LocalFree,
+            Security::{Authorization::*, OWNER_SECURITY_INFORMATION},
+        };
+        let file = fs::File::open(path).unwrap();
+        unsafe {
+            let mut owner = null_mut();
+            let mut descriptor = null_mut();
+            assert_eq!(
+                GetSecurityInfo(
+                    file.as_raw_handle(),
+                    SE_FILE_OBJECT,
+                    OWNER_SECURITY_INFORMATION,
+                    &mut owner,
+                    null_mut(),
+                    null_mut(),
+                    null_mut(),
+                    &mut descriptor
+                ),
+                0
+            );
+            let mut text = null_mut();
+            assert_ne!(ConvertSidToStringSidW(owner, &mut text), 0);
+            let mut length = 0;
+            while *text.add(length) != 0 {
+                length += 1;
+            }
+            let result = String::from_utf16(std::slice::from_raw_parts(text, length)).unwrap();
+            LocalFree(text.cast());
+            LocalFree(descriptor);
+            result
+        }
+    }
+    #[cfg(windows)]
+    #[test]
+    fn every_control_generation_is_owned_by_the_process_user() {
+        // Keep the real default object owner: elevated Windows runners normally
+        // create Administrators-owned files. Normalizing TokenOwner hides this bug.
+        let directory = tempfile::tempdir().unwrap();
+        private_directory(directory.path()).unwrap();
+        let path = directory.path().join("control.json");
+        let user = windows_process_user_sid().unwrap();
+        for generation in 0..3 {
+            let bytes = serde_json::to_vec(&serde_json::json!({"generation":generation})).unwrap();
+            atomic_write(&path, &bytes).unwrap();
+            assert_eq!(
+                windows_owner(&path),
+                user,
+                "control generation {generation}"
+            );
+            assert_eq!(fs::read(&path).unwrap(), bytes);
+        }
+    }
+    #[cfg(windows)]
+    #[test]
+    fn publishing_control_replaces_a_legacy_default_owner() {
+        let directory = tempfile::tempdir().unwrap();
+        private_directory(directory.path()).unwrap();
+        let path = directory.path().join("control.json");
+        // The original atomic writer inherited the token's default owner.
+        let mut legacy = tempfile::NamedTempFile::new_in(directory.path()).unwrap();
+        legacy.write_all(b"legacy").unwrap();
+        legacy.as_file().sync_all().unwrap();
+        fs::rename(legacy.path(), &path).unwrap();
+        let legacy_owner = windows_owner(&path);
+        if std::env::var_os("POCKET_TEST_REQUIRE_ADMIN_OWNER").is_some() {
+            assert_eq!(
+                legacy_owner, "S-1-5-32-544",
+                "CI must exercise the real elevated default owner"
+            );
+        }
+        println!(
+            "legacy_control_owner_is_administrators={}",
+            legacy_owner == "S-1-5-32-544"
+        );
+        let mut reader = fs::File::open(&path).unwrap();
+        atomic_write(&path, b"new generation").unwrap();
+        assert_eq!(windows_owner(&path), windows_process_user_sid().unwrap());
+        assert_eq!(fs::read(&path).unwrap(), b"new generation");
+        let mut previous = Vec::new();
+        std::io::Read::read_to_end(&mut reader, &mut previous).unwrap();
+        assert_eq!(previous, b"legacy");
+    }
+    #[cfg(windows)]
+    #[test]
+    fn atomic_exports_keep_the_folders_inherited_access_rules() {
+        use std::os::windows::process::CommandExt;
+        let directory = tempfile::tempdir().unwrap();
+        private_directory(directory.path()).unwrap();
+        // An export folder can intentionally grant other users read access.
+        // The ownership repair must not replace that inherited DACL with a
+        // hard-coded private one. Use a known ACL independent of the host TEMP.
+        let grant = std::process::Command::new("icacls.exe")
+            .arg(directory.path())
+            .args(["/grant", "*S-1-5-32-545:(OI)(CI)R"])
+            .creation_flags(0x08000000)
+            .output()
+            .unwrap();
+        assert!(grant.status.success());
+        let expected = directory.path().join("ordinary.json");
+        let exported = directory.path().join("exported.json");
+        fs::write(&expected, b"ordinary").unwrap();
+        atomic_write(&exported, b"exported").unwrap();
+        let output = std::process::Command::new("powershell.exe")
+            .args(["-NoProfile", "-NonInteractive", "-Command", r#"
+$ErrorActionPreference='Stop'
+$parts=[Security.AccessControl.AccessControlSections]::Access
+$expected=[IO.File]::GetAccessControl($env:POCKET_EXPECTED_ACCESS).GetSecurityDescriptorSddlForm($parts)
+$actual=[IO.File]::GetAccessControl($env:POCKET_EXPORTED_ACCESS).GetSecurityDescriptorSddlForm($parts)
+if($expected -cne $actual){throw 'Exported file no longer inherits the same folder access rules'}
+"#])
+            .env("POCKET_EXPECTED_ACCESS", &expected)
+            .env("POCKET_EXPORTED_ACCESS", &exported)
+            .env_remove("PSModulePath")
+            .creation_flags(0x08000000)
+            .output().unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
     #[cfg(windows)]
     #[test]
     fn physical_read_accepts_windows_short_names_but_not_a_different_handle() {

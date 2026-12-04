@@ -365,20 +365,24 @@ pub fn public_status(state: &Path) -> Value {
     }
 }
 pub(crate) fn trust(bin: &Path, state: &Path) -> Result<TrustPolicy> {
-    let inventory: Value = storage::read(&bin.join("windows-manifest.json"))?;
-    if inventory["files"].as_array().is_some_and(|files| {
-        files
-            .iter()
-            .any(|f| f["path"] == "windows-update-trust.json")
-    }) {
+    if installed_trust(bin)? {
         // A corrupt installed anchor must never fall back to another policy.
         return storage::read(&launcher::verified_exe(bin, "windows-update-trust.json")?);
     }
     let mut file = crate::supervisor::maintenance::open_agent_private(
         &directory(state).join("bootstrap-trust.json"),
     )?;
+    read_bootstrap(&mut file)
+}
+fn installed_trust(bin: &Path) -> Result<bool> {
+    let inventory: Value = storage::read(&bin.join("windows-manifest.json"))?;
+    Ok(inventory["files"].as_array().is_some_and(|files| {
+        files.iter().any(|f| f["path"] == "windows-update-trust.json")
+    }))
+}
+fn read_bootstrap(file: &mut std::fs::File) -> Result<TrustPolicy> {
     let mut bytes = Vec::new();
-    Read::by_ref(&mut file)
+    Read::by_ref(file)
         .take(16385)
         .read_to_end(&mut bytes)?;
     ensure!(bytes.len() <= 16384, "Bootstrap trust exceeds limit");
@@ -388,6 +392,21 @@ pub(crate) fn trust(bin: &Path, state: &Path) -> Result<TrustPolicy> {
         "Invalid local trust authorization"
     );
     Ok(record.policy)
+}
+
+/// A legacy bootstrap records the earlier installer's independently authorized
+/// key. Read it only through the restricted installer path, verify the candidate
+/// with that key, then repair that same file. Ordinary trust() remains strict.
+pub(crate) fn verify_explicit_with_trust<T>(
+    bin: &Path,
+    state: &Path,
+    mut verify: impl FnMut(&TrustPolicy) -> Result<T>,
+) -> Result<T> {
+    #[cfg(windows)]
+    if !installed_trust(bin)? {
+        return crate::local_update::file_owner::bootstrap(bin, state, |file| verify(&read_bootstrap(file)?));
+    }
+    verify(&trust(bin, state)?)
 }
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -484,14 +503,41 @@ pub fn stage_local(
             "Native recovery is still pending"
         );
     }
-    let inventory: Value = storage::read(&bin.join("windows-manifest.json"))?;
-    let has_anchor = inventory["files"].as_array().is_some_and(|files| {
-        files
-            .iter()
-            .any(|f| f["path"] == "windows-update-trust.json")
-    }) || directory(state).join("bootstrap-trust.json").try_exists()?;
+    storage::unredirected(offer_path)?;
+    let bytes = std::fs::read(offer_path)?;
+    let manifest: Value = storage::read(&bin.join("windows-manifest.json"))?;
+    let current = manifest["version"].as_str().context("Installed version missing")?;
+    // Setup supplies its pinned package key (or the local CLI --trusted-key).
+    // Validate that independent authorization before touching legacy trust.
+    let verified = explicit_key.map(|key| -> Result<VerifiedOffer> {
+        verify_local_candidate(source, &bytes, key, current, storage::now())
+    }).transpose()?;
+    let stage = |offer: &VerifiedOffer| {
+        if recover_build {ensure!(previous.generation.as_deref()!=Some(&offer.generation),"The mismatched build cannot repair itself");}
+        stage_with(root, offer, |file, path| {
+            let original = source.join(&file.path);
+            storage::unredirected(&original)?;
+            std::fs::copy(original, path)?;
+            Ok(())
+        })
+    };
+    let mut staged = false;
+    let has_anchor = installed_trust(&bin)? || directory(state).join("bootstrap-trust.json").try_exists()?;
     let existing = if has_anchor {
-        Some(trust(&bin, state)?)
+        Some(if let Some(key) = explicit_key {
+            verify_explicit_with_trust(&bin, state, |policy| {
+                ensure!(launcher::resolve_release(root)? == (bin.clone(), state.to_owned()), "Installation changed");
+                ensure!(policy.public_key == key, "Installed key rotation requires its existing signature");
+                // The source can also contain an offer/installer. Only signed
+                // payload entries are copied and checked by the established
+                // staging verifier, before any bootstrap owner mutation.
+                if !staged {
+                    stage(verified.as_ref().context("Explicit candidate missing")?)?;
+                    staged = true;
+                }
+                Ok(policy.clone())
+            })?
+        } else { trust(&bin, state)? })
     } else {
         None
     };
@@ -507,25 +553,12 @@ pub fn stage_local(
         (None, Some(key)) => key,
         _ => anyhow::bail!("An independently authorized local public key is required"),
     };
-    storage::unredirected(offer_path)?;
-    let bytes = std::fs::read(offer_path)?;
-    let manifest: Value = storage::read(&bin.join("windows-manifest.json"))?;
-    let offer = verify_local_candidate(
-        source,
-        &bytes,
-        key,
-        manifest["version"]
-            .as_str()
-            .context("Installed version missing")?,
-        storage::now(),
-    )?;
+    let offer = match verified {
+        Some(offer) => offer,
+        None => verify_local_candidate(source, &bytes, key, current, storage::now())?,
+    };
     if recover_build {ensure!(previous.generation.as_deref()!=Some(&offer.generation),"The mismatched build cannot repair itself");}
-    stage_with(root, &offer, |file, path| {
-        let original = source.join(&file.path);
-        storage::unredirected(&original)?;
-        std::fs::copy(original, path)?;
-        Ok(())
-    })?;
+    if !staged { stage(&offer)?; }
     if previous.explicit_install
         && matches!(previous.phase.as_str(), "staged" | "waiting_idle" | "waiting_cold_start")
         && previous.generation.as_deref() == Some(offer.generation.as_str())
@@ -708,12 +741,15 @@ pub fn stage_with(
 ) -> Result<PathBuf> {
     let parent = root.join("updates");
     storage::private_dir(&parent)?;
-    let staged = tempfile::Builder::new()
+    let temporary = tempfile::Builder::new()
         .prefix("stage-")
         .tempdir_in(&parent)?;
-    storage::unredirected(staged.path())?;
+    // tempfile's container retains the process default owner (BA when elevated).
+    // Create the payload child with private_dir's explicit TokenUser descriptor.
+    let staged = temporary.path().join("payload");
+    storage::private_dir(&staged)?;
     for file in &offer.files {
-        let path = staged.path().join(&file.path);
+        let path = staged.join(&file.path);
         storage::private_dir(path.parent().context("Missing staging parent")?)?;
         download(file, &path)?;
         storage::unredirected(&path)?;
@@ -736,11 +772,11 @@ pub fn stage_with(
             "Downloaded digest mismatch"
         );
     }
-    let mut manifest = std::fs::File::create(staged.path().join("windows-manifest.json"))?;
+    let mut manifest = std::fs::File::create(staged.join("windows-manifest.json"))?;
     manifest.write_all(&offer.manifest)?;
     manifest.sync_all()?;
     drop(manifest);
-    upgrade::local::verify_generation_inventory(staged.path())?;
+    upgrade::local::verify_generation_inventory(&staged)?;
     let bin = root.join("bin");
     storage::private_dir(&bin)?;
     let destination = bin.join(&offer.generation);
@@ -753,7 +789,7 @@ pub fn stage_with(
         upgrade::local::verify_generation_inventory(&destination)?;
         return Ok(destination);
     }
-    std::fs::rename(staged.path(), &destination).context("Promote verified update staging")?;
+    std::fs::rename(&staged, &destination).context("Promote verified update staging")?;
     Ok(destination)
 }
 

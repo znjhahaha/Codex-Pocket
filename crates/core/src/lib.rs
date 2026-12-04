@@ -5,5 +5,7 @@ pub mod ledger;
 pub mod native_process;
 pub mod admission;
 pub mod codex_ipc;
+#[cfg(windows)]
+pub mod windows_file;
 #[cfg(target_os = "macos")]
 pub mod macos;

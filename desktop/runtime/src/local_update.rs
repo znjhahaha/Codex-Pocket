@@ -7,6 +7,8 @@ use std::{path::{Path, PathBuf}, process::{Command, Stdio}, time::Duration};
 
 #[path = "legacy_restart.rs"]
 mod legacy_restart;
+#[path = "restart_file_owner.rs"]
+pub(crate) mod file_owner;
 
 fn journal(state: &Path, operation: &str) -> PathBuf {
     updates::directory(state).join(format!("local-coordinator-{operation}.json"))
@@ -524,13 +526,14 @@ fn build_recovery_requires_observed_mismatch_not_missing_health() {
 
 fn advance(root: &Path,state: &Path,operation: &str) -> Result<(bool, Option<&'static str>)> {
     let Some(before)=current(state,operation)? else{return Ok((true, None))};
+    let migration = file_owner::prepare_explicit(root, state, operation)?;
     updates::recover_unrequested_switch(root,state)?;
     if current(state,operation)?.is_none(){return Ok((true, None))}
     if let Some(mut h)=upgrade::read_status(state)? {
         if before.phase=="switching" && before.generation.as_deref()==Some(&h.to_generation) && !h.phase.terminal() {
             // The handoff owner lock excludes a live coordinator. After a crash
             // the same journal resumes through the existing rollback protocol.
-            h=upgrade::run(root,state,&h.operation_id)?;
+            h=upgrade::run_with_migration(root,state,&h.operation_id,migration.as_ref())?;
         }
         updates::finish_handoff(root,state,&h)?;
     }

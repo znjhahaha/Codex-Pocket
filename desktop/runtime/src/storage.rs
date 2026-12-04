@@ -110,6 +110,9 @@ pub fn private_dir(path:&Path)->Result<()> {
 }
 pub fn atomic<T:Serialize>(path:&Path,value:&T)->Result<()> {
     unredirected(path)?;let parent=path.parent().context("No parent directory")?;
+    #[cfg(windows)]
+    let mut f=pocket_core::windows_file::staging_file(parent)?;
+    #[cfg(not(windows))]
     let mut f=tempfile::NamedTempFile::new_in(parent)?;
     unredirected(f.path())?;
     f.write_all(&serde_json::to_vec_pretty(value)?)?;f.as_file().sync_all()?;
@@ -152,9 +155,19 @@ pub fn read<T:serde::de::DeserializeOwned>(path:&Path)->Result<T>{
 pub struct Lock(File);
 impl Lock {pub fn acquire(path:&Path)->Result<Self>{
     unredirected(path)?;
-    let mut options=OpenOptions::new();options.read(true).write(true).create(true).truncate(false);
+    let mut options=OpenOptions::new();options.read(true).write(true).truncate(false);
+    #[cfg(windows)]
+    let f=match pocket_core::windows_file::create_new(path) {
+        Ok(file)=>file,
+        Err(error) if error.kind()==std::io::ErrorKind::AlreadyExists=>options.open(path)?,
+        Err(error)=>return Err(error.into()),
+    };
+    #[cfg(not(windows))]
+    options.create(true);
     #[cfg(target_os = "macos")] {use std::os::unix::fs::OpenOptionsExt;options.mode(0o600).custom_flags(libc::O_NOFOLLOW|libc::O_CLOEXEC);}
-    let f=options.open(path)?;verify_file_handle(path,&f)?;f.try_lock_exclusive().context("Another instance already owns this state or user")?;Ok(Self(f))
+    #[cfg(not(windows))]
+    let f=options.open(path)?;
+    verify_file_handle(path,&f)?;f.try_lock_exclusive().context("Another instance already owns this state or user")?;Ok(Self(f))
 }}
 impl Drop for Lock {fn drop(&mut self){let _=FileExt::unlock(&self.0);}}
 

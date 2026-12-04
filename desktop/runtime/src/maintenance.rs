@@ -565,13 +565,16 @@ pub fn read_status(state: &Path) -> Result<Option<Journal>> {
     if !path.try_exists()? {
         return Ok(None);
     }
-    let journal: Journal = read_private(&path)?;
+    read_journal(&mut open_private(&path)?).map(Some)
+}
+pub(crate) fn read_journal(file: &mut File) -> Result<Journal> {
+    let journal: Journal = read_private_file(file)?;
     validate(&journal.request)?;
     ensure!(
         journal.request.action == Action::Enter,
         "Invalid journal intent"
     );
-    Ok(Some(journal))
+    Ok(journal)
 }
 
 fn lock(control: &Path) -> Result<storage::Lock> {
@@ -585,9 +588,11 @@ fn lock(control: &Path) -> Result<storage::Lock> {
     Ok(lock)
 }
 pub(crate) fn read_private<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T> {
-    let mut file = open_private(path)?;
+    read_private_file(&mut open_private(path)?)
+}
+fn read_private_file<T: serde::de::DeserializeOwned>(file: &mut File) -> Result<T> {
     let mut bytes = Vec::new();
-    Read::by_ref(&mut file)
+    Read::by_ref(file)
         .take(16385)
         .read_to_end(&mut bytes)?;
     ensure!(bytes.len() <= 16384, "Maintenance file exceeds limit");
@@ -675,7 +680,7 @@ pub(crate) fn release_diagnostic(state: &Path, r: &Request, kind: &str, stage: &
 }
 
 #[cfg(windows)]
-fn token_user(process: windows_sys::Win32::Foundation::HANDLE) -> Result<Vec<usize>> {
+pub(crate) fn token_user(process: windows_sys::Win32::Foundation::HANDLE) -> Result<Vec<usize>> {
     use std::{
         os::windows::io::{FromRawHandle, OwnedHandle},
         ptr::null_mut,
@@ -700,14 +705,33 @@ fn token_user(process: windows_sys::Win32::Foundation::HANDLE) -> Result<Vec<usi
     }
 }
 
+/// File policy failures are distinct from directory policy and transient helper
+/// failures. Both agent and maintenance capabilities use these classifications.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PrivateFilePolicyError {
+    UnexpectedOwner,
+    UnsafePermissions,
+}
+
+impl std::fmt::Display for PrivateFilePolicyError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::UnexpectedOwner => "Private file owner is not the current user",
+            Self::UnsafePermissions => "Private file has unsafe access permissions",
+        })
+    }
+}
+
+impl std::error::Error for PrivateFilePolicyError {}
+
 /// Authenticate the opened file, not only its directory or a status PID.
 /// Only current-user-owned files with exclusively current-user allow ACEs are
 /// capabilities. Broad, null or foreign ACLs are refused without repairing them.
 #[cfg(windows)]
-fn authenticate_file(file: &File, allow_system: bool) -> Result<()> {
+pub(crate) fn authenticate_file(file: &File, allow_system: bool) -> Result<()> {
     use std::{
         os::windows::io::AsRawHandle,
-        ptr::{addr_of_mut, null_mut},
+        ptr::null_mut,
     };
     use windows_sys::Win32::{
         Foundation::LocalFree,
@@ -738,38 +762,74 @@ fn authenticate_file(file: &File, allow_system: bool) -> Result<()> {
             null_mut(),
             &mut descriptor,
         );
-        ensure!(result == 0, "Cannot authenticate maintenance file");
+        if result != 0 {
+            return Err(std::io::Error::from_raw_os_error(result as i32).into());
+        }
         let _descriptor = Descriptor(descriptor);
+        authenticate_windows_descriptor(owner, dacl, sid, allow_system)?;
+    }
+    Ok(())
+}
+
+/// The pointers must remain valid for the lifetime of the security descriptor
+/// and current-user token that supplied them.
+#[cfg(windows)]
+unsafe fn authenticate_windows_descriptor(
+    owner: windows_sys::Win32::Security::PSID,
+    dacl: *mut windows_sys::Win32::Security::ACL,
+    sid: windows_sys::Win32::Security::PSID,
+    allow_system: bool,
+) -> Result<()> {
+    use windows_sys::Win32::Security::*;
+    unsafe {
         ensure!(
-            !owner.is_null() && EqualSid(owner, sid) != 0 && !dacl.is_null(),
-            "Maintenance file is not current-user private"
+            !owner.is_null() && EqualSid(owner, sid) != 0,
+            PrivateFilePolicyError::UnexpectedOwner
         );
+        authenticate_windows_acl(dacl, sid, allow_system)
+    }
+}
+
+/// `dacl` and `sid` must be valid pointers supplied by Windows security APIs.
+#[cfg(windows)]
+pub(crate) unsafe fn authenticate_windows_acl(
+    dacl: *mut windows_sys::Win32::Security::ACL,
+    sid: windows_sys::Win32::Security::PSID,
+    allow_system: bool,
+) -> Result<()> {
+    use std::ptr::{addr_of_mut, null_mut};
+    use windows_sys::Win32::Security::*;
+    unsafe {
         ensure!(
-            (*dacl).AceCount > 0 && IsValidAcl(dacl) != 0,
-            "Invalid private ACL"
+            !dacl.is_null() && IsValidAcl(dacl) != 0 && (*dacl).AceCount > 0,
+            PrivateFilePolicyError::UnsafePermissions
         );
         for index in 0..(*dacl).AceCount {
             let mut ace = null_mut();
             ensure!(
                 GetAce(dacl, u32::from(index), &mut ace) != 0,
-                "Cannot read private ACL"
+                PrivateFilePolicyError::UnsafePermissions
             );
             // ACCESS_ALLOWED_ACE_TYPE (0); object/callback/group ACEs are refused.
             ensure!(
                 (*ace.cast::<ACE_HEADER>()).AceType == 0,
-                "Unsupported private ACE"
+                PrivateFilePolicyError::UnsafePermissions
             );
             let allowed = ace.cast::<ACCESS_ALLOWED_ACE>();
             let principal = addr_of_mut!((*allowed).SidStart).cast();
             ensure!(
                 EqualSid(principal, sid) != 0
                     || (allow_system && IsWellKnownSid(principal, WinLocalSystemSid) != 0),
-                "Maintenance file grants another principal access"
+                PrivateFilePolicyError::UnsafePermissions
             );
         }
     }
     Ok(())
 }
+
+#[cfg(all(test, windows))]
+#[path = "../test_support/private_file.rs"]
+mod private_file_tests;
 
 #[cfg(windows)]
 fn inspect(pid: u32) -> Result<Option<ProcessIdentity>> {

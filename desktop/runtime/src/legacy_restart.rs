@@ -148,10 +148,11 @@ fn explicit_wait(i: &Intent, r: &Value, h: &Value, moving: &[CommandKey], attemp
 enum Verdict { Stop(Option<preservation::Proof>), Wait(&'static str) }
 /// Closes the helper to new writes, gives the ones in flight a bounded time to land, and says
 /// whether Pocket can be stopped. The caller reopens the helper unless the answer is `Stop`.
-fn explicit_fence(root: &Path, state: &Path, from: &str, i: &Intent, attempts: u64) -> Result<Verdict> {
+fn explicit_fence(root: &Path, state: &Path, from: &str, i: &Intent, attempts: u64, migration: Option<&file_owner::Migration>) -> Result<Verdict> {
     let mut r = upgrade::local::legacy_gate(state, "upgrade/quiesce", &i.fence, &i.run).context("restart_fence_unavailable")?;
     let until = std::time::Instant::now() + DRAIN;
     let (moving, h) = loop {
+        if let Some(migration) = migration { migration.prepare()?; }
         let moving = travelling(&private_json(&state.join("commands.json"))?, &question_receipts(state)?, storage::now())?;
         let h = crate::native_update::authenticated_helper(root, state, from)?;
         let held = h["handoffCapabilities"]["unconfirmedWrites"].as_u64().unwrap_or(1) > 0;
@@ -331,6 +332,12 @@ fn pid(v: &Value) -> Result<u32> {
         .context("restart_owner_changed")
 }
 pub(super) fn verify_candidate(bin: &Path, state: &Path, s: &updates::UpdateStatus) -> Result<PathBuf> {
+    if s.explicit_install {
+        return updates::verify_explicit_with_trust(bin, state, |policy| verify_candidate_with_policy(bin, state, s, policy));
+    }
+    verify_candidate_with_policy(bin, state, s, &updates::trust(bin, state)?)
+}
+fn verify_candidate_with_policy(bin: &Path, state: &Path, s: &updates::UpdateStatus, policy: &updates::TrustPolicy) -> Result<PathBuf> {
     let target = s
         .generation
         .as_deref()
@@ -339,14 +346,13 @@ pub(super) fn verify_candidate(bin: &Path, state: &Path, s: &updates::UpdateStat
         target.len() == 64 && target.bytes().all(|b| b.is_ascii_hexdigit()),
         "restart_candidate_changed"
     );
-    let policy = updates::trust(bin, state)?;
     let mut bytes = Vec::new();
     storage::open_physical(&updates::directory(state).join("offer.json"))?
         .take(updates::MAX_OFFER + 1)
         .read_to_end(&mut bytes)?;
     let m: Value = storage::read(&bin.join("windows-manifest.json"))?;
     let offer = updates::verify_offer_for(
-        &policy,
+        policy,
         &bytes,
         m["version"].as_str().context("restart_candidate_changed")?,
         storage::now(),
@@ -395,13 +401,15 @@ pub(super) fn advance(root: &Path, state: &Path, operation: &str) -> Result<()> 
     if !apply_requested(state,&s)
         || !(matches!(s.phase.as_str(), "waiting_cold_start" | "restarting_legacy")
             || manual_restart && matches!(s.phase.as_str(),"staged"|"waiting_idle"))
-        || !other_journals_clear(root, state)?
     {
         return Ok(());
     }
     let (bin, recorded) = launcher::resolve_release(root)?;
     ensure!(recorded == state, "restart_owner_changed");
     let from = crate::installation::generation(&bin)?;
+    let migration = file_owner::Migration::for_install(root, state, &bin, &s)?;
+    if let Some(migration) = &migration { migration.prepare()?; }
+    if !other_journals_clear(root, state)? { return Ok(()); }
     let path = intent_path(state, operation);
     if s.phase != "restarting_legacy" {
         if cold_owner_locks(root, state)?.is_some()
@@ -409,7 +417,7 @@ pub(super) fn advance(root: &Path, state: &Path, operation: &str) -> Result<()> 
         {
             return Ok(());
         }
-        verify_candidate(&bin, state, &s)?;
+        if migration.is_none() { verify_candidate(&bin, state, &s)?; }
         let (h, supervisor, agent, detached) = (|| -> Result<(Value, ProcessIdentity, ProcessIdentity, bool)> {
             let h = crate::native_update::authenticated_helper(root, state, &from)?;
             let sup: Value = storage::read(&storage::control(state).join("supervisor.json"))?;
@@ -489,7 +497,7 @@ pub(super) fn advance(root: &Path, state: &Path, operation: &str) -> Result<()> 
     if i.manual_restart {
         if !i.stop_authorized {
             let before = attempts(state, operation, "restart_write_in_flight");
-            match explicit_fence(root, state, &from, &i, before) {
+            match explicit_fence(root, state, &from, &i, before, migration.as_ref()) {
                 Ok(Verdict::Stop(proof)) => {
                     i.preservation = proof;
                     i.stop_authorized = true;
@@ -574,6 +582,7 @@ pub(super) fn advance(root: &Path, state: &Path, operation: &str) -> Result<()> 
         stop_owner(owner)?;
     }
     let _owners = cold_owner_locks(root, state)?.context("restart_owner_changed")?;
+    if let Some(migration) = &migration { migration.prepare()?; }
     cancel_offline(state, &i)?;
     ensure!(
         upgrade::local::cold_agent_boot_allowed(state)?,
