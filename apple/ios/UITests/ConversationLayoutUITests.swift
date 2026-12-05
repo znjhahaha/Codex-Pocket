@@ -1,0 +1,53 @@
+import XCTest
+
+final class ConversationLayoutUITests: XCTestCase {
+    func testHomeGroupsCollapseWithoutChangingTheDirectory() {
+        let app = launch("home")
+        let chat = app.staticTexts["让灵感收件箱更顺手"].firstMatch
+        XCTAssertTrue(chat.waitForExistence(timeout: 10))
+        let group = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "home-group-", "Pocket")).firstMatch
+        XCTAssertTrue(group.exists)
+        group.tap()
+        XCTAssertFalse(chat.isHittable)
+        group.tap()
+        XCTAssertTrue(chat.waitForExistence(timeout: 5))
+        XCTAssertTrue(chat.isHittable)
+    }
+
+    func testCreationKeepsRuntimeOptionsBehindTheDirectoryChoice() {
+        let app = launch("home")
+        let newChat = app.buttons["home-new-chat"]
+        XCTAssertTrue(newChat.waitForExistence(timeout: 10)); newChat.tap()
+        XCTAssertTrue(app.buttons["project-picker-open"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["project-submit"].isHittable)
+        app.buttons["project-picker-open"].tap()
+        XCTAssertTrue(app.textFields["project-search"].waitForExistence(timeout: 5))
+        let project = app.buttons.containing(.staticText, identifier: "Pocket").firstMatch
+        XCTAssertTrue(project.exists); project.tap()
+        XCTAssertTrue(app.buttons["project-submit"].isHittable)
+    }
+
+    func testHistoryComposerExpandsBackIntoSameDraft() {
+        let app = launch("reading")
+        let history = app.scrollViews["conversation-history"]
+        let chat = app.staticTexts["让灵感收件箱更顺手"].firstMatch
+        XCTAssertTrue(chat.waitForExistence(timeout: 10)); chat.tap()
+        XCTAssertTrue(history.waitForExistence(timeout: 5))
+        let preview = app.buttons["composer-history-preview"]
+        XCTAssertTrue(preview.waitForExistence(timeout: 5)); preview.tap()
+        let editor = app.textViews["conversation-composer"]
+        XCTAssertTrue(editor.waitForExistence(timeout: 5))
+        editor.typeText("Draft survives history")
+        history.swipeDown()
+        XCTAssertTrue(preview.waitForExistence(timeout: 5)); preview.tap()
+        XCTAssertTrue(editor.waitForExistence(timeout: 5))
+        XCTAssertEqual(editor.value as? String, "Draft survives history")
+    }
+
+    private func launch(_ fixture: String) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-testing", "--ui-fixture", fixture, "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        return app
+    }
+}

@@ -9,11 +9,17 @@ struct ReferenceEditor: UIViewRepresentable {
     var minHeight: CGFloat = 44
     var references: [ReferenceSpan] = []
     var onReferenceEdit: ((String, ReferenceTextEdit?) -> Void)?
+    var maxHeight: CGFloat = 180
+    var contentInsets: UIEdgeInsets? = nil
+    var onFocusChange: ((Bool) -> Void)? = nil
+    var focusRequest = 0
+    var editable = true
     func makeUIView(context: Context) -> UITextView {
         let view = PocketComposerTextView(frame: .zero, textContainer: nil); view.delegate = context.coordinator
         view.backgroundColor = .clear; view.font = PFont.uiBody; view.textColor = UIColor(PColor.ink); view.tintColor = UIColor(PColor.accent)
         view.adjustsFontForContentSizeCategory = true; view.isScrollEnabled = true
-        view.textContainerInset = UIEdgeInsets(top: 10, left: 6, bottom: 10, right: 6)
+        view.textContainerInset = contentInsets ?? UIEdgeInsets(top: 10, left: 6, bottom: 10, right: 6)
+        if contentInsets != nil { view.textContainer.lineFragmentPadding = 0 }
         view.accessibilityLabel = placeholder; view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         view.placeholder = placeholder
         return view
@@ -23,17 +29,26 @@ struct ReferenceEditor: UIViewRepresentable {
         context.coordinator.syncText(view)
         context.coordinator.decorate(view)
         (view as? PocketComposerTextView)?.placeholder = placeholder
+        view.isEditable = editable
+        view.isSelectable = editable
+        if focusRequest != context.coordinator.focusRequest {
+            context.coordinator.focusRequest = focusRequest
+            if focusRequest > 0, editable { view.becomeFirstResponder() }
+        }
     }
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: UITextView, context: Context) -> CGSize? {
         let width = proposal.width ?? 300
-        return CGSize(width: width, height: min(180, max(minHeight, uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height)))
+        return CGSize(width: width, height: min(maxHeight, max(minHeight, uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height)))
     }
     func makeCoordinator() -> Coordinator { Coordinator(self) }
     final class Coordinator: NSObject, UITextViewDelegate {
         var parent: ReferenceEditor
         var pendingEdit: (before: String, edit: ReferenceTextEdit)?
         var displayedText: String
+        var focusRequest = 0
         init(_ parent: ReferenceEditor) { self.parent = parent; displayedText = parent.text }
+        func textViewDidBeginEditing(_ view: UITextView) { parent.onFocusChange?(true) }
+        func textViewDidEndEditing(_ view: UITextView) { parent.onFocusChange?(false) }
         func syncText(_ view: UITextView) {
             displayedText = parent.text
             if !(view.text ?? "").utf16.elementsEqual(displayedText.utf16) {

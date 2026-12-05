@@ -1,0 +1,198 @@
+import SwiftUI
+import PocketCore
+
+/// ProjectCreation.kt: directory first, optional runtime controls in the same outlined group.
+struct CreateConversationView: View {
+    @EnvironmentObject private var model: PocketModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var runtime = ""
+    @State private var cwd = ""
+    @State private var newPath = ""
+    @State private var project: String?
+    @State private var projects: [JSON] = []
+    @State private var mode = "desktop"
+    @State private var register = false
+    @State private var directoryKind = 0
+    @State private var advanced = false
+    @State private var editingPath = false
+    @State private var pickingProject = false
+    @State private var query = ""
+    private var motion = PocketMotionPolicy()
+    private var makeDirectory: Bool { directoryKind == 1 }
+    var available: [Runtime] { model.runtimes.filter { $0.online && $0.role != "managedHost" && $0.supports("thread/start") } }
+    var target: Runtime? { available.first { $0.id == runtime } }
+    private var creating: Bool { model.busy.contains("create-chat") || model.busy.contains("runtime-ensure") }
+    private var path: String { makeDirectory ? newPath : cwd }
+    private var canMakeDirectory: Bool { target.map { ProjectCreation.canRegister($0) && $0.supports("fs/createDirectory") } ?? false }
+    private var recentPaths: [String] {
+        var seen = Set<String>()
+        return (SessionsPresentation.ordered(model.chats.filter { $0.key.computer == model.computer?.id }).map(\.cwd) + projects.flatMap { $0["roots"].array.map { $0["path"].string } })
+            .filter { !$0.isEmpty && seen.insert(ProjectCreation.pathKey($0)).inserted }
+    }
+    var body: some View {
+        PocketForm {
+            VStack(spacing: 12) {
+                HStack(spacing: 8) {
+                    PocketGlyph(icon: "Computer", size: 17).foregroundStyle(PColor.muted)
+                    Text(model.computer?.name ?? "当前电脑").font(PFont.labelSmall).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                    if model.connectingSince != nil && !model.online { QuietWorking() }
+                    else { Circle().fill(model.online ? PColor.positive : PColor.inkFaint).frame(width: 6, height: 6) }
+                    Text(model.online ? "已连接" : model.connectingSince == nil ? "离线" : "连接中").font(PFont.labelSmall).foregroundStyle(PColor.muted)
+                }.padding(.horizontal, 16).frame(height: 48).background(PColor.sunken, in: Capsule())
+                PocketSlideRow(selection: $directoryKind, count: 2, height: 48, radius: 24, tint: PColor.surface) { index, selected in
+                    PocketLabel(index == 0 ? "已有目录" : "新建目录", icon: index == 0 ? "FolderOpen" : "Add")
+                        .font(PFont.label).foregroundStyle(selected ? PColor.ink : PColor.muted)
+                }.padding(4).background(PColor.sunken, in: Capsule())
+            }
+            if makeDirectory {
+                VStack(alignment: .leading, spacing: 12) {
+                    pathField("新项目保存到", text: $newPath, hint: "输入完整路径")
+                    Text("创建时会在「\(model.computer?.name ?? "当前电脑")」上生成目录。")
+                        .font(PFont.bodySmall).foregroundStyle(PColor.muted).padding(.horizontal, 4)
+                    PSection {
+                        creationChoice(title: newPath.isEmpty ? "你的新项目" : SessionsPresentation.pathName(newPath),
+                                       subtitle: "\(model.computer?.name ?? "当前电脑") · 创建后开始新对话", selected: true, action: {})
+                    }
+                    if !canMakeDirectory { Text("当前运行端不支持创建项目目录。").font(PFont.bodySmall).foregroundStyle(PColor.muted) }
+                }.transition(.opacity.combined(with: .scale(scale: 0.97, anchor: .top)))
+            } else {
+                PSection("工作目录") {
+                    Button { pickingProject = true } label: {
+                        HStack(spacing: 12) {
+                            folderBadge(selected: true)
+                            VStack(alignment: .leading, spacing: 0) {
+                                Text(cwd.isEmpty ? "默认目录" : SessionsPresentation.pathName(cwd)).font(PFont.body).lineLimit(1)
+                                Text(cwd.isEmpty ? "也可以从最近项目中选择" : cwd).font(PFont.caption).foregroundStyle(PColor.muted).lineLimit(1)
+                            }.frame(maxWidth: .infinity, alignment: .leading)
+                            PocketGlyph(icon: "ChevronRight", size: 18).foregroundStyle(PColor.muted)
+                        }.padding(.horizontal, 10).padding(.vertical, 8).frame(minHeight: 60)
+                    }.accessibilityIdentifier("project-picker-open").pocketMorphSource("creation-projects", radius: 16)
+                    if !recentPaths.isEmpty {
+                        divider
+                        HStack(spacing: 0) {
+                            Button { pickingProject = true } label: { PocketLabel("所有项目", icon: "Search").font(PFont.labelSmall).frame(maxWidth: .infinity, minHeight: 48) }
+                            Button { withAnimation(motion.animation(PocketMotion.unfold)) { editingPath.toggle() } } label: { PocketLabel(editingPath ? "收起路径" : "输入路径", icon: "Edit").font(PFont.labelSmall).frame(maxWidth: .infinity, minHeight: 48) }
+                                .accessibilityIdentifier("project-manual")
+                        }
+                    }
+                }
+                if editingPath || recentPaths.isEmpty { pathField("目录路径", text: $cwd, hint: "留空使用默认目录") }
+                else {
+                    PSection("最近使用") {
+                        ForEach(Array(recentPaths.prefix(3)), id: \.self) { value in
+                            creationChoice(title: SessionsPresentation.pathName(value), subtitle: value, selected: ProjectCreation.pathKey(cwd) == ProjectCreation.pathKey(value)) { selectPath(value) }
+                        }
+                    }
+                }
+            }
+            PSection {
+                Button { withAnimation(motion.animation(PocketMotion.unfold)) { advanced.toggle() } } label: {
+                    HStack(spacing: 12) {
+                        PocketGlyph(icon: "Tune", size: 19)
+                        Text(advanced ? "收起高级选项" : "高级选项").font(PFont.body).frame(maxWidth: .infinity, alignment: .leading)
+                        Text(target?.label ?? (mode == "desktop" ? "跟随桌面" : "独立 CLI")).font(PFont.caption).foregroundStyle(PColor.muted)
+                        PocketGlyph(icon: "ExpandMore", size: 17).rotationEffect(.degrees(advanced ? 180 : 0)).foregroundStyle(PColor.muted)
+                    }.padding(.horizontal, 12).padding(.vertical, 8).frame(minHeight: 50)
+                }.accessibilityIdentifier("project-advanced")
+                if advanced {
+                    divider
+                    ForEach(available) { item in
+                        Button { runtime = item.id } label: { PRow(title: item.label, subtitle: item.raw["version"].optionalString, icon: runtime == item.id ? "CheckCircle" : "RadioButtonUnchecked", chevron: false) }
+                    }
+                    if available.isEmpty {
+                        HStack(spacing: 8) {
+                            if !model.capabilities.contains("runtime.desktop.unavailable") { Button("跟随桌面") { mode = "desktop" }.buttonStyle(PocketButtonStyle(primary: mode == "desktop")) }
+                            Button("独立 CLI") { mode = "cli" }.buttonStyle(PocketButtonStyle(primary: mode == "cli"))
+                        }.padding(6)
+                        Button("启动运行端") { prepareRuntime() }.buttonStyle(PocketButtonStyle()).padding(12).disabled(!model.capabilities.contains("runtime/ensure"))
+                    }
+                    if let target, ProjectCreation.canRegister(target), !makeDirectory { Toggle("登记为项目", isOn: $register) }
+                }
+            }
+        }.disabled(creating).accessibilityIdentifier("project-creation")
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                Button { create() } label: {
+                    HStack(spacing: 12) {
+                        Text(creating ? "正在创建…" : makeDirectory ? "创建项目并开始" : "开始对话").frame(maxWidth: .infinity, alignment: .leading)
+                        if creating { QuietWorking() } else { PocketGlyph(icon: "ArrowForward") }
+                    }.frame(minHeight: 30)
+                }.buttonStyle(PocketButtonStyle(primary: true))
+                    .disabled(creating || !model.online || target == nil || ((register || makeDirectory) && path.isEmpty) || (makeDirectory && !canMakeDirectory))
+                    .accessibilityIdentifier("project-submit").padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 16)
+            }
+            .pocketNavigation(title: "新建对话")
+            .navigationDestination(isPresented: $pickingProject) { projectPicker }
+            .animation(motion.animation(PocketMotion.unfold), value: directoryKind)
+            .task { runtime = available.first?.id ?? ""; mode = target?.source ?? (model.capabilities.contains("runtime.desktop.unavailable") ? "cli" : "desktop") }
+            .task(id: runtime) {
+                projects = []; project = nil; register = false
+                let requested = runtime
+                if let target, target.supports("project/list"), target.field("projectId", method: "thread/start") {
+                    do { let loaded = try await model.projects(runtime: target); if runtime == requested, !Task.isCancelled { projects = loaded; synchronizeProject() } }
+                    catch is CancellationError {} catch { model.error = PocketModel.friendly(error) }
+                }
+            }
+            .onChange(of: available.map(\.id)) { _, values in if !creating, !values.contains(runtime) { runtime = values.first ?? "" } }
+            .onChange(of: cwd) { _, _ in synchronizeProject() }
+    }
+    private var divider: some View { Rectangle().fill(PColor.line.opacity(0.55)).frame(height: 1).padding(.horizontal, 10).padding(.vertical, 2) }
+    private func pathField(_ label: String, text: Binding<String>, hint: String) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(label).font(PFont.label).padding(.horizontal, 4)
+            HStack(spacing: 10) {
+                PocketGlyph(icon: "FolderOpen", size: 18).foregroundStyle(PColor.muted)
+                TextField(hint, text: text).textInputAutocapitalization(.never).autocorrectionDisabled().pocketTextField(bare: true)
+            }.padding(15).frame(minHeight: 54).background(PColor.sunken, in: RoundedRectangle(cornerRadius: 18))
+                .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(PColor.line.opacity(0.5), lineWidth: 1))
+                .accessibilityIdentifier("project-path")
+        }
+    }
+    private func folderBadge(selected: Bool) -> some View {
+        PocketGlyph(icon: "FolderOpen", size: 19).foregroundStyle(selected ? PColor.accent : PColor.muted)
+            .frame(width: 38, height: 38).background(selected ? PColor.accentSoft : PColor.sunken, in: Circle())
+    }
+    private func creationChoice(title: String, subtitle: String?, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                folderBadge(selected: selected)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(title).font(PFont.body).lineLimit(1)
+                    if let subtitle, !subtitle.isEmpty { Text(subtitle).font(PFont.caption).foregroundStyle(PColor.muted).lineLimit(1) }
+                }.frame(maxWidth: .infinity, alignment: .leading)
+                PocketGlyph(icon: "Check", size: 18).foregroundStyle(PColor.accent).opacity(selected ? 1 : 0).scaleEffect(selected ? 1 : 0.5)
+            }.padding(.horizontal, 10).padding(.vertical, 8).frame(minHeight: 56)
+                .background(selected ? PColor.accentSoft.opacity(0.42) : Color.clear, in: RoundedRectangle(cornerRadius: 16))
+        }.buttonStyle(PocketRowButtonStyle()).accessibilityAddTraits(selected ? [.isSelected] : [])
+    }
+    private var projectPicker: some View {
+        PocketForm {
+            TextField("搜索名称或路径", text: $query).textInputAutocapitalization(.never).autocorrectionDisabled().pocketTextField().accessibilityIdentifier("project-search")
+            if query.isEmpty { creationChoice(title: "使用默认目录", subtitle: nil, selected: cwd.isEmpty) { selectPath(""); pickingProject = false } }
+            let matches = recentPaths.filter { query.isEmpty || $0.localizedCaseInsensitiveContains(query) }
+            Text(query.isEmpty ? "最近项目 · \(recentPaths.count)" : "搜索结果 · \(matches.count)").font(PFont.labelSmall).foregroundStyle(PColor.muted).padding(.horizontal, 4)
+            if matches.isEmpty { Text(query.isEmpty ? "暂无最近项目，可返回输入目录路径。" : "没有匹配的项目").foregroundStyle(PColor.muted).padding(10) }
+            VStack(spacing: 2) {
+                ForEach(matches, id: \.self) { value in
+                    creationChoice(title: SessionsPresentation.pathName(value), subtitle: value, selected: ProjectCreation.pathKey(cwd) == ProjectCreation.pathKey(value)) { selectPath(value); pickingProject = false }
+                }
+            }
+        }.pocketNavigation(title: "选择项目").accessibilityIdentifier("project-picker")
+    }
+    private func selectPath(_ value: String) { cwd = value; directoryKind = 0; editingPath = false; synchronizeProject() }
+    private func synchronizeProject() { project = projects.first { ProjectCreation.contains($0, directory: cwd) }?["id"].optionalString }
+    private func prepareRuntime() {
+        model.run("runtime-ensure") {
+            _ = try await model.mutate(WireAction("runtime/ensure", ["source": .string(mode)]), scope: "global")
+            let reply = try await model.read("runtimes/list"); model.runtimes = reply["data"].array.map(Runtime.init)
+            runtime = available.first(where: { $0.source == mode })?.id ?? available.first?.id ?? ""
+        }
+    }
+    private func create() {
+        guard let target else { return }
+        let directory = path, selectedProject = makeDirectory ? nil : project
+        model.run("create-chat") {
+            try await model.createChat(runtime: target, cwd: directory, project: selectedProject, register: makeDirectory || register, makeDirectory: makeDirectory)
+            dismiss()
+        }
+    }
+}

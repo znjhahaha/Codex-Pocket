@@ -1,8 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// Android's PocketGlassSurface owns the tint and contour. UIKit supplies only
-/// backdrop diffusion; no OS glass shape, specular highlight or control styling.
+/// Pocket owns geometry and motion. iOS only supplies the glass material inside it.
 private struct PocketGlass<S: Shape>: ViewModifier {
     let shape: S
     let interactive: Bool
@@ -12,6 +11,7 @@ private struct PocketGlass<S: Shape>: ViewModifier {
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.colorScheme) private var scheme
     private var motion = PocketMotionPolicy()
+    @AppStorage("glass-effects") private var enabled = true
 
     init(shape: S, interactive: Bool, clear: Bool, dense: Bool) {
         self.shape = shape
@@ -21,7 +21,7 @@ private struct PocketGlass<S: Shape>: ViewModifier {
     }
 
     private var opaque: Bool {
-        reduceTransparency || contrast == .increased || !motion.glassAllowed
+        !enabled || reduceTransparency || contrast == .increased || !motion.glassAllowed
     }
 
     func body(content: Content) -> some View {
@@ -35,6 +35,9 @@ private struct PocketGlass<S: Shape>: ViewModifier {
                     if opaque {
                         PColor.surface
                     } else {
+                        if #available(iOS 26.0, *) {
+                            Color.clear.glassEffect(.regular.tint(tint.opacity(clear ? 0.08 : dense ? 0.30 : 0.16)), in: shape)
+                        } else {
                         PocketBackdropBlur(dark: dark, amount: blurAmount)
                         tint.opacity(alpha)
                         GeometryReader { geometry in
@@ -47,6 +50,7 @@ private struct PocketGlass<S: Shape>: ViewModifier {
                                endPoint: UnitPoint(x: reach / max(1, geometry.size.width), y: reach / max(1, geometry.size.height))),
                                 lineWidth: 1)
                                 .opacity(dark ? 0.16 : 0.32)
+                        }
                         }
                     }
                 }

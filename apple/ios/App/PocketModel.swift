@@ -163,14 +163,14 @@ final class PocketModel: ObservableObject {
         }
         startConnection()
     }
-    func pair(text: String, ssh: JSON? = nil) async throws {
+    func pair(text: String, ssh: JSON? = nil, deviceName: String? = nil) async throws {
         let code = try PairingCode(text: text)
         let client = WireConnection()
         var config = code.config
         if let ssh { config["ssh"] = ssh }
         do {
             try await client.connect(config: config)
-            let reply = try await client.request(method: "pair", params: ["pairingToken": .string(code.token), "deviceId": .string(UUID().uuidString), "deviceName": .string(UIDevice.current.name)], commandID: nil)
+            let reply = try await client.request(method: "pair", params: ["pairingToken": .string(code.token), "deviceId": .string(UUID().uuidString), "deviceName": .string(deviceName ?? UIDevice.current.name)], commandID: nil)
             var saved = try PairedComputer(code: code, reply: reply); saved.config = config.merging(["computerId": .string(saved.id)])
             let next = computers.filter { $0.id != saved.id } + [saved]
             try KeychainStore.save(next); computers = next

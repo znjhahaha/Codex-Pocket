@@ -5,7 +5,7 @@ import PocketCore
 struct MarkdownView: View {
     let text: String
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 8) {
             ForEach(Array(MarkdownDocument.parse(text).enumerated()), id: \.offset) { _, block in
                 blockView(block)
             }
@@ -13,9 +13,9 @@ struct MarkdownView: View {
     }
     @ViewBuilder private func blockView(_ block: MarkdownBlock) -> some View {
         switch block {
-        case .paragraph(let value): inline(value).font(PFont.body)
+        case .paragraph(let value): inline(value).pocketText(PType.body)
         case .heading(let level, let value):
-            inline(value).font(level == 1 ? PFont.headline : level == 2 ? PFont.titleLarge : PFont.title)
+            inline(value).pocketText(level == 1 ? PType.headline : level == 2 ? PType.titleLarge : PType.title)
                 .accessibilityAddTraits(.isHeader)
         case .quote(let value):
             HStack(alignment: .top, spacing: 12) {
@@ -29,7 +29,7 @@ struct MarkdownView: View {
                     Image(pocket: checked ? "checkmark.circle" : "circle").foregroundStyle(checked ? PColor.positive : PColor.muted)
                         .accessibilityLabel(checked ? "已完成" : "未完成")
                 } else { Text(["-", "*", "+"].contains(marker) ? "•" : marker).foregroundStyle(PColor.muted).accessibilityHidden(true) }
-                inline(value)
+                inline(value).pocketText(PType.body)
             }.padding(.leading, CGFloat(min(depth, 10)) * 16)
         case .table(let headers, let rows, let alignment):
             MarkdownTable(headers: headers, rows: rows, alignment: alignment)
@@ -38,7 +38,7 @@ struct MarkdownView: View {
         }
     }
     private func inline(_ value: String) -> some View {
-        Text((try? AttributedString(markdown: value, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(value)).lineSpacing(5).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+        Text((try? AttributedString(markdown: value, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(value)).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
     }
 }
 
@@ -92,17 +92,56 @@ struct CodeBlock: View {
     let text: String
     var language = "code"
     @State private var copied = false
+    @State private var wrap = true
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack { Text(language == "code" ? "代码" : language).font(PFont.labelSmall); Spacer(); Button { UIPasteboard.general.string = text; copied = true } label: { PocketLabel(copied ? "已复制" : "复制", icon: copied ? "checkmark" : "doc.on.doc").font(PFont.caption) }.frame(minHeight: 44) }.foregroundStyle(PColor.muted).padding(.horizontal, 12)
-            Divider()
-            ScrollView(.horizontal) {
-                if language == "diff" || language == "patch" {
-                    VStack(alignment: .leading, spacing: 2) { ForEach(Array(text.components(separatedBy: "\n").enumerated()), id: \.offset) { _, line in Text(line.isEmpty ? " " : line).foregroundStyle(line.hasPrefix("+") ? PColor.positive : line.hasPrefix("-") ? PColor.danger : PColor.ink) } }.font(.system(.footnote, design: .monospaced)).padding(12).textSelection(.enabled)
-                } else { highlighted.font(.system(.footnote, design: .monospaced)).padding(12).textSelection(.enabled) }
+            ViewThatFits(in: .horizontal) {
+                codeHeader(compact: false)
+                codeHeader(compact: true)
+            }.padding(.leading, 14).padding(.trailing, 4)
+            if wrap { code.padding(.horizontal, 14).padding(.bottom, 14) }
+            else {
+                ScrollView(.horizontal) { code.fixedSize(horizontal: true, vertical: false).padding(.horizontal, 14).padding(.bottom, 14) }
             }
-        }.background(PColor.sunken, in: RoundedRectangle(cornerRadius: 12)).overlay(RoundedRectangle(cornerRadius: 12).stroke(PColor.line, lineWidth: 0.6))
+        }.frame(maxWidth: .infinity, alignment: .leading)
+            .background(PColor.sunken, in: RoundedRectangle(cornerRadius: 12)).padding(.vertical, 8)
             .onChange(of: text) { _, _ in copied = false }
+            .task(id: copied) {
+                guard copied else { return }
+                do { try await Task.sleep(for: .milliseconds(1800)); copied = false } catch { }
+            }
+    }
+    private func codeHeader(compact: Bool) -> some View {
+        HStack(spacing: 0) {
+            Text(language == "code" || language.isEmpty ? "代码" : language).pocketText(PType.labelSmall).lineLimit(1)
+            Spacer(minLength: 8)
+            Button { wrap.toggle() } label: {
+                HStack(spacing: 6) {
+                    PocketGlyph(icon: "WrapText", size: 18)
+                    if !compact { Text("自动换行").font(PFont.labelSmall) }
+                }.padding(.horizontal, 10).frame(minHeight: 48)
+                    .foregroundStyle(wrap ? PColor.ink : PColor.muted)
+            }.buttonStyle(PocketRowButtonStyle()).accessibilityLabel("自动换行").accessibilityAddTraits(wrap ? [.isSelected] : [])
+            Button { UIPasteboard.general.string = text; copied = true } label: {
+                Group {
+                    if compact { PocketGlyph(icon: copied ? "Check" : "ContentCopy", size: 24).frame(width: 48, height: 48) }
+                    else { Text(copied ? "已复制" : "复制代码").font(PFont.labelSmall).padding(.horizontal, 12).frame(minHeight: 48) }
+                }
+            }.buttonStyle(PocketRowButtonStyle()).accessibilityLabel(copied ? "已复制" : "复制代码")
+        }.foregroundStyle(PColor.muted)
+    }
+    private var code: some View {
+        Group {
+            if language == "diff" || language == "patch" {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(Array(text.components(separatedBy: "\n").enumerated()), id: \.offset) { _, line in
+                        Text(line.isEmpty ? " " : line).foregroundStyle(line.hasPrefix("+") ? PColor.positive : line.hasPrefix("-") ? PColor.danger : PColor.ink)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+            } else { highlighted.frame(maxWidth: .infinity, alignment: .leading) }
+        }.font(PFont.mono).lineSpacing(max(0, PType.bodySmall.lineHeight - PType.bodySmall.size * 1.326))
+            .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
     }
     private var highlighted: Text {
         // Token boundaries, rather than repeated substitutions, keep comments

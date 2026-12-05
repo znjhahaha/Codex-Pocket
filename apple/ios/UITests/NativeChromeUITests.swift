@@ -64,6 +64,7 @@ final class NativeChromeUITests: XCTestCase {
         app.launch()
         XCTAssertTrue(app.staticTexts["管理"].firstMatch.waitForExistence(timeout: 10))
         capture("pocket-06-accessible-settings", app)
+        app.buttons["pocket-segment-2"].firstMatch.tap()
         let tutorial = app.staticTexts["使用教程"]
         for _ in 0..<10 { if tutorial.isHittable { break }; app.swipeUp() }
         XCTAssertTrue(tutorial.isHittable); tutorial.tap()

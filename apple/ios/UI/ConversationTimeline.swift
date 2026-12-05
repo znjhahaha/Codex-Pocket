@@ -1,0 +1,199 @@
+import SwiftUI
+import UIKit
+import PocketCore
+
+struct TimelineRow: View {
+    @EnvironmentObject private var model: PocketModel
+    let item: TimelineItem
+    var chat: Chat? = nil
+    var editable = true
+    private var owner: Chat? { chat ?? model.selected }
+
+    var body: some View {
+        if editable && model.edit?.item.id == item.id { InlineEditView().padding(.leading, 48) }
+        else if item.kind == "userMessage" {
+            VStack(alignment: .trailing, spacing: 6) {
+                ConversationImages(item: item, chat: owner)
+                if !item.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    ReferenceMessage(text: StashText.displayed(item.text)).padding(.horizontal, 16).padding(.vertical, 11)
+                        .background(PColor.fillStrong, in: RoundedRectangle(cornerRadius: 22))
+                        .frame(maxWidth: 560, alignment: .trailing).fixedSize(horizontal: false, vertical: true)
+                }
+                HStack(spacing: 2) {
+                    ConversationCopyAction(text: StashText.displayed(item.text))
+                    if editable && model.supports("thread/edit/prepare") {
+                        ChatGlyphAction(icon: "Edit", label: "编辑此消息", size: 17, target: 40) { model.run("prepare-edit") { try await model.prepareEdit(item) } }
+                            .disabled(model.timeline.activeTurn != nil)
+                    }
+                }.foregroundStyle(PColor.muted)
+            }.frame(maxWidth: .infinity, alignment: .trailing).padding(.leading, 48)
+                .contextMenu {
+                    Button { UIPasteboard.general.string = StashText.displayed(item.text) } label: { PocketLabel("复制", icon: "ContentCopy") }
+                    if editable && model.supports("thread/edit/prepare") {
+                        Button { model.run("prepare-edit") { try await model.prepareEdit(item) } } label: { PocketLabel("编辑", icon: "Edit") }.disabled(model.timeline.activeTurn != nil)
+                    }
+                }
+        } else if item.kind == "agentMessage" {
+            VStack(alignment: .leading, spacing: 0) {
+                MarkdownView(text: ConversationPresentation.answer(item.text))
+                ConversationImages(item: item, chat: owner)
+                if item.complete && item.raw["phase"].string != "commentary" && item.raw["channel"].string != "commentary" {
+                    ConversationCopyAction(text: ConversationPresentation.answer(item.text)).padding(.top, 2).offset(x: -8)
+                }
+            }
+        } else if item.kind == "plan" {
+            ConversationPlan(item: item)
+        } else if item.isViewedGallery {
+            ViewedImageRecord(item: item, chat: owner)
+        } else if ["error", "turn/error", "thread/error", "turn/failed"].contains(item.kind) {
+            HStack(alignment: .top, spacing: 10) {
+                PocketGlyph(icon: "ErrorOutline", size: 18)
+                Text(item.text.isEmpty ? "没能完成" : item.text).pocketText(PType.bodySmall).textSelection(.enabled)
+            }.foregroundStyle(PColor.danger).padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading).background(PColor.dangerSoft, in: RoundedRectangle(cornerRadius: 20))
+        } else if item.kind == "contextCompaction" {
+            HStack(spacing: 6) {
+                PocketGlyph(icon: "FoldVertical", size: 16)
+                Text(item.complete ? "上下文已整理" : "正在整理上下文").pocketText(PType.bodySmall)
+            }.foregroundStyle(PColor.muted).padding(.vertical, 2)
+        } else if !item.text.isEmpty || !item.diff.isEmpty || !item.media.isEmpty || item.kind == "mcpToolCall" {
+            ConversationToolRow(item: item, chat: owner)
+        }
+    }
+}
+
+struct ConversationActivityGroup: View {
+    let items: [TimelineItem]
+    let chat: Chat?
+    @State private var expanded: Bool? = nil
+    private var motion = PocketMotionPolicy()
+    private var folded: Bool { items.allSatisfy(\.complete) }
+    private var showing: Bool { expanded ?? !folded }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if folded {
+                Button { withAnimation(motion.animation(PocketMotion.unfold)) { expanded = !showing } } label: {
+                    HStack(spacing: 6) {
+                        if let first = items.first { PocketGlyph(icon: ConversationPresentation.icon(first), size: 16) }
+                        Text(ConversationPresentation.title(items)).font(.custom(PocketFontFace.regular.rawValue, size: 14, relativeTo: .body)).lineLimit(1)
+                        PocketGlyph(icon: "ChevronRight", size: 14).rotationEffect(.degrees(showing ? 90 : 0))
+                        Spacer(minLength: 0)
+                    }.foregroundStyle(PColor.muted).padding(.horizontal, 4).padding(.vertical, 3).frame(minHeight: 32)
+                }.buttonStyle(.plain).accessibilityValue(showing ? "已展开" : "已折叠")
+                    .accessibilityIdentifier("activity-group-toggle:" + (items.first?.id ?? ""))
+            }
+            if showing {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        ForEach(items) { item in ConversationToolRow(item: item, chat: chat).id(item.id) }
+                    }.padding(.leading, folded ? 4 : 0)
+                }.defaultScrollAnchor(.top).frame(maxHeight: 360)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+        }.accessibilityIdentifier("activity-group")
+    }
+}
+
+struct ConversationToolRow: View {
+    let item: TimelineItem
+    let chat: Chat?
+    @State private var expanded = false
+    private var motion = PocketMotionPolicy()
+    private var failed: Bool {
+        item.raw["status"].string == "failed" || item.raw["result"]["isError"].bool ||
+        (item.kind == "commandExecution" && !item.raw["exitCode"].isNull && item.raw["exitCode"].int != 0)
+    }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button { withAnimation(motion.animation(PocketMotion.unfold)) { expanded.toggle() } } label: {
+                HStack(spacing: 6) {
+                    PocketGlyph(icon: ConversationPresentation.icon(item), size: 16, working: !item.complete)
+                    Text((failed ? "没成功 · " : "") + ConversationPresentation.title(item))
+                        .font(.custom(PocketFontFace.regular.rawValue, size: 14, relativeTo: .body)).lineLimit(1)
+                    PocketGlyph(icon: "ChevronRight", size: 14).rotationEffect(.degrees(expanded ? 90 : 0))
+                    Spacer(minLength: 0)
+                }.foregroundStyle(expanded ? PColor.ink : PColor.muted)
+                    .padding(.horizontal, 4).padding(.vertical, 3).frame(minHeight: 32).contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityValue(expanded ? "已展开" : "已折叠")
+            if expanded {
+                VStack(alignment: .leading, spacing: 10) {
+                    if !item.diff.isEmpty { CodeBlock(text: item.diff, language: "diff") }
+                    else if !item.text.isEmpty {
+                        if item.kind == "commandExecution" { CodeBlock(text: item.text, language: "shell") }
+                        else { MarkdownView(text: item.text) }
+                    }
+                    if let error = item.raw["error"]["message"].optionalString, !item.text.contains(error) { Text(error).pocketText(PType.bodySmall).foregroundStyle(PColor.muted) }
+                    ConversationImages(item: item, chat: chat)
+                }.padding(.leading, 26).padding(.top, 8).padding(.bottom, 6)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+        }
+    }
+}
+
+private struct ConversationPlan: View {
+    let item: TimelineItem
+    @State private var expanded = true
+    private var motion = PocketMotionPolicy()
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button { withAnimation(motion.animation(PocketMotion.unfold)) { expanded.toggle() } } label: {
+                HStack(spacing: 10) {
+                    PocketGlyph(icon: "Checklist", size: 18, working: !item.complete)
+                    Text("计划").pocketText(PType.label).frame(maxWidth: .infinity, alignment: .leading)
+                    PocketGlyph(icon: "ChevronRight", size: 14).rotationEffect(.degrees(expanded ? 90 : 0))
+                }.padding(14)
+            }.buttonStyle(PocketRowButtonStyle())
+            if expanded { MarkdownView(text: item.text).padding(.horizontal, 14).padding(.bottom, 14) }
+        }.pocketPanel()
+    }
+}
+
+struct ConversationCopyAction: View {
+    let text: String
+    @State private var copied = false
+    private var motion = PocketMotionPolicy()
+    var body: some View {
+        Button {
+            UIPasteboard.general.string = text
+            withAnimation(motion.animation(PocketMotion.state)) { copied = true }
+        } label: {
+            PocketToggleGlyph(name: "CopyCheck", progress: copied ? 1 : 0, size: 17)
+                .foregroundStyle(PColor.muted).frame(width: 40, height: 40)
+        }.buttonStyle(PocketRowButtonStyle()).accessibilityLabel("复制")
+            .task(id: copied) {
+                guard copied else { return }
+                do { try await Task.sleep(for: .milliseconds(1400)); withAnimation(motion.animation(PocketMotion.state)) { copied = false } } catch { }
+            }
+            .onChange(of: text) { _, _ in copied = false }
+    }
+}
+
+struct ConversationLoadingPicture: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            ForEach(0..<2, id: \.self) { round in
+                SkeletonFraction(fraction: round == 0 ? 0.46 : 0.62, height: 38, trailing: true)
+                    .padding(.top, round == 0 ? 0 : 10)
+                ForEach(round == 0 ? [0.92, 0.84, 0.58] : [0.88, 0.7], id: \.self) { fraction in
+                    SkeletonFraction(fraction: fraction, height: 12)
+                }
+                SkeletonFraction(fraction: 0.34, height: 10)
+            }
+        }.padding(.vertical, 16).accessibilityLabel("正在读取对话")
+    }
+}
+
+private struct SkeletonFraction: View {
+    let fraction: CGFloat
+    let height: CGFloat
+    var trailing = false
+    var body: some View {
+        GeometryReader { geometry in
+            Capsule().fill(PColor.fillStrong).frame(width: geometry.size.width * fraction, height: height)
+                .frame(maxWidth: .infinity, alignment: trailing ? .trailing : .leading)
+        }.frame(height: height)
+    }
+}

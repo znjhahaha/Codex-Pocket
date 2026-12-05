@@ -13,14 +13,14 @@ struct ReferenceCatalogPicker: View {
     @State private var path: String?
     @State private var parents: [String?] = []
     @State private var directories: [ReferenceDirectory] = []
-    private let groups = [("file", "文件", "doc"), ("skill", "技能", "sparkles"), ("mention", "插件", "puzzlepiece.extension")]
+    private let groups = [("file", "文件", "Description"), ("skill", "技能", "Wrench"), ("mention", "插件", "Link")]
     init(context: ReferenceContext) { self.context = context }
 
     var body: some View {
         PocketForm {
             TextField("搜索名称或路径", text: $query).pocketTextField()
             if !parents.isEmpty {
-                Button("上一级", systemImage: "arrow.turn.up.left") { path = parents.removeLast(); query = "" }
+                Button { path = parents.removeLast(); query = "" } label: { PocketLabel("上一级", icon: "ArrowBack") }
             }
             if loading { ProgressView("正在读取目录").accessibilityIdentifier("reference-loading") }
             if let failure {

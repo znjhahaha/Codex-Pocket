@@ -38,7 +38,7 @@ extension View {
     func pocketHeader<Title: View, Trailing: View>(back: Bool = true,
         @ViewBuilder title: () -> Title, @ViewBuilder trailing: () -> Trailing) -> some View {
         toolbar(.hidden, for: .navigationBar)
-            .background { if back { PocketNativeBackGesture().allowsHitTesting(false) } }
+            .pocketTransitions()
             .safeAreaInset(edge: .top, spacing: 0) {
                 PocketNavigationBar(back: back, title: title, trailing: trailing)
             }
@@ -61,148 +61,57 @@ extension View {
     }
 }
 
-/// Retain UINavigationController's interactive pop when Pocket draws its header.
-/// The system gesture and transition remain in charge; only the hidden-bar gate
-/// is replaced while a pushed Pocket page is visible.
-private struct PocketNativeBackGesture: UIViewControllerRepresentable {
-    func makeUIViewController(context: Context) -> Controller { Controller() }
-    func updateUIViewController(_ controller: Controller, context: Context) {}
-    static func dismantleUIViewController(_ controller: Controller, coordinator: ()) { controller.restore() }
-
-    final class Controller: UIViewController, UIGestureRecognizerDelegate {
-        private weak var gesture: UIGestureRecognizer?
-        private weak var original: UIGestureRecognizerDelegate?
-        private var wasEnabled = true
-        #if DEBUG
-        private var lastTrace = ""
-        private func trace(_ phase: String) {
-            guard ProcessInfo.processInfo.arguments.contains("--ui-testing") else { return }
-            let navigation = navigationController
-            let pop = navigation?.interactivePopGestureRecognizer
-            let state = "\(phase) parent=\(parent.map { String(describing: type(of: $0)) } ?? "none") count=\(navigation?.viewControllers.count ?? -1) hidden=\(navigation?.isNavigationBarHidden ?? false) enabled=\(pop?.isEnabled ?? false) owner=\(pop?.delegate === self) delegate=\(pop?.delegate.map { String(describing: type(of: $0)) } ?? "none") window=\(pop?.view?.window != nil) interactive=\(pop?.view?.isUserInteractionEnabled ?? false) state=\(pop?.state.rawValue ?? -1)"
-            if state != lastTrace { print("PocketBack \(state)"); lastTrace = state }
-            if phase == "after-3.0", let surface = pop?.view, let window = surface.window {
-                let point = CGPoint(x: 2, y: window.bounds.midY)
-                let hit = window.hitTest(point, with: nil)
-                var chain: [String] = []
-                var ancestor = hit
-                while let current = ancestor {
-                    chain.append("\(type(of: current)) frame=\(current.frame) enabled=\(current.isUserInteractionEnabled) hidden=\(current.isHidden)")
-                    ancestor = current.superview
-                }
-                print("PocketBack hit=\(chain.joined(separator: " -> "))")
-                print("PocketBack surface=\(type(of: surface)) bounds=\(surface.bounds) frame=\(surface.convert(surface.bounds, to: window)) hitInside=\(hit?.isDescendant(of: surface) ?? false) recognizer=\(String(describing: pop))")
-            }
-        }
-        #endif
-
-        override func loadView() {
-            view = UIView()
-            view.isUserInteractionEnabled = false
-        }
-        override func viewDidAppear(_ animated: Bool) {
-            super.viewDidAppear(animated)
-            install()
-            #if DEBUG
-            if ProcessInfo.processInfo.arguments.contains("--ui-testing") {
-                for seconds in [1.0, 3.0, 8.0] {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in
-                        self?.trace("after-\(seconds)")
-                    }
-                }
-            }
-            #endif
-        }
-        override func viewDidLayoutSubviews() {
-            super.viewDidLayoutSubviews()
-            if view.window != nil { install() }
-        }
-        private func install() {
-            #if DEBUG
-            trace("install")
-            #endif
-            guard let navigation = navigationController, navigation.isNavigationBarHidden,
-                  navigation.viewControllers.count > 1, let pop = navigation.interactivePopGestureRecognizer else { return }
-            // An outgoing page can lay out again during a push. Only the page
-            // at the top may own the shared navigation controller's recognizer.
-            var page: UIViewController = self
-            while let parent = page.parent, parent !== navigation { page = parent }
-            guard page === navigation.topViewController else { return }
-            guard pop.delegate !== self else { return }
-            if let previous = pop.delegate as? Controller {
-                // Transfer the original UIKit delegate, never another Pocket
-                // proxy: forwarding between page proxies can recurse forever.
-                original = previous.original; wasEnabled = previous.wasEnabled
-                previous.gesture = nil; previous.original = nil
-            } else {
-                original = pop.delegate; wasEnabled = pop.isEnabled
-            }
-            gesture = pop
-            pop.delegate = self; pop.isEnabled = true
-        }
-        override func viewDidDisappear(_ animated: Bool) {
-            super.viewDidDisappear(animated)
-            restore()
-        }
-        func restore() {
-            if let gesture, gesture.delegate === self {
-                gesture.delegate = original
-                gesture.isEnabled = wasEnabled
-            }
-            gesture = nil; original = nil
-        }
-        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-            #if DEBUG
-            trace("begin")
-            #endif
-            guard let navigation = navigationController, navigation.viewControllers.count > 1,
-                  navigation.transitionCoordinator == nil else { return false }
-            if navigation.isNavigationBarHidden { return true }
-            return original?.gestureRecognizerShouldBegin?(gestureRecognizer) ?? true
-        }
-        // Do not forward arbitrary selectors to UIKit's private transition
-        // delegate. Its internal input gates include the hidden navigation bar.
-        // The native recognizer retains its target and failure relationships.
-    }
-}
-
 struct PocketHomeDock: View {
     @Binding var selection: Int
     var assistant: () -> Void
-    @Namespace private var pill
+    @State private var taps = [0, 0, 0]
+    @State private var cheer = 0
     private var motion = PocketMotionPolicy()
     private let tabs: [(Int, String, String, String)] = [
-        (0, "会话", "bubble.left", "chats"), (1, "灵感", "lightbulb", "stash"), (3, "管理", "slider.horizontal.3", "devices")
+        (0, "会话", "ChatBubbleOutline", "chats"), (1, "灵感", "Lightbulb", "stash"), (3, "管理", "Devices", "devices")
     ]
-    init(selection: Binding<Int>, assistant: @escaping () -> Void) {
-        _selection = selection
-        self.assistant = assistant
+    private var tabIndex: Binding<Int> {
+        Binding(get: { tabs.firstIndex { $0.0 == selection } ?? 0 }, set: { index in
+            taps[index] += 1
+            selection = tabs[index].0
+        })
     }
     var body: some View {
         HStack(spacing: 10) {
-            HStack(spacing: 0) {
-                ForEach(tabs, id: \.0) { tab in
-                    let selected = selection == tab.0
-                    Button {
-                        withAnimation(motion.animation(PocketMotion.follow)) { selection = tab.0 }
-                    } label: {
-                        VStack(spacing: 2) {
-                            Image(pocket: tab.2).resizable().scaledToFit().frame(width: 21, height: 21)
-                            Text(tab.1).font(PFont.labelSmall)
-                        }.foregroundStyle(selected ? PColor.onAccentSoft : PColor.muted)
-                            .frame(maxWidth: .infinity).frame(minHeight: 58)
-                            .background {
-                                if selected { Capsule().fill(PColor.accentSoft).matchedGeometryEffect(id: "selection", in: pill) }
-                            }.contentShape(Capsule())
-                    }.buttonStyle(.plain)
-                        .accessibilityIdentifier("home-tab-" + tab.3)
-                        .accessibilityAddTraits(selected ? [.isSelected] : [])
-                }
+            PocketSlideRow(selection: tabIndex, count: 3, height: 58, radius: 29, lift: 0.05,
+                           tint: PColor.accentSoft, identifiers: tabs.map { "home-tab-" + $0.3 }) { index, selected in
+                VStack(spacing: 2) {
+                    PocketGlyph(icon: tabs[index].2, size: 21, trigger: taps[index])
+                        .scaleEffect(selected && motion.allowed ? 1.04 : 1)
+                        .offset(y: selected && motion.allowed ? -1 : 0)
+                    Text(tabs[index].1).pocketText(PType.labelSmall)
+                }.foregroundStyle(selected ? PColor.onAccentSoft : PColor.muted)
             }.padding(6).pocketGlass(in: Capsule(), dense: true)
-            Button(action: assistant) {
-                AssistantFace(lively: true).frame(width: 48, height: 48)
-                    .frame(width: 60, height: 60).pocketGlass(in: Circle(), interactive: true)
-            }.buttonStyle(.plain).accessibilityLabel("助理").accessibilityIdentifier("home-assistant")
+            Button { cheer += 1; assistant() } label: {
+                PocketAssistantDisc(cheer: cheer)
+            }.buttonStyle(PocketAssistantButtonStyle())
+                .pocketMorphSource("assistant", radius: 30, picture: false)
+                .accessibilityLabel("助理").accessibilityIdentifier("home-assistant")
         }.padding(.horizontal, 18).padding(.vertical, 10)
+    }
+}
+
+private struct PocketAssistantDisc: View {
+    let cheer: Int
+    @Environment(\.pocketIconPressed) private var pressed
+    var body: some View {
+        AssistantFace(lively: true, size: 40, held: pressed, cheer: cheer, tint: PColor.onAccentSoft)
+            .frame(width: 46, height: 46)
+            .background(RadialGradient(colors: [PColor.accentSoft, PColor.accentSoft.opacity(0.72)], center: .init(x: 0.35, y: 0.3), startRadius: 0, endRadius: 41.4), in: Circle())
+            .frame(width: 60, height: 60).background(PColor.sunken, in: Circle())
+            .overlay(Circle().strokeBorder(LinearGradient(colors: [PColor.accent.opacity(0.55), PColor.line], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1))
+    }
+}
+private struct PocketAssistantButtonStyle: ButtonStyle {
+    private var motion = PocketMotionPolicy()
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.environment(\.pocketIconPressed, configuration.isPressed)
+            .scaleEffect(configuration.isPressed && motion.allowed ? 0.9 : 1)
+            .animation(motion.animation(configuration.isPressed ? PocketMotion.press : PocketMotion.release), value: configuration.isPressed)
     }
 }

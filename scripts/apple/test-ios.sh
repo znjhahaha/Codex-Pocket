@@ -59,7 +59,7 @@ test_runner
 xcodebuild "${runner[@]}" \
   -destination "platform=iOS Simulator,id=$device" \
   -parallel-testing-enabled NO \
-  ${test_options[@]+"${test_options[@]}"} -resultBundlePath .local/apple-tests.xcresult "$action"
+  ${test_options[@]+"${test_options[@]}"} -resultBundlePath "${POCKET_IOS_RESULT_BUNDLE:-.local/apple-tests.xcresult}" "$action"
 fi
 
 # The same SDK-built app must still run at the supported iOS 18 floor.

@@ -23,6 +23,16 @@ struct StashRecording: Identifiable, Equatable {
     private var generation = UUID()
     private var observers: [NSObjectProtocol] = []
     private static weak var owner: NoteAudio?
+    var position: TimeInterval { player?.currentTime ?? 0 }
+    var duration: TimeInterval { player?.duration ?? 0 }
+    var elapsed: TimeInterval { recorder?.currentTime ?? 0 }
+    var hasPlayback: Bool { player != nil }
+
+    func meter() -> CGFloat {
+        guard let recorder, recording else { return 0 }
+        recorder.updateMeters()
+        return CGFloat(pow(10, Double(recorder.averagePower(forChannel: 0)) / 20)).clamped(to: 0...1)
+    }
 
     static func stopCurrentPlayback() { owner?.stopPlayback() }
 
@@ -80,7 +90,7 @@ struct StashRecording: Identifiable, Equatable {
             let url = directory.appendingPathComponent("录音-\(UUID().uuidString).m4a")
             let made = try AVAudioRecorder(url: url, settings: [AVFormatIDKey: kAudioFormatMPEG4AAC,
                 AVSampleRateKey: 44100, AVNumberOfChannelsKey: 1, AVEncoderAudioQualityKey: AVAudioQuality.high.rawValue])
-            made.delegate = self; recorder = made
+            made.delegate = self; made.isMeteringEnabled = true; recorder = made
             guard made.record() else { throw PocketError.unavailable("录音未能开始。") }
             recording = true
         } catch { stopCapture(); deactivate(); throw error }
@@ -93,6 +103,15 @@ struct StashRecording: Identifiable, Equatable {
            !pending.contains(where: { $0.url == recorder.url }) {
             pending.append(StashRecording(url: recorder.url))
         }
+        deactivate()
+    }
+    /// The voice bar's cancel action discards only this still-active recording.
+    /// Interrupted and completed captures continue to use the durable pending journal.
+    func discardCapture() {
+        guard let recorder else { return }
+        self.recorder = nil; recorder.delegate = nil; recorder.stop(); recording = false
+        do { if FileManager.default.fileExists(atPath: recorder.url.path) { try FileManager.default.removeItem(at: recorder.url) } }
+        catch { pending.append(StashRecording(url: recorder.url)); message = "这段录音仍保留在手机上。" }
         deactivate()
     }
     func keepMarker(_ marker: String, for id: String) throws {
@@ -108,18 +127,27 @@ struct StashRecording: Identifiable, Equatable {
         pending.removeAll { $0.id == id }
     }
     func play(_ url: URL) throws {
-        if playing { stopPlayback(); return }
+        if playing, player?.url == url { pausePlayback(); return }
         guard Self.owner?.recording != true else { throw PocketError.unavailable("请先完成录音。") }
         StashDictation.stopCurrent()
         Self.owner?.stopPlayback(); Self.owner = self
         do {
             try AVAudioSession.sharedInstance().setCategory(.playback)
             try AVAudioSession.sharedInstance().setActive(true)
-            let made = try AVAudioPlayer(contentsOf: url)
+            let made: AVAudioPlayer
+            if let player, player.url == url { made = player }
+            else { made = try AVAudioPlayer(contentsOf: url) }
             made.delegate = self; player = made
             guard made.play() else { throw PocketError.unavailable("这段录音暂时无法播放。") }
             playing = true
         } catch { stopPlayback(); throw error }
+    }
+    func pausePlayback() {
+        player?.pause(); playing = false; deactivate()
+    }
+    func seek(_ fraction: Double) {
+        guard let player else { return }
+        player.currentTime = min(1, max(0, fraction)) * player.duration
     }
     func stopPlayback() {
         guard player != nil else { return }
@@ -156,4 +184,8 @@ struct StashRecording: Identifiable, Equatable {
             stopCapture(); message = "录音已中断，文件已保留，可以重试保存。"
         }
     }
+}
+
+private extension CGFloat {
+    func clamped(to range: ClosedRange<CGFloat>) -> CGFloat { min(range.upperBound, max(range.lowerBound, self)) }
 }

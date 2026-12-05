@@ -38,6 +38,7 @@ struct PocketButtonStyle: ButtonStyle {
         let fill = !enabled ? PColor.fillStrong : danger ? PColor.danger : primary ? PColor.solid : kind == .ghost ? Color.clear : PColor.sunken
         let ink = !enabled ? PColor.inkMuted : danger ? PColor.onDanger : primary ? PColor.onSolid : PColor.ink
         configuration.label.pocketText(PType.label)
+            .environment(\.pocketIconPressed, configuration.isPressed && enabled)
             .padding(.horizontal, 20).padding(.vertical, 12)
             .frame(minHeight: 50)
             .foregroundStyle(ink)
@@ -59,6 +60,7 @@ struct PocketRowButtonStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
+            .environment(\.pocketIconPressed, configuration.isPressed && enabled)
             .foregroundStyle(configuration.role == .destructive ? PColor.danger : enabled ? PColor.ink : PColor.inkMuted)
             .background(RoundedRectangle(cornerRadius: PRadii.control, style: .circular)
                 .fill(PColor.ink.opacity(configuration.isPressed && enabled ? (contrast == .increased ? 0.16 : 0.08) : 0)))
@@ -72,10 +74,11 @@ struct PocketIconButton: View {
     let label: String
     var solid: Bool = false
     let action: () -> Void
+    @State private var taps = 0
 
     var body: some View {
-        Button(action: action) {
-            Image(pocket: icon).resizable().scaledToFit().frame(width: 20, height: 20)
+        Button { taps += 1; action() } label: {
+            PocketGlyph(icon: icon, trigger: taps)
                 .frame(width: PSpace.touch, height: PSpace.touch)
                 .accessibilityHidden(true)
         }

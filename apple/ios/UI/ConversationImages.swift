@@ -12,19 +12,19 @@ struct ViewedImageRecord: View {
     let item: TimelineItem
     let chat: Chat?
     @State private var expanded = false
+    private var motion = PocketMotionPolicy()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Button { expanded.toggle() } label: {
+            Button { withAnimation(motion.animation(PocketMotion.unfold)) { expanded.toggle() } } label: {
                 HStack(spacing: 9) {
-                    Image(pocket: "photo.on.rectangle.angled").frame(width: 18)
+                    PocketGlyph(icon: "Image", size: 18)
                     Text(item.activityTitle)
-                    Image(pocket: expanded ? "chevron.down" : "chevron.right")
-                        .font(PFont.labelSmall)
+                    PocketGlyph(icon: "ChevronRight", size: 14).rotationEffect(.degrees(expanded ? 90 : 0))
                 }
                 .font(PFont.bodySmall)
                 .foregroundStyle(PColor.muted)
-                .frame(minHeight: 44)
+                .frame(minHeight: 32)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -33,11 +33,7 @@ struct ViewedImageRecord: View {
             .accessibilityIdentifier("viewed-images-\(item.itemID)")
             if expanded {
                 ConversationImages(item: item, chat: chat)
-                    .padding(.leading, 27)
-                    .overlay(alignment: .leading) {
-                        Rectangle().fill(PColor.line).frame(width: 1).padding(.leading, 8)
-                            .allowsHitTesting(false).accessibilityHidden(true)
-                    }
+                    .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -121,16 +117,18 @@ private struct PhotoStrip: View {
 
     @ViewBuilder private var strip: some View {
         if tiles {
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 0), spacing: 8), count: 3),
-                      alignment: .leading, spacing: 8) {
-                ForEach(photos.indices, id: \.self) { index in
-                    let shape = RoundedRectangle(cornerRadius: 11)
-                    PColor.fill.aspectRatio(1, contentMode: .fit)
-                        .overlay { thumbnail(index) }
-                        .clipShape(shape)
-                        .overlay { shape.strokeBorder(PColor.line, lineWidth: 0.6).allowsHitTesting(false) }
-                }
-            }.frame(maxWidth: 304, alignment: .leading)
+            GeometryReader { geometry in
+                let side = min(88, max(1, (geometry.size.width - 31) / 3))
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(spacing: 8) {
+                        ForEach(photos.indices, id: \.self) { index in
+                            thumbnail(index).frame(width: side, height: side)
+                                .clipShape(RoundedRectangle(cornerRadius: 10))
+                        }
+                    }
+                }.padding(.leading, 15).frame(height: side)
+                    .overlay(alignment: .leading) { Rectangle().fill(PColor.line).frame(width: 1, height: side) }
+            }.frame(height: 88)
         } else {
             VStack(alignment: .leading, spacing: 10) {
                 ForEach(photos.indices, id: \.self) { thumbnail($0) }
@@ -173,7 +171,7 @@ private struct PhotoContent<Content: View>: View {
                     else { PocketLabel("图片暂不可用，轻点重试", icon: "photo") }
                 }.accessibilityLabel("图片暂不可用，轻点重试")
                     .frame(minHeight: 44)
-            } else { ProgressView().frame(height: compact ? 44 : 140) }
+            } else { QuietWorking().frame(height: compact ? 44 : 140) }
         }.onAppear { if !photo.failed { photo.load(using: model) } }
     }
 }
@@ -206,7 +204,7 @@ private struct GalleryViewer: View {
             HStack {
                 Spacer()
                 Button { dismiss() } label: {
-                    Image(pocket: "xmark").font(PFont.title).frame(width: 44, height: 44)
+                    PocketGlyph(icon: "Close", size: 24).frame(width: 48, height: 48)
                         .pocketGlass(in: Circle(), interactive: true)
                 }.accessibilityLabel("关闭").accessibilityIdentifier("gallery-close")
             }

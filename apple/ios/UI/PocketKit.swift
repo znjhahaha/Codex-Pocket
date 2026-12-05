@@ -86,7 +86,7 @@ struct PRow: View {
     var body: some View {
         HStack(spacing: 12) {
             if let icon {
-                Image(pocket: icon).resizable().scaledToFit().frame(width: 19, height: 19)
+                PocketGlyph(icon: icon, size: 19)
                     .accessibilityHidden(true)
             }
             VStack(alignment: .leading, spacing: 0) {
@@ -156,24 +156,40 @@ struct PocketMark: View {
 
 struct AssistantFace: View {
     var lively = false
+    var size: CGFloat = 48
+    var held = false
+    var cheer = 0
+    var tint: Color = PColor.accent
+    @State private var cheered: Date?
     private var motion = PocketMotionPolicy()
-    init(lively: Bool = false) { self.lively = lively }
+    init(lively: Bool = false, size: CGFloat = 48, held: Bool = false, cheer: Int = 0, tint: Color = PColor.accent) {
+        self.lively = lively; self.size = size; self.held = held; self.cheer = cheer; self.tint = tint
+    }
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !lively || !motion.allowed)) { context in
-            let phase = lively && motion.allowed ? context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 6) / 6 : 1
+        TimelineView(.animation(minimumInterval: 1.0 / 60, paused: (!lively && cheered == nil) || !motion.allowed)) { context in
+            let phase = lively && motion.allowed ? context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 4.6) / 4.6 : 1
+            let hop = motion.allowed ? cheered.map { min(1, context.date.timeIntervalSince($0) / 0.76) } ?? 1 : 1
+            let up = GlyphCurve.pulse(window(hop, 0, 0.5)), land = GlyphCurve.pulse(window(hop, 0.5, 0.82))
+            let glad = max(held ? 1.0 : 0.0, window(hop, 0.04, 0.2) * (1 - window(hop, 0.7, 0.92)))
             let blink = [0.32, 0.84, 0.9].map { smooth(1 - abs(phase - $0) / 0.028) }.max() ?? 0
             let glance = 0.8 * (window(phase, 0.5, 0.56) - window(phase, 0.68, 0.74))
             ZStack {
-                Image("Pocket.AssistantHead").renderingMode(.template).resizable().scaledToFit().foregroundStyle(PColor.accent)
+                Image("Pocket.AssistantHead").renderingMode(.template).resizable().scaledToFit().foregroundStyle(tint)
                 Canvas { drawing, size in
                     let scale = size.width / 24
                     drawing.scaleBy(x: scale, y: scale)
                     var eyes = Path(); let half = 0.15 + (1.15 - 0.15) * (1 - blink)
                     for x in [9.5, 14.5] { eyes.move(to: CGPoint(x: x + glance, y: 10.9 - half)); eyes.addLine(to: CGPoint(x: x + glance, y: 10.9 + half)) }
-                    drawing.stroke(eyes, with: .color(PColor.accent), style: StrokeStyle(lineWidth: 1.65, lineCap: .round))
+                    drawing.stroke(eyes, with: .color(tint.opacity(1 - glad)), style: StrokeStyle(lineWidth: 1.65, lineCap: .round))
+                    var smile = Path()
+                    for x in [8.3, 13.3] { smile.move(to: CGPoint(x: x, y: 11.7)); smile.addQuadCurve(to: CGPoint(x: x + 2.4, y: 11.7), control: CGPoint(x: x + 1.2, y: 9.7)) }
+                    drawing.stroke(smile, with: .color(tint.opacity(glad)), style: StrokeStyle(lineWidth: 1.65, lineCap: .round))
                 }
-            }.frame(width: 48, height: 48)
-        }.accessibilityHidden(true)
+            }.frame(width: size, height: size)
+                .scaleEffect(x: 1 + 0.05 * land, y: 1 - 0.06 * land, anchor: UnitPoint(x: 0.5, y: 20.1 / 24))
+                .offset(y: -1.7 * up * size / 24)
+        }.accessibilityHidden(true).onChange(of: cheer) { _, _ in if motion.allowed { cheered = .now } }
+            .task(id: cheered) { guard let cheered else { return }; try? await Task.sleep(for: .seconds(0.76)); if !Task.isCancelled && self.cheered == cheered { self.cheered = nil } }
     }
     private func smooth(_ value: Double) -> Double { let t = min(1, max(0, value)); return t * t * (3 - 2 * t) }
     private func window(_ t: Double, _ a: Double, _ b: Double) -> Double { smooth((t - a) / (b - a)) }

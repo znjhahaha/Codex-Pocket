@@ -18,7 +18,7 @@ struct SubagentReader: View {
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 22) {
+                LazyVStack(alignment: .leading, spacing: 8) {
                     if !next.isNull {
                         Button("更早的消息") { Task { await load(older: true) } }.buttonStyle(PocketButtonStyle()).disabled(reading)
                     }
@@ -27,10 +27,16 @@ struct SubagentReader: View {
                         if loaded { PocketEmpty(icon: "person.2", title: "子任务还没有消息", detail: "这里会显示它的工作进展。") }
                         else { QuietWorking().frame(maxWidth: .infinity, minHeight: 120) }
                     }
-                    ForEach(timeline.items) { item in childRow(item).id(item.id) }
+                    ForEach(ConversationPresentation.rows(timeline.items)) { row in
+                        Group {
+                            if row.activity && row.items.count > 1 { ConversationActivityGroup(items: row.items, chat: chat) }
+                            else { TimelineRow(item: row.items[0], chat: chat, editable: false) }
+                        }.padding(.top, row.top).id(row.id)
+                    }
                     if timeline.activeTurn != nil { QuietWorking() }
                     Color.clear.frame(height: 1).id("child-bottom").onAppear { follow = true }.onDisappear { follow = false }
-                }.padding(20)
+                }.padding(.top, 12).padding(.bottom, 20).frame(maxWidth: 720)
+                    .padding(.horizontal, 16).frame(maxWidth: .infinity, alignment: .top)
             }.background(PColor.background)
                 .onChange(of: timeline.items.last?.text) { _, _ in if follow { proxy.scrollTo("child-bottom", anchor: .bottom) } }
                 .onChange(of: timeline.items.count) { previous, _ in if previous == 0 || follow { proxy.scrollTo("child-bottom", anchor: .bottom) } }
@@ -48,30 +54,6 @@ struct SubagentReader: View {
                     do { try await Task.sleep(for: .seconds(2)) } catch { return }
                 }
             }
-    }
-    @ViewBuilder private func childRow(_ item: TimelineItem) -> some View {
-        if item.kind == "userMessage" {
-            HStack {
-                Spacer(minLength: 30)
-                VStack(alignment: .leading, spacing: 10) {
-                    Text(StashText.displayed(item.text)).textSelection(.enabled)
-                    ConversationImages(item: item, chat: chat)
-                }.padding(15).background(PColor.fill, in: RoundedRectangle(cornerRadius: 21))
-            }
-        } else if item.kind == "agentMessage" || item.kind == "plan" {
-            MarkdownView(text: item.text)
-        } else if item.isViewedGallery {
-            ViewedImageRecord(item: item, chat: chat)
-        } else if !item.text.isEmpty || !item.diff.isEmpty || !item.media.isEmpty {
-            DisclosureGroup {
-                VStack(alignment: .leading, spacing: 10) {
-                    if !item.diff.isEmpty { CodeBlock(text: item.diff, language: "diff") }
-                    else if item.kind == "commandExecution" { CodeBlock(text: item.text, language: "shell") }
-                    else { MarkdownView(text: item.text) }
-                    ConversationImages(item: item, chat: chat)
-                }.padding(.top, 10)
-            } label: { Text(item.activityTitle).font(PFont.bodySmall).foregroundStyle(PColor.muted) }
-        }
     }
     @MainActor private func load(older: Bool = false) async {
         guard !reading else { return }

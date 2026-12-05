@@ -12,20 +12,114 @@ struct AssistantPage<Content: View>: View {
     }
 }
 
-/// The platform still handles selection and keyboard access; the closed row is Pocket's.
+/// AssistantControls.kt opens choices in place inside the 18-point field.
 struct AssistantChoice<Value: Hashable>: View {
     let title: String
     @Binding var selection: Value
     let options: [(Value, String)]
     var icon: String? = nil
+    @Environment(\.isEnabled) private var enabled
+    @State private var expanded = false
+    private var motion = PocketMotionPolicy()
+    init(title: String, selection: Binding<Value>, options: [(Value, String)], icon: String? = nil) {
+        self.title = title; _selection = selection; self.options = options; self.icon = icon
+    }
     var body: some View {
-        Menu {
-            Picker(title, selection: $selection) {
-                ForEach(options, id: \.0) { value, label in Text(label).tag(value) }
-            }
-        } label: {
-            PRow(title: title, subtitle: options.first { $0.0 == selection }?.1, icon: icon)
+        VStack(alignment: .leading, spacing: 7) {
+            Text(title).pocketText(PType.labelSmall).foregroundStyle(PColor.muted).padding(.horizontal, 4)
+            VStack(spacing: 0) {
+                Button { withAnimation(motion.animation(PocketMotion.unfold)) { expanded.toggle() } } label: {
+                    HStack(spacing: 10) {
+                        Text(options.first { $0.0 == selection }?.1 ?? "").pocketText(PType.body)
+                            .foregroundStyle(enabled ? PColor.ink : PColor.muted).lineLimit(3)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        PocketGlyph(icon: "ExpandMore", size: 18).rotationEffect(.degrees(expanded && enabled ? 180 : 0)).foregroundStyle(PColor.faint)
+                    }.padding(.horizontal, 15).padding(.vertical, 10).frame(minHeight: 54)
+                }.buttonStyle(PocketRowButtonStyle()).accessibilityValue(expanded ? "已展开" : "已收起")
+                if expanded && enabled {
+                    Rectangle().fill(PColor.line.opacity(0.5)).frame(height: 1)
+                    VStack(spacing: 0) {
+                        ForEach(options, id: \.0) { value, label in
+                            Button {
+                                withAnimation(motion.animation(PocketMotion.unfold)) { expanded = false; selection = value }
+                            } label: {
+                                HStack(spacing: 12) {
+                                    Text(label).pocketText(PType.body).frame(maxWidth: .infinity, alignment: .leading)
+                                    if selection == value { PocketGlyph(icon: "Check", size: 18).foregroundStyle(PColor.accent) }
+                                }.padding(.horizontal, 12).padding(.vertical, 8).frame(minHeight: 48)
+                                    .background(selection == value ? PColor.accentSoft : .clear, in: RoundedRectangle(cornerRadius: PRadii.control))
+                            }.buttonStyle(PocketRowButtonStyle()).accessibilityAddTraits(selection == value ? [.isSelected] : [])
+                        }
+                    }.padding(4).transition(.opacity)
+                }
+            }.background(PColor.sunken, in: RoundedRectangle(cornerRadius: PRadii.field))
+                .overlay(RoundedRectangle(cornerRadius: PRadii.field).strokeBorder(PColor.line.opacity(0.5), lineWidth: 1).allowsHitTesting(false))
+                .clipShape(RoundedRectangle(cornerRadius: PRadii.field))
+        }.padding(.vertical, 4)
+    }
+}
+
+/// Reading cards have no PSection row inset. Their contents own their padding.
+struct AssistantReadingCard<Content: View>: View {
+    @ViewBuilder var content: Content
+    @Environment(\.colorScheme) private var scheme
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) { content }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(PColor.surface, in: RoundedRectangle(cornerRadius: PRadii.card))
+            .overlay(RoundedRectangle(cornerRadius: PRadii.card).strokeBorder(PColor.line.opacity(scheme == .dark ? 0.5 : 0.7), lineWidth: 1).allowsHitTesting(false))
+    }
+}
+
+struct AssistantPageNote: View {
+    let text: String
+    var body: some View {
+        Text(text).pocketText(PType.body).foregroundStyle(PColor.muted)
+            .padding(.horizontal, 4).padding(.vertical, 8)
+    }
+}
+
+struct AssistantLabeledField<Content: View>: View {
+    let title: String
+    @ViewBuilder var content: Content
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Text(title).pocketText(PType.labelSmall).foregroundStyle(PColor.muted).padding(.horizontal, 4)
+            content
         }
+    }
+}
+
+/// AssistantInputDock.kt: 38-point solid circle inside a 48-point tap target.
+struct AssistantSendControl: View {
+    let action: () -> Void
+    @Environment(\.isEnabled) private var enabled
+    @State private var taps = 0
+    var body: some View {
+        Button { taps += 1; action() } label: {
+            PocketGlyph(icon: "ArrowUpward", size: 18, trigger: taps)
+                .foregroundStyle(enabled ? PColor.onSolid : PColor.faint)
+                .frame(width: 38, height: 38).background(enabled ? PColor.solid : PColor.fillStrong, in: Circle())
+                .frame(width: 48, height: 48).contentShape(Circle())
+        }.buttonStyle(PocketRowButtonStyle()).accessibilityLabel("发送给助理")
+    }
+}
+
+enum AssistantPresentation {
+    static func greeting(hour: Int) -> String {
+        switch hour {
+        case 5...10: "早上好"
+        case 11...12: "中午好"
+        case 13...17: "下午好"
+        case 18...22: "晚上好"
+        default: "夜深了"
+        }
+    }
+
+    static func noteQuery(_ draft: String) -> Range<String.Index>? {
+        guard let range = draft.range(of: #"(?:^|\s)#([^\s#\[\]]{0,24})$"#, options: .regularExpression),
+              let mark = draft[range].lastIndex(of: "#") else { return nil }
+        return mark..<draft.endIndex
     }
 }
 
@@ -33,7 +127,7 @@ struct AssistantSearchField: View {
     @Binding var text: String
     var body: some View {
         HStack(spacing: 10) {
-            Image(pocket: "magnifyingglass").resizable().scaledToFit().frame(width: 18, height: 18).foregroundStyle(PColor.muted)
+            PocketGlyph(icon: "Search", size: 18).foregroundStyle(PColor.muted)
             TextField("查找工作对话", text: $text).pocketTextField(bare: true)
                 .accessibilityIdentifier("assistant-tasks-search")
         }.padding(15).background(PColor.sunken, in: RoundedRectangle(cornerRadius: PRadii.field))

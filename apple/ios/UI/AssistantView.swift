@@ -8,96 +8,127 @@ struct AssistantView: View {
     @State private var follow = true
     @State private var references = false
     @State private var arrivalStarted = Date()
+    private var motion = PocketMotionPolicy()
+    private var noteQuery: Range<String.Index>? { AssistantPresentation.noteQuery(model.assistantDraft) }
+    init() {}
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 20) {
+                LazyVStack(alignment: .leading, spacing: 14) {
                     if model.computer == nil { PocketEmpty(icon: "desktopcomputer", title: "让助理接过一件事", detail: "先在设置中连接电脑，助理就能在那里继续工作。") }
                     else if model.assistant.messages.isEmpty {
                         VStack(alignment: .leading, spacing: 10) {
-                            AssistantFace(lively: model.assistant.ready).scaleEffect(52.0 / 48.0).frame(width: 52, height: 52)
-                            Text("\(greeting)，想推进哪件事？").font(PFont.headline).accessibilityAddTraits(.isHeader)
-                            Text("直接说就行：交办一件事、定个提醒，或者让我记住点什么。做的过程和需要你决定的事，我会带回这里。").font(PFont.body).foregroundStyle(PColor.muted)
+                            AssistantPocketAvatar(size: 52, lively: model.assistant.ready)
+                            Text("\(greeting)，想推进哪件事？").pocketText(PType.headline).accessibilityAddTraits(.isHeader)
+                            Text("直接说就行：交办一件事、定个提醒，或者让我记住点什么。做的过程和需要你决定的事，我会带回这里。").pocketText(PType.body).foregroundStyle(PColor.muted)
                             AssistantStarterLayout {
                                 ForEach(["提醒我明天上午", "看看我的项目进展", "每天早上给我一份简报", "帮我记住："], id: \.self) { prompt in
                                     Button { model.updateAssistantDraft(prompt) } label: {
-                                        Text(prompt).font(PFont.labelSmall).padding(.horizontal, 14).padding(.vertical, 8)
+                                        Text(prompt).pocketText(PType.labelSmall).padding(.horizontal, 14).padding(.vertical, 8)
                                             .background(PColor.surface, in: Capsule()).overlay { Capsule().strokeBorder(PColor.line, lineWidth: 1) }
                                             .frame(minHeight: 48)
-                                    }.buttonStyle(.plain)
+                                    }.buttonStyle(PocketRowButtonStyle())
                                 }
                             }.accessibilityIdentifier("assistant-starters")
                             NavigationLink { AssistantSettingsView() } label: {
-                                Text("设置会话资料目录").font(PFont.labelSmall).foregroundStyle(PColor.muted).frame(minHeight: 48)
+                                Text("设置会话资料目录").pocketText(PType.labelSmall).foregroundStyle(PColor.muted).frame(minHeight: 48)
                             }.accessibilityIdentifier("assistant-initial-folder")
                         }.padding(.top, 28).padding(.bottom, 12).accessibilityIdentifier("assistant-greeting")
                     }
                     if !model.assistant.nextBefore.isNull { Button("更早的消息") { model.run("assistant-history") { try await model.loadAssistant(older: true) } }.buttonStyle(PocketButtonStyle()) }
-                    ForEach(model.assistant.messages) { message in
-                        if message.role == "User" { HStack { Spacer(minLength: 25); ReferenceMessage(text: StashText.displayed(message.text)).padding(15).background(PColor.fill, in: RoundedRectangle(cornerRadius: 20)) } }
-                        else { MarkdownView(text: message.text) }
-                    }
-                    ForEach(model.outbox.filter { $0.scope == model.assistantScope && $0.method == "assistant/send" && ![.cancelled, .accepted].contains($0.state) }) { entry in
-                        VStack(alignment: .leading, spacing: 8) {
-                            ReferenceMessage(text: entry.draft)
-                            HStack {
-                                Text(entry.state == .waiting ? "电脑回来后会自动送出" : entry.state == .rejected ? "这条消息未被接收" : "正在确认发送结果").font(PFont.bodySmall).foregroundStyle(PColor.muted)
-                                Spacer()
-                                if entry.state == .waiting { Button("撤回") { model.run { try await model.store?.cancelWaiting(entry.id); try await model.refreshOutbox(); model.updateAssistantDraft(entry.draft) } }.font(PFont.bodySmall) }
-                                if entry.state == .rejected { Button("编辑后发送") { model.updateAssistantDraft(entry.draft) }.font(PFont.bodySmall) }
-                            }
-                        }.padding(15).background(PColor.sunken, in: RoundedRectangle(cornerRadius: 20))
-                    }
-                    if !model.assistant.streamText.isEmpty { MarkdownView(text: model.assistant.streamText) }
-                    ForEach(Array(model.assistant.activity.enumerated()), id: \.offset) { _, activity in
-                        HStack(spacing: 8) { if activity["status"].string == "running" { QuietWorking() }; Text(activity["title"].optionalString ?? activity["text"].optionalString ?? activity["label"].string).font(PFont.bodySmall).foregroundStyle(PColor.muted) }
-                    }
-                    ForEach(model.assistant.questions, id: \.["id"]) { AssistantQuestionView(operation: $0) }
-                    ForEach(model.assistant.operations.filter { $0["handoffRecovery"]["action"].string == "resume_original_handoff" }, id: \.["id"]) { operation in
-                        PSection { VStack(alignment: .leading, spacing: 10) { Text("这条消息尚未开始").font(PFont.titleSmall); Button("接着处理") { model.run("handoff:" + operation["id"].string) { _ = try await model.assistantAction("assistant/resume", fields: ["operationId": operation["id"]]) } }.buttonStyle(PocketButtonStyle()) }.padding() }
-                    }
-                    if let failure = model.assistant.failure { PSection { VStack(alignment: .leading, spacing: 12) { Text(failure); Button("完成后重新准备") { model.run("prepare") { _ = try await model.assistantAction("assistant/prepare") } }.buttonStyle(PocketButtonStyle()) }.padding() } }
-                    if model.computer != nil, !model.assistant.ready, model.assistant.failure == nil, model.assistant.raw["paused"] != true {
-                        TimelineView(.periodic(from: arrivalStarted, by: 1)) { clock in
-                            if let line = model.assistant.arrivalLine(elapsed: clock.date.timeIntervalSince(arrivalStarted)) {
-                                HStack { QuietWorking(); Text(line).font(PFont.bodySmall).foregroundStyle(PColor.muted) }
+                    ForEach(Array(model.assistant.messages.enumerated()), id: \.element.id) { index, message in
+                        let showAuthor = index == 0 || model.assistant.messages[index - 1].role != message.role
+                        if message.role == "User" {
+                            VStack(alignment: .trailing, spacing: 4) {
+                                if showAuthor { Text("你").pocketText(PType.labelSmall).foregroundStyle(PColor.faint).padding(.trailing, 6) }
+                                ReferenceMessage(text: StashText.displayed(message.text)).padding(.horizontal, 14).padding(.vertical, 10)
+                                    .background(PColor.fillStrong, in: RoundedRectangle(cornerRadius: PRadii.card))
+                            }.frame(maxWidth: .infinity, alignment: .trailing).padding(.leading, 36)
+                        } else {
+                            VStack(alignment: .leading, spacing: 4) {
+                                if showAuthor { AssistantReplyAuthor() }
+                                AssistantReplySurface(text: message.text)
                             }
                         }
                     }
-                    if model.assistant.running && model.assistant.streamText.isEmpty { HStack { QuietWorking(); Text("正在想办法").font(PFont.bodySmall).foregroundStyle(PColor.muted) } }
+                    ForEach(model.outbox.filter { $0.scope == model.assistantScope && $0.method == "assistant/send" && ![.cancelled, .accepted].contains($0.state) }) { entry in
+                        VStack(alignment: .trailing, spacing: 4) {
+                            ReferenceMessage(text: entry.draft).padding(.horizontal, 14).padding(.vertical, 10)
+                                .background(PColor.fillStrong, in: RoundedRectangle(cornerRadius: PRadii.card))
+                            HStack {
+                                Text(entry.state == .waiting ? "电脑回来后会自动送出" : entry.state == .rejected ? "这条消息未被接收" : "正在确认发送结果").pocketText(PType.bodySmall).foregroundStyle(PColor.muted)
+                                Spacer()
+                                if entry.state == .waiting { Button("撤回") { model.run { try await model.store?.cancelWaiting(entry.id); try await model.refreshOutbox(); model.updateAssistantDraft(entry.draft) } }.pocketText(PType.bodySmall) }
+                                if entry.state == .rejected { Button("编辑后发送") { model.updateAssistantDraft(entry.draft) }.pocketText(PType.bodySmall) }
+                            }
+                        }.frame(maxWidth: .infinity, alignment: .trailing).padding(.leading, 36)
+                    }
+                    if !model.assistant.streamText.isEmpty {
+                        VStack(alignment: .leading, spacing: 4) { AssistantReplyAuthor(streaming: true); AssistantReplySurface(text: model.assistant.streamText) }
+                    }
+                    ForEach(Array(model.assistant.activity.enumerated()), id: \.offset) { _, activity in
+                        HStack(spacing: 8) { PocketGlyph(icon: "Terminal", size: 16, working: activity["status"].string == "running"); Text(activity["title"].optionalString ?? activity["text"].optionalString ?? activity["label"].string).pocketText(PType.bodySmall) }.foregroundStyle(PColor.muted)
+                    }
+                    ForEach(model.assistant.questions, id: \.["id"]) { AssistantQuestionView(operation: $0) }
+                    ForEach(model.assistant.operations.filter { $0["handoffRecovery"]["action"].string == "resume_original_handoff" }, id: \.["id"]) { operation in
+                        AssistantReadingCard { VStack(alignment: .leading, spacing: 10) { Text("这条消息尚未开始").pocketText(PType.titleSmall); Button("接着处理") { model.run("handoff:" + operation["id"].string) { _ = try await model.assistantAction("assistant/resume", fields: ["operationId": operation["id"]]) } }.buttonStyle(PocketButtonStyle()) }.padding() }
+                    }
+                    if let failure = model.assistant.failure { AssistantReadingCard { VStack(alignment: .leading, spacing: 12) { Text(failure); Button("完成后重新准备") { model.run("prepare") { _ = try await model.assistantAction("assistant/prepare") } }.buttonStyle(PocketButtonStyle()) }.padding() } }
+                    if model.computer != nil, !model.assistant.ready, model.assistant.failure == nil, model.assistant.raw["paused"] != true {
+                        TimelineView(.periodic(from: arrivalStarted, by: 1)) { clock in
+                            if let line = model.assistant.arrivalLine(elapsed: clock.date.timeIntervalSince(arrivalStarted)) {
+                                HStack { QuietWorking(); Text(line).pocketText(PType.bodySmall).foregroundStyle(PColor.muted) }
+                            }
+                        }
+                    }
+                    if model.assistant.running && model.assistant.streamText.isEmpty && model.assistant.activity.isEmpty {
+                        HStack(spacing: 8) {
+                            AssistantPocketAvatar(size: 24, lively: true)
+                            AssistantTypingDots()
+                        }.accessibilityIdentifier("assistant-typing").accessibilityLabel("助理正在处理")
+                    }
                     Color.clear.frame(height: 1).id("assistant-bottom").onAppear { follow = true }.onDisappear { follow = false }
-                }.padding(.horizontal, 16).padding(.vertical, 12).frame(maxWidth: 760).frame(maxWidth: .infinity)
+                }.padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 10).frame(maxWidth: 760).frame(maxWidth: .infinity)
             }.background(PColor.background)
                 .onChange(of: model.assistant.messages.count) { _, _ in if follow { proxy.scrollTo("assistant-bottom", anchor: .bottom) } }
                 .onChange(of: model.assistant.streamText) { _, _ in if follow { proxy.scrollTo("assistant-bottom", anchor: .bottom) } }
         }.safeAreaInset(edge: .bottom, spacing: 0) {
-            VStack(spacing: 4) {
-                if model.assistantDraft.hasSuffix("#") { NoteSuggestions { note in model.updateAssistantDraft(String(model.assistantDraft.dropLast()) + note.marker) } }
-                HStack(alignment: .bottom, spacing: 4) {
+            VStack(spacing: 6) {
+                if let query = noteQuery {
+                    NoteSuggestions(query: String(model.assistantDraft[query].dropFirst())) { note in model.updateAssistantDraft(String(model.assistantDraft[..<query.lowerBound]) + note.marker + " ") }
+                        .accessibilityIdentifier("assistant-note-strip")
+                }
+                VStack(spacing: 0) {
+                if model.assistant.raw["paused"].bool {
+                    Text("助理已暂停，可在助理设置里恢复").pocketText(PType.caption).foregroundStyle(PColor.muted)
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 18).padding(.trailing, 6).padding(.top, 10)
+                }
+                HStack(alignment: .bottom, spacing: 0) {
                     PocketIconButton(icon: "plus", label: "引用灵感") { references = true }
-                    ReferenceEditor(text: Binding(get: { model.assistantDraft }, set: model.updateAssistantDraft), placeholder: "交办新目标，或继续聊")
+                    ReferenceEditor(text: Binding(get: { model.assistantDraft }, set: model.updateAssistantDraft), placeholder: "交办新目标，或继续聊", minHeight: 48,
+                        maxHeight: 136, contentInsets: UIEdgeInsets(top: 11, left: 4, bottom: 11, right: 4))
                         .accessibilityIdentifier("assistant-composer")
-                    VStack(spacing: 0) {
-                        if model.assistant.running { PocketIconButton(icon: "stop.circle", label: "停止助理") { model.run("stop-assistant") { try await model.stopAssistant() } } }
-                        PocketIconButton(icon: "arrow.up", label: "发送给助理", solid: true) { model.run("assistant-send") { try await model.sendAssistant() } }
+                        if model.assistant.running { PocketIconButton(icon: "stop.circle", label: "停止助理") { model.run("stop-assistant") { try await model.stopAssistant() } }.disabled(!model.online || model.busy.contains("stop-assistant")) }
+                        AssistantSendControl { model.run("assistant-send") { try await model.sendAssistant() } }
                             .disabled(!model.canSendAssistant || model.assistantDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.busy.contains("assistant-send"))
-                    }
-                }.padding(4).pocketGlass(in: RoundedRectangle(cornerRadius: PRadii.panel))
+                }.padding(4)
+                }.pocketGlass(in: RoundedRectangle(cornerRadius: PRadii.panel), dense: true).accessibilityIdentifier("assistant-composer-glass")
+                AssistantModelDock()
             }.padding(.horizontal, 12).padding(.top, 6).padding(.bottom, 8).background(PColor.background)
         }.pocketHeader {
             Button { overview = true } label: {
                 HStack(spacing: 8) {
-                    AssistantFace(lively: model.assistant.ready || model.assistant.running).scaleEffect(30.0 / 48.0).frame(width: 30, height: 30)
+                    AssistantPocketAvatar(size: 30, lively: model.assistant.ready || model.assistant.running)
                         .overlay(alignment: .bottomTrailing) {
                             Circle().fill(model.assistant.ready ? PColor.positive : PColor.muted).frame(width: 7, height: 7)
                                 .padding(2).background(PColor.background, in: Circle()).offset(x: 2, y: 2)
                         }
-                    Text("口袋助理").font(PFont.titleSmall).lineLimit(1)
-                    if !model.assistant.mood.isEmpty { Text(model.assistant.mood).font(PFont.labelSmall).foregroundStyle(PColor.muted).lineLimit(1) }
+                    Text("口袋助理").pocketText(PType.titleLarge).lineLimit(1)
+                    if !model.assistant.mood.isEmpty { Text(model.assistant.mood).pocketText(PType.labelSmall).foregroundStyle(PColor.muted).lineLimit(1) }
                     Spacer(minLength: 0)
-                    Image(pocket: "chevron.down").resizable().scaledToFit().frame(width: 14, height: 14).foregroundStyle(PColor.muted)
+                    PocketGlyph(icon: "ExpandMore", size: 14).foregroundStyle(PColor.faint)
                 }.padding(.leading, 9).padding(.trailing, 14).frame(minHeight: 48).pocketGlass(in: Capsule(), interactive: true)
-            }.buttonStyle(.plain).accessibilityIdentifier("assistant-title-menu")
+            }.buttonStyle(PocketRowButtonStyle()).accessibilityIdentifier("assistant-title-menu")
         } trailing: {
             PocketIconButton(icon: "plus", label: "新对话") { model.run("assistant-switch") { try await model.newAssistantConversation() } }
                 .disabled(!model.online || !model.assistant.known).accessibilityIdentifier("assistant-new-conversation")
@@ -117,7 +148,76 @@ struct AssistantView: View {
             }
             .onChange(of: model.assistant.ready) { _, ready in if !ready { arrivalStarted = Date() } }
     }
-    private var greeting: String { let hour = Calendar.current.component(.hour, from: Date()); return hour < 11 ? "早上好" : hour < 17 ? "下午好" : "晚上好" }
+    private var greeting: String { AssistantPresentation.greeting(hour: Calendar.current.component(.hour, from: Date())) }
+}
+
+private struct AssistantReplyAuthor: View {
+    var streaming = false
+    var body: some View {
+        HStack(spacing: 6) {
+            AssistantPocketAvatar(size: 20)
+            Text(streaming ? "助理 · 正在回复" : "助理").pocketText(PType.labelSmall).foregroundStyle(PColor.muted)
+        }
+    }
+}
+
+private struct AssistantPocketAvatar: View {
+    let size: CGFloat
+    var lively = false
+    var body: some View {
+        AssistantFace(lively: lively, size: size * 0.8, tint: PColor.positive)
+            .frame(width: size, height: size).background(PColor.fillStrong, in: RoundedRectangle(cornerRadius: size * 0.3))
+    }
+}
+
+private struct AssistantReplySurface: View {
+    let text: String
+    var body: some View {
+        MarkdownView(text: text).padding(.horizontal, 14).padding(.vertical, 10)
+            .background(PColor.surface, in: RoundedRectangle(cornerRadius: PRadii.card))
+            .overlay(RoundedRectangle(cornerRadius: PRadii.card).strokeBorder(PColor.line, lineWidth: 1).allowsHitTesting(false))
+            .padding(.trailing, 36)
+    }
+}
+
+private struct AssistantTypingDots: View {
+    private var motion = PocketMotionPolicy()
+    @State private var started = Date()
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !motion.allowed)) { timeline in
+            HStack(spacing: 4.8) {
+                ForEach(0..<3) { index in
+                    let phase = motion.allowed ? AssistantDotPhase.value(elapsed: timeline.date.timeIntervalSince(started), index: index) : 0
+                    Circle().fill(PColor.muted).frame(width: 6, height: 6)
+                        .offset(y: -phase * 4.2).scaleEffect(1 + phase * 0.18)
+                        .opacity(motion.allowed ? 0.35 + phase * 0.65 : 0.55)
+                }
+            }.padding(.horizontal, 14).padding(.vertical, 11).background(PColor.fillStrong, in: RoundedRectangle(cornerRadius: 20))
+        }
+    }
+}
+
+/// PProgress.kt PDots keyframes: 0/280/620/1100ms, staggered 140ms,
+/// FastOutSlowIn (cubic 0.4,0,0.2,1). Time is local to the visible bubble.
+enum AssistantDotPhase {
+    static func value(elapsed: Double, index: Int) -> Double {
+        let time = elapsed - Double(index) * 0.14
+        guard time > 0 else { return 0 }
+        let t = time.truncatingRemainder(dividingBy: 1.1)
+        if t < 0.28 { return ease(t / 0.28) }
+        if t < 0.62 { return 1 - ease((t - 0.28) / 0.34) }
+        return 0
+    }
+    private static func ease(_ x: Double) -> Double {
+        var low = 0.0, high = 1.0
+        for _ in 0..<18 {
+            let t = (low + high) / 2, one = 1 - t
+            let value = 3 * one * one * t * 0.4 + 3 * one * t * t * 0.2 + t * t * t
+            if value < x { low = t } else { high = t }
+        }
+        let t = (low + high) / 2
+        return 3 * (1 - t) * t * t + t * t * t
+    }
 }
 
 struct AssistantQuestionView: View {
@@ -127,7 +227,7 @@ struct AssistantQuestionView: View {
     var body: some View {
         PSection {
             VStack(alignment: .leading, spacing: 12) {
-                Text(operation["question"]["text"].string).font(PFont.title)
+                Text(operation["question"]["text"].string).pocketText(PType.title)
                 if operation["question"]["kind"].string == "Approval" {
                     HStack { Button("允许") { respond(["Approval": ["approved": true]]) }.buttonStyle(PocketButtonStyle(primary: true)); Button("拒绝") { respond(["Approval": ["approved": false]]) }.buttonStyle(PocketButtonStyle()) }
                 } else if operation["question"]["kind"].string == "Input" {
@@ -143,15 +243,25 @@ struct AssistantQuestionView: View {
 struct AssistantOverviewView: View {
     @EnvironmentObject private var model: PocketModel
     @Environment(\.dismiss) private var dismiss
+    private var running: Int { model.assistant.raw["tasks"].array.filter { ["running", "queued"].contains($0["status"].string) }.count }
+    private var next: JSON? { model.assistant.raw["schedules"].array.filter { !$0["paused"].bool && $0["next_ms"].int > 0 }.min { $0["next_ms"].int < $1["next_ms"].int } }
     var body: some View {
         ScrollView {
             VStack(spacing: 2) {
-                NavigationLink { AssistantSchedulesView() } label: { PRow(title: "计划与提醒", subtitle: "告诉助理“每天早上…”或“明天提醒我…”就能建一个", icon: "PendingActions", chevron: false) }.accessibilityIdentifier("assistant-schedules")
-                NavigationLink { AssistantTasksView() } label: { PRow(title: "工作对话", subtitle: "\(model.assistant.raw["tasks"].array.count) 项", icon: "checklist", chevron: false) }.accessibilityIdentifier("assistant-menu:Tasks")
-                NavigationLink { AssistantArtifactsView() } label: { PRow(title: "文件", subtitle: model.assistant.raw["artifacts"].array.isEmpty ? nil : "\(model.assistant.raw["artifacts"].array.count) 份", icon: "archivebox", chevron: false) }.accessibilityIdentifier("assistant-menu:Artifacts")
-                NavigationLink { AssistantMemoryView() } label: { PRow(title: "记忆", icon: "book", chevron: false) }.accessibilityIdentifier("assistant-menu:Memory")
-                NavigationLink { AssistantHistoryView() } label: { PRow(title: "历史对话", icon: "bubble.left", chevron: false) }.accessibilityIdentifier("assistant-menu:History")
-                NavigationLink { AssistantSettingsView() } label: { PRow(title: "助理设置", subtitle: "称呼、语气、模型与权限", icon: "slider.horizontal.3", chevron: false) }.accessibilityIdentifier("assistant-menu:Settings")
+                if !model.assistant.questions.isEmpty {
+                    NavigationLink { AssistantPage { ForEach(model.assistant.questions, id: \.["id"]) { AssistantQuestionView(operation: $0) } }.pocketNavigation(title: "等你确认") } label: {
+                        PRow(title: "\(model.assistant.questions.count) 项等你确认", subtitle: model.assistant.questions.first?["question"]["text"].optionalString, icon: "NotificationsNone", chevron: false)
+                    }.background(PColor.accentSoft, in: RoundedRectangle(cornerRadius: PRadii.control)).accessibilityIdentifier("assistant-overview:Attention")
+                }
+                NavigationLink { AssistantSchedulesView() } label: { PRow(title: "计划与提醒", subtitle: next.map { "下次 " + assistantScheduleDate($0["next_ms"], zone: $0["spec"]["zone"]["name"].string) + " · " + $0["spec"]["prompt"].string } ?? "告诉助理“每天早上…”或“明天提醒我…”就能建一个", icon: "AssistantSchedule", chevron: false) }.pocketMorphSource("Plans", radius: 16).accessibilityIdentifier("assistant-schedules")
+                NavigationLink { AssistantTasksView() } label: { PRow(title: "工作对话", subtitle: running > 0 ? "\(running) 项进行中" : nil, icon: "AssistantTasks", chevron: false) }.pocketMorphSource("Tasks", radius: 16).accessibilityIdentifier("assistant-menu:Tasks")
+                NavigationLink { AssistantArtifactsView() } label: { PRow(title: "文件", subtitle: model.assistant.raw["artifacts"].array.isEmpty ? nil : "\(model.assistant.raw["artifacts"].array.count) 份", icon: "archivebox", chevron: false) }.pocketMorphSource("Artifacts", radius: 16).accessibilityIdentifier("assistant-menu:Artifacts")
+                NavigationLink { AssistantMemoryView() } label: { PRow(title: "记忆", subtitle: model.assistant.raw["memories"].array.isEmpty ? nil : "记住了 \(model.assistant.raw["memories"].array.count) 条", icon: "AssistantMemory", chevron: false) }.pocketMorphSource("Memory", radius: 16).accessibilityIdentifier("assistant-menu:Memory")
+                NavigationLink { AssistantHistoryView() } label: { PRow(title: "历史对话", icon: "bubble.left", chevron: false) }.pocketMorphSource("History", radius: 16).accessibilityIdentifier("assistant-menu:History")
+                NavigationLink { AssistantSettingsView() } label: { PRow(title: "助理设置", subtitle: "称呼、语气、模型与权限", icon: "AssistantSettings", chevron: false) }.pocketMorphSource("Settings", radius: 16).accessibilityIdentifier("assistant-menu:Settings")
+                Rectangle().fill(PColor.line).frame(height: 1).padding(.horizontal, 10).padding(.vertical, 4)
+                Button { model.run("assistant-refresh") { try await model.loadAssistant(); dismiss() } } label: { PRow(title: "刷新", icon: "Refresh", chevron: false) }
+                    .disabled(!model.online || model.busy.contains("assistant-refresh")).accessibilityIdentifier("assistant-menu:Refresh")
             }.padding(.horizontal, 10).padding(.bottom, 20)
         }.pocketScreen().pocketNavigation(title: "口袋助理", subtitle: model.assistant.mood)
     }
@@ -159,24 +269,21 @@ struct AssistantOverviewView: View {
 
 struct AssistantTasksView: View {
     @EnvironmentObject private var model: PocketModel
-    @State private var filter = "all"
+    @State private var onlyPending = false
     @State private var query = ""
-    var tasks: [JSON] { model.assistant.raw["tasks"].array.filter { (query.isEmpty || $0["prompt"].string.localizedCaseInsensitiveContains(query)) && (filter == "all" || $0["status"].string == filter) } }
+    var tasks: [JSON] { model.assistant.raw["tasks"].array.filter { (query.isEmpty || $0["prompt"].string.localizedCaseInsensitiveContains(query)) && (!onlyPending || $0["status"].string == "waiting_user" || $0["reconciliation_required"].bool) } }
     var body: some View {
         AssistantPage {
             AssistantSearchField(text: $query)
-            HStack(spacing: 8) {
-                ForEach([("all", "全部"), ("waiting_user", "待处理"), ("done", "已完成")], id: \.0) { value, title in
-                    Button { filter = value } label: {
-                        Text(title).font(PFont.labelSmall).padding(.horizontal, 14).padding(.vertical, 8)
-                            .background(filter == value ? PColor.accentSoft : PColor.fill, in: Capsule())
-                            .foregroundStyle(filter == value ? PColor.onAccentSoft : PColor.ink)
-                            .frame(minHeight: 48)
-                    }.buttonStyle(.plain).accessibilityAddTraits(filter == value ? [.isSelected] : [])
-                }
-            }
-            if tasks.isEmpty { PocketEmpty(icon: "checklist", title: "事情都在这里", detail: "交给助理的目标、当前进展和成果会按任务保存。") }
-            ForEach(tasks, id: \.["id"]) { task in NavigationLink { AssistantTaskView(taskID: task["id"].string) } label: { PSection { PRow(title: task["prompt"].string, subtitle: statusLabel(task["status"].string), icon: "circle.dashed") } } }
+            Button { onlyPending.toggle() } label: {
+                Text("待处理").pocketText(PType.labelSmall).padding(.horizontal, 14).padding(.vertical, 8)
+                    .background(onlyPending ? PColor.accentSoft : PColor.fill, in: Capsule())
+                    .foregroundStyle(onlyPending ? PColor.onAccentSoft : PColor.ink).frame(minHeight: 48)
+            }.buttonStyle(PocketRowButtonStyle()).accessibilityAddTraits(onlyPending ? [.isSelected] : []).accessibilityIdentifier("assistant-tasks-pending")
+            if tasks.isEmpty { AssistantPageNote(text: onlyPending ? "没有待处理工作" : "交办的工作会保留在这里。") }
+            ForEach(tasks, id: \.["id"]) { task in NavigationLink { AssistantTaskView(taskID: task["id"].string) } label: {
+                AssistantReadingCard { PRow(title: task["prompt"].string, subtitle: statusLabel(task["status"].string), icon: "ChatBubbleOutline").padding(10) }
+            }.pocketMorphSource("Task:" + task["id"].string, radius: PRadii.card) }
         }.pocketNavigation(title: "工作对话")
     }
 }
@@ -193,7 +300,7 @@ struct AssistantTaskView: View {
     var task: JSON { model.assistant.raw["tasks"].array.first { $0["id"].string == taskID } ?? [:] }
     var body: some View {
         AssistantPage {
-            Text(task["prompt"].string).font(PFont.titleLarge); Text(statusLabel(task["status"].string)).foregroundStyle(PColor.muted)
+            Text(task["prompt"].string).pocketText(PType.titleLarge); Text(statusLabel(task["status"].string)).foregroundStyle(PColor.muted)
             if !task["detail"].string.isEmpty { MarkdownView(text: task["detail"].string) }
             HStack {
                 if task["status"].string == "paused" { taskButton("继续", "assistant/task/resume") }
@@ -203,7 +310,7 @@ struct AssistantTaskView: View {
             if model.supports("assistant/v2/task/merge") { Button("合并到项目") { merge = true }.buttonStyle(PocketButtonStyle()) }
             if model.supports("assistant/v2/task/discard_worktree") { Button("丢弃任务工作区", role: .destructive) { discard = true } }
             PSection("过程") {
-                ForEach(model.assistant.raw["events"].array.filter { $0["task_id"].string == taskID }, id: \.["id"]) { event in Text(event["detail"].string).font(PFont.bodySmall).padding() }
+                ForEach(model.assistant.raw["events"].array.filter { $0["task_id"].string == taskID }, id: \.["id"]) { event in Text(event["detail"].string).pocketText(PType.bodySmall).padding() }
             }
             ForEach(model.assistant.raw["operations"].array.filter { $0["task_id"].string == taskID }, id: \.["id"]) { operation in
                 if !operation["result"].string.isEmpty { MarkdownView(text: operation["result"].string) }

@@ -60,7 +60,7 @@ jobs:
     timeout-minutes: 60
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.2.app/Contents/Developer
-      POCKET_IOS_SIMULATOR_RUNTIME: '18.5'
+      POCKET_IOS_SIMULATOR_RUNTIME: '26.2'
       CARGO_INCREMENTAL: '0'
       CARGO_PROFILE_RELEASE_DEBUG: '0'
     steps:
@@ -112,6 +112,21 @@ jobs:
               path.write_bytes(plistlib.dumps(data))
           PY
           bash scripts/apple/test-ios.sh run-tests
+      - name: Pocket layout, navigation and editor acceptance
+        env:
+          POCKET_IOS_ONLY_TEST: PocketUITests/NativeChromeUITests
+          POCKET_IOS_TEST_TIME_LIMIT: '120'
+          POCKET_XCTEST_PRODUCTS: ${{ github.workspace }}/.local/apple-derived/Build/Products
+          POCKET_IOS_RESULT_BUNDLE: .local/apple-parity.xcresult
+        run: bash scripts/apple/test-ios.sh run-tests
+      - name: Export actual rendered screenshots
+        if: always()
+        run: |
+          mkdir -p .local/apple-parity-screenshots
+          if [ -d .local/apple-parity.xcresult ]; then
+            xcrun xcresulttool get test-results summary --path .local/apple-parity.xcresult > .local/apple-parity-screenshots/summary.json
+            xcrun xcresulttool export attachments --path .local/apple-parity.xcresult --output-path .local/apple-parity-screenshots
+          fi
       - name: Package with shared-container entitlements
         env:
           POCKET_SIMULATOR_PRODUCTS: ${{ github.workspace }}/.local/apple-derived/Build/Products
@@ -125,4 +140,6 @@ jobs:
             ${{ runner.temp }}/simulator-package/*.zip
             ${{ runner.temp }}/simulator-package/*.plist
             .local/apple-tests.xcresult/
+            .local/apple-parity-screenshots/
+            .local/apple-parity.xcresult/
           retention-days: 14

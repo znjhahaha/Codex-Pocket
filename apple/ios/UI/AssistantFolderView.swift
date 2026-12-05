@@ -16,20 +16,20 @@ struct AssistantFolderEditor: View {
     private var current: Bool { (try? model.checkAssistantFolderScope(context)) != nil }
     var body: some View {
         AssistantPage {
-            PSection("电脑上的目录") {
+            AssistantLabeledField(title: "电脑上的绝对路径") {
                 TextField("完整本地目录", text: $folder)
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
                     .pocketTextField(focus: $editingPath).submitLabel(.done).onSubmit { editingPath = false }
-                    .disabled(working || pending != nil).accessibilityIdentifier("assistant-folder-path").padding(6)
+                    .disabled(working || pending != nil).accessibilityIdentifier("assistant-folder-path")
             }
-            Text("之后的新对话把资料存到这里；已有对话继续使用各自的目录。").font(PFont.bodySmall).foregroundStyle(PColor.muted)
-            if let feedback { Text(feedback).font(PFont.bodySmall).foregroundStyle(PColor.muted).accessibilityIdentifier("assistant-folder-feedback") }
+            Text("之后的新对话把资料存到这里；已有对话继续使用各自的目录。").pocketText(PType.bodySmall).foregroundStyle(PColor.muted)
+            if let feedback { Text(feedback).pocketText(PType.bodySmall).foregroundStyle(PColor.muted).accessibilityIdentifier("assistant-folder-feedback") }
             if pending != nil {
-                Button("读取保存结果") { submit(readOnly: true) }
+                Button { submit(readOnly: true) } label: { Text("读取保存结果").frame(maxWidth: .infinity) }
                     .buttonStyle(PocketButtonStyle(primary: true)).accessibilityIdentifier("assistant-folder-readback")
                     .disabled(working || !current || !model.online)
             } else {
-                Button("保存默认目录") { submit(readOnly: false) }
+                Button { submit(readOnly: false) } label: { Text("保存默认目录").frame(maxWidth: .infinity) }
                     .buttonStyle(PocketButtonStyle(primary: true)).accessibilityIdentifier("assistant-folder-save")
                     .disabled(working || !current || !model.online || folder.isEmpty || folder == model.assistant.raw["defaultFolder"].string)
             }
@@ -61,5 +61,49 @@ struct AssistantFolderEditor: View {
                 feedback = PocketModel.friendly(error)
             }
         }
+    }
+}
+
+struct AssistantConversationFolderEditor: View {
+    @EnvironmentObject private var model: PocketModel
+    let folders: [String]
+    let create: (String?) -> Void
+    @State private var custom = false
+    @State private var path = ""
+    private var validation: String? {
+        guard custom else { return nil }
+        do { try AssistantFolder.validate(path); return nil }
+        catch { return PocketModel.friendly(error) }
+    }
+    var body: some View {
+        AssistantPage {
+            PSection("会话资料父目录") {
+                Button { custom = false } label: { choice("沿用电脑默认目录", subtitle: model.assistant.raw["defaultFolder"].optionalString ?? "未配置时使用 Pocket 专用资料目录", icon: "Folder", selected: !custom) }.accessibilityIdentifier("assistant-folder-default")
+                Button { custom = true } label: { choice("选择其他目录", icon: "Edit", selected: custom) }.accessibilityIdentifier("assistant-folder-custom")
+            }
+            if custom {
+                AssistantLabeledField(title: "电脑上的绝对路径") {
+                    TextField("D:\\Pocket\\Conversations", text: $path).textInputAutocapitalization(.never).autocorrectionDisabled().pocketTextField().accessibilityIdentifier("assistant-folder-path")
+                }
+                if let validation { Text(validation).pocketText(PType.bodySmall).foregroundStyle(PColor.warning) }
+            }
+            if !folders.isEmpty {
+                PSection("已有资料目录") {
+                    ForEach(folders, id: \.self) { folder in Button { path = folder; custom = true } label: {
+                        choice(folder, icon: "Folder", selected: custom && path == folder)
+                    } }
+                }
+            }
+            Text("电脑会核验目录，并为每个新会话创建独立子目录。这里保存会话资料，任务仍使用所选项目的工作目录。").pocketText(PType.bodySmall).foregroundStyle(PColor.muted)
+            Button { create(custom ? path : nil) } label: { Text("新建对话").frame(maxWidth: .infinity) }
+                .buttonStyle(PocketButtonStyle(primary: true)).disabled(!model.online || model.busy.contains("assistant-switch") || validation != nil)
+                .accessibilityIdentifier("assistant-folder-confirm")
+        }.pocketNavigation(title: "新助理对话")
+    }
+    private func choice(_ title: String, subtitle: String? = nil, icon: String, selected: Bool) -> some View {
+        HStack(spacing: 0) {
+            PRow(title: title, subtitle: subtitle, icon: icon, chevron: false)
+            if selected { PocketGlyph(icon: "Check", size: 18).foregroundStyle(PColor.accent).padding(.trailing, 12) }
+        }.background(selected ? PColor.accentSoft : .clear, in: RoundedRectangle(cornerRadius: PRadii.control))
     }
 }

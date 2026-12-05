@@ -12,32 +12,45 @@ struct AssistantSchedulesView: View {
     @State private var editor: Editor?
     @State private var deleting: JSON?
     @State private var deleteContext: AssistantContext?
+    @State private var expandedHistory: String?
+    private var motion = PocketMotionPolicy()
     var body: some View {
         AssistantPage {
             VStack(alignment: .leading, spacing: 4) {
-                Text("把事项放在合适的时间").font(PFont.title)
-                Text("按所选时区执行；默认跳过错过的时间，可在每项中设置补执行。").font(PFont.bodySmall).foregroundStyle(PColor.muted)
+                Text("把事项放在合适的时间").pocketText(PType.title)
+                Text("按所选时区执行；默认跳过错过的时间，可在每项中设置补执行。").pocketText(PType.bodySmall).foregroundStyle(PColor.muted)
             }.padding(.horizontal, 4)
             Button { if let context = try? model.assistantContext() { editor = Editor(schedule: nil, context: context) } } label: {
                 PocketLabel("创建定时事项", icon: "plus").frame(maxWidth: .infinity)
             }.buttonStyle(PocketButtonStyle(primary: true)).disabled(!model.online || !model.supports("assistant/schedule/create")).accessibilityIdentifier("assistant-schedule-add")
-            if model.assistant.raw["schedules"].array.isEmpty { PocketEmpty(icon: "calendar.badge.clock", title: "到时候，助理接着做", detail: "安排一次提醒，或让助理按固定时间处理事情。") }
+            if model.assistant.raw["schedules"].array.isEmpty { AssistantPageNote(text: "暂无定时事项") }
             ForEach(model.assistant.raw["schedules"].array, id: \.["id"]) { schedule in
-                PSection {
+                AssistantReadingCard {
                     VStack(alignment: .leading, spacing: 12) {
-                        Text(schedule["spec"]["prompt"].string).font(PFont.titleSmall)
-                        if schedule["next_ms"].int > 0 { Text("下次 · " + assistantScheduleDate(schedule["next_ms"], zone: schedule["spec"]["zone"]["name"].string)).font(PFont.bodySmall).foregroundStyle(PColor.muted) }
-                        Text(schedule["missed_policy"].string == "run_once" ? "错过后补执行一次" : "错过后跳过并记录").font(PFont.bodySmall).foregroundStyle(PColor.muted)
-                        if let error = schedule["error"].optionalString { Text(error).font(PFont.bodySmall).foregroundStyle(PColor.danger) }
-                        HStack {
-                            if model.supports("assistant/schedule/update") { Button("编辑") { if let context = try? model.assistantContext() { editor = Editor(schedule: schedule, context: context) } } }
-                            Button(schedule["paused"].bool ? "恢复" : "暂停") { control(schedule, action: schedule["paused"].bool ? "resume" : "pause") }
-                            Button("现在运行") { control(schedule, action: "run") }.disabled(model.assistant.raw["paused"] == true)
-                            Spacer()
-                            Menu { Button("删除", role: .destructive) { deleteContext = try? model.assistantContext(); deleting = schedule } } label: { Image(pocket: "ellipsis").resizable().scaledToFit().frame(width: 18, height: 18).frame(width: 44, height: 44) }
-                        }.font(PFont.bodySmall).disabled(!model.online || model.busy.contains("schedule:" + schedule["id"].string))
-                        NavigationLink { ScheduleHistoryView(schedule: schedule) } label: { PocketLabel("执行历史", icon: "clock").font(PFont.labelSmall).frame(minHeight: 48) }
-                    }.padding(16)
+                        Text(schedule["spec"]["prompt"].string).pocketText(PType.titleSmall)
+                        Text(AssistantScheduleFields.label(schedule)).pocketText(PType.body)
+                        Text(schedule["next_ms"].int > 0 ? "下次 · " + assistantScheduleDate(schedule["next_ms"], zone: schedule["spec"]["zone"]["name"].string) : "暂无下次执行时间").pocketText(PType.bodySmall).foregroundStyle(PColor.muted)
+                        Text("创建时区 · " + (schedule["spec"]["zone"]["name"].optionalString ?? "未提供")).pocketText(PType.bodySmall).foregroundStyle(PColor.muted)
+                        if schedule["paused"].bool { Text("已暂停").pocketText(PType.labelSmall).padding(.horizontal, 8).padding(.vertical, 3).background(PColor.fill, in: Capsule()) }
+                        Text(schedule["missed_policy"].string == "run_once" ? "错过后补执行一次" : "错过后跳过并记录").pocketText(PType.bodySmall).foregroundStyle(PColor.muted)
+                        if let error = schedule["error"].optionalString { Text(error).pocketText(PType.bodySmall).foregroundStyle(PColor.danger) }
+                        let history = model.assistant.raw["scheduleRuns"].array.filter { $0["schedule_id"] == schedule["id"] }
+                        AssistantStarterLayout(spacing: 4) {
+                            if model.supports("assistant/schedule/update") { Button("编辑") { if let context = try? model.assistantContext() { editor = Editor(schedule: schedule, context: context) } }.frame(minHeight: 48) }
+                            Button(schedule["paused"].bool ? "恢复" : "暂停") { control(schedule, action: schedule["paused"].bool ? "resume" : "pause") }.frame(minHeight: 48)
+                            Button("运行一次") { control(schedule, action: "run") }.disabled(model.assistant.raw["paused"] == true).frame(minHeight: 48)
+                            Button("执行历史 · \(history.count)") { withAnimation(motion.animation(PocketMotion.unfold)) { expandedHistory = expandedHistory == schedule["id"].string ? nil : schedule["id"].string } }.frame(minHeight: 48)
+                        }.font(PFont.labelSmall).disabled(!model.online || model.busy.contains("schedule:" + schedule["id"].string))
+                        if expandedHistory == schedule["id"].string {
+                            if history.isEmpty { AssistantPageNote(text: "尚无执行记录") }
+                            ForEach(history, id: \.["id"]) { run in
+                                Text(assistantScheduleDate(run["due_ms"], zone: schedule["spec"]["zone"]["name"].string) + " · " + statusLabel(run["status"].string)).pocketText(PType.bodySmall)
+                                if let id = run["task_id"].optionalString { NavigationLink("查看本次任务与成果") { AssistantTaskView(taskID: id) }.pocketMorphSource("Task:" + id) }
+                            }
+                        }
+                        Button { deleteContext = try? model.assistantContext(); deleting = schedule } label: { Text("删除事项").frame(maxWidth: .infinity) }
+                            .buttonStyle(PocketButtonStyle()).disabled(!model.online || model.busy.contains("schedule:" + schedule["id"].string))
+                    }.padding(16).font(PFont.body)
                 }
             }
         }.pocketNavigation(title: "计划与提醒")
@@ -63,55 +76,71 @@ struct ScheduleEditor: View {
     @State private var confirmWrites = false
     @State private var proofRequest = UUID()
     @FocusState private var editingPrompt: Bool
-    init(existing: JSON? = nil, context: AssistantContext?) { self.existing = existing; self.context = context; _draft = State(initialValue: AssistantScheduleDraft(existing: existing)) }
+    @State private var dateText: String
+    @State private var timeText: String
+    @State private var intervalText: String
+    let initialDraft: AssistantScheduleDraft
+    init(existing: JSON? = nil, context: AssistantContext?) { self.existing = existing; self.context = context
+        var value = AssistantScheduleDraft(existing: existing)
+        if existing == nil {
+            var calendar = Calendar(identifier: .gregorian); calendar.timeZone = TimeZone(identifier: value.zone) ?? .current
+            value.date = calendar.date(bySettingHour: 9, minute: 0, second: 0, of: calendar.date(byAdding: .day, value: 1, to: Date())!)!
+        }
+        initialDraft = value; _draft = State(initialValue: value)
+        _dateText = State(initialValue: AssistantScheduleFields.date(value)); _timeText = State(initialValue: AssistantScheduleFields.time(value))
+        _intervalText = State(initialValue: String(value.interval)) }
     private var project: Chat? { model.assistantWorkspaces.first { $0.id == projectID } }
     private var current: Bool { context?.matches(computer: model.computer?.id, state: model.assistant, generation: model.generation) == true }
     var body: some View {
         AssistantPage {
-            PSection("要做的事") { TextEditor(text: $draft.prompt).font(PFont.body).scrollContentBackground(.hidden).focused($editingPrompt).frame(minHeight: 120).padding(10).accessibilityIdentifier("schedule-prompt") }
-            PSection("执行范围") {
+            AssistantLabeledField(title: "事项") { TextEditor(text: $draft.prompt).font(PFont.body).scrollContentBackground(.hidden).focused($editingPrompt).frame(minHeight: 120).padding(15).background(PColor.sunken, in: RoundedRectangle(cornerRadius: PRadii.field)).overlay(RoundedRectangle(cornerRadius: PRadii.field).strokeBorder(PColor.line.opacity(0.5), lineWidth: 1)).accessibilityIdentifier("schedule-prompt") }
+            VStack(alignment: .leading, spacing: 12) {
                 if let existing {
                     Text(existing["spec"]["directory"].string).textSelection(.enabled)
-                    Text(existing["spec"]["writes"].bool ? "保留原有工作区与写入授权。" : "保留原有项目与只读范围。").font(PFont.bodySmall).foregroundStyle(PColor.muted)
+                    Text(existing["spec"]["writes"].bool ? "保留原有工作区与写入授权。" : "保留原有项目与只读范围。").pocketText(PType.bodySmall).foregroundStyle(PColor.muted)
                 } else {
                     AssistantChoice(title: "工作区", selection: $projectID, options: [("", "助理自己的工作区")] + model.assistantWorkspaces.map { ($0.id, $0.title) }, icon: "folder").accessibilityIdentifier("schedule-workspace")
                     if projectID.isEmpty {
-                        Text("可以在助理自己的工作区创建和修改文件。访问外部项目需要已有授权。").font(PFont.bodySmall).foregroundStyle(PColor.muted)
+                        Text("可以在助理自己的工作区创建和修改文件。访问外部项目需要已有授权。").pocketText(PType.bodySmall).foregroundStyle(PColor.muted)
                     } else {
-                        Text(projectError ?? (checking ? "正在读取项目权限" : proof?.writable == true ? "项目已有写入权限" : "按只读范围处理")).font(PFont.bodySmall).foregroundStyle(PColor.muted).padding(.horizontal)
+                        Text(projectError ?? (checking ? "正在读取项目权限" : proof?.writable == true ? "项目已有写入权限" : "按只读范围处理")).pocketText(PType.bodySmall).foregroundStyle(PColor.muted).padding(.horizontal)
                         Button("重新读取权限") { verifyProject() }.padding(.horizontal).disabled(checking)
                         Toggle("使用此项目已有的写入权限", isOn: Binding(get: { draft.writes }, set: { if $0 { confirmWrites = true } else { draft.writes = false } }))
                             .disabled(proof?.writable != true || !current || checking)
                     }
                 }
             }
-            PSection("时间") {
+            VStack(alignment: .leading, spacing: 12) {
                 if let existing, draft.retainsOneShot(existing), draft.date <= Date() {
-                    Text("保留原定时间；修改内容或错过策略不会把这项安排改到未来。").font(PFont.bodySmall).foregroundStyle(PColor.muted).accessibilityIdentifier("schedule-retains-expired-time")
+                    Text("保留原定时间；修改内容或错过策略不会把这项安排改到未来。").pocketText(PType.bodySmall).foregroundStyle(PColor.muted).accessibilityIdentifier("schedule-retains-expired-time")
                 }
                 AssistantChoice(title: "重复", selection: $draft.kind, options: [("Once", "一次"), ("Daily", "每天"), ("Weekly", "每周"), ("Interval", "间隔")])
                 if draft.kind == "Interval" {
-                    HStack {
-                        Text("每 \(draft.interval) 分钟").font(PFont.body).frame(maxWidth: .infinity, alignment: .leading)
-                        Button { draft.interval -= 1 } label: {
-                            Capsule().fill(PColor.ink).frame(width: 14, height: 1.5).frame(width: 48, height: 48).pocketGlass(in: Circle(), interactive: true)
-                        }.buttonStyle(.plain).accessibilityLabel("减少一分钟").disabled(draft.interval <= 1)
-                        PocketIconButton(icon: "plus", label: "增加一分钟") { draft.interval += 1 }.disabled(draft.interval >= 527040)
-                    }.padding(.horizontal, 12)
+                    AssistantLabeledField(title: "每隔多少分钟") {
+                        TextField("60", text: $intervalText).keyboardType(.numberPad).pocketTextField().accessibilityIdentifier("assistant-schedule-interval")
+                    }
                     if let existing, existing["spec"]["kind"]["Interval"]["every_ms"].int % 60_000 != 0,
                        draft.interval == AssistantScheduleDraft(existing: existing).interval {
-                        Text("保留原间隔：\(existing["spec"]["kind"]["Interval"]["every_ms"].int / 1000) 秒；调整分钟数后更换间隔。").font(PFont.bodySmall).foregroundStyle(PColor.muted).padding(.horizontal)
+                        Text("保留原间隔：\(existing["spec"]["kind"]["Interval"]["every_ms"].int / 1000) 秒；调整分钟数后更换间隔。").pocketText(PType.bodySmall).foregroundStyle(PColor.muted).padding(.horizontal)
                     }
                 }
-                else { DatePicker("时间", selection: $draft.date, displayedComponents: draft.kind == "Once" ? [.date, .hourAndMinute] : [.hourAndMinute]).datePickerStyle(.compact).font(PFont.body).padding(12).environment(\.timeZone, TimeZone(identifier: draft.zone) ?? .current) }
+                else {
+                    if draft.kind == "Once" {
+                        AssistantLabeledField(title: "日期 · YYYY-MM-DD") { TextField("YYYY-MM-DD", text: $dateText).pocketTextField().accessibilityIdentifier("assistant-schedule-date") }
+                    }
+                    AssistantLabeledField(title: "时间 · HH:mm") { TextField("HH:mm", text: $timeText).pocketTextField().accessibilityIdentifier("assistant-schedule-time") }
+                }
                 if draft.kind == "Weekly" { AssistantChoice(title: "星期", selection: $draft.weekday, options: Array(["周一", "周二", "周三", "周四", "周五", "周六", "周日"].enumerated()).map { ($0.offset, $0.element) }) }
-                AssistantChoice(title: "时区", selection: $draft.zone, options: Array(Set(TimeZone.knownTimeZoneIdentifiers + [draft.zone])).sorted().map { ($0, $0) })
+                AssistantLabeledField(title: "创建时区") { TextField("Asia/Shanghai", text: $draft.zone).textInputAutocapitalization(.never).autocorrectionDisabled().pocketTextField() }
                 if existing != nil { AssistantChoice(title: "错过执行时", selection: $draft.missedPolicy, options: [("skip", "跳过并记录"), ("run_once", "补执行一次")]).accessibilityIdentifier("schedule-missed-policy") }
-                else { Text("错过后默认跳过并记录；创建后可修改。").font(PFont.bodySmall).foregroundStyle(PColor.muted) }
+                else { Text("错过后默认跳过并记录；创建后可修改。").pocketText(PType.bodySmall).foregroundStyle(PColor.muted) }
             }
             Button(existing == nil ? "创建安排" : "保存安排") {
-                guard let context else { return }; let submitted = draft, selected = project
-                model.run("schedule-save") { try await model.saveAssistantSchedule(submitted, existing: existing, project: selected, context: context); dismiss() }
+                guard let context else { return }; let selected = project
+                model.run("schedule-save") {
+                    let submitted = try AssistantScheduleFields.applying(to: draft, original: initialDraft, date: dateText, time: timeText, interval: intervalText)
+                    try await model.saveAssistantSchedule(submitted, existing: existing, project: selected, context: context); dismiss()
+                }
             }.buttonStyle(PocketButtonStyle(primary: true)).disabled(!current || !model.online || draft.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.busy.contains("schedule-save") || (!projectID.isEmpty && project == nil)).accessibilityIdentifier("schedule-save")
         }.pocketNavigation(title: existing == nil ? "新增定时事项" : "编辑定时事项")
             .toolbar {
@@ -131,8 +160,8 @@ struct ScheduleEditor: View {
     }
 }
 
-private func assistantScheduleDate(_ value: JSON, zone: String) -> String {
-    let formatter = DateFormatter(); formatter.dateStyle = .medium; formatter.timeStyle = .short; formatter.timeZone = TimeZone(identifier: zone) ?? .current
+func assistantScheduleDate(_ value: JSON, zone: String) -> String {
+    let formatter = DateFormatter(); formatter.locale = Locale(identifier: "en_US_POSIX"); formatter.dateFormat = "MM-dd HH:mm"; formatter.timeZone = TimeZone(identifier: zone) ?? .current
     return formatter.string(from: Date(timeIntervalSince1970: Double(value.int) / 1000))
 }
 struct ScheduleHistoryView: View {
@@ -141,13 +170,13 @@ struct ScheduleHistoryView: View {
     private var runs: [JSON] { model.assistant.raw["scheduleRuns"].array.filter { $0["schedule_id"] == schedule["id"] }.sorted { $0["created_at_ms"].int > $1["created_at_ms"].int } }
     var body: some View {
         AssistantPage {
-            Text(schedule["spec"]["prompt"].string).font(PFont.titleSmall)
+            Text(schedule["spec"]["prompt"].string).pocketText(PType.titleSmall)
             if runs.isEmpty { PocketEmpty(icon: "clock", title: "还没有执行记录", detail: "每次执行与错过的时间都会保留在这里。") }
             ForEach(runs, id: \.["id"]) { run in
-                PSection {
+                AssistantReadingCard {
                     VStack(alignment: .leading, spacing: 8) {
                         Text(assistantScheduleDate(run["due_ms"], zone: schedule["spec"]["zone"]["name"].string))
-                        Text((run["status"].string == "skipped" ? "已跳过" : statusLabel(run["status"].string)) + (run["manual"].bool ? " · 手动执行" : "")).font(PFont.bodySmall).foregroundStyle(PColor.muted)
+                        Text((run["status"].string == "skipped" ? "已跳过" : statusLabel(run["status"].string)) + (run["manual"].bool ? " · 手动执行" : "")).pocketText(PType.bodySmall).foregroundStyle(PColor.muted)
                         if let id = run["task_id"].optionalString { NavigationLink("查看本次任务与成果") { AssistantTaskView(taskID: id) } }
                     }.padding(16)
                 }
@@ -165,17 +194,17 @@ struct AssistantMemoryView: View {
         AssistantPage {
             if model.assistant.raw["memories"].array.isEmpty { PocketEmpty(icon: "sparkles", title: "让助理记得你的习惯", detail: "偏好、项目约定和想长期保留的事，都可以放在这里。") }
             ForEach(model.assistant.raw["memories"].array, id: \.["id"]) { memory in
-                PSection { VStack(alignment: .leading, spacing: 12) {
+                AssistantReadingCard { VStack(alignment: .leading, spacing: 12) {
                     MarkdownView(text: memory["text"].string)
                     HStack { Button("编辑") { editing = memory["id"].string; text = memory["text"].string; editor = true }; Spacer(); Menu {
                         if model.supports("assistant/memory/undo") { Button("撤销上次修改") { model.run { _ = try await model.assistantAction("assistant/memory/undo", fields: ["memoryId": memory["id"]]) } } }
                         Button("删除", role: .destructive) { model.run { _ = try await model.assistantAction("assistant/memory/delete", fields: ["memoryId": memory["id"]]) } }
-                    } label: { Image(pocket: "ellipsis").resizable().scaledToFit().frame(width: 18, height: 18).frame(width: 44, height: 44) } }.font(PFont.bodySmall)
+                    } label: { Image(pocket: "ellipsis").resizable().scaledToFit().frame(width: 18, height: 18).frame(width: 44, height: 44) } }.pocketText(PType.bodySmall)
                 }.padding(16) }
             }
         }.pocketNavigation(title: "记忆") { PocketIconButton(icon: "plus", label: "新增记忆") { editing = nil; text = ""; editor = true } }
             .sheet(isPresented: $editor) {
-                NavigationStack { AssistantPage { PSection { TextEditor(text: $text).font(PFont.body).scrollContentBackground(.hidden).frame(minHeight: 220).padding(10) }; Button("保存") { model.run("memory-save") {
+                NavigationStack { AssistantPage { PSection { TextEditor(text: $text).pocketText(PType.body).scrollContentBackground(.hidden).frame(minHeight: 220).padding(10) }; Button("保存") { model.run("memory-save") {
                     var fields: [String: JSON] = ["text": .string(text)]; if let editing { fields["memoryId"] = .string(editing) }
                     _ = try await model.assistantAction(editing == nil ? "assistant/memory/add" : "assistant/memory/update", fields: fields); editor = false
                 } }.buttonStyle(PocketButtonStyle(primary: true)).disabled(text.isEmpty) }.pocketNavigation(title: editing == nil ? "新增记忆" : "编辑记忆") }
@@ -190,13 +219,13 @@ struct AssistantArtifactsView: View {
         AssistantPage {
             if model.assistant.raw["artifacts"].array.isEmpty { PocketEmpty(icon: "doc.on.doc", title: "做好的东西，收在这里", detail: "助理交付的文档、图片和代码会跟随任务保留。") }
             ForEach(model.assistant.raw["artifacts"].array, id: \.["id"]) { artifact in
-                PSection {
+                AssistantReadingCard {
                     VStack(alignment: .leading, spacing: 12) {
-                        PocketLabel(artifact["name"].optionalString ?? "成果", icon: "doc.text").font(PFont.titleSmall)
+                        PocketLabel(artifact["name"].optionalString ?? "成果", icon: "doc.text").pocketText(PType.titleSmall)
                         if artifact["kind"].string == "text" { MarkdownView(text: artifact["content"].string); ShareLink(item: artifact["content"].string) { PocketLabel("分享", icon: "square.and.arrow.up") } }
                         else if artifact["kind"].string == "link", let url = URL(string: artifact["uri"].string), ["http", "https"].contains(url.scheme ?? "") { Link("打开链接", destination: url) }
                         else if artifact["availability"].string == "available" { Button("打开文件") { model.run("artifact:" + artifact["id"].string) { preview = try await model.downloadArtifact(artifact) } }.buttonStyle(PocketButtonStyle()) }
-                        else { Text("文件暂不可读取").font(PFont.bodySmall).foregroundStyle(PColor.muted) }
+                        else { Text("文件暂不可读取").pocketText(PType.bodySmall).foregroundStyle(PColor.muted) }
                     }.padding(16)
                 }
             }
@@ -208,18 +237,23 @@ struct AssistantHistoryView: View {
     @EnvironmentObject private var model: PocketModel
     @Environment(\.dismiss) private var dismiss
     @State private var history: [JSON] = []
-    @State private var folder = ""
     @State private var choosingFolder = false
     var body: some View {
         AssistantPage {
-            PSection {
-                Button { model.run("assistant-switch") { try await model.newAssistantConversation(); dismiss() } } label: { PRow(title: "新对话", icon: "square.and.pencil") }
-                Button { choosingFolder = true } label: { PRow(title: "在指定目录开始", icon: "folder.badge.plus") }
+            VStack(spacing: 0) {
+                Button { model.run("assistant-switch") { try await model.newAssistantConversation(); dismiss() } } label: { PRow(title: "新对话", icon: "Add", chevron: false) }
+                Button { choosingFolder = true } label: { PRow(title: "在指定目录开始", icon: "Folder", chevron: false) }.accessibilityIdentifier("assistant-history-new-folder")
             }
-            ForEach(history, id: \.["id"]) { conversation in Button { model.run("assistant-switch") { try await model.chooseAssistantConversation(conversation["id"].string); dismiss() } } label: { PSection { PRow(title: conversation["title"].optionalString ?? "新对话", subtitle: conversation["folder"].optionalString, icon: "bubble.left") } } }
+            ForEach(history, id: \.["id"]) { conversation in Button { model.run("assistant-switch") { try await model.chooseAssistantConversation(conversation["id"].string); dismiss() } } label: {
+                PRow(title: conversation["title"].optionalString ?? "新对话", icon: "ChatBubbleOutline", chevron: false)
+            } }
         }.pocketNavigation(title: "历史对话")
             .task { model.run("assistant-history-list") { history = try await model.read("assistant/v2/conversation/list")["data"].array } }
-            .alert("新对话的资料目录", isPresented: $choosingFolder) { TextField("电脑上的目录", text: $folder); Button("创建") { model.run("assistant-switch") { try await model.newAssistantConversation(folder: folder); dismiss() } }; Button("取消", role: .cancel) {} }
+            .sheet(isPresented: $choosingFolder) {
+                NavigationStack { AssistantConversationFolderEditor(folders: Array(Set(history.compactMap { $0["folder"].optionalString })).sorted()) { folder in
+                    model.run("assistant-switch") { try await model.newAssistantConversation(folder: folder); choosingFolder = false; dismiss() }
+                } }
+            }
     }
 }
 
@@ -244,18 +278,28 @@ struct AssistantSettingsView: View {
                     PRow(title: "默认资料目录", subtitle: model.assistant.raw["defaultFolder"].optionalString ?? "由电脑设置", icon: "folder")
                 }.disabled(!current || !model.online || !model.supports("assistant/prepare")).accessibilityIdentifier("assistant-default-folder")
             }
-            PSection("怎么与你相处") {
+            PSection("执行权限") {
                 VStack(alignment: .leading, spacing: 12) {
-                    TextField("角色定位", text: $personality, axis: .vertical).lineLimit(3...8).pocketTextField()
-                    TextField("说话风格", text: $tone, axis: .vertical).lineLimit(2...5).pocketTextField()
-                    TextField("口头禅（可选）", text: $catchphrase).pocketTextField()
+                    PocketSegments(labels: ["按需确认", "完全访问"], selection: Binding(get: { permissions == "full_access" ? 1 : 0 }, set: { if $0 == 1 { fullAccessConfirmation = true } else { permissions = "ask" } }))
+                        .accessibilityIdentifier("assistant-permission-mode")
+                    Text(permissions == "full_access" ? "允许助理执行命令、读写文件和访问网络，不再逐次请求 Codex 执行确认。" : "由 Codex 在需要时请求执行确认。").pocketText(PType.bodySmall)
+                    Text("保存后用于后续回复和任务。").pocketText(PType.bodySmall).foregroundStyle(PColor.muted)
+                    Text("应用访问授权会在手机上询问，不必回电脑。").pocketText(PType.bodySmall).foregroundStyle(PColor.muted)
                 }.padding(6)
             }
-            PSection("执行与通知") {
-                AssistantChoice(title: "执行权限", selection: Binding(get: { permissions }, set: { value in if value == "full_access" { fullAccessConfirmation = true } else { permissions = value } }), options: [("ask", "需要时询问"), ("full_access", "完全访问")], icon: "checkmark.shield")
-                AssistantChoice(title: "时区", selection: $zone, options: TimeZone.knownTimeZoneIdentifiers.map { ($0, $0) }, icon: "globe")
-                Toggle("完成时告诉我", isOn: $completed); Toggle("失败时告诉我", isOn: $failed); Toggle("需要我时告诉我", isOn: $waiting)
+            Text("角色与说话方式").pocketText(PType.labelSmall).foregroundStyle(PColor.muted).padding(.leading, 4).padding(.top, 6)
+            AssistantStarterLayout {
+                Button("自然助理") { personality = "先理解我的需求，阅读并审阅成果，再给我结论和建议。"; tone = "自然口语、清楚直接。" }.frame(minHeight: 48)
+                Button("简洁汇报") { personality = "帮我抓住重点，审阅成果后先讲结论和影响，再给必要的依据与建议。"; tone = "简洁直接，重点清楚。" }.frame(minHeight: 48)
+                Button("轻松亲切") { personality = "像身边的助理一样帮我整理和推进事情，看过成果后用易懂的话解释。"; tone = "亲切自然、轻松好懂。" }.frame(minHeight: 48)
             }
+            AssistantLabeledField(title: "角色定位") { TextField("希望助理如何协助你", text: $personality, axis: .vertical).lineLimit(3...8).pocketTextField() }
+            AssistantLabeledField(title: "说话风格") { TextField("例如：自然口语、简洁直接", text: $tone, axis: .vertical).lineLimit(2...5).pocketTextField() }
+            AssistantLabeledField(title: "口癖（可选）") { TextField("例如：好嘞，我来看看。留空不使用", text: $catchphrase, axis: .vertical).lineLimit(1...3).pocketTextField() }
+            AssistantLabeledField(title: "时区") { TextField("Asia/Shanghai", text: $zone).textInputAutocapitalization(.never).autocorrectionDisabled().pocketTextField() }
+            Button("使用手机时区 · \(TimeZone.current.identifier)") { zone = TimeZone.current.identifier }.pocketText(PType.label).foregroundStyle(PColor.muted).frame(minHeight: 48)
+            Text("通知意向").pocketText(PType.labelSmall).foregroundStyle(PColor.muted).padding(.leading, 4).padding(.top, 6)
+            AssistantReadingCard { VStack(spacing: 0) { Toggle("任务完成", isOn: $completed); Toggle("执行失败", isOn: $failed); Toggle("需要你确认", isOn: $waiting) }.padding(16) }
             if !model.assistant.raw["models"].array.isEmpty {
                 if let context { AssistantModelSettings(context: context) }
             }
@@ -287,18 +331,14 @@ struct AssistantModelSettings: View {
                 let chosen = AssistantModels.effective(settings: settings, models: catalog, coordinator: coordinator)
                 let modelKey = coordinator ? "coordinator_model" : "model"
                 let effortKey = coordinator ? "coordinator_effort" : "effort"
-                Menu {
-                    Button(coordinator ? "跟随任务模型" : "跟随运行入口默认") { select(coordinator: coordinator, selectingEffort: false) }
-                    ForEach(Array(catalog.enumerated()), id: \.offset) { _, item in
-                        Button(item["displayName"].optionalString ?? AssistantModels.name(item)) { select(coordinator: coordinator, model: AssistantModels.name(item), selectingEffort: false) }
-                    }
-                } label: { PRow(title: coordinator ? "助理模型" : "任务模型", subtitle: settings[modelKey].optionalString ?? (coordinator ? "跟随任务模型" : "运行入口默认"), icon: "sparkle") }
-                Menu {
-                    Button(coordinator ? "跟随任务强度" : "使用模型默认") { select(coordinator: coordinator, selectingEffort: true) }
-                    ForEach(chosen.map(AssistantModels.efforts) ?? [], id: \.self) { effort in
-                        Button(effort) { select(coordinator: coordinator, effort: effort, selectingEffort: true) }
-                    }
-                } label: { PRow(title: coordinator ? "助理思考强度" : "任务思考强度", subtitle: settings[effortKey].optionalString ?? (coordinator ? settings["effort"].optionalString ?? "跟随任务强度" : "模型默认"), icon: "slider.horizontal.3") }
+                AssistantChoice(title: coordinator ? "助理模型" : "任务模型", selection: Binding(
+                    get: { settings[modelKey].string },
+                    set: { select(coordinator: coordinator, model: $0.isEmpty ? nil : $0, selectingEffort: false) }),
+                    options: [("", coordinator ? "跟随任务模型" : "跟随运行入口默认")] + catalog.map { (AssistantModels.name($0), $0["displayName"].optionalString ?? AssistantModels.name($0)) })
+                AssistantChoice(title: coordinator ? "助理思考强度" : "任务思考强度", selection: Binding(
+                    get: { settings[effortKey].string },
+                    set: { select(coordinator: coordinator, effort: $0.isEmpty ? nil : $0, selectingEffort: true) }),
+                    options: [("", coordinator ? "跟随任务强度" : "使用模型默认")] + (chosen.map(AssistantModels.efforts) ?? []).map { ($0, $0) })
             }
         }.disabled(!model.online || !context.matches(computer: model.computer?.id, state: model.assistant, generation: model.generation) || model.busy.contains("assistant-model"))
     }

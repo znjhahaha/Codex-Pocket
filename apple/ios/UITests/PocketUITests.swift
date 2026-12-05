@@ -20,6 +20,7 @@ final class PocketUITests: XCTestCase {
         XCTAssertTrue(app.buttons["pair-computer"].waitForExistence(timeout: 5))
         capture("01-first-run", app: app)
         app.buttons["pair-computer"].tap()
+        app.buttons["手动配对"].tap()
         XCTAssertTrue(app.textViews["pairing-code"].waitForExistence(timeout: 5))
         capture("02-pairing", app: app)
     }

@@ -77,7 +77,7 @@ struct PocketLabel: View {
     init(_ title: String, icon: String) { self.title = title; self.icon = icon }
     var body: some View {
         Label { Text(title) } icon: {
-            Image(pocket: icon).resizable().scaledToFit().frame(width: 18, height: 18).accessibilityHidden(true)
+            PocketGlyph(icon: icon, size: 18).accessibilityHidden(true)
         }
     }
 }

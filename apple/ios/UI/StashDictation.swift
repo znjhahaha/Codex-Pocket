@@ -9,6 +9,7 @@ import PocketCore
     @Published private(set) var starting = false
     @Published private(set) var partial = ""
     @Published private(set) var message: String?
+    @Published private(set) var startedAt: Date?
     private var recognizer: SFSpeechRecognizer?
     private var engine: AVAudioEngine?
     private var request: SFSpeechAudioBufferRecognitionRequest?
@@ -73,7 +74,7 @@ import PocketCore
             guard format.sampleRate > 0, format.channelCount > 0 else { throw PocketError.unavailable("麦克风暂时不可用。") }
             self.engine = engine; self.request = request
             input.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in request.append(buffer) }
-            listening = true
+            listening = true; startedAt = Date()
             recognition = recognizer.recognitionTask(with: request) { [weak self] result, error in
                 Task { @MainActor [weak self] in
                     guard let self, generation == ticket, listening else { return }
@@ -92,7 +93,7 @@ import PocketCore
     func stop() {
         generation = UUID(); starting = false
         let words = partial.trimmingCharacters(in: .whitespacesAndNewlines)
-        partial = ""; listening = false
+        partial = ""; listening = false; startedAt = nil
         if let engine {
             engine.stop(); engine.inputNode.removeTap(onBus: 0)
             self.engine = nil
@@ -136,6 +137,7 @@ struct StashTextInput: UIViewRepresentable {
     let placeholder: String
     let fieldID: String
     var monospaced = false
+    var completed = false
     var focus: StashInputFocus?
     let edit: (String, NSRange) -> Void
     let selection: (NSRange) -> Void
@@ -169,10 +171,15 @@ struct StashTextInput: UIViewRepresentable {
             }
             view.font = attributes[.font] as? UIFont
             view.textStorage.addAttributes(attributes, range: NSRange(location: 0, length: view.textStorage.length))
+            if completed {
+                view.textStorage.addAttribute(.strikethroughStyle, value: NSUnderlineStyle.single.rawValue, range: NSRange(location: 0, length: view.textStorage.length))
+            } else {
+                view.textStorage.removeAttribute(.strikethroughStyle, range: NSRange(location: 0, length: view.textStorage.length))
+            }
             view.typingAttributes.merge(attributes) { _, new in new }
             if view.selectedRange != savedSelection { view.selectedRange = savedSelection }
         }
-        view.textColor = UIColor(PColor.ink)
+        view.textColor = UIColor(completed ? PColor.faint : PColor.ink)
         view.tintColor = UIColor(PColor.accent)
         view.accessibilityLabel = placeholder
         view.accessibilityIdentifier = "stash-editor-" + fieldID
@@ -181,7 +188,7 @@ struct StashTextInput: UIViewRepresentable {
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: StashNativeTextView, context: Context) -> CGSize? {
         guard let width = proposal.width else { return nil }
         let measured = uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
-        return CGSize(width: width, height: max(28, measured.height))
+        return CGSize(width: width, height: max(26, measured.height))
     }
     func makeCoordinator() -> Coordinator { Coordinator(self) }
     @MainActor final class Coordinator: NSObject, UITextViewDelegate {
