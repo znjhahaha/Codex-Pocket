@@ -35,6 +35,7 @@ private struct PocketSheetSurface<Content: View>: View {
     let close: () -> Void
     @ViewBuilder let content: Content
     @StateObject private var context = PocketSheetContext()
+    @State private var panelFrame = CGRect.zero
     var body: some View {
         GeometryReader { geometry in
             let maximum = max(0, geometry.size.height - 16) * min(1, max(0.1, fraction))
@@ -47,7 +48,9 @@ private struct PocketSheetSurface<Content: View>: View {
                     .frame(width: max(0, min(360, geometry.size.width - 16)), height: height)
                     .pocketGlass(in: RoundedRectangle(cornerRadius: 28), dense: true)
                     .clipShape(RoundedRectangle(cornerRadius: 28))
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { panelFrame = $0 }
                     .accessibilityElement(children: .contain).accessibilityIdentifier("pocket-sheet-panel")
+                    .accessibilityFrame(panelFrame)
                     .accessibilityAddTraits(.isModal)
                     .offset(y: (visible ? 0 : height + geometry.safeAreaInsets.bottom + 24) + context.drag)
                     .padding(8)
