@@ -131,6 +131,7 @@ struct AssistantActivityView: View {
     let operation: JSON
     @State private var expanded = false
     private var motion = PocketMotionPolicy()
+    init(operation: JSON) { self.operation = operation }
     private var steps: [JSON] { operation["activity"].array.map { step in
         guard step["status"].string == "running" else { return step }
         let phase = operation["phase"].string

@@ -179,6 +179,7 @@ struct AssistantReplySurface: View {
 private struct AssistantTypingDots: View {
     private var motion = PocketMotionPolicy()
     @State private var started = Date()
+    init() {}
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !motion.allowed)) { timeline in
             HStack(spacing: 4.8) {

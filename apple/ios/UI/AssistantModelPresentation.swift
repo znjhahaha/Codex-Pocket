@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import PocketCore
 
 enum AssistantModelPresentation {
@@ -12,7 +13,7 @@ enum AssistantModelPresentation {
     }
     static func effortLabel(_ value: String?) -> String {
         guard let value else { return "继承强度" }
-        return ["low": "低", "medium": "中", "high": "高", "xhigh": "超高", "max": "最高"][value] ?? value
+        return ["low": "低", "medium": "中", "high": "高", "xhigh": "很高", "max": "最高"][value] ?? value
     }
     /// PocketModelMenu.kt modelMenuBounds, measured in the usable viewport.
     static func bounds(viewport: CGRect, anchor: CGRect, width: CGFloat = 320) -> CGRect {
@@ -39,7 +40,7 @@ struct AssistantEffortTrack: View {
     init(choices: [String], selected: String?, choose: @escaping (String) -> Void) {
         self.choices = choices; self.selected = selected; self.choose = choose
     }
-    private var index: Int? { selected.flatMap(choices.firstIndex) }
+    private var index: Int? { selected.flatMap { choices.firstIndex(of: $0) } }
     private var accent: Color { PColor.adaptive(0x4F8EF7, 0x6AA2F8) }
     var body: some View {
         GeometryReader { geometry in
@@ -86,6 +87,6 @@ struct AssistantModelAnchor: UIViewRepresentable {
         button.accessibilityLabel = "选择模型"; button.accessibilityIdentifier = "assistant-model-open"
         return button
     }
-    func updateUIView(_ button: UIButton, context: Context) { context.coordinator.open = open }
+    func updateUIView(_ button: UIButton, context: Context) { context.coordinator.open = open; button.isEnabled = context.environment.isEnabled }
     final class Coordinator { var open: (CGRect) -> Void = { _ in } }
 }

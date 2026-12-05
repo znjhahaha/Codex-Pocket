@@ -23,6 +23,7 @@ private struct PocketDialogModifier<Fields: View>: ViewModifier {
     @ViewBuilder let fields: () -> Fields
     @State private var mounted = false
     @State private var visible = false
+    @State private var contentHeight: CGFloat = 0
     private var motion = PocketMotionPolicy()
     init(title: String, isPresented: Binding<Bool>, confirm: String, message: String?, destructive: Bool, enabled: Bool,
          onConfirm: @escaping () -> Void, @ViewBuilder fields: @escaping () -> Fields) {
@@ -37,8 +38,14 @@ private struct PocketDialogModifier<Fields: View>: ViewModifier {
                             .contentShape(Rectangle()).onTapGesture { isPresented = false }
                         VStack(alignment: .leading, spacing: 14) {
                             Text(title).pocketText(PType.titleLarge).accessibilityAddTraits(.isHeader)
-                            if let message { Text(message).pocketText(PType.body).foregroundStyle(PColor.muted) }
-                            fields()
+                            ScrollView {
+                                VStack(alignment: .leading, spacing: 10) {
+                                    if let message { Text(message).pocketText(PType.body).foregroundStyle(PColor.muted) }
+                                    fields()
+                                }.frame(maxWidth: .infinity, alignment: .leading)
+                                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
+                            }.frame(height: min(max(0, contentHeight), max(48, geometry.size.height - 172)))
+                                .scrollDismissesKeyboard(.interactively)
                             HStack(spacing: 12) {
                                 Spacer(minLength: 0)
                                 Button("取消") { isPresented = false }.buttonStyle(PocketButtonStyle())
