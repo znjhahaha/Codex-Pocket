@@ -36,6 +36,11 @@ private struct PocketSheetSurface<Content: View>: View {
     let close: () -> Void
     @ViewBuilder let content: Content
     @StateObject private var context = PocketSheetContext()
+    @EnvironmentObject private var model: PocketModel
+    private var motion = PocketMotionPolicy()
+    init(fraction: CGFloat, visible: Bool, ready: Bool, close: @escaping () -> Void, @ViewBuilder content: () -> Content) {
+        self.fraction = fraction; self.visible = visible; self.ready = ready; self.close = close; self.content = content()
+    }
     var body: some View {
         GeometryReader { geometry in
             let maximum = max(0, geometry.size.height - 16) * min(1, max(0.1, fraction))
@@ -44,19 +49,77 @@ private struct PocketSheetSurface<Content: View>: View {
                 Color.black.opacity(visible ? 0.18 : 0).ignoresSafeArea()
                     .contentShape(Rectangle()).onTapGesture(perform: close)
                     .accessibilityHidden(true)
-                VStack(spacing: 0) { content.environment(\.pocketSheetContext, context) }
-                    .frame(width: max(0, min(360, geometry.size.width - 16)), height: height)
-                    .background(PocketSheetBoundsProbe())
-                    .pocketGlass(in: RoundedRectangle(cornerRadius: 28), dense: true)
-                    .clipShape(RoundedRectangle(cornerRadius: 28))
-                    .accessibilityElement(children: .contain).accessibilityIdentifier("pocket-sheet-panel")
-                    .accessibilityHidden(!ready).allowsHitTesting(ready)
-                    .offset(y: (visible ? 0 : height + geometry.safeAreaInsets.bottom + 24) + context.drag)
-                    .padding(8)
+                PocketNativeSheetPanel(visible: visible, ready: ready, drag: context.drag,
+                    hiddenOffset: height + geometry.safeAreaInsets.bottom + 24, animated: motion.allowed) {
+                    VStack(spacing: 0) { content.environment(\.pocketSheetContext, context).environmentObject(model) }
+                        .background(PocketSheetBoundsProbe())
+                        .pocketGlass(in: RoundedRectangle(cornerRadius: 28), dense: true)
+                        .clipShape(RoundedRectangle(cornerRadius: 28))
+                        .accessibilityElement(children: .contain).accessibilityIdentifier("pocket-sheet-panel")
+                }.frame(width: max(0, min(360, geometry.size.width - 16)), height: height).padding(8)
             }.frame(width: geometry.size.width, height: geometry.size.height)
         }.presentationBackground(.clear).interactiveDismissDisabled()
             .onAppear { context.close = close }
             .accessibilityAction(.escape, close)
+    }
+}
+
+/// Keep native navigation's screen coordinates and its displayed layer together.
+/// Applying a SwiftUI offset above NavigationStack leaves stale AX frames on iOS 18.
+private struct PocketNativeSheetPanel<Content: View>: UIViewControllerRepresentable {
+    let visible: Bool
+    let ready: Bool
+    let drag: CGFloat
+    let hiddenOffset: CGFloat
+    let animated: Bool
+    @ViewBuilder let content: Content
+    func makeUIViewController(context: Context) -> Controller {
+        Controller(root: AnyView(content.environment(\.self, context.environment)), hiddenOffset: hiddenOffset)
+    }
+    func updateUIViewController(_ controller: Controller, context: Context) {
+        controller.host.rootView = AnyView(content.environment(\.self, context.environment))
+        controller.update(visible: visible, ready: ready, drag: drag, hiddenOffset: hiddenOffset, animated: animated)
+    }
+    final class Controller: UIViewController {
+        let host: UIHostingController<AnyView>
+        private var shown = false
+        private var previousDrag: CGFloat = 0
+        private let initialOffset: CGFloat
+        private var animator: UIViewPropertyAnimator?
+        init(root: AnyView, hiddenOffset: CGFloat) {
+            host = UIHostingController(rootView: root); initialOffset = hiddenOffset
+            super.init(nibName: nil, bundle: nil)
+            host.safeAreaRegions = []
+        }
+        @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+        override func viewDidLoad() {
+            super.viewDidLoad()
+            view.backgroundColor = .clear
+            addChild(host); view.addSubview(host.view); host.didMove(toParent: self)
+            host.view.backgroundColor = .clear
+            host.view.frame = view.bounds
+            host.view.transform = CGAffineTransform(translationX: 0, y: initialOffset)
+        }
+        override func viewDidLayoutSubviews() {
+            super.viewDidLayoutSubviews()
+            host.view.bounds = CGRect(origin: .zero, size: view.bounds.size)
+            host.view.center = CGPoint(x: view.bounds.midX, y: view.bounds.midY)
+        }
+        func update(visible: Bool, ready: Bool, drag: CGFloat, hiddenOffset: CGFloat, animated: Bool) {
+            loadViewIfNeeded()
+            view.isUserInteractionEnabled = ready; view.accessibilityElementsHidden = !ready
+            let switched = shown != visible
+            let rebound = visible && drag == 0 && previousDrag != 0
+            shown = visible; previousDrag = drag
+            let target = CGAffineTransform(translationX: 0, y: visible ? drag : hiddenOffset + drag)
+            guard switched || rebound || host.view.transform != target else { return }
+            animator?.stopAnimation(true); animator = nil
+            if animated && (switched || rebound) {
+                let next = visible ? UIViewPropertyAnimator(duration: 0.36, dampingRatio: 0.84) : UIViewPropertyAnimator(duration: 0.14, curve: .easeOut)
+                next.addAnimations { [weak self] in self?.host.view.transform = target }
+                animator = next; next.startAnimation()
+            } else { host.view.transform = target }
+        }
     }
 }
 
