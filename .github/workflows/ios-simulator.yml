@@ -37,7 +37,7 @@ jobs:
           run-id: ${{ env.SOURCE_RUN }}
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}
-      - name: Verify normal startup and package simulator app
+      - name: Sign and verify the simulator app and extensions
         env:
           POCKET_SIMULATOR_PRODUCTS: ${{ runner.temp }}/Products
           POCKET_SIMULATOR_OUT: ${{ runner.temp }}/simulator-package
@@ -50,8 +50,6 @@ jobs:
           name: ios-simulator-package
           path: |
             ${{ runner.temp }}/simulator-package/*.zip
-            ${{ runner.temp }}/simulator-package/*.log
-            ${{ runner.temp }}/simulator-package/*.png
             ${{ runner.temp }}/simulator-package/*.plist
           if-no-files-found: error
           retention-days: 14
