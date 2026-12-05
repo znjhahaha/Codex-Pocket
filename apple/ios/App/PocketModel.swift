@@ -126,6 +126,7 @@ final class PocketModel: ObservableObject {
     static func friendly(_ error: Error) -> String {
         if let error = error as? PocketError { return error.localizedDescription }
         if let error = error as? DefiniteRejection { return error.localizedDescription }
+        if let message = WireConnection.message(for: error) { return message }
         return "暂时无法完成，输入和已保存的资料仍在。请稍后重试。"
     }
     func initialize() async {

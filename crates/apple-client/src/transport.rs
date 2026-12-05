@@ -42,6 +42,39 @@ fn transport(code: &str) -> PocketWireError {
     PocketWireError::Transport { code: code.into() }
 }
 
+fn public_connector() -> Result<Option<tokio_tungstenite::Connector>> {
+    #[cfg(target_os = "ios")]
+    {
+        // rustls-native-certs treats iOS as Unix and searches for PEM files.
+        // iOS exposes its trust store through Security.framework instead.
+        use rustls_platform_verifier::BuilderVerifierExt;
+        let config =
+            ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+                .with_safe_default_protocol_versions()
+                .map_err(|_| transport("tls_configuration"))?
+                .with_platform_verifier()
+                .map_err(|_| transport("tls_configuration"))?
+                .with_no_client_auth();
+        Ok(Some(tokio_tungstenite::Connector::Rustls(Arc::new(config))))
+    }
+    #[cfg(not(target_os = "ios"))]
+    {
+        Ok(None)
+    }
+}
+
+fn public_failure(error: tokio_tungstenite::tungstenite::Error) -> PocketWireError {
+    use tokio_tungstenite::tungstenite::Error;
+    transport(match error {
+        Error::Tls(_) => "relay_tls",
+        Error::Http(response) if matches!(response.status().as_u16(), 401 | 403) => {
+            "relay_unauthorized"
+        }
+        Error::Http(_) => "relay_unavailable",
+        _ => "disconnected",
+    })
+}
+
 #[derive(Debug)]
 struct PinVerifier {
     pin: String,
@@ -157,10 +190,14 @@ async fn open_route(config: &Config, route: &Route) -> Result<Opened> {
         let mut limits = tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default();
         limits.max_message_size = Some(65536);
         limits.max_frame_size = Some(65536);
-        let (websocket, _) =
-            tokio_tungstenite::connect_async_with_config(request, Some(limits), true)
-                .await
-                .map_err(|_| transport("disconnected"))?;
+        let (websocket, _) = tokio_tungstenite::connect_async_tls_with_config(
+            request,
+            Some(limits),
+            true,
+            public_connector()?,
+        )
+        .await
+        .map_err(public_failure)?;
         let (application, pipe) = tokio::io::duplex(256 * 1024);
         let pump = tokio::spawn(async move {
             let (mut output, mut input) = websocket.split();

@@ -17,6 +17,7 @@ permissions:
   actions: read
 jobs:
   package:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: macos-15
     timeout-minutes: 15
     env:
@@ -52,4 +53,76 @@ jobs:
             ${{ runner.temp }}/simulator-package/*.zip
             ${{ runner.temp }}/simulator-package/*.plist
           if-no-files-found: error
+          retention-days: 14
+  build:
+    if: github.event_name == 'push'
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.2.app/Contents/Developer
+      POCKET_IOS_SIMULATOR_RUNTIME: '18.5'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_RELEASE_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {persist-credentials: false}
+      - name: Build tools
+        id: tools
+        run: |
+          brew install xcodegen ninja
+          rustup toolchain install 1.93.1 --profile minimal
+          rustup override set 1.93.1
+          echo "xcode=$(xcodebuild -version | tr '\n ' '--')" >> "$GITHUB_OUTPUT"
+          python3 -m venv .local/apple-python
+          .local/apple-python/bin/pip install cryptography==46.0.3
+      - uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: |
+            .local/apple-target
+            .local/apple-native
+            .local/p2p
+          key: apple-native-${{ runner.arch }}-${{ steps.tools.outputs.xcode }}-rust193-${{ hashFiles('crates/**/*.rs', 'crates/**/Cargo.lock', 'crates/**/Cargo.toml', 'native/p2p/**', 'scripts/apple/build-transport.sh') }}
+          restore-keys: apple-native-${{ runner.arch }}-${{ steps.tools.outputs.xcode }}-rust193-
+      - name: Native wire regression tests
+        run: cargo test --manifest-path crates/apple-client/Cargo.toml --locked
+      - name: Build current iOS source
+        run: |
+          export PATH="$PWD/.local/apple-python/bin:$PATH"
+          bash scripts/apple/test-ios.sh build
+          bash scripts/apple/test-ios.sh compile-tests
+      - name: Run iOS connection error and system TLS tests
+        env:
+          POCKET_IOS_ONLY_TEST: PocketAppTests/ConnectionErrorTests
+          POCKET_IOS_TEST_TIME_LIMIT: '60'
+          POCKET_XCTEST_PRODUCTS: ${{ github.workspace }}/.local/apple-derived/Build/Products
+        run: |
+          python3 - <<'PY'
+          import plistlib
+          from pathlib import Path
+          for path in Path('.local/apple-derived/Build/Products').glob('*.xctestrun'):
+              data=plistlib.loads(path.read_bytes())
+              def add_probe(value):
+                  if isinstance(value,dict):
+                      if 'TestBundlePath' in value:
+                          value.setdefault('EnvironmentVariables',{})['POCKET_PUBLIC_TLS_PROBE']='wss://54.151.214.91/pocket/v1/tunnel/diagnostic/phone'
+                      for child in value.values(): add_probe(child)
+                  elif isinstance(value,list):
+                      for child in value: add_probe(child)
+              add_probe(data)
+              path.write_bytes(plistlib.dumps(data))
+          PY
+          bash scripts/apple/test-ios.sh run-tests
+      - name: Package with shared-container entitlements
+        env:
+          POCKET_SIMULATOR_PRODUCTS: ${{ github.workspace }}/.local/apple-derived/Build/Products
+          POCKET_SIMULATOR_OUT: ${{ runner.temp }}/simulator-package
+        run: bash scripts/apple/package-simulator.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: ios-simulator-package
+          path: |
+            ${{ runner.temp }}/simulator-package/*.zip
+            ${{ runner.temp }}/simulator-package/*.plist
+            .local/apple-tests.xcresult/
           retention-days: 14

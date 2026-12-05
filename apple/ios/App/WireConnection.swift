@@ -6,6 +6,21 @@ import PocketWire
 final class WireConnection: PocketTransport, @unchecked Sendable {
     private let client = PocketClient()
     private let activity = TransportActivity()
+    static func message(for error: Error) -> String? {
+        guard let error = error as? PocketWireError else { return nil }
+        switch error {
+        case .Transport(let code):
+            switch code {
+            case "relay_tls", "tls_configuration": return "无法验证连接线路的安全证书，请检查设备时间和连接设置。"
+            case "tls_handshake": return "无法验证电脑身份，请在电脑上生成新的配对码。"
+            case "relay_unauthorized": return "连接线路没有接受此配对码，请在电脑上生成新的配对码。"
+            case "timeout": return "连接超时，请确认电脑上的 Pocket 和连接线路正在运行。"
+            case "relay_unavailable": return "公网连接线路暂时不可用，请检查电脑上的连接设置。"
+            default: return "暂时连不上电脑，请确认电脑上的 Pocket 正在运行。"
+            }
+        default: return nil
+        }
+    }
     func connect(config: JSON) async throws {
         let encoded = try config.encoded(), client = client
         try await Task.detached(priority: .userInitiated) { try client.connect(configJson: encoded) }.value
