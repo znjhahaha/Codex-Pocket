@@ -67,10 +67,10 @@ fi
 # Keep this focused on app behavior and native chrome rather than rerunning
 # every domain and editor scenario already exercised above.
 if [[ ( "$phase" == all || "$phase" == compat ) && -n "${POCKET_IOS_COMPAT_RUNTIME:-}" ]]; then
-  if [[ -z "${POCKET_XCTEST_PRODUCTS:-}" ]]; then
-    device=$(select_device "${POCKET_IOS_SIMULATOR_RUNTIME:-26.2}")
-    xcrun simctl shutdown "$device"
-  fi
+  # Release the previous simulator before booting the compatibility runtime.
+  # Reusing compiled products does not mean the first device has stopped.
+  device=$(select_device "${POCKET_IOS_SIMULATOR_RUNTIME:-26.2}")
+  xcrun simctl shutdown "$device"
   test_runner
   compatibility=$(select_device "$POCKET_IOS_COMPAT_RUNTIME")
   xcrun simctl bootstatus "$compatibility" -b

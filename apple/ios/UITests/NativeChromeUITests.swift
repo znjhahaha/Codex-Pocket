@@ -144,7 +144,7 @@ final class NativeChromeUITests: XCTestCase {
         let option = app.buttons["conversation-model-option-fixture-model"]
         XCTAssertTrue(option.waitForExistence(timeout: 5))
         XCTAssertTrue(option.isSelected)
-        let panel = app.descendants(matching: .any).matching(identifier: "pocket-sheet-panel").firstMatch
+        let panel = app.descendants(matching: .any).matching(identifier: "pocket-sheet-bounds").firstMatch
         XCTAssertTrue(panel.waitForExistence(timeout: 5))
         XCTAssertEqual(panel.frame.width, min(360, app.frame.width - 16), accuracy: 1)
         capture("pocket-09-model-picker", app)

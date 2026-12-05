@@ -45,6 +45,7 @@ private struct PocketSheetSurface<Content: View>: View {
                     .accessibilityHidden(true)
                 VStack(spacing: 0) { content.environment(\.pocketSheetContext, context) }
                     .frame(width: max(0, min(360, geometry.size.width - 16)), height: height)
+                    .background(PocketSheetBoundsProbe())
                     .pocketGlass(in: RoundedRectangle(cornerRadius: 28), dense: true)
                     .clipShape(RoundedRectangle(cornerRadius: 28))
                     .accessibilityElement(children: .contain).accessibilityIdentifier("pocket-sheet-panel")
@@ -55,6 +56,21 @@ private struct PocketSheetSurface<Content: View>: View {
             .onAppear { context.close = close }
             .accessibilityAction(.escape, close)
     }
+}
+
+/// UI tests measure this actual native view, not SwiftUI's presentation-wide
+/// accessibility container. It adds no user-facing accessibility element.
+private struct PocketSheetBoundsProbe: UIViewRepresentable {
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.isUserInteractionEnabled = false
+        #if DEBUG
+        view.isAccessibilityElement = ProcessInfo.processInfo.arguments.contains("--ui-testing")
+        view.accessibilityIdentifier = "pocket-sheet-bounds"
+        #endif
+        return view
+    }
+    func updateUIView(_ view: UIView, context: Context) {}
 }
 
 private struct PocketSheetModifier<Sheet: View>: ViewModifier {

@@ -7,7 +7,7 @@ final class PocketSheetUITests: XCTestCase {
         app.launch()
         let editor = app.textViews["conversation-composer"]
         XCTAssertTrue(editor.waitForExistence(timeout: 10))
-        let panel = app.descendants(matching: .any).matching(identifier: "pocket-sheet-panel").firstMatch
+        let panel = app.descendants(matching: .any).matching(identifier: "pocket-sheet-bounds").firstMatch
         func open() {
             app.buttons["composer-add"].tap()
             app.buttons["引用灵感"].tap()
