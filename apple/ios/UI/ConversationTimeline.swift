@@ -2,6 +2,32 @@ import SwiftUI
 import UIKit
 import PocketCore
 
+struct ConversationProcessHeader: View {
+    let row: ConversationRow
+    let expanded: Bool
+    let toggle: () -> Void
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button(action: toggle) {
+                HStack(spacing: 5) {
+                    Text("上 \(row.items.count) 条消息").pocketText(PType.bodySmall)
+                    PocketGlyph(icon: "ChevronRight", size: 14).rotationEffect(.degrees(expanded ? 90 : 0))
+                    Spacer(minLength: 0)
+                }.frame(minHeight: 40).contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityValue(expanded ? "已展开" : "已折叠")
+                .accessibilityIdentifier(row.id)
+            if let detail = row.processDetail { Text(detail).pocketText(PType.caption) }
+            if !expanded {
+                ForEach(row.items.filter { $0.kind == "contextCompaction" }) { item in
+                    HStack(spacing: 6) { PocketGlyph(icon: "FoldVertical", size: 16); Text(item.complete ? "上下文已压缩" : "上下文压缩状态未知").pocketText(PType.bodySmall) }
+                        .padding(.vertical, 2)
+                }
+            }
+            Rectangle().fill(PColor.line.opacity(0.4)).frame(height: 1)
+        }.foregroundStyle(PColor.muted)
+    }
+}
+
 struct TimelineRow: View {
     @EnvironmentObject private var model: PocketModel
     let item: TimelineItem

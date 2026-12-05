@@ -45,16 +45,21 @@ extension View {
 /// the source/slide geometry and spring used by Android PStage, including edge-back.
 struct PocketTransitionBridge: UIViewControllerRepresentable {
     private var motion = PocketMotionPolicy()
+    @Environment(\.pocketSheetContext) private var sheet
     func makeUIViewController(context: Context) -> Controller { Controller() }
-    func updateUIViewController(_ controller: Controller, context: Context) { controller.motion = motion.allowed; controller.install() }
+    func updateUIViewController(_ controller: Controller, context: Context) { controller.motion = motion.allowed; controller.sheet = sheet; controller.install() }
     final class Controller: UIViewController {
         var motion = true
         var coordinator: PocketNavigationMotion?
+        var sheet: PocketSheetContext?
         override func loadView() { view = UIView(); view.isUserInteractionEnabled = false }
         override func viewDidAppear(_ animated: Bool) { super.viewDidAppear(animated); install() }
         override func viewDidLayoutSubviews() { super.viewDidLayoutSubviews(); install() }
         func install() {
             guard let navigation = navigationController else { return }
+            if let sheet, sheet.depth != navigation.viewControllers.count {
+                DispatchQueue.main.async { sheet.depth = navigation.viewControllers.count }
+            }
             if let existing = navigation.delegate as? PocketNavigationMotion { existing.allowed = motion; return }
             if coordinator == nil { coordinator = PocketNavigationMotion(navigation: navigation) }
             coordinator?.allowed = motion; coordinator?.install()

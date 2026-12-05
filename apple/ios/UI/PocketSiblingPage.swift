@@ -9,6 +9,9 @@ struct PocketSiblingPage<Content: View>: View {
     @State private var alpha = 0.0
     @State private var shift: CGFloat = 0
     private var motion = PocketMotionPolicy()
+    init(index: Int, selected: Int, @ViewBuilder content: @escaping () -> Content) {
+        self.index = index; self.selected = selected; self.content = content
+    }
     var body: some View {
         Group {
             if visited || selected == index {

@@ -16,10 +16,18 @@ struct PocketNavigationBar<Title: View, Trailing: View>: View {
     var back = true
     @ViewBuilder var title: Title
     @ViewBuilder var trailing: Trailing
+    var insideSheet = true
+    var horizontal: CGFloat = 20
+    var top: CGFloat = 8
+    var bottom: CGFloat = 4
     @Environment(\.dismiss) private var dismiss
     @Environment(\.pocketBackAction) private var backAction
+    @Environment(\.pocketSheetContext) private var sheet
 
     var body: some View {
+        if insideSheet, let sheet {
+            PocketSheetNavigationBar(context: sheet, back: back, title: title, trailing: trailing)
+        } else {
         HStack(spacing: 8) {
             if back {
                 PocketIconButton(icon: "arrow.left", label: "返回") {
@@ -30,34 +38,41 @@ struct PocketNavigationBar<Title: View, Trailing: View>: View {
             trailing
         }
         .frame(minHeight: 48)
-        .padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 4)
+        .padding(.horizontal, horizontal).padding(.top, top).padding(.bottom, bottom)
+        }
     }
 }
 
 extension View {
-    func pocketHeader<Title: View, Trailing: View>(back: Bool = true,
+    func pocketHeader<Title: View, Trailing: View>(back: Bool = true, horizontal: CGFloat = 20, top: CGFloat = 8, bottom: CGFloat = 4,
         @ViewBuilder title: () -> Title, @ViewBuilder trailing: () -> Trailing) -> some View {
         toolbar(.hidden, for: .navigationBar)
             .pocketTransitions()
             .safeAreaInset(edge: .top, spacing: 0) {
-                PocketNavigationBar(back: back, title: title, trailing: trailing)
+                PocketNavigationBar(back: back, title: title, trailing: trailing, horizontal: horizontal, top: top, bottom: bottom)
             }
     }
     func pocketNavigation<Trailing: View>(title: String, subtitle: String? = nil, back: Bool = true,
         @ViewBuilder trailing: () -> Trailing) -> some View {
         pocketHeader(back: back) {
-            VStack(alignment: .leading, spacing: 1) {
-                Text(title).font(PFont.titleLarge).foregroundStyle(PColor.ink)
-                    .lineLimit(1).accessibilityAddTraits(.isHeader)
-                    .accessibilityIdentifier("pocket-navigation-title")
-                if let subtitle, !subtitle.isEmpty {
-                    Text(subtitle).font(PFont.bodySmall).foregroundStyle(PColor.muted).lineLimit(1)
-                }
-            }
+            PocketNavigationTitle(title: title, subtitle: subtitle)
         } trailing: { trailing() }
     }
     func pocketNavigation(title: String, subtitle: String? = nil, back: Bool = true) -> some View {
         pocketNavigation(title: title, subtitle: subtitle, back: back) { EmptyView() }
+    }
+}
+
+private struct PocketNavigationTitle: View {
+    let title: String
+    let subtitle: String?
+    @Environment(\.pocketSheetContext) private var sheet
+    var body: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(title).pocketText(sheet?.depth == 1 ? PType.title : PType.titleLarge).foregroundStyle(PColor.ink)
+                .lineLimit(1).accessibilityAddTraits(.isHeader).accessibilityIdentifier("pocket-navigation-title")
+            if let subtitle, !subtitle.isEmpty { Text(subtitle).pocketText(PType.bodySmall).foregroundStyle(PColor.muted).lineLimit(1) }
+        }
     }
 }
 
@@ -70,6 +85,7 @@ struct PocketHomeDock: View {
     private let tabs: [(Int, String, String, String)] = [
         (0, "会话", "ChatBubbleOutline", "chats"), (1, "灵感", "Lightbulb", "stash"), (3, "管理", "Devices", "devices")
     ]
+    init(selection: Binding<Int>, assistant: @escaping () -> Void) { _selection = selection; self.assistant = assistant }
     private var tabIndex: Binding<Int> {
         Binding(get: { tabs.firstIndex { $0.0 == selection } ?? 0 }, set: { index in
             taps[index] += 1

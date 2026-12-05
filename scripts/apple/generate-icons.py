@@ -24,4 +24,9 @@ for match in re.finditer(r'val (\w+): ImageVector by lazy \{ icon\("\w+",\s*((?:
 assistant = (source.parent / "AssistantVisuals.kt").read_text(encoding="utf-8")
 head = re.search(r'const val Head = "([^"]+)"', assistant).group(1)
 write_icon("AssistantHead", [head])
+for match in re.finditer(r'val (\w+): ImageVector by lazy \{\s*icon\(\s*"\w+",\s*((?:(?:"[^"]+"|AssistantGlyphs.Head)\s*,?\s*)+)\)', assistant):
+    name, literals = match.groups()
+    paths = re.findall(r'"([^"]+)"', literals)
+    if 'AssistantGlyphs.Head' in literals: paths.insert(0, head)
+    write_icon("Assistant" + name, paths)
 print(f"Generated {count} vector assets from PocketIcons.kt")

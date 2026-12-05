@@ -3,6 +3,47 @@ import PocketCore
 @testable import CodexPocket
 
 final class ConversationPresentationTests: XCTestCase {
+    func testSuccessfulTaskFoldsAndExpansionKeepsEverySummarySegmentExactlyOnce() {
+        var timeline = Timeline()
+        timeline.snapshot([task(status: "completed")])
+        let folded = ConversationPresentation.rows(timeline)
+        XCTAssertEqual(folded.count, 3)
+        XCTAssertEqual(folded[1].processID, "process:task")
+        XCTAssertEqual(folded[1].items.map(\.itemID), ["reason", "tool"])
+        let open = ConversationPresentation.rows(timeline, expanded: ["process:task"])
+        XCTAssertEqual(open.filter { $0.processID == nil }.flatMap(\.items).map(\.itemID), ["user", "reason", "tool", "answer"])
+        XCTAssertEqual(open.filter { $0.processID == nil }.flatMap(\.items).filter { $0.kind == "reasoning" }.first?.text, "first\n\nsecond")
+        XCTAssertEqual(ConversationPresentation.anchor(timeline.items[1].id, in: folded), "process:task")
+        XCTAssertEqual(ConversationPresentation.anchor(timeline.items[1].id, in: open), timeline.items[1].id)
+    }
+    func testFailedInterruptedUnknownActiveAndBlockedTasksNeverFoldAsSuccess() {
+        for status in ["failed", "interrupted", "inProgress", "unknown"] {
+            var timeline = Timeline(); timeline.snapshot([task(status: status)])
+            XCTAssertFalse(ConversationPresentation.rows(timeline).contains { $0.processID != nil }, status)
+        }
+        var timeline = Timeline(); timeline.snapshot([task(status: "completed")])
+        XCTAssertFalse(ConversationPresentation.rows(timeline, blockedTurns: ["task"]).contains { $0.processID != nil })
+        timeline.turns = [:]
+        XCTAssertFalse(ConversationPresentation.rows(timeline).contains { $0.processID != nil })
+    }
+    func testLinkedTaskNeedsAllMetadataAndFinalFragmentsRemainOutsideProcess() {
+        var parent = task(status: "completed")
+        parent["items"] = .array(Array(parent["items"].array.prefix(3)))
+        let child: JSON = ["id": "child", "rootTurnId": "task", "status": "completed", "items": [
+            ["id": "first", "type": "agentMessage", "phase": "final_answer", "text": "A"],
+            ["id": "second", "type": "agentMessage", "phase": "final_answer", "text": "B"]]]
+        var timeline = Timeline(); timeline.snapshot([parent, child])
+        XCTAssertEqual(ConversationPresentation.rows(timeline).suffix(2).flatMap(\.items).map(\.text), ["A", "B"])
+        timeline.turns.removeValue(forKey: "task")
+        XCTAssertFalse(ConversationPresentation.rows(timeline).contains { $0.processID != nil })
+    }
+    private func task(status: String) -> JSON {
+        ["id": "task", "status": .string(status), "items": [
+            ["id": "user", "type": "userMessage", "content": [["type": "text", "text": "request"]]],
+            ["id": "reason", "type": "reasoning", "summary": ["first", "second"]],
+            ["id": "tool", "type": "commandExecution", "command": "check", "status": "completed"],
+            ["id": "answer", "type": "agentMessage", "text": "done"]]]
+    }
     func testActivitiesKeepTurnAndProseBoundariesAndAllOriginalIDs() {
         let items = [item("a", "userMessage"), item("b", "commandExecution"), item("c", "fileChange"), item("d", "agentMessage"), item("e", "mcpToolCall"), item("f", "commandExecution", turn: "next")]
         let rows = ConversationPresentation.rows(items)

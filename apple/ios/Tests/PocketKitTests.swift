@@ -4,6 +4,29 @@ import UIKit
 @testable import CodexPocket
 
 final class PocketKitTests: XCTestCase {
+    @MainActor func testAndroidMotionResourceContainsMainActionsAndToolLoops() {
+        let glyphs = PocketGlyphLibrary.shared
+        for name in ["ChatBubbleOutline", "Lightbulb", "Devices", "Edit", "Search", "work.PointerFrame", "work.BookOpen", "work.Sparkle", "toggle.SendStop"] {
+            XCTAssertEqual(glyphs.frames[name]?.count, 121, name)
+        }
+        for sequence in glyphs.frames.values {
+            for frame in sequence { XCTAssertTrue(frame.allSatisfy { glyphs.commands.indices.contains($0) }) }
+        }
+        XCTAssertTrue(glyphs.commands.joined().allSatisfy(\.isFinite))
+    }
+
+    @MainActor func testSlidingSelectionCancelsDragAndRespectsRange() {
+        let slide = PocketSlideState(0)
+        slide.grab(at: 0.5, count: 3, animated: false)
+        slide.carry(at: 1.65, count: 3, animated: false)
+        XCTAssertEqual(slide.shown, 1)
+        XCTAssertEqual(slide.landing(velocity: 0, count: 3), 1)
+        XCTAssertEqual(slide.landing(velocity: 20, count: 3), 2)
+        slide.settle(0, animated: false)
+        XCTAssertFalse(slide.held)
+        XCTAssertEqual(slide.start, 0)
+        XCTAssertEqual(slide.end, 1)
+    }
     @MainActor func testEveryAndroidReadingWeightIsRegisteredFromTheAppBundle() throws {
         for face in PocketFontFace.allCases {
             let font = try XCTUnwrap(UIFont(name: face.rawValue, size: 16), face.rawValue)

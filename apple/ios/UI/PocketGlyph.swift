@@ -19,6 +19,10 @@ struct PocketGlyph: View {
     @State private var began: Date?
     private var motion = PocketMotionPolicy()
 
+    init(icon: String, size: CGFloat = 20, trigger: Int = 0, working: Bool = false) {
+        self.icon = icon; self.size = size; self.trigger = trigger; self.working = working
+    }
+
     private var name: String { PocketSymbols.names[icon] ?? icon.replacingOccurrences(of: "Pocket.", with: "") }
     private var duration: Double {
         if !working { return PocketGlyphLibrary.shared.frames[name] == nil ? 0.44 : 0.62 }

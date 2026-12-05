@@ -21,8 +21,14 @@ struct ConversationView: View {
     @State private var workspace = false
     @State private var permissions = false
     @State private var showLoading = false
+    @State private var expandedProcesses = Set<String>()
+    @State private var folding = false
+    @State private var foldRevision = 0
     private var motion = PocketMotionPolicy()
-    private var rows: [ConversationRow] { ConversationPresentation.rows(model.timeline.items) }
+    private var rows: [ConversationRow] {
+        let blocked = Set(model.approvals.filter { !$0.deliveryPending && $0.runtimeID == model.selected?.runtimeID && $0.threadID == model.selected?.key.thread }.compactMap { $0.params["turnId"].optionalString })
+        return ConversationPresentation.rows(model.timeline, expanded: expandedProcesses, blockedTurns: blocked)
+    }
     private var history: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 8) {
@@ -32,9 +38,12 @@ struct ConversationView: View {
                 }
                 ForEach(rows) { row in
                     Group {
-                        if row.activity && row.items.count > 1 { ConversationActivityGroup(items: row.items, chat: model.selected) }
+                        if let process = row.processID {
+                            ConversationProcessHeader(row: row, expanded: expandedProcesses.contains(process)) { toggleProcess(process) }
+                        } else if row.activity && row.items.count > 1 { ConversationActivityGroup(items: row.items, chat: model.selected) }
                         else { TimelineRow(item: row.items[0]) }
                     }.padding(.top, row.top).id(row.id)
+                        .transition(folding ? .opacity : .identity)
                 }
                 if let edit = model.edit, !model.timeline.items.contains(where: { $0.id == edit.item.id }) { InlineEditView().id("message-edit") }
                 ForEach(model.outbox.filter { $0.scope == model.selected?.id && $0.state.unresolved }) { entry in
@@ -82,6 +91,13 @@ struct ConversationView: View {
             .onChange(of: model.historyLoading) { _, loading in
                 if !loading { restoreReading() }
             }
+            .onChange(of: rows.map(\.id)) { _, keys in
+                guard !follow, !userScrolling, let scope = readingScope,
+                      let saved = model.readingPositions[scope]?.rowID, !keys.contains(saved) else { return }
+                let target = ConversationPresentation.anchor(saved, in: rows)
+                guard keys.contains(target) else { return }
+                position.scrollTo(id: target, anchor: .top)
+            }
     }
     var body: some View {
         ZStack(alignment: .bottomTrailing) {
@@ -120,10 +136,14 @@ struct ConversationView: View {
                 do { try await Task.sleep(for: .milliseconds(150)); try Task.checkCancellation(); withAnimation(motion.animation(PocketMotion.entrance)) { showLoading = true } }
                 catch { }
             }
-            .sheet(isPresented: $controls) { NavigationStack { ConversationControls() } }
-            .sheet(isPresented: $permissions) { NavigationStack { ConversationPermissionsView() } }
-            .sheet(isPresented: $references) { NavigationStack { NoteReferencePicker { note in model.updateDraft(model.draft + (model.draft.isEmpty ? "" : " ") + note.marker); references = false } } }
-            .sheet(item: $referenceCatalog) { context in NavigationStack { ReferenceCatalogPicker(context: context) } }
+            .task(id: foldRevision) {
+                guard foldRevision > 0 else { return }
+                do { try await Task.sleep(for: .milliseconds(900)); folding = false } catch { }
+            }
+            .pocketSheet(isPresented: $controls) { NavigationStack { ConversationControls() } }
+            .pocketSheet(isPresented: $permissions) { NavigationStack { ConversationPermissionsView() } }
+            .pocketSheet(isPresented: $references, fraction: 0.8) { NavigationStack { NoteReferencePicker { note in model.updateDraft(model.draft + (model.draft.isEmpty ? "" : " ") + note.marker); references = false } } }
+            .pocketSheet(item: $referenceCatalog, fraction: 0.8) { context in NavigationStack { ReferenceCatalogPicker(context: context) } }
             .alert("重命名", isPresented: $rename) { TextField("名称", text: $name); Button("保存") { if let chat = model.selected { model.run("rename") { try await model.rename(chat, name: name) } } }; Button("取消", role: .cancel) {} }
             .fileImporter(isPresented: $importing, allowedContentTypes: [.image, .plainText, .sourceCode, .json, .commaSeparatedText], allowsMultipleSelection: true) { result in model.run("attachment") { for url in try result.get() { try await model.addInputAttachment(url: url) } } }
             .onDisappear { persistReading(); Task { await model.saveDrafts() } }
@@ -159,9 +179,18 @@ struct ConversationView: View {
     }
     private func rememberReadingRow(_ row: String?) {
         guard let scope = readingScope, scope == model.selected?.id,
-              let row, model.timeline.items.contains(where: { $0.id == row }) else { return }
+              let row else { return }
+        // Persist a native identity even when its visible representative is a process header.
+        let native = rows.first(where: { $0.id == row })?.items.first?.id ?? row
+        guard model.timeline.items.contains(where: { $0.id == native }) else { return }
         follow = false
-        model.readingPositions[scope] = ReadingPosition(rowID: row, followsLatest: false)
+        model.readingPositions[scope] = ReadingPosition(rowID: native, followsLatest: false)
+    }
+    private func toggleProcess(_ id: String) {
+        folding = true; foldRevision += 1
+        withAnimation(motion.animation(PocketMotion.state)) {
+            if expandedProcesses.contains(id) { expandedProcesses.remove(id) } else { expandedProcesses.insert(id) }
+        }
     }
     private func persistReading() {
         guard let scope = readingScope, let store = model.store else { return }
@@ -244,7 +273,7 @@ struct ReferenceMessage: View {
                 guard url.scheme == "pocket-stash", let id = Int(url.host ?? ""), let found = model.notes.first(where: { $0.id == id }) else { return .systemAction }
                 note = found; return .handled
             })
-            .sheet(item: $note) { found in NavigationStack { StashEditorView(noteID: found.id) } }
+            .pocketSheet(item: $note, fraction: 0.8) { found in NavigationStack { StashEditorView(noteID: found.id) } }
     }
     private var rendered: Text {
         guard let expression = try? NSRegularExpression(pattern: #"\[Stash #(\d{1,9})\]"#) else { return Text(text) }
@@ -306,7 +335,7 @@ struct QueueView: View {
                 }.buttonStyle(.plain)
             }
         }.padding(.vertical, 2).pocketGlass(in: RoundedRectangle(cornerRadius: 20), dense: true)
-            .sheet(isPresented: Binding(get: { editing != nil }, set: { if !$0 { editing = nil } })) {
+            .pocketSheet(isPresented: Binding(get: { editing != nil }, set: { if !$0 { editing = nil } })) {
                 NavigationStack {
                     PocketForm {
                         ReferenceEditor(text: $text, placeholder: "编辑排队消息", minHeight: 90)

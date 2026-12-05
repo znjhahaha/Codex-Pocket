@@ -1,0 +1,62 @@
+import SwiftUI
+
+extension View {
+    func pocketDialog<Fields: View>(_ title: String, isPresented: Binding<Bool>, confirm: String, message: String? = nil,
+        destructive: Bool = false, enabled: Bool = true, onConfirm: @escaping () -> Void, @ViewBuilder fields: @escaping () -> Fields) -> some View {
+        modifier(PocketDialogModifier(title: title, isPresented: isPresented, confirm: confirm, message: message,
+            destructive: destructive, enabled: enabled, onConfirm: onConfirm, fields: fields))
+    }
+    func pocketDialog(_ title: String, isPresented: Binding<Bool>, confirm: String, message: String? = nil,
+        destructive: Bool = false, enabled: Bool = true, onConfirm: @escaping () -> Void) -> some View {
+        pocketDialog(title, isPresented: isPresented, confirm: confirm, message: message, destructive: destructive, enabled: enabled, onConfirm: onConfirm) { EmptyView() }
+    }
+}
+
+private struct PocketDialogModifier<Fields: View>: ViewModifier {
+    let title: String
+    @Binding var isPresented: Bool
+    let confirm: String
+    let message: String?
+    let destructive: Bool
+    let enabled: Bool
+    let onConfirm: () -> Void
+    @ViewBuilder let fields: () -> Fields
+    @State private var mounted = false
+    @State private var visible = false
+    private var motion = PocketMotionPolicy()
+    func body(content: Content) -> some View {
+        content.overlay {
+            if mounted {
+                GeometryReader { geometry in
+                    ZStack {
+                        Color.black.opacity(visible ? 0.32 : 0).ignoresSafeArea()
+                            .contentShape(Rectangle()).onTapGesture { isPresented = false }
+                        VStack(alignment: .leading, spacing: 14) {
+                            Text(title).pocketText(PType.titleLarge).accessibilityAddTraits(.isHeader)
+                            if let message { Text(message).pocketText(PType.body).foregroundStyle(PColor.muted) }
+                            fields()
+                            HStack(spacing: 12) {
+                                Spacer(minLength: 0)
+                                Button("取消") { isPresented = false }.buttonStyle(PocketButtonStyle())
+                                Button(confirm) { isPresented = false; onConfirm() }
+                                    .buttonStyle(PocketButtonStyle(kind: destructive ? .danger : .primary)).disabled(!enabled)
+                            }
+                        }.padding(20).frame(maxWidth: 360).pocketGlass(in: RoundedRectangle(cornerRadius: 24), dense: true)
+                            .scaleEffect(visible ? 1 : 0.92).opacity(visible ? 1 : 0).offset(y: visible ? 0 : 10)
+                            .padding(12).accessibilityAddTraits(.isModal)
+                    }.frame(width: geometry.size.width, height: geometry.size.height)
+                }.zIndex(100)
+            }
+        }.onChange(of: isPresented, initial: true) { _, presented in
+            if presented {
+                mounted = true
+                DispatchQueue.main.async { withAnimation(motion.animation(PocketMotion.morph)) { visible = true } }
+            } else { withAnimation(motion.animation(PocketMotion.exit)) { visible = false } }
+        }.task(id: isPresented) {
+            if !isPresented && mounted {
+                if motion.allowed { try? await Task.sleep(for: .milliseconds(140)) }
+                if !Task.isCancelled && !isPresented { mounted = false }
+            }
+        }
+    }
+}

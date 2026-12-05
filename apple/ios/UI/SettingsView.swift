@@ -39,9 +39,9 @@ struct SettingsView: View {
                     .disabled(!model.online).pocketMorphSource("new-chat", radius: 24)
             }
             .navigationDestination(isPresented: $creation) { CreateConversationView() }
-            .sheet(isPresented: $locations) { NavigationStack { locationPage } }
-            .sheet(isPresented: $pairing) { NavigationStack { PairingView() } }
-            .sheet(isPresented: $tutorial) { TutorialView() }
+            .pocketSheet(isPresented: $locations, fraction: 0.8) { NavigationStack { locationPage } }
+            .navigationDestination(isPresented: $pairing) { PairingView() }
+            .fullScreenCover(isPresented: $tutorial) { TutorialView() }
             .confirmationDialog("移除配对后，需要电脑上的新配对码才能重新连接。", isPresented: Binding(get: { forget != nil }, set: { if !$0 { forget = nil } })) { Button("移除配对", role: .destructive) { if let computer = forget { model.run("forget") { try await model.forget(computer) } }; forget = nil } }
             .confirmationDialog("撤销“\(revoke?.name ?? "设备")”的配对？这台设备将失去访问这台电脑的权限。", isPresented: Binding(get: { revoke != nil }, set: { if !$0 { revoke = nil } })) {
                 Button("撤销配对", role: .destructive) { if let target = revoke { model.run("revoke-device") { try await model.revokeDevice(target) } }; revoke = nil }

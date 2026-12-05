@@ -85,9 +85,9 @@ struct SessionsView: View {
                 catch { if !Task.isCancelled { directoryLoading = false; directoryFailure = PocketModel.friendly(error) } }
             }
             .onChange(of: model.computer?.id) { _, _ in project = nil; collapsed = [] }
-            .sheet(isPresented: $pairing) { NavigationStack { PairingView() } }
-            .sheet(isPresented: $projectsOpen) { NavigationStack { projectPicker } }
-            .sheet(item: $actionChat) { chat in NavigationStack { chatActions(chat) } }
+            .navigationDestination(isPresented: $pairing) { PairingView() }
+            .pocketSheet(isPresented: $projectsOpen) { NavigationStack { projectPicker } }
+            .pocketSheet(item: $actionChat) { chat in NavigationStack { chatActions(chat) } }
             .navigationDestination(isPresented: $creation) { CreateConversationView() }
             .navigationDestination(isPresented: Binding(get: { model.selected != nil }, set: { if !$0 { Task { await model.closeChat() } } })) {
                 ConversationView().id(model.selected?.id)

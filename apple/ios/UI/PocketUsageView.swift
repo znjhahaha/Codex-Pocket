@@ -61,8 +61,8 @@ struct PocketUsageView: View {
                 .frame(maxWidth: 760).frame(maxWidth: .infinity, alignment: .top)
         }.pocketScreen().accessibilityIdentifier("usage-screen")
             .task(id: requestKey) { await read() }
-            .sheet(isPresented: $filters) { NavigationStack { filterPage } }
-            .sheet(item: $detail) { value in NavigationStack { detailPage(value) } }
+            .pocketSheet(isPresented: $filters, fraction: 0.8) { NavigationStack { filterPage } }
+            .pocketSheet(item: $detail, fraction: 0.8) { value in NavigationStack { detailPage(value) } }
     }
     private var sourceCapsule: some View {
         VStack(spacing: 4) {
@@ -123,8 +123,9 @@ struct PocketUsageView: View {
                     context.stroke(path, with: .color(PColor.line.opacity(0.7)), lineWidth: 0.5)
                 }
                 for (index, value) in values.enumerated() {
-                    let height = size.height * value / maxValue
-                    context.fill(Path(roundedRect: CGRect(x: CGFloat(index) * width + 3, y: size.height - height, width: max(1, width - 6), height: height), cornerRadius: 3), with: .color(PColor.accent))
+                    let height: CGFloat = size.height * CGFloat(value / maxValue)
+                    let x: CGFloat = CGFloat(index) * width + CGFloat(3)
+                    context.fill(Path(roundedRect: CGRect(x: x, y: size.height - height, width: max(CGFloat(1), width - CGFloat(6)), height: height), cornerRadius: 3), with: .color(PColor.accent))
                 }
             }.frame(height: 144).accessibilityLabel("每日用量趋势")
             HStack { Text(dates.0, style: .date); Spacer(); Text(dates.1, style: .date) }.font(PFont.caption).foregroundStyle(PColor.muted)

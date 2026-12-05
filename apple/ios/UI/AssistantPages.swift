@@ -14,6 +14,7 @@ struct AssistantSchedulesView: View {
     @State private var deleteContext: AssistantContext?
     @State private var expandedHistory: String?
     private var motion = PocketMotionPolicy()
+    init() {}
     var body: some View {
         AssistantPage {
             VStack(alignment: .leading, spacing: 4) {
@@ -54,8 +55,8 @@ struct AssistantSchedulesView: View {
                 }
             }
         }.pocketNavigation(title: "计划与提醒")
-            .sheet(item: $editor) { selection in NavigationStack { ScheduleEditor(existing: selection.schedule, context: selection.context) } }
-            .confirmationDialog("删除这项定时安排？", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })) { Button("删除", role: .destructive) { if let schedule = deleting, let context = deleteContext { control(schedule, action: "delete", context: context) }; deleting = nil } }
+            .pocketSheet(item: $editor, fraction: 0.86) { selection in NavigationStack { ScheduleEditor(existing: selection.schedule, context: selection.context) } }
+            .pocketDialog("删除这项定时安排？", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), confirm: "删除", destructive: true, onConfirm: { if let schedule = deleting, let context = deleteContext { control(schedule, action: "delete", context: context) }; deleting = nil })
     }
     private func control(_ schedule: JSON, action: String, context captured: AssistantContext? = nil) {
         guard let context = captured ?? (try? model.assistantContext()) else { return }
@@ -147,7 +148,7 @@ struct ScheduleEditor: View {
                 ToolbarItemGroup(placement: .keyboard) { Spacer(); Button("完成输入") { editingPrompt = false }.accessibilityIdentifier("schedule-keyboard-done") }
             }
             .onChange(of: projectID) { _, _ in draft.writes = false; verifyProject() }
-            .confirmationDialog("允许这项定时安排使用所选项目已有的写入权限？", isPresented: $confirmWrites) { Button("允许使用") { if proof?.writable == true, current { draft.writes = true } } }
+            .pocketDialog("允许这项定时安排使用所选项目已有的写入权限？", isPresented: $confirmWrites, confirm: "允许使用", onConfirm: { if proof?.writable == true, current { draft.writes = true } })
     }
     private func verifyProject() {
         proof = nil; projectError = nil; proofRequest = UUID()
@@ -203,7 +204,7 @@ struct AssistantMemoryView: View {
                 }.padding(16) }
             }
         }.pocketNavigation(title: "记忆") { PocketIconButton(icon: "plus", label: "新增记忆") { editing = nil; text = ""; editor = true } }
-            .sheet(isPresented: $editor) {
+            .pocketSheet(isPresented: $editor, fraction: 0.86) {
                 NavigationStack { AssistantPage { PSection { TextEditor(text: $text).pocketText(PType.body).scrollContentBackground(.hidden).frame(minHeight: 220).padding(10) }; Button("保存") { model.run("memory-save") {
                     var fields: [String: JSON] = ["text": .string(text)]; if let editing { fields["memoryId"] = .string(editing) }
                     _ = try await model.assistantAction(editing == nil ? "assistant/memory/add" : "assistant/memory/update", fields: fields); editor = false
@@ -249,7 +250,7 @@ struct AssistantHistoryView: View {
             } }
         }.pocketNavigation(title: "历史对话")
             .task { model.run("assistant-history-list") { history = try await model.read("assistant/v2/conversation/list")["data"].array } }
-            .sheet(isPresented: $choosingFolder) {
+            .pocketSheet(isPresented: $choosingFolder, fraction: 0.82) {
                 NavigationStack { AssistantConversationFolderEditor(folders: Array(Set(history.compactMap { $0["folder"].optionalString })).sorted()) { folder in
                     model.run("assistant-switch") { try await model.newAssistantConversation(folder: folder); choosingFolder = false; dismiss() }
                 } }
@@ -311,8 +312,8 @@ struct AssistantSettingsView: View {
             Button(model.assistant.raw["paused"].bool ? "恢复助理" : "暂停助理") { guard let context else { return }; model.run("assistant-pause") { _ = try await model.assistantAction(model.assistant.raw["paused"].bool ? "assistant/resume" : "assistant/pause", context: context) } }.buttonStyle(PocketButtonStyle()).disabled(!current || !model.online)
         }.pocketNavigation(title: "助理设置")
             .task { context = try? model.assistantContext(); let s = model.assistant.raw["settings"]; personality = s["personality"].string; tone = s["tone"].string; catchphrase = s["catchphrase"].string; zone = s["timezone"].optionalString ?? zone; permissions = s["permission_mode"].optionalString ?? "ask"; completed = s["notifications"]["completed"] != false; failed = s["notifications"]["failed"] != false; waiting = s["notifications"]["waiting_user"] != false }
-            .confirmationDialog("允许助理在电脑上完全访问文件并执行操作？", isPresented: $fullAccessConfirmation) { Button("允许完全访问") { permissions = "full_access" } }
-            .sheet(isPresented: $choosingDefaultFolder, onDismiss: {
+            .pocketDialog("允许助理在电脑上完全访问文件并执行操作？", isPresented: $fullAccessConfirmation, confirm: "允许完全访问", onConfirm: { permissions = "full_access" })
+            .pocketSheet(isPresented: $choosingDefaultFolder, fraction: 0.82, onDismiss: {
                 if let captured = context, (try? model.checkAssistantFolderScope(captured)) != nil { context = try? model.assistantContext() }
             }) {
                 if let context { NavigationStack { AssistantFolderEditor(initialFolder: model.assistant.raw["defaultFolder"].string, context: context) } }

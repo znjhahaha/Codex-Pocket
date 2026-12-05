@@ -8,6 +8,13 @@ struct AssistantView: View {
     @State private var follow = true
     @State private var references = false
     @State private var arrivalStarted = Date()
+    @State private var now = Date()
+    @State private var settledMark = PColor.faint
+    private var presence: AssistantPresencePresentation {
+        AssistantPresencePresentation.read(model.assistant, online: model.online,
+            connecting: model.connectingSince.map { now.timeIntervalSince($0) < 8 } ?? false,
+            elapsed: now.timeIntervalSince(arrivalStarted), reading: model.assistantLoading, readFailed: model.lastAssistantFailure != nil)
+    }
     private var motion = PocketMotionPolicy()
     private var noteQuery: Range<String.Index>? { AssistantPresentation.noteQuery(model.assistantDraft) }
     init() {}
@@ -74,13 +81,6 @@ struct AssistantView: View {
                         AssistantReadingCard { VStack(alignment: .leading, spacing: 10) { Text("这条消息尚未开始").pocketText(PType.titleSmall); Button("接着处理") { model.run("handoff:" + operation["id"].string) { _ = try await model.assistantAction("assistant/resume", fields: ["operationId": operation["id"]]) } }.buttonStyle(PocketButtonStyle()) }.padding() }
                     }
                     if let failure = model.assistant.failure { AssistantReadingCard { VStack(alignment: .leading, spacing: 12) { Text(failure); Button("完成后重新准备") { model.run("prepare") { _ = try await model.assistantAction("assistant/prepare") } }.buttonStyle(PocketButtonStyle()) }.padding() } }
-                    if model.computer != nil, !model.assistant.ready, model.assistant.failure == nil, model.assistant.raw["paused"] != true {
-                        TimelineView(.periodic(from: arrivalStarted, by: 1)) { clock in
-                            if let line = model.assistant.arrivalLine(elapsed: clock.date.timeIntervalSince(arrivalStarted)) {
-                                HStack { QuietWorking(); Text(line).pocketText(PType.bodySmall).foregroundStyle(PColor.muted) }
-                            }
-                        }
-                    }
                     if model.assistant.running && model.assistant.streamText.isEmpty && model.assistant.activity.isEmpty {
                         HStack(spacing: 8) {
                             AssistantPocketAvatar(size: 24, lively: true)
@@ -99,8 +99,8 @@ struct AssistantView: View {
                         .accessibilityIdentifier("assistant-note-strip")
                 }
                 VStack(spacing: 0) {
-                if model.assistant.raw["paused"].bool {
-                    Text("助理已暂停，可在助理设置里恢复").pocketText(PType.caption).foregroundStyle(PColor.muted)
+                if let note = presence.note {
+                    Text(note).pocketText(PType.caption).foregroundStyle(PColor.muted)
                         .frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 18).padding(.trailing, 6).padding(.top, 10)
                 }
                 HStack(alignment: .bottom, spacing: 0) {
@@ -115,16 +115,16 @@ struct AssistantView: View {
                 }.pocketGlass(in: RoundedRectangle(cornerRadius: PRadii.panel), dense: true).accessibilityIdentifier("assistant-composer-glass")
                 AssistantModelDock()
             }.padding(.horizontal, 12).padding(.top, 6).padding(.bottom, 8).background(PColor.background)
-        }.pocketHeader {
+        }.safeAreaInset(edge: .top, spacing: 0) { AssistantAttentionBar() }.pocketHeader(horizontal: 16, top: 8, bottom: 6) {
             Button { overview = true } label: {
                 HStack(spacing: 8) {
                     AssistantPocketAvatar(size: 30, lively: model.assistant.ready || model.assistant.running)
                         .overlay(alignment: .bottomTrailing) {
-                            Circle().fill(model.assistant.ready ? PColor.positive : PColor.muted).frame(width: 7, height: 7)
+                            Circle().fill(presence.mood == .arriving && presence.line == nil ? settledMark : presence.mark).frame(width: 7, height: 7)
                                 .padding(2).background(PColor.background, in: Circle()).offset(x: 2, y: 2)
                         }
                     Text("口袋助理").pocketText(PType.titleLarge).lineLimit(1)
-                    if !model.assistant.mood.isEmpty { Text(model.assistant.mood).pocketText(PType.labelSmall).foregroundStyle(PColor.muted).lineLimit(1) }
+                    if let line = presence.line { Text(line).pocketText(PType.labelSmall).foregroundStyle(PColor.muted).lineLimit(1) }
                     Spacer(minLength: 0)
                     PocketGlyph(icon: "ExpandMore", size: 14).foregroundStyle(PColor.faint)
                 }.padding(.leading, 9).padding(.trailing, 14).frame(minHeight: 48).pocketGlass(in: Capsule(), interactive: true)
@@ -133,8 +133,8 @@ struct AssistantView: View {
             PocketIconButton(icon: "plus", label: "新对话") { model.run("assistant-switch") { try await model.newAssistantConversation() } }
                 .disabled(!model.online || !model.assistant.known).accessibilityIdentifier("assistant-new-conversation")
         }
-            .sheet(isPresented: $overview) { NavigationStack { AssistantOverviewView() } }
-            .sheet(isPresented: $references) { NavigationStack { NoteReferencePicker { note in model.updateAssistantDraft(model.assistantDraft + " " + note.marker); references = false } } }
+            .pocketSheet(isPresented: $overview, fraction: 0.86) { NavigationStack { AssistantOverviewView() } }
+            .pocketSheet(isPresented: $references, fraction: 0.62) { NavigationStack { NoteReferencePicker { note in model.updateAssistantDraft(model.assistantDraft + " " + note.marker); references = false } } }
             .task(id: "\(model.computer?.id ?? ""):\(model.online):\(model.tab)") {
                 guard model.tab == 2 else { return }
                 #if DEBUG
@@ -142,6 +142,11 @@ struct AssistantView: View {
                 #endif
                 arrivalStarted = Date()
                 if model.online { model.arriveAtAssistant() }
+                while !Task.isCancelled {
+                    now = Date()
+                    if presence.mood != .arriving || presence.line != nil { settledMark = presence.mark }
+                    do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                }
             }
             .onChange(of: model.assistant.needsAutomaticPreparation) { _, needed in
                 if needed, model.tab == 2 { model.arriveAtAssistant() }
@@ -224,13 +229,29 @@ struct AssistantQuestionView: View {
     @EnvironmentObject private var model: PocketModel
     let operation: JSON
     @State private var answer = ""
+    private var details: JSON? { try? JSON(text: operation["question"]["text"].string) }
     var body: some View {
-        PSection {
-            VStack(alignment: .leading, spacing: 12) {
-                Text(operation["question"]["text"].string).pocketText(PType.title)
+        AssistantReadingCard {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(operation["question"]["kind"].string == "Approval" ? "需要你的审批" : "需要你的回答")
+                    .pocketText(PType.labelSmall).foregroundStyle(PColor.warning).padding(.horizontal, 10).padding(.vertical, 4)
+                    .background(PColor.warningSoft, in: Capsule())
                 if operation["question"]["kind"].string == "Approval" {
-                    HStack { Button("允许") { respond(["Approval": ["approved": true]]) }.buttonStyle(PocketButtonStyle(primary: true)); Button("拒绝") { respond(["Approval": ["approved": false]]) }.buttonStyle(PocketButtonStyle()) }
+                    if let details, !details.object.isEmpty {
+                        if let command = details["command"].optionalString {
+                            Text(command).font(PFont.mono).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, 10).padding(.vertical, 8).background(PColor.fill, in: RoundedRectangle(cornerRadius: PRadii.chip))
+                        }
+                        if let reason = details["reason"].optionalString { Text(reason).pocketText(PType.body) }
+                        if let cwd = details["cwd"].optionalString { Text("工作目录 · " + cwd).pocketText(PType.bodySmall).foregroundStyle(PColor.muted) }
+                        if !details["permissions"].isNull { Text(operation["question"]["text"].string).pocketText(PType.bodySmall).textSelection(.enabled) }
+                    } else { MarkdownView(text: operation["question"]["text"].string) }
+                    HStack(spacing: 8) {
+                        Button { respond(["Approval": ["approved": true]]) } label: { Text("同意这次").frame(maxWidth: .infinity) }.buttonStyle(PocketButtonStyle(primary: true))
+                        Button { respond(["Approval": ["approved": false]]) } label: { Text("拒绝").frame(maxWidth: .infinity) }.buttonStyle(PocketButtonStyle())
+                    }
                 } else if operation["question"]["kind"].string == "Input" {
+                    MarkdownView(text: operation["question"]["text"].string)
                     TextField("你的回答", text: $answer, axis: .vertical).pocketTextField()
                     Button("回答") { respond(["Answer": .string(answer)]) }.buttonStyle(PocketButtonStyle(primary: true)).disabled(answer.isEmpty)
                 } else { Text("请在电脑上处理这项请求。").foregroundStyle(PColor.muted) }
@@ -323,8 +344,8 @@ struct AssistantTaskView: View {
             }
         }.pocketNavigation(title: "任务")
             .task { context = try? model.assistantContext() }
-            .confirmationDialog("将这项工作的改动合并到项目？", isPresented: $merge) { Button("合并") { act("assistant/v2/task/merge") } }
-            .confirmationDialog("丢弃此任务的独立工作区？", isPresented: $discard) { Button("丢弃", role: .destructive) { act("assistant/v2/task/discard_worktree") } }
+            .pocketDialog("将这项工作的改动合并到项目？", isPresented: $merge, confirm: "合并", onConfirm: { act("assistant/v2/task/merge") })
+            .pocketDialog("丢弃此任务的独立工作区？", isPresented: $discard, confirm: "丢弃", destructive: true, onConfirm: { act("assistant/v2/task/discard_worktree") })
     }
     private func taskButton(_ title: String, _ method: String) -> some View { Button(title) { act(method) }.buttonStyle(PocketButtonStyle()).disabled(!current || !model.online) }
     private func act(_ method: String) { guard let context else { return }; model.run(method + taskID) { _ = try await model.assistantAction(method, fields: ["taskId": .string(taskID)], context: context) } }

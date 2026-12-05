@@ -33,6 +33,7 @@ struct StashHomeView: View {
     private var groups: [(String, [StashNote])] {
         StashPresentation.groups(shown, now: now)
     }
+    init() {}
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
@@ -186,11 +187,6 @@ struct StashHomeView: View {
             .onTapGesture { if selectedIDs.isEmpty { editing = note.id } else { toggleSelection(note.id) } }
             .onLongPressGesture { toggleSelection(note.id) }
             .transition(.opacity)
-            .contextMenu {
-                Button { var next = note; next.pinned.toggle(); model.run { try await model.saveNote(next) } } label: { PocketLabel(note.pinned ? "取消置顶" : "置顶", icon: "pin") }
-                Button { model.tab = 2; model.updateAssistantDraft(note.marker) } label: { PocketLabel("交给助理", icon: "bubble.left") }
-                Button(role: .destructive) { scheduleDelete([note]) } label: { PocketLabel("删除", icon: "trash") }
-            }
     }
     private func toggleSelection(_ id: Int) { if !selectedIDs.insert(id).inserted { selectedIDs.remove(id) } }
     private func scheduleDelete(_ notes: [StashNote]) {
@@ -428,7 +424,7 @@ struct StashEditorView: View {
                 else if !savingRecordings { Task { do { try await persist() } catch { model.storageError = PocketModel.friendly(error) } } }
             }
             .fileImporter(isPresented: $importing, allowedContentTypes: [.image, .audio, .data], allowsMultipleSelection: true) { result in model.run("stash-attach") { try await persist(); for url in try result.get() { try await model.attachToNote(noteID, url: url) }; bodyText = note?.body ?? bodyText } }
-            .sheet(isPresented: $reminding) {
+            .pocketSheet(isPresented: $reminding, fraction: 0.86) {
                 NavigationStack {
                     StashReminderView(subject: tasks.first { $0.line == remindLine }?.words ?? note?.title ?? "灵感",
                         current: remindLine == nil ? note?.remind : tasks.first { $0.line == remindLine }?.due) { date in
@@ -443,7 +439,7 @@ struct StashEditorView: View {
             }
             .quickLookPreview($preview)
             .sheet(isPresented: $sharing) { PocketTextShare(text: shareText) }
-            .sheet(isPresented: $voiceMenu) {
+            .pocketSheet(isPresented: $voiceMenu, fraction: 0.45) {
                 NavigationStack {
                     VStack(spacing: 0) {
                         Button { voiceMenu = false; dictation.stop(); model.run("record") { try await audio.start() } } label: { PRow(title: "录音", subtitle: "存成一段可以回放的录音", icon: "Mic", chevron: false) }.disabled(audio.starting || savingRecordings)
@@ -451,7 +447,7 @@ struct StashEditorView: View {
                     }.padding(.horizontal, 14).frame(maxHeight: .infinity, alignment: .top).pocketScreen().pocketNavigation(title: "用说的")
                 }
             }
-            .sheet(isPresented: $toolsMenu) {
+            .pocketSheet(isPresented: $toolsMenu, fraction: 0.62) {
                 NavigationStack { AssistantPage {
                     ForEach(Array(menuActions.enumerated()), id: \.offset) { _, action in
                         Button { toolsMenu = false; action.perform() } label: { PRow(title: action.title, icon: action.icon, chevron: false) }.disabled(!action.enabled)

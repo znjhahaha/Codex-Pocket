@@ -25,7 +25,7 @@ struct AssistantModelDock: View {
             }.buttonStyle(PocketRowButtonStyle()).disabled(!model.online || !model.assistant.known || model.busy.contains("assistant-model"))
                 .accessibilityIdentifier("assistant-model-open")
             Spacer(minLength: 0)
-        }.sheet(isPresented: $opened) {
+        }.pocketSheet(isPresented: $opened, fraction: 0.62) {
             NavigationStack {
                 AssistantPage {
                     HStack(spacing: 0) {
@@ -37,7 +37,7 @@ struct AssistantModelDock: View {
                     let selected = settings[coordinator ? "coordinator_model" : "model"].optionalString
                     let chosen = AssistantModels.effective(settings: settings, models: catalog, coordinator: coordinator)
                     Button { select(coordinator: coordinator) } label: { PRow(title: coordinator ? "跟随工作设置" : "跟随运行入口默认", chevron: false) }
-                    ForEach(catalog.filter { query.isEmpty || AssistantModels.name($0).localizedCaseInsensitiveContains(query) || $0["displayName"].string.localizedCaseInsensitiveContains(query) }, id: \.["id"]) { item in
+                    ForEach(Array(catalog.filter { query.isEmpty || AssistantModels.name($0).localizedCaseInsensitiveContains(query) || $0["displayName"].string.localizedCaseInsensitiveContains(query) }.enumerated()), id: \.offset) { _, item in
                         Button { select(coordinator: coordinator, name: AssistantModels.name(item)) } label: {
                             HStack {
                                 PRow(title: item["displayName"].optionalString ?? AssistantModels.name(item), subtitle: item["description"].optionalString, chevron: false)

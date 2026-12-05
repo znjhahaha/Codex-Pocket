@@ -97,11 +97,14 @@ public enum HistoryMerge {
     public static func apply(_ page: HistoryPage, to current: Timeline, events: [JSON], liveTurns: Set<String>, older: Bool) throws -> Result {
         if older {
             var next = current
-            let currentTurns = Set(current.items.map(\.turnID)).union(current.completedTurns)
+            let currentTurns = Set(current.items.map(\.turnID)).union(current.completedTurns).union(current.turns.keys)
             let prefix = page.turns.filter { !currentTurns.contains($0["id"].string) }.flatMap { turn in turn["items"].array.map { TimelineItem(turnID: turn["id"].string, raw: $0, complete: turn["status"].string != "inProgress") } }
             next.items = prefix + current.items
             for turn in page.turns where !currentTurns.contains(turn["id"].string) && ["completed", "failed", "interrupted"].contains(turn["status"].string) {
                 next.completedTurns.insert(turn["id"].string)
+            }
+            for turn in page.turns where !currentTurns.contains(turn["id"].string) && !turn["id"].string.isEmpty {
+                next.turns[turn["id"].string] = TimelineTurn(turn)
             }
             let retained = page.source == .native ? liveTurns.union(page.turns.map { $0["id"].string }) : liveTurns
             next.observedTurns = retained
@@ -109,12 +112,22 @@ public enum HistoryMerge {
             return Result(timeline: next, liveTurns: retained, keptPrefix: true)
         }
         var next = Timeline(); next.snapshot(page.turns)
+        next.retainMetadata(from: current, ids: Set(next.turns.keys), authoritative: false)
         let incomingTurns = Set(page.turns.map { $0["id"].string })
         let firstOverlap = current.items.firstIndex { incomingTurns.contains($0.turnID) }
         let prefix = firstOverlap.map { Array(current.items.prefix($0)) } ?? []
         next.items = prefix + next.items
         let prefixTurns = Set(prefix.map(\.turnID))
         next.completedTurns.formUnion(current.completedTurns.intersection(prefixTurns))
+        next.retainMetadata(from: current, ids: prefixTurns, authoritative: true)
+        // Itemless ancestors are needed to decide whether a linked task ended.
+        var ancestors = Array(next.turns.values.compactMap { $0.rootID ?? $0.observedParentID })
+        var visited = Set<String>()
+        while let id = ancestors.popLast() {
+            guard visited.insert(id).inserted else { continue }
+            if next.turns[id] == nil, let info = current.turns[id] { next.turns[id] = info }
+            if let info = next.turns[id], let parent = info.rootID ?? info.observedParentID { ancestors.append(parent) }
+        }
         var retained = liveTurns
         if let watermark = page.watermark {
             next.cursor = watermark
@@ -150,12 +163,13 @@ public enum HistoryMerge {
                     // completion event; a shorter stale record still cannot replace live output.
                     retained.remove(turn); continue
                 }
-                if current.activeTurn != turn, live == saved, current.completedTurns.contains(turn) == next.completedTurns.contains(turn) { retained.remove(turn); continue }
+                if current.activeTurn != turn, live == saved, current.completedTurns.contains(turn) == next.completedTurns.contains(turn), current.turns[turn]?.status == next.turns[turn]?.status { retained.remove(turn); continue }
                 let position = next.items.firstIndex { $0.turnID == turn } ?? next.items.endIndex
                 next.items.removeAll { $0.turnID == turn }
                 next.items.insert(contentsOf: live, at: min(position, next.items.endIndex))
                 if current.completedTurns.contains(turn) { next.completedTurns.insert(turn); if next.activeTurn == turn { next.activeTurn = nil } }
                 else { next.completedTurns.remove(turn) }
+                next.retainMetadata(from: current, ids: [turn], authoritative: true)
             }
             if let active = current.activeTurn, retained.contains(active) { next.activeTurn = active }
         }

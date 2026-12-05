@@ -54,20 +54,99 @@ public struct TimelineItem: Codable, Identifiable, Hashable, Sendable {
     }
 }
 
+/// Native status is kept separately from the terminal-turn set, which also
+/// includes failed and interrupted turns. Old caches have no such evidence.
+public struct TimelineTurn: Codable, Hashable, Sendable {
+    public var id: String
+    public var rootID: String?
+    public var status: String
+    public var startedAtMilliseconds: Int64?
+    public var completedAtMilliseconds: Int64?
+    public var durationMilliseconds: Int64?
+    public var observedParentID: String?
+    public var observedDurationMilliseconds: Int64?
+    public var elapsedMilliseconds: Int64? {
+        if let durationMilliseconds { return durationMilliseconds }
+        if let start = startedAtMilliseconds, let end = completedAtMilliseconds, end >= start { return end - start }
+        return observedDurationMilliseconds
+    }
+    public var observed: Bool { durationMilliseconds == nil && (startedAtMilliseconds == nil || completedAtMilliseconds == nil) && observedDurationMilliseconds != nil }
+    public init(_ raw: JSON, id: String? = nil, status: String? = nil) {
+        self.id = id ?? raw["id"].string
+        rootID = raw["rootTurnId"].optionalString
+        self.status = status ?? raw["status"].string
+        func positive(_ key: String) -> Int64? { if case .integer(let value) = raw[key], value >= 0 { return value }; return nil }
+        func milliseconds(_ key: String) -> Int64? { guard let value = positive(key), value <= Int64.max / 1000 else { return nil }; return value * 1000 }
+        startedAtMilliseconds = milliseconds("startedAt")
+        completedAtMilliseconds = milliseconds("completedAt")
+        durationMilliseconds = positive("durationMs")
+    }
+    public func keepingOptionalMetadata(from old: TimelineTurn?) -> TimelineTurn {
+        guard let old, old.id == id else { return self }
+        var result = self
+        let keepFinished = status != "inProgress" || old.status == "inProgress"
+        result.rootID = rootID ?? old.rootID
+        result.startedAtMilliseconds = startedAtMilliseconds ?? old.startedAtMilliseconds
+        result.completedAtMilliseconds = completedAtMilliseconds ?? (keepFinished ? old.completedAtMilliseconds : nil)
+        result.durationMilliseconds = durationMilliseconds ?? (keepFinished ? old.durationMilliseconds : nil)
+        result.observedParentID = observedParentID ?? old.observedParentID
+        if status == old.status { result.observedDurationMilliseconds = observedDurationMilliseconds ?? old.observedDurationMilliseconds }
+        return result
+    }
+}
+
 public struct Timeline: Codable, Sendable {
     public var items: [TimelineItem] = []
     public var activeTurn: String?
     public var completedTurns: Set<String> = []
     public var cursor: EventCursor?
     public var observedTurns: Set<String>?
+    public var turns: [String: TimelineTurn] = [:]
+    // Monotonic observations belong to this process, never the on-disk cache.
+    private var observedStarts: [String: TimeInterval] = [:]
     public init() {}
 
+    private enum CodingKeys: String, CodingKey { case items, activeTurn, completedTurns, cursor, observedTurns, turns }
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        items = try values.decode([TimelineItem].self, forKey: .items)
+        activeTurn = try values.decodeIfPresent(String.self, forKey: .activeTurn)
+        completedTurns = try values.decode(Set<String>.self, forKey: .completedTurns)
+        cursor = try values.decodeIfPresent(EventCursor.self, forKey: .cursor)
+        observedTurns = try values.decodeIfPresent(Set<String>.self, forKey: .observedTurns)
+        turns = try values.decodeIfPresent([String: TimelineTurn].self, forKey: .turns) ?? [:]
+    }
+
+    public mutating func recordConfirmedSteer(expectedTurn: String, returnedTurn: String) {
+        guard !expectedTurn.isEmpty, !returnedTurn.isEmpty, expectedTurn != returnedTurn else { return }
+        var info = turns[returnedTurn] ?? TimelineTurn([:], id: returnedTurn)
+        info.observedParentID = info.observedParentID ?? expectedTurn
+        turns[returnedTurn] = info
+    }
+
+    /// Missing optional native fields may be retained; status always comes from
+    /// whichever snapshot/live source the history merger chose for the rows.
+    mutating func retainMetadata(from previous: Timeline, ids: Set<String>, authoritative: Bool) {
+        for id in ids {
+            if authoritative { if let info = previous.turns[id] { turns[id] = info } else { turns.removeValue(forKey: id) } }
+            else if let info = turns[id] { turns[id] = info.keepingOptionalMetadata(from: previous.turns[id]) }
+            else if let info = previous.turns[id] { turns[id] = info }
+            if turns[id]?.status == "inProgress", previous.turns[id]?.status == "inProgress" { observedStarts[id] = previous.observedStarts[id] }
+        }
+    }
+
     public mutating func snapshot(_ turns: [JSON], older: Bool = false) {
+        let previous = self.turns
         if !older { activeTurn = nil; completedTurns = []; observedTurns = [] }
+        if !older { self.turns = [:]; observedStarts = [:] }
         let incoming = turns.flatMap { turn in turn["items"].array.map { TimelineItem(turnID: turn["id"].string, raw: $0, complete: turn["status"].string != "inProgress") } }
         if older { let keys = Set(items.map(\.id)); items = incoming.filter { !keys.contains($0.id) } + items }
         else { items = incoming }
         for turn in turns {
+            let id = turn["id"].string
+            if !id.isEmpty, !older || self.turns[id] == nil {
+                self.turns[id] = TimelineTurn(turn).keepingOptionalMetadata(from: previous[id])
+            }
             if turn["status"].string == "inProgress" { activeTurn = turn["id"].string }
             else if ["completed", "failed", "interrupted"].contains(turn["status"].string) {
                 completedTurns.insert(turn["id"].string)
@@ -89,8 +168,23 @@ public struct Timeline: Codable, Sendable {
         let method = event["method"].string, p = event["params"]
         let turn = p["turnId"].optionalString ?? p["turn"]["id"].string
         if !turn.isEmpty { observedTurns = (observedTurns ?? []).union([turn]) }
-        if method == "turn/started", !completedTurns.contains(turn) { activeTurn = turn }
-        if method == "turn/completed" { completedTurns.insert(turn); if activeTurn == turn { activeTurn = nil }; for i in items.indices where items[i].turnID == turn { items[i].complete = true }; return }
+        if method == "turn/started", !turn.isEmpty, !completedTurns.contains(turn) {
+            let old = turns[turn]
+            if old == nil || old?.status.isEmpty == true { observedStarts[turn] = ProcessInfo.processInfo.systemUptime }
+            turns[turn] = TimelineTurn(p["turn"], id: turn, status: "inProgress").keepingOptionalMetadata(from: old)
+            activeTurn = turn
+        }
+        if method == "turn/completed", !turn.isEmpty {
+            var info = TimelineTurn(p["turn"], id: turn, status: p["turn"]["status"].optionalString ?? "completed").keepingOptionalMetadata(from: turns[turn])
+            if let started = observedStarts.removeValue(forKey: turn) {
+                info.observedDurationMilliseconds = Int64(max(0, ProcessInfo.processInfo.systemUptime - started) * 1000)
+            }
+            turns[turn] = info
+            completedTurns.insert(turn)
+            if activeTurn == turn { activeTurn = nil }
+            for i in items.indices where items[i].turnID == turn { items[i].complete = true }
+            return
+        }
         if method == "item/started" || method == "item/completed" {
             let item = TimelineItem(turnID: turn, raw: p["item"], complete: method == "item/completed")
             if let index = items.firstIndex(where: { $0.id == item.id }) {

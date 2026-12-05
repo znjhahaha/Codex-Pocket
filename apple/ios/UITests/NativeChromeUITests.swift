@@ -2,6 +2,32 @@ import XCTest
 
 /// Keep Pocket navigation, accessibility and input behavior on both supported runtimes.
 final class NativeChromeUITests: XCTestCase {
+    func testHomePillCanBeCarriedToAnotherTab() {
+        let app = launch("light")
+        let chats = app.buttons["home-tab-chats"]
+        let notes = app.buttons["home-tab-stash"]
+        XCTAssertTrue(chats.waitForExistence(timeout: 10))
+        let start = chats.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let finish = notes.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        start.press(forDuration: 0.1, thenDragTo: finish)
+        XCTAssertTrue(app.textFields["stash-quick-input"].waitForExistence(timeout: 5))
+        XCTAssertTrue(notes.isSelected)
+        capture("pocket-dragged-home-pill", app)
+    }
+
+    func testManagementKeepsAndroidThreePages() {
+        let app = launch("light")
+        XCTAssertTrue(app.buttons["home-tab-devices"].waitForExistence(timeout: 10))
+        app.buttons["home-tab-devices"].tap()
+        XCTAssertTrue(app.buttons["pocket-segment-0"].firstMatch.waitForExistence(timeout: 5))
+        capture("pocket-management-connection", app)
+        app.buttons["pocket-segment-1"].firstMatch.tap()
+        XCTAssertTrue(app.otherElements["usage-screen"].waitForExistence(timeout: 5))
+        capture("pocket-management-usage", app)
+        app.buttons["pocket-segment-2"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["外观"].firstMatch.waitForExistence(timeout: 5))
+        capture("pocket-management-app", app)
+    }
     func testConversationRetainsNativeSwipeBack() {
         let app = XCUIApplication()
         app.launchArguments = ["--ui-testing", "--ui-fixture", "chat", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
@@ -84,7 +110,7 @@ final class NativeChromeUITests: XCTestCase {
         let composer = app.textViews["conversation-composer"]
         XCTAssertTrue(composer.waitForExistence(timeout: 10))
         app.buttons["conversation-menu"].tap()
-        let modelAction = app.collectionViews.buttons["模型与思考"]
+        let modelAction = app.buttons["模型与思考"]
         XCTAssertTrue(modelAction.waitForExistence(timeout: 5)); modelAction.tap()
         let picker = app.buttons["conversation-model-picker"]
         XCTAssertTrue(picker.waitForExistence(timeout: 5)); picker.tap()

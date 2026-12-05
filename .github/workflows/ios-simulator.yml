@@ -76,6 +76,7 @@ jobs:
           python3 -m venv .local/apple-python
           .local/apple-python/bin/pip install cryptography==46.0.3
       - uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
+        id: native-cache
         with:
           path: |
             .local/apple-target
@@ -89,10 +90,20 @@ jobs:
         run: |
           export PATH="$PWD/.local/apple-python/bin:$PATH"
           bash scripts/apple/test-ios.sh build
-          bash scripts/apple/test-ios.sh compile-tests
+      - name: Retain unchanged native dependencies before UI compilation
+        if: steps.native-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: |
+            .local/apple-target
+            .local/apple-native
+            .local/p2p
+          key: apple-native-${{ runner.arch }}-${{ steps.tools.outputs.xcode }}-rust193-${{ hashFiles('crates/**/*.rs', 'crates/**/Cargo.lock', 'crates/**/Cargo.toml', 'native/p2p/**', 'scripts/apple/build-transport.sh') }}
+      - name: Compile iOS app and interface tests
+        run: bash scripts/apple/test-ios.sh compile-tests
       - name: Run iOS connection error and system TLS tests
         env:
-          POCKET_IOS_ONLY_TEST: PocketAppTests/ConnectionErrorTests
+          POCKET_IOS_ONLY_TEST: PocketAppTests
           POCKET_IOS_TEST_TIME_LIMIT: '60'
           POCKET_XCTEST_PRODUCTS: ${{ github.workspace }}/.local/apple-derived/Build/Products
         run: |

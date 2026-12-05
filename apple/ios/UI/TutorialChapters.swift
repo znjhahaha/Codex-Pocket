@@ -5,13 +5,13 @@ enum PocketTourChapter: String, CaseIterable {
     var content: (kicker: String, title: String, body: String, points: [(String, String)]) {
         switch self {
         case .welcome:
-            return ("欢迎", "把 Codex 装进口袋", "电脑上的 Codex 继续干活，你在手机上接着聊、看进度、点确认。之后可在「管理 › 帮助 › 使用教程」重看。", [
+            return ("欢迎", "把 Codex 装进口袋", "电脑上的 Codex 继续干活，你在手机上接着聊、看进度、点确认。之后可在「管理 › 应用设置 › 帮助 › 使用教程」重看。", [
                 ("Computer", "会话与历史保存在执行位置，草稿保存在手机"),
                 ("ShieldCheck", "连接全程加密，配对过的手机才能访问"),
                 ("Sparkle", "左右滑动翻页，右上角可以跳过"),
             ])
         case .pair:
-            return ("第一步", "连接你的电脑", "在电脑上的 Pocket 管理页打开配对码。iPhone 点「连接电脑」，扫描二维码，或粘贴配对码后点「配对」。", [
+            return ("第一步", "连接你的电脑", "在电脑上的 Pocket 管理页打开配对码。iPhone 点「连接电脑」，扫描二维码，或手动粘贴配对码后点「安全连接」。", [
                 ("QrCodeScanner", "开始扫码时会申请相机权限"),
                 ("Link", "配对码过期后，在电脑上重新生成"),
                 ("Smartphone", "账号和模型密钥留在电脑上，iPhone 用配对后的连接访问"),
