@@ -106,7 +106,9 @@ struct PocketSlideRow<Label: View>: View {
                     }
                 }
             }
-            .simultaneousGesture(DragGesture(minimumDistance: 6).onChanged { value in
+            // Once the pill is being carried, the button where the touch began
+            // must not also activate on release and restore the old selection.
+            .highPriorityGesture(DragGesture(minimumDistance: 6).onChanged { value in
                 guard abs(value.translation.width) > abs(value.translation.height) || slide.held else { return }
                 let x = direction == .rightToLeft ? geometry.size.width - value.location.x : value.location.x
                 if !slide.held { slide.grab(at: Double((direction == .rightToLeft ? geometry.size.width - value.startLocation.x : value.startLocation.x) / cell), count: count, animated: motion.allowed) }

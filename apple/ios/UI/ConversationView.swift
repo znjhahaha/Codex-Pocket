@@ -11,6 +11,8 @@ struct ConversationView: View {
     @State private var position = ScrollPosition(idType: String.self)
     @State private var readingScope: String?
     @State private var userScrolling = false
+    @State private var transcriptScrolling = false
+    @State private var menuOpen = false
     @State private var controls = false
     @State private var importing = false
     @State private var references = false
@@ -81,6 +83,7 @@ struct ConversationView: View {
             }
             .onScrollPhaseChange { _, phase, context in
                 transcriptMotion.scrolling = phase != .idle
+                transcriptScrolling = phase == .interacting || phase == .decelerating || phase == .animating
                 if phase == .interacting, !model.timeline.items.isEmpty {
                     readingScope = model.selected?.id
                     userScrolling = true
@@ -270,13 +273,15 @@ struct ConversationView: View {
                 }.padding(.horizontal, 13).padding(.vertical, 7).frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
                     .pocketGlass(in: Capsule(), dense: true)
             }.buttonStyle(.plain).accessibilityLabel("会话与模型设置")
-            PocketActionMenu(title: "对话菜单", identifier: "conversation-menu", actions: menuActions)
+            PocketActionMenu(title: "对话菜单", identifier: "conversation-menu", actions: menuActions, onPresented: { menuOpen = $0 })
                 .frame(width: 48, height: 48).pocketGlass(in: Circle())
         }.padding(.horizontal, 14).padding(.vertical, follow ? 14 : 6)
             .animation(motion.animation(PocketMotion.entrance), value: follow)
     }
     private var composer: some View {
-        ConversationComposer(readingHistory: !follow, onModels: { controls = true }, onAttach: { importing = true },
+        ConversationComposer(readingHistory: !follow, transcriptScrolling: transcriptScrolling,
+                             interactionOpen: menuOpen || controls || importing || references || referenceCatalog != nil || permissions || rename || children || workspace,
+                             onModels: { controls = true }, onAttach: { importing = true },
                              onNotes: { references = true }, onReferences: {
             do { referenceCatalog = try model.referenceContext() }
             catch { model.error = PocketModel.friendly(error) }

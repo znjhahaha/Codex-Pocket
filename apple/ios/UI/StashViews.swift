@@ -213,14 +213,17 @@ struct StashHomeView: View {
             if !selectedIDs.isEmpty || !StashText.onlyTasks(note.body) || (!note.done && note.tasks.allSatisfy(\.done)) {
                 Button { if !selectedIDs.isEmpty { toggleSelection(note.id) } else { var next = note; next.done.toggle(); model.run { try await model.saveNote(next) } } } label: {
                     StashCheckmark(checked: selectedIDs.isEmpty ? note.done : selectedIDs.contains(note.id)).frame(width: 48, height: 48)
-                }.buttonStyle(.plain).accessibilityLabel(note.done ? "标为未完成" : "标为已完成").onLongPressGesture { toggleSelection(note.id) }
+                }.buttonStyle(.plain).accessibilityLabel(note.done ? "标为未完成" : "标为已完成")
+                    .accessibilityIdentifier("stash-done-\(note.id)").onLongPressGesture { toggleSelection(note.id) }
             } else { Spacer().frame(width: 10) }
         }.padding(.leading, 14).padding(.trailing, 4).padding(.vertical, 12)
             .background(selectedIDs.contains(note.id) ? PColor.accentSoft.opacity(0.5) : PColor.surface, in: RoundedRectangle(cornerRadius: PRadii.card))
             .pocketMorphSource("stash:\(note.id)", radius: PRadii.card)
-            .padding(.horizontal, 6).padding(.vertical, 4).contentShape(Rectangle()).accessibilityIdentifier("stash-row-\(note.id)")
+            .padding(.horizontal, 6).padding(.vertical, 4).contentShape(Rectangle())
             .onTapGesture { if selectedIDs.isEmpty { editing = note.id } else { toggleSelection(note.id) } }
             .onLongPressGesture { toggleSelection(note.id) }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("stash-row-\(note.id)")
             .transition(.opacity)
     }
     private func toggleSelection(_ id: Int) { if !selectedIDs.insert(id).inserted { selectedIDs.remove(id) } }

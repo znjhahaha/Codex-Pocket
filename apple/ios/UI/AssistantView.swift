@@ -91,13 +91,14 @@ struct AssistantView: View {
                 HStack(alignment: .bottom, spacing: 0) {
                     PocketIconButton(icon: "plus", label: "项目与附件") { references = true }
                     ReferenceEditor(text: Binding(get: { model.assistantDraft }, set: model.updateAssistantDraft), placeholder: "交办新目标，或继续聊", minHeight: 48,
-                        maxHeight: 136, contentInsets: UIEdgeInsets(top: 11, left: 4, bottom: 11, right: 4))
-                        .accessibilityIdentifier("assistant-composer")
+                        maxHeight: 136, contentInsets: UIEdgeInsets(top: 11, left: 4, bottom: 11, right: 4), accessibilityID: "assistant-composer")
                         if model.assistant.running { PocketIconButton(icon: "stop.circle", label: "停止助理") { model.run("stop-assistant") { try await model.stopAssistant() } }.disabled(!model.online || model.busy.contains("stop-assistant")) }
                         AssistantSendControl { model.run("assistant-send") { try await model.sendAssistant(workspace: model.assistantWorkspaces.first { $0.id == projectID }, attachments: attachments.items) } }
                             .disabled(!model.canSendAssistant || (model.assistantDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && attachments.items.isEmpty) || model.busy.contains("assistant-send"))
                 }.padding(4)
-                }.pocketGlass(in: RoundedRectangle(cornerRadius: PRadii.panel), dense: true).accessibilityIdentifier("assistant-composer-glass")
+                }.pocketGlass(in: RoundedRectangle(cornerRadius: PRadii.panel), dense: true)
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier("assistant-composer-glass")
                 AssistantModelDock()
             }.padding(.horizontal, 12).padding(.top, 6).padding(.bottom, 8).background(PColor.background)
         }.safeAreaInset(edge: .top, spacing: 0) { AssistantAttentionBar() }.pocketHeader(horizontal: 16, top: 8, bottom: 6) {

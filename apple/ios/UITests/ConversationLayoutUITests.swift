@@ -51,7 +51,11 @@ final class ConversationLayoutUITests: XCTestCase {
         XCTAssertTrue(app.buttons["composer-send"].exists)
         editor.typeText("Draft survives history")
         history.swipeDown()
-        XCTAssertTrue(preview.waitForExistence(timeout: 5)); preview.tap()
+        XCTAssertTrue(preview.waitForExistence(timeout: 5))
+        XCTAssertFalse(editor.exists, "A history drag must remove the retained editor from AX again")
+        let keyboardHidden = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: app.keyboards.firstMatch)
+        XCTAssertEqual(XCTWaiter.wait(for: [keyboardHidden], timeout: 5), .completed, "Browsing history releases native keyboard focus")
+        preview.tap()
         XCTAssertTrue(editor.waitForExistence(timeout: 5))
         XCTAssertEqual(editor.value as? String, "Draft survives history")
     }

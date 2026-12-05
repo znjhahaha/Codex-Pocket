@@ -7,6 +7,8 @@ import PocketCore
 struct ConversationComposer: View {
     @EnvironmentObject private var model: PocketModel
     let readingHistory: Bool
+    let transcriptScrolling: Bool
+    let interactionOpen: Bool
     let onModels: () -> Void
     let onAttach: () -> Void
     let onNotes: () -> Void
@@ -14,21 +16,22 @@ struct ConversationComposer: View {
     let onPermissions: () -> Void
     var onWillSend: () -> Void = {}
     var onTextFrame: ((CGRect) -> Void)? = nil
-    @State private var focused = false
-    @State private var focusRequest = 0
-    @State private var keyboardVisible = false
+    @State private var focus = ConversationComposerFocus()
     @State private var adding = false
     @State private var sent = 0
     private var motion = PocketMotionPolicy()
-    init(readingHistory: Bool, onModels: @escaping () -> Void, onAttach: @escaping () -> Void,
+    init(readingHistory: Bool, transcriptScrolling: Bool = false, interactionOpen: Bool = false,
+         onModels: @escaping () -> Void, onAttach: @escaping () -> Void,
          onNotes: @escaping () -> Void, onReferences: @escaping () -> Void, onPermissions: @escaping () -> Void,
          onWillSend: @escaping () -> Void = {}, onTextFrame: ((CGRect) -> Void)? = nil) {
         self.readingHistory = readingHistory; self.onModels = onModels; self.onAttach = onAttach
+        self.transcriptScrolling = transcriptScrolling; self.interactionOpen = interactionOpen
         self.onNotes = onNotes; self.onReferences = onReferences; self.onPermissions = onPermissions
         self.onWillSend = onWillSend; self.onTextFrame = onTextFrame
     }
 
-    private var compact: Bool { readingHistory && !focused && !keyboardVisible && !adding }
+    private var interactionMenuOpen: Bool { adding || interactionOpen }
+    private var compact: Bool { focus.compact(readingHistory: readingHistory, menuOpen: interactionMenuOpen) }
     private var running: Bool { model.timeline.activeTurn != nil }
     private var sendable: Bool { model.canSend && (!model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !model.attachmentInputs.isEmpty) && !model.busy.contains("send") }
 
@@ -56,8 +59,17 @@ struct ConversationComposer: View {
             }
         }.padding(.horizontal, 16).padding(.vertical, 8)
             .animation(motion.animation(PocketMotion.entrance), value: compact)
-            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboardVisible = true }
-            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboardVisible = false }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in focus.keyboardVisible = true }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in focus.keyboardVisible = false }
+            .onChange(of: focus) { _, _ in reconcileFocus() }
+            .onChange(of: readingHistory) { _, _ in reconcileFocus() }
+            .onChange(of: transcriptScrolling) { _, _ in reconcileFocus() }
+            .onChange(of: interactionMenuOpen) { _, _ in reconcileFocus() }
+    }
+    private func reconcileFocus() {
+        var next = focus
+        next.reconcile(readingHistory: readingHistory, transcriptScrolling: transcriptScrolling, menuOpen: interactionMenuOpen)
+        if next != focus { focus = next }
     }
     private var modelChip: some View {
         Button(action: onModels) {
@@ -113,13 +125,12 @@ struct ConversationComposer: View {
                                     guard model.selection == selection else { return }
                                     model.updateReferenceText(text, edit: edit)
                                 }, maxHeight: 168, contentInsets: UIEdgeInsets(top: 5, left: 0, bottom: 5, right: 0),
-                                onFocusChange: { focused = $0 }, focusRequest: focusRequest, editable: !compact, onTextFrame: onTextFrame,
-                                exposedToAccessibility: !compact, accessibilityID: "conversation-composer")
+                                onFocusChange: { focus.didFocus($0) }, focusRequest: focus.focusRequest, editable: !compact, onTextFrame: onTextFrame,
+                                exposedToAccessibility: !compact, accessibilityID: "conversation-composer", resignFocusRequest: focus.resignRequest)
                     .id(model.selection).padding(.horizontal, 18).padding(.top, 6).padding(.bottom, 2)
-                    .accessibilityIdentifier("conversation-composer")
             }.opacity(compact ? 0 : 1).allowsHitTesting(!compact).accessibilityHidden(compact)
             if compact {
-                Button { focused = true; focusRequest += 1 } label: {
+                Button { focus.restore() } label: {
                     Text(model.draft.isEmpty ? "给 Codex 发消息" : model.draft.replacingOccurrences(of: "\n", with: " "))
                         .pocketText(PType.body).foregroundStyle(model.draft.isEmpty ? PColor.muted : PColor.ink)
                         .lineLimit(1).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).padding(.horizontal, 2)

@@ -17,35 +17,32 @@ struct ReferenceEditor: UIViewRepresentable {
     var onTextFrame: ((CGRect) -> Void)? = nil
     var exposedToAccessibility = true
     var accessibilityID: String? = nil
-    func makeUIView(context: Context) -> UITextView {
-        let view = PocketComposerTextView(frame: .zero, textContainer: nil); view.delegate = context.coordinator
+    var resignFocusRequest = 0
+    func makeUIView(context: Context) -> ReferenceEditorView {
+        let container = ReferenceEditorView(frame: .zero)
+        let view = container.textView; view.delegate = context.coordinator
         view.backgroundColor = .clear; view.font = PFont.uiBody; view.textColor = UIColor(PColor.ink); view.tintColor = UIColor(PColor.accent)
         view.adjustsFontForContentSizeCategory = true; view.isScrollEnabled = true
         view.textContainerInset = contentInsets ?? UIEdgeInsets(top: 10, left: 6, bottom: 10, right: 6)
         if contentInsets != nil { view.textContainer.lineFragmentPadding = 0 }
         view.accessibilityLabel = placeholder; view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        view.placeholder = placeholder
-        return view
+        (view as? PocketComposerTextView)?.placeholder = placeholder
+        container.exposeEditor(exposedToAccessibility)
+        view.accessibilityIdentifier = accessibilityID
+        return container
     }
-    func updateUIView(_ view: UITextView, context: Context) {
+    func updateUIView(_ container: ReferenceEditorView, context: Context) {
+        let view = container.textView
         context.coordinator.parent = self
         context.coordinator.syncText(view)
         context.coordinator.decorate(view)
         (view as? PocketComposerTextView)?.placeholder = placeholder
         (view as? PocketComposerTextView)?.onTextFrame = onTextFrame
-        view.isEditable = editable
-        view.isSelectable = editable
-        view.isAccessibilityElement = exposedToAccessibility
-        view.accessibilityElementsHidden = !exposedToAccessibility
-        if let accessibilityID { view.accessibilityIdentifier = accessibilityID }
-        if focusRequest != context.coordinator.focusRequest {
-            context.coordinator.focusRequest = focusRequest
-            if focusRequest > 0, editable { view.becomeFirstResponder() }
-        }
+        context.coordinator.syncInteraction(container)
     }
-    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UITextView, context: Context) -> CGSize? {
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: ReferenceEditorView, context: Context) -> CGSize? {
         let width = proposal.width ?? 300
-        return CGSize(width: width, height: min(maxHeight, max(minHeight, uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height)))
+        return CGSize(width: width, height: min(maxHeight, max(minHeight, uiView.textView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height)))
     }
     func makeCoordinator() -> Coordinator { Coordinator(self) }
     final class Coordinator: NSObject, UITextViewDelegate {
@@ -53,6 +50,7 @@ struct ReferenceEditor: UIViewRepresentable {
         var pendingEdit: (before: String, edit: ReferenceTextEdit)?
         var displayedText: String
         var focusRequest = 0
+        private var resignFocusRequest = 0
         private struct Decoration: Equatable {
             let storage: ObjectIdentifier
             // Swift String equality normalizes Unicode; UITextView ranges do not.
@@ -62,6 +60,27 @@ struct ReferenceEditor: UIViewRepresentable {
         }
         private var decoration: Decoration?
         init(_ parent: ReferenceEditor) { self.parent = parent; displayedText = parent.text }
+        func syncInteraction(_ container: ReferenceEditorView) {
+            let view = container.textView, selection = container.textView.selectedRange
+            if resignFocusRequest != parent.resignFocusRequest {
+                resignFocusRequest = parent.resignFocusRequest
+                view.resignFirstResponder()
+            }
+            if !parent.exposedToAccessibility, view.isFirstResponder { view.resignFirstResponder() }
+            if view.isEditable != parent.editable { view.isEditable = parent.editable }
+            if view.isSelectable != parent.editable { view.isSelectable = parent.editable }
+            container.exposeEditor(parent.exposedToAccessibility)
+            view.accessibilityIdentifier = parent.accessibilityID
+            if focusRequest != parent.focusRequest {
+                focusRequest = parent.focusRequest
+                if focusRequest > 0, parent.editable, parent.exposedToAccessibility { view.becomeFirstResponder() }
+            }
+            // UIKit may collapse a selection when focus/editability changes.
+            // The retained field reopens at the same selection, like Composer.kt.
+            let start = min(selection.location, view.textStorage.length)
+            let kept = NSRange(location: start, length: min(selection.length, view.textStorage.length - start))
+            if view.selectedRange != kept { view.selectedRange = kept }
+        }
         func textViewDidBeginEditing(_ view: UITextView) { parent.onFocusChange?(true) }
         func textViewDidEndEditing(_ view: UITextView) { parent.onFocusChange?(false) }
         func syncText(_ view: UITextView) {
@@ -125,6 +144,31 @@ struct ReferenceEditor: UIViewRepresentable {
             }
             return true
         }
+    }
+}
+
+/// Keep a native accessibility boundary below SwiftUI's representable root.
+/// Opacity/SwiftUI semantics alone leave UITextView's native AX peer exposed.
+final class ReferenceEditorView: UIView {
+    let textView: UITextView = PocketComposerTextView(frame: .zero, textContainer: nil)
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isAccessibilityElement = false
+        addSubview(textView)
+        exposeEditor(true)
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) is unavailable") }
+    func exposeEditor(_ exposed: Bool) {
+        accessibilityElementsHidden = !exposed
+        accessibilityElements = exposed ? [textView] : []
+        textView.isAccessibilityElement = exposed
+        textView.accessibilityElementsHidden = !exposed
+        textView.isUserInteractionEnabled = exposed
+        textView.isHidden = !exposed
+    }
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        textView.frame = bounds
     }
 }
 

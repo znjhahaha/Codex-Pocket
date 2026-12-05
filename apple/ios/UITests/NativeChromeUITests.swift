@@ -22,7 +22,7 @@ final class NativeChromeUITests: XCTestCase {
         XCTAssertTrue(app.buttons["pocket-segment-0"].firstMatch.waitForExistence(timeout: 5))
         capture("pocket-management-connection", app)
         app.buttons["pocket-segment-1"].firstMatch.tap()
-        XCTAssertTrue(app.otherElements["usage-screen"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.scrollViews["usage-screen"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["未提供费用"].waitForExistence(timeout: 5))
         capture("pocket-management-usage", app)
         app.buttons["pocket-segment-2"].firstMatch.tap()
@@ -137,7 +137,7 @@ final class NativeChromeUITests: XCTestCase {
         let composer = app.textViews["conversation-composer"]
         XCTAssertTrue(composer.waitForExistence(timeout: 10))
         app.buttons["conversation-menu"].tap()
-        let modelAction = app.otherElements["pocket-menu-panel"].buttons["模型与思考"]
+        let modelAction = app.scrollViews["pocket-menu-panel"].buttons["模型与思考"]
         XCTAssertTrue(modelAction.waitForExistence(timeout: 5)); modelAction.tap()
         let picker = app.buttons["conversation-model-picker"]
         XCTAssertTrue(picker.waitForExistence(timeout: 5)); picker.tap()
@@ -175,7 +175,7 @@ final class NativeChromeUITests: XCTestCase {
             app.buttons["知道了"].firstMatch.tap()
             welcome.tap()
         }
-        let note = app.staticTexts["周末去看展"].firstMatch
+        let note = app.otherElements["stash-row-2"].firstMatch
         XCTAssertTrue(note.waitForExistence(timeout: 5)); note.tap()
         let ai = app.buttons["stash-ai"]
         XCTAssertTrue(ai.waitForExistence(timeout: 5))
