@@ -66,6 +66,9 @@ private struct PocketSheetModifier<Sheet: View>: ViewModifier {
     @State private var mounted = false
     @State private var visible = false
     private var motion = PocketMotionPolicy()
+    init(isPresented: Binding<Bool>, fraction: CGFloat, onDismiss: (() -> Void)?, @ViewBuilder sheet: @escaping () -> Sheet) {
+        _isPresented = isPresented; self.fraction = fraction; self.onDismiss = onDismiss; self.sheet = sheet
+    }
     func body(content: Content) -> some View {
         content.fullScreenCover(isPresented: $mounted, onDismiss: {
             visible = false; isPresented = false; onDismiss?()
@@ -135,6 +138,9 @@ struct PocketSheetNavigationBar<Title: View, Trailing: View>: View {
     @ViewBuilder let trailing: Trailing
     @Environment(\.dismiss) private var dismiss
     private var motion = PocketMotionPolicy()
+    init(context: PocketSheetContext, back: Bool, @ViewBuilder title: () -> Title, @ViewBuilder trailing: () -> Trailing) {
+        self.context = context; self.back = back; self.title = title(); self.trailing = trailing()
+    }
     var body: some View {
         bar.modifier(PocketSheetMeasurement(header: true))
             .gesture(DragGesture().onChanged { value in

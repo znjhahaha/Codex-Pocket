@@ -28,7 +28,9 @@ private struct PocketGlass<S: Shape>: ViewModifier {
         let dark = scheme == .dark
         let tint = Color(uiColor: UIColor(rgb: dark ? 0x232325 : 0xFFFFFF))
         let alpha: Double = clear ? (dark ? 0.26 : 0.20) : dense ? (dark ? 0.66 : 0.68) : (dark ? 0.44 : 0.40)
-        let blurAmount: CGFloat = clear ? 0.125 : dense ? 0.4 : 0.25
+        let blurStyle: UIBlurEffect.Style = clear ? (dark ? .systemUltraThinMaterialDark : .systemUltraThinMaterialLight)
+            : dense ? (dark ? .systemMaterialDark : .systemMaterialLight)
+            : (dark ? .systemThinMaterialDark : .systemThinMaterialLight)
         content
             .background {
                 ZStack {
@@ -38,7 +40,7 @@ private struct PocketGlass<S: Shape>: ViewModifier {
                         if #available(iOS 26.0, *) {
                             Color.clear.glassEffect(.regular.tint(tint.opacity(clear ? 0.08 : dense ? 0.30 : 0.16)), in: shape)
                         } else {
-                        PocketBackdropBlur(dark: dark, amount: blurAmount)
+                        PocketBackdropBlur(style: blurStyle)
                         tint.opacity(alpha)
                         GeometryReader { geometry in
                             let reach: CGFloat = min(28, min(geometry.size.width, geometry.size.height) / 2) + 14
@@ -61,29 +63,18 @@ private struct PocketGlass<S: Shape>: ViewModifier {
     }
 }
 
-/// Public UIKit blur only. Its intensity approximates Android's 2.5/5/8dp blur;
-/// UIKit exposes neither a pixel radius nor Android's lens refraction. Calibrate
-/// diffusion on the Mac visual pass; Pocket tint and rim are independent of it.
+/// A stable native material. Finishing a partially completed effect animator
+/// discarded the blur on iOS 18 and left background text legible through dialogs.
 private struct PocketBackdropBlur: UIViewRepresentable {
-    let dark: Bool
-    let amount: CGFloat
+    let style: UIBlurEffect.Style
 
     final class Coordinator {
-        var dark: Bool?
-        var amount: CGFloat?
+        var style: UIBlurEffect.Style?
 
-        func update(_ view: UIVisualEffectView, dark: Bool, amount: CGFloat) {
-            guard self.dark != dark || self.amount != amount else { return }
-            view.effect = nil
-            let effect = UIBlurEffect(style: dark ? .dark : .light)
-            let next = UIViewPropertyAnimator(duration: 1, curve: .linear) { view.effect = effect }
-            // Finish at the chosen intensity so no active animator keeps the
-            // interface waiting for an animation that is only a static backdrop.
-            next.fractionComplete = amount
-            next.stopAnimation(false)
-            next.finishAnimation(at: .current)
-            self.dark = dark
-            self.amount = amount
+        func update(_ view: UIVisualEffectView, style: UIBlurEffect.Style) {
+            guard self.style != style else { return }
+            view.effect = UIBlurEffect(style: style)
+            self.style = style
         }
     }
 
@@ -92,11 +83,11 @@ private struct PocketBackdropBlur: UIViewRepresentable {
         let view = UIVisualEffectView()
         view.isUserInteractionEnabled = false
         view.accessibilityElementsHidden = true
-        context.coordinator.update(view, dark: dark, amount: amount)
+        context.coordinator.update(view, style: style)
         return view
     }
     func updateUIView(_ view: UIVisualEffectView, context: Context) {
-        context.coordinator.update(view, dark: dark, amount: amount)
+        context.coordinator.update(view, style: style)
     }
     static func dismantleUIView(_ view: UIVisualEffectView, coordinator: Coordinator) {
         view.effect = nil

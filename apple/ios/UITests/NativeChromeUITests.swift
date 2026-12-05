@@ -137,7 +137,7 @@ final class NativeChromeUITests: XCTestCase {
         let composer = app.textViews["conversation-composer"]
         XCTAssertTrue(composer.waitForExistence(timeout: 10))
         app.buttons["conversation-menu"].tap()
-        let modelAction = app.scrollViews["pocket-menu-panel"].buttons["模型与思考"]
+        let modelAction = app.descendants(matching: .any).matching(identifier: "pocket-menu-panel").firstMatch.buttons["模型与思考"]
         XCTAssertTrue(modelAction.waitForExistence(timeout: 5)); modelAction.tap()
         let picker = app.buttons["conversation-model-picker"]
         XCTAssertTrue(picker.waitForExistence(timeout: 5)); picker.tap()
