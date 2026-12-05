@@ -1,5 +1,5 @@
 import XCTest
-import PocketCore
+@testable import PocketCore
 @testable import CodexPocket
 
 @MainActor final class ConversationMutationTests: XCTestCase {

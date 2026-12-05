@@ -154,7 +154,15 @@ struct SettingsView: View {
                         }.buttonStyle(.plain).accessibilityAddTraits(appearance == item.0 ? [.isSelected] : [])
                     }
                 }.padding(8)
-                Toggle("玻璃效果", isOn: $glass)
+                Toggle(isOn: $glass) {
+                    HStack(spacing: 12) {
+                        PocketGlyph(icon: "AutoAwesome", size: 19)
+                        VStack(alignment: .leading, spacing: 0) {
+                            Text("液态玻璃").pocketText(PType.body)
+                            Text("操作区使用通透材质，关闭后更省电").pocketText(PType.caption).foregroundStyle(PColor.muted)
+                        }
+                    }
+                }
             }
             if model.computer != nil {
                 PSection("后台与通知") {

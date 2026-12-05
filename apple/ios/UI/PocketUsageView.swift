@@ -37,7 +37,7 @@ struct PocketUsageView: View {
     private var groupKey: String { ["provider_groups", "model_groups", "session_groups"][min(2, grouping)] }
     private var tokenGroups: Bool { number(totals["costs"]["total"]["known_rows"]) == 0 || groupTokens[grouping] }
     private var dataKey: String { "\(model.computer?.id ?? ""):\(wire):\(range):\((try? filter.query(native: native)?.encoded()) ?? "invalid"):\(narrowed?.0 ?? ""):\(narrowed?.1 ?? ""):\(grouping):\(groupOffset)" }
-    private var requestKey: String { dataKey + ":\(model.online)" }
+    private var requestKey: String { dataKey + ":\(model.online):\(model.generation)" }
 
     var body: some View {
         ScrollView {
@@ -267,7 +267,7 @@ struct PocketUsageView: View {
     private func money(_ value: JSON) -> String { number(value["known_rows"]) == 0 ? "未知" : "$" + value["known_usd"].string }
     private func percent(_ value: Double, _ total: Double) -> String { PocketUsageReadings.percent(value, total) }
     @MainActor private func read(refresh: Bool = false) async {
-        failure = nil; requestFailure = nil
+        failure = nil; requestFailure = nil; loading = false
         if loadedKey != dataKey {
             response = .null; sampled = nil; requestItems = []; requestCursor = .null; moreRequests = false
         }
