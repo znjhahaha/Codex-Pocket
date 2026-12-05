@@ -51,6 +51,9 @@ final class ConversationLayoutUITests: XCTestCase {
         XCTAssertTrue(app.buttons["composer-send"].exists)
         editor.typeText("Draft survives history")
         attachComposerState(app, stage: "focused-before-history-drag")
+        let focusAcknowledged = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "value CONTAINS %@", "focused=true restoring=false"), object: app.otherElements["composer-surface"])
+        XCTAssertEqual(XCTWaiter.wait(for: [focusAcknowledged], timeout: 5), .completed, "The native editor must acknowledge focus before the history drag")
         history.swipeDown()
         let returnedToPreview = preview.waitForExistence(timeout: 5)
         attachComposerState(app, stage: "after-history-drag")
@@ -66,7 +69,7 @@ final class ConversationLayoutUITests: XCTestCase {
     private func attachComposerState(_ app: XCUIApplication, stage: String) {
         let composer = app.otherElements["composer-surface"]
         let editor = app.textViews["conversation-composer"]
-        let attachment = XCTAttachment(string: "\(stage)\n\(composer.debugDescription)\n" +
+        let attachment = XCTAttachment(string: "\(stage)\nstate=\(composer.value as? String ?? "missing")\n\(composer.debugDescription)\n" +
             (editor.exists ? editor.debugDescription : "native editor absent") +
             "\n" + app.scrollViews["conversation-history"].debugDescription)
         attachment.name = stage; attachment.lifetime = .keepAlways; add(attachment)

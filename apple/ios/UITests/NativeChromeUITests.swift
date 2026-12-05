@@ -180,7 +180,7 @@ final class NativeChromeUITests: XCTestCase {
             app.buttons["知道了"].firstMatch.tap()
             welcome.tap()
         }
-        let note = app.otherElements["stash-row-2"].firstMatch
+        let note = app.buttons["stash-row-2"].firstMatch
         XCTAssertTrue(note.waitForExistence(timeout: 5)); note.tap()
         let ai = app.buttons["stash-ai"]
         XCTAssertTrue(ai.waitForExistence(timeout: 5))

@@ -257,9 +257,10 @@ struct AssistantQuestionView: View {
 
 struct AssistantOverviewView: View {
     @EnvironmentObject private var model: PocketModel
-    @Environment(\.dismiss) private var dismiss
+    private var dismiss = PocketDismiss()
     private var running: Int { model.assistant.raw["tasks"].array.filter { ["running", "queued"].contains($0["status"].string) }.count }
     private var next: JSON? { model.assistant.raw["schedules"].array.filter { !$0["paused"].bool && $0["next_ms"].int > 0 }.min { $0["next_ms"].int < $1["next_ms"].int } }
+    init() {}
     var body: some View {
         ScrollView {
             VStack(spacing: 2) {

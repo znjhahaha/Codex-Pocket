@@ -51,6 +51,7 @@ struct ReferenceEditor: UIViewRepresentable {
         var displayedText: String
         var focusRequest = 0
         private var resignFocusRequest = 0
+        private var focusReportQueued = false
         private struct Decoration: Equatable {
             let storage: ObjectIdentifier
             // Swift String equality normalizes Unicode; UITextView ranges do not.
@@ -62,6 +63,7 @@ struct ReferenceEditor: UIViewRepresentable {
         init(_ parent: ReferenceEditor) { self.parent = parent; displayedText = parent.text }
         func syncInteraction(_ container: ReferenceEditorView) {
             let view = container.textView, selection = container.textView.selectedRange
+            let focusRequested = focusRequest != parent.focusRequest || resignFocusRequest != parent.resignFocusRequest
             if resignFocusRequest != parent.resignFocusRequest {
                 resignFocusRequest = parent.resignFocusRequest
                 view.resignFirstResponder()
@@ -80,9 +82,23 @@ struct ReferenceEditor: UIViewRepresentable {
             let start = min(selection.location, view.textStorage.length)
             let kept = NSRange(location: start, length: min(selection.length, view.textStorage.length - start))
             if view.selectedRange != kept { view.selectedRange = kept }
+            if focusRequested { reportFocus(view) }
         }
-        func textViewDidBeginEditing(_ view: UITextView) { parent.onFocusChange?(true) }
-        func textViewDidEndEditing(_ view: UITextView) { parent.onFocusChange?(false) }
+        func textViewDidBeginEditing(_ view: UITextView) { reportFocus(view) }
+        func textViewDidEndEditing(_ view: UITextView) { reportFocus(view) }
+        private func reportFocus(_ view: UITextView) {
+            guard parent.onFocusChange != nil, !focusReportQueued else { return }
+            focusReportQueued = true
+            // A focus request runs inside updateUIView. Deliver its actual
+            // result after that SwiftUI update, including an already-focused
+            // editor which does not send another didBeginEditing delegate call.
+            DispatchQueue.main.async { [weak self, weak view] in
+                guard let self else { return }
+                self.focusReportQueued = false
+                guard let view else { return }
+                self.parent.onFocusChange?(view.isFirstResponder)
+            }
+        }
         func syncText(_ view: UITextView) {
             displayedText = parent.text
             if !(view.text ?? "").utf16.elementsEqual(displayedText.utf16) {

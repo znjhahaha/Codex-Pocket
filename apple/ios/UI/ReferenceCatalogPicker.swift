@@ -4,7 +4,7 @@ import PocketCore
 struct ReferenceCatalogPicker: View {
     let context: ReferenceContext
     @EnvironmentObject private var model: PocketModel
-    @Environment(\.dismiss) private var dismiss
+    private var dismiss = PocketDismiss()
     @State private var query = ""
     @State private var reading: ReferenceCatalogReading?
     @State private var failure: String?

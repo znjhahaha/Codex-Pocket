@@ -38,7 +38,7 @@ import XCTest
         XCTAssertEqual(textView.selectedRange, NSRange(location: 6, length: 8))
     }
 
-    func testResignRequestReleasesTheActualFirstResponderAndReopensTheSameSelection() throws {
+    func testResignRequestReleasesTheActualFirstResponderAndReopensTheSameSelection() async throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let previousKeyWindow = scene.windows.first(where: \.isKeyWindow)
         let window = UIWindow(windowScene: scene), controller = UIViewController()
@@ -59,11 +59,14 @@ import XCTest
         coordinator.parent.focusRequest = 1
         coordinator.syncInteraction(container)
         XCTAssertTrue(textView.isFirstResponder)
+        XCTAssertTrue(changes.isEmpty, "Focus must not publish into SwiftUI during updateUIView")
+        await drainFocusReport()
         XCTAssertEqual(changes, [true])
 
         coordinator.parent.resignFocusRequest = 1
         coordinator.syncInteraction(container)
         XCTAssertFalse(textView.isFirstResponder)
+        await drainFocusReport()
         XCTAssertEqual(changes, [true, false])
         coordinator.parent.editable = false; coordinator.parent.exposedToAccessibility = false
         coordinator.syncInteraction(container)
@@ -71,10 +74,100 @@ import XCTest
         coordinator.parent.focusRequest = 2
         coordinator.syncInteraction(container)
         XCTAssertTrue(textView.isFirstResponder)
+        await drainFocusReport()
         XCTAssertEqual(changes, [true, false, true])
         XCTAssertEqual(textView.text, "Draft survives history")
         XCTAssertEqual(textView.selectedRange, NSRange(location: 6, length: 8))
         coordinator.syncInteraction(container)
+        await drainFocusReport()
         XCTAssertEqual(changes, [true, false, true], "An unchanged render must not replay focus requests")
+
+        coordinator.parent.focusRequest = 3
+        coordinator.syncInteraction(container)
+        await drainFocusReport()
+        XCTAssertEqual(changes, [true, false, true, true], "An already-focused editor must acknowledge a new restore request")
+    }
+
+    func testHostedEditorAcknowledgesFocusThenFoldsOnHistoryDrag() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previousKeyWindow = scene.windows.first(where: \.isKeyWindow)
+        let probe = EditorFocusProbe(), window = UIWindow(windowScene: scene)
+        let host = UIHostingController(rootView: EditorFocusHarness(probe: probe))
+        window.frame = scene.screen.bounds; window.rootViewController = host
+        window.makeKeyAndVisible(); window.layoutIfNeeded()
+        defer { window.endEditing(true); window.isHidden = true; previousKeyWindow?.makeKey() }
+
+        let mounted = await eventually { self.editor(in: host.view) != nil }
+        XCTAssertTrue(mounted)
+        let container = try XCTUnwrap(editor(in: host.view)), textView = container.textView
+        XCTAssertTrue(textView.isHidden)
+        probe.restoreRequest += 1
+        let focused = await eventually { probe.snapshot.focused && !probe.snapshot.restoringFocus && textView.isFirstResponder }
+        XCTAssertTrue(focused, "@State must receive the native focus result after updateUIView")
+        textView.insertText("Draft survives history")
+        let typed = await eventually { probe.draft == "Draft survives history" }
+        XCTAssertTrue(typed)
+        textView.selectedRange = NSRange(location: 6, length: 8)
+
+        probe.scrolling = true
+        let folded = await eventually {
+            probe.snapshot.resignRequest == 1 && !textView.isFirstResponder && textView.isHidden && container.accessibilityElementsHidden
+        }
+        XCTAssertTrue(folded, "The real representable must consume the history release request")
+        XCTAssertEqual(textView.text, "Draft survives history")
+        XCTAssertEqual(textView.selectedRange, NSRange(location: 6, length: 8))
+
+        probe.scrolling = false; probe.restoreRequest += 1
+        let reopened = await eventually { probe.snapshot.focused && !probe.snapshot.restoringFocus && textView.isFirstResponder && !textView.isHidden }
+        XCTAssertTrue(reopened)
+        XCTAssertTrue(editor(in: host.view) === container)
+        XCTAssertEqual(textView.text, "Draft survives history")
+        XCTAssertEqual(textView.selectedRange, NSRange(location: 6, length: 8))
+    }
+
+    private func drainFocusReport() async {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.async { continuation.resume() }
+        }
+    }
+
+    private func eventually(_ condition: () -> Bool) async -> Bool {
+        let deadline = ContinuousClock.now + .seconds(5)
+        while !condition(), ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(10)) }
+        return condition()
+    }
+
+    private func editor(in view: UIView) -> ReferenceEditorView? {
+        if let editor = view as? ReferenceEditorView { return editor }
+        for child in view.subviews { if let editor = editor(in: child) { return editor } }
+        return nil
+    }
+}
+
+@MainActor private final class EditorFocusProbe: ObservableObject {
+    @Published var restoreRequest = 0
+    @Published var scrolling = false
+    var snapshot = ConversationComposerFocus()
+    var draft = ""
+}
+
+private struct EditorFocusHarness: View {
+    @ObservedObject var probe: EditorFocusProbe
+    @State private var focus = ConversationComposerFocus()
+    @State private var text = ""
+    var body: some View {
+        let compact = focus.compact(readingHistory: true, menuOpen: false)
+        ReferenceEditor(text: Binding(get: { text }, set: { text = $0; probe.draft = $0 }),
+                        onFocusChange: { focus.didFocus($0) }, focusRequest: focus.focusRequest, editable: !compact,
+                        exposedToAccessibility: !compact, resignFocusRequest: focus.resignRequest)
+            .frame(width: 320, height: 120)
+            .onChange(of: probe.restoreRequest) { _, _ in focus.restore() }
+            .onChange(of: probe.scrolling) { _, _ in reconcile() }
+            .onChange(of: focus) { _, _ in probe.snapshot = focus; reconcile() }
+    }
+    private func reconcile() {
+        var next = focus
+        next.reconcile(readingHistory: true, transcriptScrolling: probe.scrolling, menuOpen: false)
+        if next != focus { focus = next }
     }
 }

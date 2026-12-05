@@ -423,8 +423,9 @@ struct QueueView: View {
 
 struct ConversationControls: View {
     @EnvironmentObject private var model: PocketModel
-    @Environment(\.dismiss) private var dismiss
+    private var dismiss = PocketDismiss()
     @State private var modelPicker = false
+    init() { }
     var body: some View {
         PocketForm {
             if model.capabilities.contains("thread/access/update"), let chat = model.selected {

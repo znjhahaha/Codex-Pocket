@@ -44,11 +44,14 @@ struct PocketUsageFilter: Equatable {
 }
 
 struct PocketUsageFilterSheet: View {
-    @Environment(\.dismiss) private var dismiss
+    private var dismiss = PocketDismiss()
     @State var filter: PocketUsageFilter
     let native: Bool
     let apply: (PocketUsageFilter) -> Void
     @State private var quick = 1
+    init(filter: PocketUsageFilter, native: Bool, apply: @escaping (PocketUsageFilter) -> Void) {
+        _filter = State(initialValue: filter); self.native = native; self.apply = apply
+    }
     var body: some View {
         PocketForm {
             Text("日期包含开始与结束当天。").pocketText(PType.caption).foregroundStyle(PColor.muted).padding(.horizontal, 4)

@@ -5,6 +5,8 @@ final class PocketSheetContext: ObservableObject {
     @Published var depth = 1
     @Published var contentHeight: CGFloat = 0
     @Published var headerHeight: CGFloat = 66
+    @Published var drag: CGFloat = 0
+    var close: () -> Void = {}
 }
 private struct PocketSheetContextKey: EnvironmentKey { static let defaultValue: PocketSheetContext? = nil }
 extension EnvironmentValues {
@@ -14,26 +16,91 @@ extension EnvironmentValues {
     }
 }
 
-/// Keep native presentation, keyboard avoidance and dismiss semantics, while the
-/// panel uses Android PSheet's 360pt maximum width, 8pt inset and 28pt contour.
+/// Close a Pocket sheet at its root; pushed pages retain native back behavior.
+struct PocketDismiss: DynamicProperty {
+    @Environment(\.dismiss) private var nativeDismiss
+    @Environment(\.pocketSheetContext) private var sheet
+    init() {}
+    func callAsFunction() {
+        if let sheet, sheet.depth == 1 { sheet.close() }
+        else { nativeDismiss() }
+    }
+}
+
+/// Native presentation and keyboard avoidance, with the same unscaled panel as
+/// Android. A system detent sheet adds its own backing and scales the panel.
 private struct PocketSheetSurface<Content: View>: View {
     let fraction: CGFloat
+    let visible: Bool
+    let close: () -> Void
     @ViewBuilder let content: Content
     @StateObject private var context = PocketSheetContext()
-    private var height: CGFloat {
-        let maximum = (UIScreen.main.bounds.height - 80) * fraction
-        return context.contentHeight > 0 ? min(maximum, context.contentHeight + context.headerHeight + 16) : maximum
-    }
     var body: some View {
-        content.environment(\.pocketSheetContext, context)
-            .frame(maxWidth: 360, maxHeight: .infinity)
-            .pocketGlass(in: RoundedRectangle(cornerRadius: 28), dense: true)
-            .clipShape(RoundedRectangle(cornerRadius: 28))
-            .accessibilityElement(children: .contain).accessibilityIdentifier("pocket-sheet-panel")
-            .padding(8)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-            .presentationBackground { Color.clear }.presentationCornerRadius(0)
-            .presentationDragIndicator(.hidden).presentationDetents([.height(height)])
+        GeometryReader { geometry in
+            let maximum = max(0, geometry.size.height - 16) * min(1, max(0.1, fraction))
+            let height = context.contentHeight > 0 ? min(maximum, context.contentHeight + context.headerHeight + 8) : maximum
+            ZStack(alignment: .bottom) {
+                Color.black.opacity(visible ? 0.18 : 0).ignoresSafeArea()
+                    .contentShape(Rectangle()).onTapGesture(perform: close)
+                    .accessibilityHidden(true)
+                content.environment(\.pocketSheetContext, context)
+                    .frame(width: max(0, min(360, geometry.size.width - 16)), height: height)
+                    .pocketGlass(in: RoundedRectangle(cornerRadius: 28), dense: true)
+                    .clipShape(RoundedRectangle(cornerRadius: 28))
+                    .accessibilityElement(children: .contain).accessibilityIdentifier("pocket-sheet-panel")
+                    .accessibilityAddTraits(.isModal)
+                    .offset(y: (visible ? 0 : height + geometry.safeAreaInsets.bottom + 24) + context.drag)
+                    .padding(8)
+            }.frame(width: geometry.size.width, height: geometry.size.height)
+        }.presentationBackground(.clear).interactiveDismissDisabled()
+            .onAppear { context.close = close }
+            .accessibilityAction(.escape, close)
+    }
+}
+
+private struct PocketSheetModifier<Sheet: View>: ViewModifier {
+    @Binding var isPresented: Bool
+    let fraction: CGFloat
+    let onDismiss: (() -> Void)?
+    @ViewBuilder let sheet: () -> Sheet
+    @State private var mounted = false
+    @State private var visible = false
+    private var motion = PocketMotionPolicy()
+    func body(content: Content) -> some View {
+        content.fullScreenCover(isPresented: $mounted, onDismiss: {
+            visible = false; isPresented = false; onDismiss?()
+        }) {
+            PocketSheetSurface(fraction: fraction, visible: visible, close: { isPresented = false }, content: sheet)
+                .onAppear { withAnimation(motion.animation(PocketMotion.morph)) { visible = true } }
+        }.onChange(of: isPresented, initial: true) { _, presented in
+            if presented {
+                var transaction = Transaction(); transaction.disablesAnimations = true
+                withTransaction(transaction) { mounted = true }
+            } else { withAnimation(motion.animation(PocketMotion.exit)) { visible = false } }
+        }.task(id: isPresented) {
+            if !isPresented && mounted {
+                if motion.allowed { try? await Task.sleep(for: .milliseconds(140)) }
+                if !Task.isCancelled && !isPresented {
+                    var transaction = Transaction(); transaction.disablesAnimations = true
+                    withTransaction(transaction) { mounted = false }
+                }
+            }
+        }
+    }
+}
+
+private struct PocketItemSheetModifier<Item: Identifiable, Sheet: View>: ViewModifier {
+    @Binding var item: Item?
+    let fraction: CGFloat
+    let onDismiss: (() -> Void)?
+    @ViewBuilder let sheet: (Item) -> Sheet
+    @State private var retained: Item?
+    func body(content: Content) -> some View {
+        content.modifier(PocketSheetModifier(isPresented: Binding(get: { item != nil }, set: { if !$0 { item = nil } }), fraction: fraction, onDismiss: {
+            retained = nil; onDismiss?()
+        }) {
+            if let current = item ?? retained { sheet(current) }
+        }).onChange(of: item?.id, initial: true) { _, _ in if let item { retained = item } }
     }
 }
 
@@ -42,10 +109,10 @@ extension View {
     /// its rows and a long one scrolls within the requested maximum height.
     func pocketSheetContent() -> some View { modifier(PocketSheetMeasurement(header: false)) }
     func pocketSheet<Content: View>(isPresented: Binding<Bool>, fraction: CGFloat = 0.55, onDismiss: (() -> Void)? = nil, @ViewBuilder content: @escaping () -> Content) -> some View {
-        sheet(isPresented: isPresented, onDismiss: onDismiss) { PocketSheetSurface(fraction: fraction, content: content) }
+        modifier(PocketSheetModifier(isPresented: isPresented, fraction: fraction, onDismiss: onDismiss, sheet: content))
     }
     func pocketSheet<Item: Identifiable, Content: View>(item: Binding<Item?>, fraction: CGFloat = 0.55, onDismiss: (() -> Void)? = nil, @ViewBuilder content: @escaping (Item) -> Content) -> some View {
-        sheet(item: item, onDismiss: onDismiss) { item in PocketSheetSurface(fraction: fraction) { content(item) } }
+        modifier(PocketItemSheetModifier(item: item, fraction: fraction, onDismiss: onDismiss, sheet: content))
     }
 }
 
@@ -67,8 +134,16 @@ struct PocketSheetNavigationBar<Title: View, Trailing: View>: View {
     @ViewBuilder let title: Title
     @ViewBuilder let trailing: Trailing
     @Environment(\.dismiss) private var dismiss
+    private var motion = PocketMotionPolicy()
     var body: some View {
         bar.modifier(PocketSheetMeasurement(header: true))
+            .gesture(DragGesture().onChanged { value in
+                let distance = value.translation.height
+                context.drag = distance >= 0 ? distance : -120 * (1 - 1 / (abs(distance) / 120 + 1))
+            }.onEnded { value in
+                if value.translation.height > 72 || (value.translation.height > 8 && value.velocity.height > 900) { context.close() }
+                else { withAnimation(motion.animation(PocketMotion.state)) { context.drag = 0 } }
+            })
     }
     @ViewBuilder private var bar: some View {
         if context.depth > 1 {
@@ -83,7 +158,7 @@ struct PocketSheetNavigationBar<Title: View, Trailing: View>: View {
                 HStack(spacing: 8) {
                     title.frame(maxWidth: .infinity, alignment: .leading)
                     trailing
-                    Button { dismiss() } label: {
+                    Button { context.close() } label: {
                         PocketGlyph(icon: "Close", size: 15).foregroundStyle(PColor.muted)
                             .frame(width: 30, height: 30).background(PColor.fillStrong, in: Circle()).frame(width: 48, height: 48)
                     }.buttonStyle(PocketRowButtonStyle()).accessibilityLabel("关闭").accessibilityIdentifier("pocket-back")

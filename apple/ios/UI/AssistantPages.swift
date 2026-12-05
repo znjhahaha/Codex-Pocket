@@ -273,9 +273,10 @@ struct AssistantArtifactsView: View {
 
 struct AssistantHistoryView: View {
     @EnvironmentObject private var model: PocketModel
-    @Environment(\.dismiss) private var dismiss
+    private var dismiss = PocketDismiss()
     @State private var history: [JSON] = []
     @State private var choosingFolder = false
+    init() {}
     var body: some View {
         AssistantPage {
             VStack(spacing: 0) {

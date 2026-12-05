@@ -30,7 +30,7 @@ final class StashEditingUITests: XCTestCase {
         let app = launch()
         let welcome = app.buttons["stash-welcome-dismiss"]
         if welcome.exists { welcome.tap() }
-        let card = app.otherElements["stash-row-2"].firstMatch
+        let card = app.buttons["stash-row-2"].firstMatch
         XCTAssertTrue(card.waitForExistence(timeout: 5))
         // The failing native run tapped this same point, then stayed in the inbox.
         card.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()

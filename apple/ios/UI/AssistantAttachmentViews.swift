@@ -89,9 +89,12 @@ struct AssistantAttachmentPicker: View {
 
 struct AssistantToolsSheet: View {
     @EnvironmentObject private var model: PocketModel
-    @Environment(\.dismiss) private var dismiss
+    private var dismiss = PocketDismiss()
     @ObservedObject var attachments: AssistantAttachmentDraft
     @Binding var project: String
+    init(attachments: AssistantAttachmentDraft, project: Binding<String>) {
+        self.attachments = attachments; _project = project
+    }
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 2) {

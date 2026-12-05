@@ -3,7 +3,7 @@ import PocketCore
 
 struct AssistantFolderEditor: View {
     @EnvironmentObject private var model: PocketModel
-    @Environment(\.dismiss) private var dismiss
+    private var dismiss = PocketDismiss()
     let context: AssistantContext
     @State private var folder: String
     @State private var pending: String?
