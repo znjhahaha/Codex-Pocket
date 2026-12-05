@@ -4,6 +4,12 @@ import PocketCore
 @testable import CodexPocket
 
 final class ConnectionErrorTests: XCTestCase {
+    func testDirectFallbackReportsOnlyAnActualFailedAttempt() {
+        XCTAssertEqual(WireConnection.directFallback(for: PocketWireError.Transport(code: "p2p_timeout")), "direct_timeout")
+        XCTAssertEqual(WireConnection.directFallback(for: PocketWireError.Transport(code: "p2p_unavailable")), "direct_unavailable")
+        XCTAssertNil(WireConnection.directFallback(for: PocketError.staleConnection))
+        XCTAssertNil(WireConnection.directFallback(for: CancellationError()))
+    }
     func testPublicRelayTLSUsesIOSSystemTrust() async throws {
         guard let url = ProcessInfo.processInfo.environment["POCKET_PUBLIC_TLS_PROBE"] else {
             throw XCTSkip("Set POCKET_PUBLIC_TLS_PROBE to an authorized relay WebSocket URL")

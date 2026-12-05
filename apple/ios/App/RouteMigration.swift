@@ -35,10 +35,15 @@ extension PocketModel {
             }
             guard !automatic || (UserDefaults.standard.object(forKey: "p2p-enabled") as? Bool ?? true) else { throw PocketError.staleConnection }
             approvals = baseline["pendingRequests"].array.compactMap(PendingApproval.init)
-            connection = candidate; activeRoute = "p2p"
+            connection = candidate; activeRoute = "p2p"; routeFallback = nil
             // Existing mutations keep their response channel. New calls now
             // use the verified candidate; this never replays an old request.
             await old.retire()
-        } catch { await candidate.disconnect(); throw error }
+        } catch {
+            if generation == ticket, connection === old, foreground {
+                routeFallback = WireConnection.directFallback(for: error)
+            }
+            await candidate.disconnect(); throw error
+        }
     }
 }

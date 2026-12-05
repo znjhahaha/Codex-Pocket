@@ -9,6 +9,7 @@ final class PocketModel: ObservableObject {
     @Published var computer: PairedComputer?
     @Published var online = false
     @Published var connectingSince: Date?
+    @Published var routeFallback: String?
     @Published var error: String?
     @Published var storageError: String?
     @Published var runtimes: [Runtime] = []
@@ -205,7 +206,7 @@ final class PocketModel: ObservableObject {
         edit?.requiresStatus = true
         generation &+= 1; connectionTask?.cancel(); connectionTask = nil; pollingTask?.cancel(); pollingTask = nil
         let old = connection; connection = nil; online = false; approvals = []; access = [:]
-        activeRoute = nil
+        activeRoute = nil; routeFallback = nil
         await old?.disconnect()
     }
     func startConnection() {
@@ -227,7 +228,7 @@ final class PocketModel: ObservableObject {
                 runtimes = hello["runtimes"].array.map(Runtime.init)
                 capabilities = Set(hello["capabilities"].array.map(\.string)); access = [:]
                 try await synchronize(); online = true; connectingSince = nil; attempts = 0
-                activeRoute = await client.routeKind(); nextDirectAttempt = .distantPast
+                activeRoute = await client.routeKind(); routeFallback = nil; nextDirectAttempt = .distantPast
                 guard generation == ticket, connection === client, foreground else { throw CancellationError() }
                 pollingTask?.cancel()
                 pollingTask = Task { [weak self] in await self?.poll(ticket: ticket) }
@@ -243,7 +244,7 @@ final class PocketModel: ObservableObject {
             } catch is CancellationError { await client.disconnect(); return }
             catch {
                 if generation != ticket { await client.disconnect(); return }
-                online = false; activeRoute = nil; access = [:]; approvals = []; connectingSince = connectingSince ?? Date()
+                online = false; activeRoute = nil; routeFallback = nil; access = [:]; approvals = []; connectingSince = connectingSince ?? Date()
                 pollingTask?.cancel(); pollingTask = nil
                 await connection?.disconnect()
             }

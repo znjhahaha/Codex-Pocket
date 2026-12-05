@@ -6,6 +6,11 @@ import PocketWire
 final class WireConnection: PocketTransport, @unchecked Sendable {
     private let client = PocketClient()
     private let activity = TransportActivity()
+    static func directFallback(for error: Error) -> String? {
+        if error is CancellationError || error as? PocketError == .staleConnection { return nil }
+        if let wire = error as? PocketWireError, case .Transport(let code) = wire, code == "p2p_timeout" { return "direct_timeout" }
+        return "direct_unavailable"
+    }
     static func message(for error: Error) -> String? {
         guard let error = error as? PocketWireError else { return nil }
         switch error {

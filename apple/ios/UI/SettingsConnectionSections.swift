@@ -63,7 +63,7 @@ struct SettingsUpstreamVersionPanel: View {
     private var relayLabel: String {
         guard model.online else { return "离线，未核验" }
         if model.activeRoute == "lan" || model.activeRoute == "p2p" { return "未使用" }
-        guard let relayVersion else { return "上游未报告版本" }
+        guard let relayVersion else { return "版本未知" }
         let version = relayVersion["version"].string
         let protocolVersion = relayVersion["protocol"].optionalString ?? String(relayVersion["protocol"].int)
         return version + " · 协议 " + protocolVersion + (relayVersion["build"].optionalString.map { " · " + $0.prefix(10) } ?? "")

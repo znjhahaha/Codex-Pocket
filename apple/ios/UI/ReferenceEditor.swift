@@ -53,19 +53,30 @@ struct ReferenceEditor: UIViewRepresentable {
         var pendingEdit: (before: String, edit: ReferenceTextEdit)?
         var displayedText: String
         var focusRequest = 0
+        private struct Decoration: Equatable {
+            let storage: ObjectIdentifier
+            // Swift String equality normalizes Unicode; UITextView ranges do not.
+            let text: [UInt16]
+            let references: [NSRange]
+            let traits: UITraitCollection
+        }
+        private var decoration: Decoration?
         init(_ parent: ReferenceEditor) { self.parent = parent; displayedText = parent.text }
         func textViewDidBeginEditing(_ view: UITextView) { parent.onFocusChange?(true) }
         func textViewDidEndEditing(_ view: UITextView) { parent.onFocusChange?(false) }
         func syncText(_ view: UITextView) {
             displayedText = parent.text
             if !(view.text ?? "").utf16.elementsEqual(displayedText.utf16) {
-                pendingEdit = nil
+                pendingEdit = nil; decoration = nil
                 let caret = min(view.selectedRange.location, displayedText.utf16.count)
                 view.text = displayedText
                 view.selectedRange = NSRange(location: caret, length: 0)
             }
         }
         func textViewDidChange(_ view: UITextView) {
+            // A replacement can keep the same characters while UIKit changes
+            // their attributes (paste, undo, or committing marked text).
+            decoration = nil
             let pending = pendingEdit
             pendingEdit = nil
             if let changed = parent.onReferenceEdit {
@@ -81,8 +92,13 @@ struct ReferenceEditor: UIViewRepresentable {
             decorate(view); (view as? PocketComposerTextView)?.refreshPlaceholder()
         }
         func decorate(_ view: UITextView) {
-            guard view.markedTextRange == nil else { return }
+            guard view.markedTextRange == nil else { decoration = nil; return }
             let value = view.text ?? "", full = NSRange(location: 0, length: (value as NSString).length)
+            let ranges = ReferenceDraft(text: value, spans: parent.references).spans.map(\.range)
+            let next = Decoration(storage: ObjectIdentifier(view.textStorage), text: Array(value.utf16), references: ranges, traits: view.traitCollection)
+            guard decoration != next else { return }
+            // Publish before the batch: storage processing may itself request layout.
+            decoration = next
             view.textStorage.beginEditing()
             view.textStorage.addAttributes(PFont.uiAttributes(PType.body, compatibleWith: view.traitCollection), range: full)
             view.textStorage.addAttribute(.foregroundColor, value: UIColor(PColor.ink), range: full)
@@ -90,8 +106,8 @@ struct ReferenceEditor: UIViewRepresentable {
             if let regex = try? NSRegularExpression(pattern: #"\[Stash #\d{1,9}\]"#) {
                 for match in regex.matches(in: value, range: full) { view.textStorage.addAttributes([.backgroundColor: UIColor(PColor.accent).withAlphaComponent(0.12), .foregroundColor: UIColor(PColor.muted)], range: match.range) }
             }
-            for span in ReferenceDraft(text: value, spans: parent.references).spans {
-                view.textStorage.addAttributes([.backgroundColor: UIColor(PColor.accent).withAlphaComponent(0.12), .foregroundColor: UIColor(PColor.accent)], range: span.range)
+            for range in ranges {
+                view.textStorage.addAttributes([.backgroundColor: UIColor(PColor.accent).withAlphaComponent(0.12), .foregroundColor: UIColor(PColor.accent)], range: range)
             }
             view.textStorage.endEditing()
         }

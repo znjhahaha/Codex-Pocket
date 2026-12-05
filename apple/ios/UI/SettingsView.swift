@@ -122,7 +122,7 @@ struct SettingsView: View {
                     Button { model.run("reconnect") { await model.stopConnection(); model.startConnection() } } label: { PRow(title: "重新连接", icon: "Refresh") }
                     Button { pairing = true } label: { PRow(title: "重新扫码配对", subtitle: "更新此电脑的授权，保留会话缓存与草稿", icon: "QrCodeScanner") }
                 }
-                SettingsConnectionSections(state: connectionSettings)
+                SettingsConnectionSections(state: connectionSettings, routeFallback: model.routeFallback)
                 if !model.runtimes.isEmpty {
                     PSection("运行环境") {
                         ForEach(Array(model.runtimes.enumerated()), id: \.element.id) { index, runtime in
