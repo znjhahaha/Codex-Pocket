@@ -50,7 +50,7 @@ struct SessionsView: View {
                 PocketAnchoredMenu(title: "选择电脑", identifier: "home-host", actions: hostActions) {
                     HStack(spacing: 8) {
                         Text("Codex").font(PFont.titleLarge).foregroundStyle(PColor.ink)
-                        Circle().fill(model.online ? PColor.positive : PColor.inkFaint).frame(width: 6, height: 6).frame(width: 26, height: 18)
+                        Circle().fill(model.online ? PColor.connection : PColor.inkFaint).frame(width: 6, height: 6).frame(width: 26, height: 18)
                         Text(model.computer?.name ?? "选择电脑").font(PFont.bodySmall).foregroundStyle(PColor.muted).lineLimit(1)
                             .frame(maxWidth: .infinity, alignment: .leading)
                         PocketGlyph(icon: "ExpandMore", size: 14).foregroundStyle(PColor.muted)

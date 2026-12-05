@@ -1,4 +1,5 @@
 import SwiftUI
+import PocketCore
 
 struct PocketUsageSegments: View {
     let labels: [String]
@@ -35,4 +36,39 @@ struct PocketUsageSparkline: View {
 
 extension View {
     func pocketUsageCard() -> some View { background(PColor.surface, in: RoundedRectangle(cornerRadius: PRadii.card)) }
+}
+
+struct PocketUsageRequestRow: View {
+    let row: JSON
+    let costAvailable: Bool
+    let zone: String
+    let open: () -> Void
+    private var provider: String { row["provider_name"].optionalString ?? row["provider_id"].string }
+    private var timestamp: String { String(PocketUsageReadings.time(row["created_at"], zone: zone).suffix(14)) }
+    private var session: String {
+        if let title = row["session_title"].optionalString { return title }
+        if let id = row["session_id"].optionalString { return "会话 " + String(id.prefix(8)) + "…" + String(id.suffix(4)) }
+        return "会话未记录"
+    }
+    private var facts: String {
+        let tokens = row["tokens"].isNull ? "令牌未记录" : PocketUsageReadings.compact(row["tokens"]["total"]) + " token"
+        guard costAvailable else { return tokens }
+        return tokens + " · " + (row["cost_usd"].optionalString.map { "$" + $0 } ?? "费用未记录")
+    }
+    var body: some View {
+        Button(action: open) {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 8) {
+                    Text(row["model"].string).pocketText(PType.titleSmall).frame(maxWidth: .infinity, alignment: .leading)
+                    if !row["status_code"].isNull {
+                        Text(PocketUsageReadings.count(row["status_code"])).pocketText(PType.caption)
+                            .foregroundStyle((200...299).contains(row["status_code"].int) ? PColor.positive : PColor.danger)
+                    }
+                }
+                Text(provider + " · " + timestamp).pocketText(PType.caption).foregroundStyle(PColor.muted)
+                Text(facts).pocketText(PType.caption).foregroundStyle(PColor.muted)
+                Text(session).pocketText(PType.caption).foregroundStyle(PColor.muted)
+            }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 14).padding(.vertical, 12)
+        }.buttonStyle(PocketRowButtonStyle())
+    }
 }

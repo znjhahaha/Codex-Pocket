@@ -206,14 +206,9 @@ struct PocketUsageView: View {
                 Text("最近请求").font(PFont.titleSmall).padding(.horizontal, 4)
                 VStack(spacing: 0) {
                     ForEach(Array(requestItems.enumerated()), id: \.offset) { _, row in
-                        Button { detail = UsageDetail(title: "请求明细", value: row) } label: {
-                            VStack(alignment: .leading, spacing: 6) {
-                                HStack { Text(row["model"].string).pocketText(PType.titleSmall); Spacer(); if !row["status_code"].isNull { Text(count(row["status_code"])).font(PFont.caption).foregroundStyle((200...299).contains(row["status_code"].int) ? PColor.positive : PColor.danger) } }
-                                Text((row["provider_name"].optionalString ?? row["provider_id"].string) + " · " + String(PocketUsageReadings.time(row["created_at"], zone: filter.zone).suffix(14))).pocketText(PType.caption).foregroundStyle(PColor.muted)
-                                Text((row["tokens"].isNull ? "令牌未记录" : compact(row["tokens"]["total"]) + " token") + (cost ? " · " + (row["cost_usd"].optionalString.map { "$" + $0 } ?? "费用未记录") : "")).pocketText(PType.caption).foregroundStyle(PColor.muted)
-                                Text(row["session_title"].optionalString ?? row["session_id"].optionalString.map { "会话 " + $0.prefix(8) + "…" + $0.suffix(4) } ?? "会话未记录").pocketText(PType.caption).foregroundStyle(PColor.muted)
-                            }.frame(maxWidth: .infinity, alignment: .leading).padding(14)
-                        }.buttonStyle(PocketRowButtonStyle())
+                        PocketUsageRequestRow(row: row, costAvailable: cost, zone: filter.zone) {
+                            detail = UsageDetail(title: "请求明细", value: row)
+                        }
                     }
                 }.pocketUsageCard()
                 if let requestFailure { Text(requestFailure).font(PFont.bodySmall).foregroundStyle(PColor.danger) }

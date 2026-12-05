@@ -24,6 +24,7 @@ enum PColor {
     static let accentSoft = adaptive(0xEDE8F5, 0x393044)
     static let onAccentSoft = adaptive(0x5C477E, 0xD4BCEB)
     static let positive = adaptive(0x1F7A47, 0x7FD6A2)
+    static let connection = Color(uiColor: UIColor(rgb: 0x34C759))
     static let positiveSoft = adaptive(0xE3F3E9, 0x233A2D)
     static let danger = adaptive(0xB3261E, 0xF2B8B5)
     static let onDanger = adaptive(0xFFFFFF, 0x601410)

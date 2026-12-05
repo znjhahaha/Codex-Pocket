@@ -98,7 +98,7 @@ jobs:
             .local/apple-target
             .local/apple-native
             .local/p2p
-          key: apple-native-${{ runner.arch }}-${{ steps.tools.outputs.xcode }}-rust193-${{ hashFiles('crates/**/*.rs', 'crates/**/Cargo.lock', 'crates/**/Cargo.toml', 'native/p2p/**', 'scripts/apple/build-transport.sh') }}
+          key: ${{ steps.native-cache.outputs.cache-primary-key }}
       - name: Compile iOS app and interface tests
         run: bash scripts/apple/test-ios.sh compile-tests
       - name: Run iOS connection error and system TLS tests
@@ -138,6 +138,21 @@ jobs:
             xcrun xcresulttool get test-results summary --path .local/apple-parity.xcresult > .local/apple-parity-screenshots/summary.json
             xcrun xcresulttool export attachments --path .local/apple-parity.xcresult --output-path .local/apple-parity-screenshots
           fi
+      - name: Verify the same layout on the supported iOS 18 runtime
+        env:
+          POCKET_IOS_ONLY_TEST: PocketUITests/NativeChromeUITests
+          POCKET_IOS_TEST_TIME_LIMIT: '120'
+          POCKET_IOS_COMPAT_RUNTIME: '18.5'
+          POCKET_XCTEST_PRODUCTS: ${{ github.workspace }}/.local/apple-derived/Build/Products
+        run: bash scripts/apple/test-ios.sh compat
+      - name: Export iOS 18 render evidence
+        if: always()
+        run: |
+          if [ -d .local/apple-tests-compat.xcresult ]; then
+            mkdir -p .local/apple-compat-screenshots
+            xcrun xcresulttool get test-results summary --path .local/apple-tests-compat.xcresult > .local/apple-compat-screenshots/summary.json
+            xcrun xcresulttool export attachments --path .local/apple-tests-compat.xcresult --output-path .local/apple-compat-screenshots
+          fi
       - name: Package with shared-container entitlements
         env:
           POCKET_SIMULATOR_PRODUCTS: ${{ github.workspace }}/.local/apple-derived/Build/Products
@@ -153,4 +168,6 @@ jobs:
             .local/apple-tests.xcresult/
             .local/apple-parity-screenshots/
             .local/apple-parity.xcresult/
+            .local/apple-compat-screenshots/
+            .local/apple-tests-compat.xcresult/
           retention-days: 14

@@ -22,16 +22,16 @@ struct SettingsView: View {
             PocketSegments(labels: ["电脑连接", "用量", "应用设置"], selection: $page)
                 .padding(.horizontal, 16).padding(.vertical, 12).accessibilityIdentifier("settings-segments")
             ZStack {
-                PocketSiblingPage(index: 0, selected: page) { connectionPage }
-                PocketSiblingPage(index: 1, selected: page) { PocketUsageView { locations = true } }
-                PocketSiblingPage(index: 2, selected: page) { appPage }
+                PocketSiblingPage(index: 0, selected: page, sliding: false) { connectionPage }
+                PocketSiblingPage(index: 1, selected: page, sliding: false) { PocketUsageView { locations = true } }
+                PocketSiblingPage(index: 2, selected: page, sliding: false) { appPage }
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
         }.pocketScreen()
             .pocketHeader(back: false) {
                 Button { locations = true } label: {
                     HStack(spacing: 8) {
                         Text("管理").font(PFont.titleLarge)
-                        Circle().fill(model.online ? PColor.positive : PColor.inkFaint).frame(width: 6, height: 6).frame(width: 26, height: 18)
+                        Circle().fill(model.online ? PColor.connection : PColor.inkFaint).frame(width: 6, height: 6).frame(width: 26, height: 18)
                         Text(model.computer?.name ?? "选择电脑").font(PFont.bodySmall).foregroundStyle(PColor.muted).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
                         PocketGlyph(icon: "ExpandMore", size: 14).foregroundStyle(PColor.muted)
                     }.padding(.leading, 16).padding(.trailing, 12).frame(minHeight: 48).pocketGlass(in: Capsule(), clear: true)
@@ -83,7 +83,7 @@ struct SettingsView: View {
             if let computer = model.computer {
                 PSection("当前电脑") {
                     HStack(spacing: 12) {
-                        PocketGlyph(icon: "Computer", size: 22).frame(width: 44, height: 44).background(PColor.fill, in: Circle())
+                        PocketGlyph(icon: "Computer", size: 19).frame(width: 38, height: 38).background(PColor.sunken, in: Circle())
                         VStack(alignment: .leading, spacing: 4) {
                             Text(computer.name).pocketText(PType.title)
                             Text(model.online ? "已连接" : "正在连接电脑").pocketText(PType.bodySmall).foregroundStyle(PColor.muted)
@@ -106,7 +106,7 @@ struct SettingsView: View {
                     PSection("运行环境") {
                         ForEach(Array(model.runtimes.enumerated()), id: \.element.id) { index, runtime in
                             HStack(spacing: 10) {
-                                PocketGlyph(icon: "Computer", size: 22).frame(width: 44, height: 44).background(PColor.fill, in: Circle())
+                                PocketGlyph(icon: "Computer", size: 19).frame(width: 38, height: 38).background(PColor.sunken, in: Circle())
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(runtime.label + " · \(index + 1)").pocketText(PType.body)
                                     Text(runtime.raw["version"].optionalString ?? "版本未提供").pocketText(PType.caption).foregroundStyle(PColor.muted).lineLimit(1)
