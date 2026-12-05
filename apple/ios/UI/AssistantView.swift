@@ -89,10 +89,11 @@ struct AssistantView: View {
                         .frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 18).padding(.trailing, 6).padding(.top, 10)
                 }
                 HStack(alignment: .bottom, spacing: 0) {
-                    PocketIconButton(icon: "plus", label: "项目与附件") { references = true }
+                    AssistantDockIconControl(icon: "Add", label: references ? "收起项目与附件" : "选择项目或添加附件", expanded: references) { references.toggle() }
+                        .accessibilityIdentifier("assistant-tools")
                     ReferenceEditor(text: Binding(get: { model.assistantDraft }, set: model.updateAssistantDraft), placeholder: "交办新目标，或继续聊", minHeight: 48,
                         maxHeight: 136, contentInsets: UIEdgeInsets(top: 11, left: 4, bottom: 11, right: 4), accessibilityID: "assistant-composer")
-                        if model.assistant.running { PocketIconButton(icon: "stop.circle", label: "停止助理") { model.run("stop-assistant") { try await model.stopAssistant() } }.disabled(!model.online || model.busy.contains("stop-assistant")) }
+                        if model.assistant.running { AssistantDockIconControl(icon: "StopCircle", label: "停止助理") { model.run("stop-assistant") { try await model.stopAssistant() } }.disabled(!model.online || model.busy.contains("stop-assistant")) }
                         AssistantSendControl { model.run("assistant-send") { try await model.sendAssistant(workspace: model.assistantWorkspaces.first { $0.id == projectID }, attachments: attachments.items) } }
                             .disabled(!model.canSendAssistant || (model.assistantDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && attachments.items.isEmpty) || model.busy.contains("assistant-send"))
                 }.padding(4)

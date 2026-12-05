@@ -26,6 +26,49 @@ final class StashEditingUITests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [expected], timeout: 5), .completed, file: file, line: line)
     }
 
+    func testCardCenterTapOpensEditorAndHoldSelectsWithoutOpening() {
+        let app = launch()
+        let welcome = app.buttons["stash-welcome-dismiss"]
+        if welcome.exists { welcome.tap() }
+        let card = app.otherElements["stash-row-2"].firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 5))
+        // The failing native run tapped this same point, then stayed in the inbox.
+        card.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        expect(app.textViews["stash-editor-prose:0"], value: "周末去看展\n带上相机，记下喜欢的构图。\n#生活")
+        XCTAssertTrue(app.buttons["stash-ai"].isHittable)
+        XCTAssertTrue(app.buttons["stash-remind-open"].isHittable)
+        app.buttons["pocket-back"].firstMatch.tap()
+        XCTAssertTrue(card.waitForExistence(timeout: 5))
+        card.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.8)
+        XCTAssertTrue(app.staticTexts["已选 1 条"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.textViews["stash-editor-prose:0"].exists)
+        app.buttons["取消选择"].tap()
+        card.tap()
+        XCTAssertTrue(app.textViews["stash-editor-prose:0"].waitForExistence(timeout: 5))
+    }
+
+    func testTaskBoxTapAndHoldStayIndependentFromCardNavigation() {
+        let app = launch()
+        let welcome = app.buttons["stash-welcome-dismiss"]
+        if welcome.exists { welcome.tap() }
+        let box = app.buttons["stash-task-1-0"]
+        XCTAssertTrue(box.waitForExistence(timeout: 5))
+        expect(box, value: "未完成")
+        box.tap()
+        expect(box, value: "已完成")
+        XCTAssertFalse(app.textViews["stash-editor-prose:0"].exists)
+        box.press(forDuration: 0.8)
+        XCTAssertTrue(app.staticTexts["已选 1 条"].waitForExistence(timeout: 5))
+        expect(box, value: "已完成")
+        // While selecting, the checkbox selects its card instead of editing Markdown.
+        box.tap()
+        XCTAssertFalse(app.staticTexts["已选 1 条"].exists)
+        expect(box, value: "已完成")
+        app.staticTexts["试一下新的手机界面"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["stash-ai"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.textViews["stash-editor-task:0"].exists)
+    }
+
     private func reopenAndCheck(_ title: String, markdown: String, app: XCUIApplication) {
         // Pop the editor so its local body/focus state is discarded. The inbox is
         // refreshed from PocketStore by saveNote; reopening must show that value.

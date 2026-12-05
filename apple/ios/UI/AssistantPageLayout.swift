@@ -90,6 +90,43 @@ struct AssistantLabeledField<Content: View>: View {
     }
 }
 
+/// AssistantInputDock uses PIconButton within the composer's glass surface.
+struct AssistantDockIconControl: View {
+    let icon: String
+    let label: String
+    var expanded: Bool? = nil
+    let action: () -> Void
+    @State private var taps = 0
+    private var motion = PocketMotionPolicy()
+    init(icon: String, label: String, expanded: Bool? = nil, action: @escaping () -> Void) {
+        self.icon = icon; self.label = label; self.expanded = expanded; self.action = action
+    }
+    var body: some View {
+        Button { taps += 1; action() } label: {
+            Group {
+                if let expanded { PocketToggleGlyph(name: "PlusClose", progress: expanded ? 1 : 0) }
+                else { PocketGlyph(icon: icon, trigger: taps) }
+            }.frame(width: 48, height: 48).accessibilityHidden(true)
+        }.buttonStyle(AssistantDockButtonStyle(pressedScale: 0.92, highlight: true))
+            .accessibilityLabel(label).animation(motion.animation(PocketMotion.state), value: expanded)
+    }
+}
+
+private struct AssistantDockButtonStyle: ButtonStyle {
+    let pressedScale: CGFloat
+    let highlight: Bool
+    @Environment(\.isEnabled) private var enabled
+    private var motion = PocketMotionPolicy()
+    init(pressedScale: CGFloat, highlight: Bool) { self.pressedScale = pressedScale; self.highlight = highlight }
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.foregroundStyle(enabled ? PColor.ink : PColor.muted.opacity(0.6))
+            .background(Circle().fill(PColor.ink.opacity(highlight && enabled && configuration.isPressed ? 0.08 : 0)))
+            .contentShape(Circle())
+            .scaleEffect(configuration.isPressed && motion.allowed ? pressedScale : 1)
+            .animation(motion.animation(configuration.isPressed ? PocketMotion.press : PocketMotion.release), value: configuration.isPressed)
+    }
+}
+
 /// AssistantInputDock.kt: 38-point solid circle inside a 48-point tap target.
 struct AssistantSendControl: View {
     let action: () -> Void
@@ -101,7 +138,7 @@ struct AssistantSendControl: View {
                 .foregroundStyle(enabled ? PColor.onSolid : PColor.faint)
                 .frame(width: 38, height: 38).background(enabled ? PColor.solid : PColor.fillStrong, in: Circle())
                 .frame(width: 48, height: 48).contentShape(Circle())
-        }.buttonStyle(PocketRowButtonStyle()).accessibilityLabel("发送给助理")
+        }.buttonStyle(AssistantDockButtonStyle(pressedScale: 0.9, highlight: false)).accessibilityLabel("发送给助理")
     }
 }
 

@@ -95,7 +95,7 @@ struct StashReminderView: View {
                 if current != nil {
                     Button(role: .destructive) { save(nil) } label: { PRow(title: "不用提醒了", icon: "Close", chevron: false) }.accessibilityIdentifier("stash-remind-clear")
                 }
-            }.padding(.horizontal, 14).padding(.bottom, 8)
+            }.padding(.horizontal, 14).padding(.bottom, 8).pocketSheetContent()
         }.pocketScreen().pocketNavigation(title: "提醒", subtitle: subject)
             .task {
                 now = Date(); custom = current != nil

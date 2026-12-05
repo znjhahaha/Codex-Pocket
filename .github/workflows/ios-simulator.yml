@@ -127,7 +127,7 @@ jobs:
       - name: Pocket layout, navigation and editor acceptance
         if: always() && steps.compile-ios.outcome == 'success'
         env:
-          POCKET_IOS_ONLY_TEST: PocketUITests/NativeChromeUITests,PocketUITests/ConversationLayoutUITests
+          POCKET_IOS_ONLY_TEST: PocketUITests/NativeChromeUITests,PocketUITests/ConversationLayoutUITests,PocketUITests/StashEditingUITests/testCardCenterTapOpensEditorAndHoldSelectsWithoutOpening,PocketUITests/StashEditingUITests/testTaskBoxTapAndHoldStayIndependentFromCardNavigation
           POCKET_IOS_TEST_TIME_LIMIT: '120'
           POCKET_XCTEST_PRODUCTS: ${{ github.workspace }}/.local/apple-derived/Build/Products
           POCKET_IOS_RESULT_BUNDLE: .local/apple-parity.xcresult
@@ -149,6 +149,7 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
       - name: Verify the same layout on the supported iOS 18 runtime
+        if: always() && steps.compile-ios.outcome == 'success'
         env:
           POCKET_IOS_ONLY_TEST: PocketUITests/NativeChromeUITests
           POCKET_IOS_TEST_TIME_LIMIT: '120'

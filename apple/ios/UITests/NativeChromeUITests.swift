@@ -144,6 +144,9 @@ final class NativeChromeUITests: XCTestCase {
         let option = app.buttons["conversation-model-option-fixture-model"]
         XCTAssertTrue(option.waitForExistence(timeout: 5))
         XCTAssertTrue(option.isSelected)
+        let panel = app.descendants(matching: .any).matching(identifier: "pocket-sheet-panel").firstMatch
+        XCTAssertTrue(panel.waitForExistence(timeout: 5))
+        XCTAssertEqual(panel.frame.width, min(360, app.frame.width - 16), accuracy: 1)
         capture("pocket-09-model-picker", app)
         option.tap()
         let done = app.buttons["完成"]
@@ -152,6 +155,8 @@ final class NativeChromeUITests: XCTestCase {
         app.buttons["添加与设置"].tap(); app.buttons["引用灵感"].tap()
         let note = app.staticTexts["周末去看展"].firstMatch
         XCTAssertTrue(note.waitForExistence(timeout: 5))
+        XCTAssertTrue(panel.waitForExistence(timeout: 5))
+        XCTAssertEqual(panel.frame.width, min(360, app.frame.width - 16), accuracy: 1)
         capture("pocket-10-note-picker", app)
         note.tap()
         XCTAssertTrue(composer.waitForExistence(timeout: 5))

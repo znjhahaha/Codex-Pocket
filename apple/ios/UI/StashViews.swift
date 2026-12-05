@@ -212,20 +212,31 @@ struct StashHomeView: View {
             }.opacity(note.done ? 0.55 : 1).frame(maxWidth: .infinity, alignment: .leading)
             if !selectedIDs.isEmpty || !StashText.onlyTasks(note.body) || (!note.done && note.tasks.allSatisfy(\.done)) {
                 Button { if !selectedIDs.isEmpty { toggleSelection(note.id) } else { var next = note; next.done.toggle(); model.run { try await model.saveNote(next) } } } label: {
-                    StashCheckmark(checked: selectedIDs.isEmpty ? note.done : selectedIDs.contains(note.id)).frame(width: 48, height: 48)
+                    StashCheckmark(checked: selectedIDs.isEmpty ? note.done : selectedIDs.contains(note.id), size: 22)
+                        .frame(width: 48, height: 48).contentShape(Rectangle())
                 }.buttonStyle(.plain).accessibilityLabel(note.done ? "标为未完成" : "标为已完成")
                     .accessibilityIdentifier("stash-done-\(note.id)").onLongPressGesture { toggleSelection(note.id) }
             } else { Spacer().frame(width: 10) }
         }.padding(.leading, 14).padding(.trailing, 4).padding(.vertical, 12)
             .background(selectedIDs.contains(note.id) ? PColor.accentSoft.opacity(0.5) : PColor.surface, in: RoundedRectangle(cornerRadius: PRadii.card))
+            .contentShape(RoundedRectangle(cornerRadius: PRadii.card))
+            // Like Android combinedClickable, a short tap and a hold are one
+            // recognizer. Stacked tap/long-press modifiers lost the card tap.
+            .gesture(LongPressGesture().exclusively(before: TapGesture()).onEnded { result in
+                switch result {
+                case .first: toggleSelection(note.id)
+                case .second: activate(note.id)
+                }
+            })
             .pocketMorphSource("stash:\(note.id)", radius: PRadii.card)
-            .padding(.horizontal, 6).padding(.vertical, 4).contentShape(Rectangle())
-            .onTapGesture { if selectedIDs.isEmpty { editing = note.id } else { toggleSelection(note.id) } }
-            .onLongPressGesture { toggleSelection(note.id) }
+            .padding(.horizontal, 6).padding(.vertical, 4)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("stash-row-\(note.id)")
+            .accessibilityAction { activate(note.id) }
+            .accessibilityAction(named: "选择") { toggleSelection(note.id) }
             .transition(.opacity)
     }
+    private func activate(_ id: Int) { if selectedIDs.isEmpty { editing = id } else { toggleSelection(id) } }
     private func toggleSelection(_ id: Int) { if !selectedIDs.insert(id).inserted { selectedIDs.remove(id) } }
     private func scheduleDelete(_ notes: [StashNote]) {
         deletion?.cancel(); removed += notes.filter { candidate in !removed.contains(where: { $0.id == candidate.id }) }
@@ -310,16 +321,31 @@ private struct StashTaskBox: View {
 
 private struct StashCheckmark: View {
     let checked: Bool
+    let size: CGFloat
     private var motion = PocketMotionPolicy()
-    init(checked: Bool) { self.checked = checked }
+    init(checked: Bool, size: CGFloat = 18) { self.checked = checked; self.size = size }
     var body: some View {
-        RoundedRectangle(cornerRadius: 5)
-            .fill(checked ? PColor.solid : .clear)
-            .overlay { RoundedRectangle(cornerRadius: 5).strokeBorder(checked ? PColor.solid : PColor.muted, lineWidth: 1.5) }
+        RoundedRectangle(cornerRadius: size * 7 / 22)
+            .fill(checked ? PColor.solid : PColor.sunken)
+            .overlay { RoundedRectangle(cornerRadius: size * 7 / 22).stroke(checked ? PColor.solid : PColor.faint, lineWidth: 1) }
             .overlay {
-                if checked { Image(pocket: "checkmark").resizable().scaledToFit().foregroundStyle(PColor.onSolid).padding(3) }
-            }.frame(width: 18, height: 18).accessibilityHidden(true)
+                StashCheckStroke().trim(to: checked ? 1 : 0)
+                    .stroke(PColor.onSolid, style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
+                    .animation(motion.animation(PocketMotion.state), value: checked)
+            }.frame(width: size, height: size).accessibilityHidden(true)
             .animation(motion.animation(PocketMotion.color), value: checked)
+    }
+}
+
+/// The PCheck path in PInputs.kt, scaled from its original 24-point coordinates.
+private struct StashCheckStroke: Shape {
+    func path(in rect: CGRect) -> Path {
+        let unit = rect.width / 24
+        return Path { path in
+            path.move(to: CGPoint(x: rect.minX + 6 * unit, y: rect.minY + 12.5 * unit))
+            path.addLine(to: CGPoint(x: rect.minX + 10.2 * unit, y: rect.minY + 16.5 * unit))
+            path.addLine(to: CGPoint(x: rect.minX + 18 * unit, y: rect.minY + 8 * unit))
+        }
     }
 }
 
@@ -591,7 +617,8 @@ struct StashEditorView: View {
                 }.scrollIndicators(.hidden)
                 Button { implementing = true } label: { PocketLabel("实施", icon: "PlayCircle") }
                     .buttonStyle(PocketButtonStyle()).disabled(bodyText.isEmpty && titleText.isEmpty).padding(.leading, 6).accessibilityIdentifier("stash-implement")
-            }.padding(.leading, 6).padding(.trailing, 12).padding(.top, 2).padding(.bottom, 8).background(PColor.background).accessibilityIdentifier("stash-tools")
+            }.padding(.leading, 6).padding(.trailing, 12).padding(.top, 2).padding(.bottom, 8).background(PColor.background)
+                .accessibilityElement(children: .contain).accessibilityIdentifier("stash-tools")
         }
         }.background(PColor.background)
     }

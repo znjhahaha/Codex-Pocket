@@ -92,6 +92,9 @@ import PocketCore
         let initialFont = try XCTUnwrap(view.textStorage.attribute(.font, at: 0, effectiveRange: nil) as? UIFont)
 
         view.traitOverrides.userInterfaceStyle = .dark
+        // UIKit batches trait overrides. Flush that update before asking the
+        // decorator to consume the view's effective environment.
+        view.updateTraitsIfNeeded()
         XCTAssertEqual(view.traitCollection.userInterfaceStyle, .dark)
         processing.reset(); coordinator.decorate(view)
         XCTAssertGreaterThan(processing.attributeChanges, 0)
@@ -102,6 +105,7 @@ import PocketCore
         XCTAssertEqual(processing.calls, 0)
 
         view.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge
+        view.updateTraitsIfNeeded()
         XCTAssertEqual(view.traitCollection.preferredContentSizeCategory, .accessibilityExtraExtraExtraLarge)
         processing.reset(); coordinator.decorate(view)
         XCTAssertGreaterThan(processing.attributeChanges, 0)
@@ -139,6 +143,7 @@ import PocketCore
         let view = UITextView(frame: CGRect(x: 0, y: 0, width: 320, height: 120))
         view.traitOverrides.userInterfaceStyle = .light
         view.traitOverrides.preferredContentSizeCategory = .large
+        view.updateTraitsIfNeeded()
         view.text = text
         return view
     }

@@ -50,14 +50,26 @@ final class ConversationLayoutUITests: XCTestCase {
         XCTAssertTrue(app.buttons["composer-add"].exists)
         XCTAssertTrue(app.buttons["composer-send"].exists)
         editor.typeText("Draft survives history")
+        attachComposerState(app, stage: "focused-before-history-drag")
         history.swipeDown()
-        XCTAssertTrue(preview.waitForExistence(timeout: 5))
+        let returnedToPreview = preview.waitForExistence(timeout: 5)
+        attachComposerState(app, stage: "after-history-drag")
+        XCTAssertTrue(returnedToPreview)
         XCTAssertFalse(editor.exists, "A history drag must remove the retained editor from AX again")
         let keyboardHidden = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: app.keyboards.firstMatch)
         XCTAssertEqual(XCTWaiter.wait(for: [keyboardHidden], timeout: 5), .completed, "Browsing history releases native keyboard focus")
         preview.tap()
         XCTAssertTrue(editor.waitForExistence(timeout: 5))
         XCTAssertEqual(editor.value as? String, "Draft survives history")
+    }
+
+    private func attachComposerState(_ app: XCUIApplication, stage: String) {
+        let composer = app.otherElements["composer-surface"]
+        let editor = app.textViews["conversation-composer"]
+        let attachment = XCTAttachment(string: "\(stage)\n\(composer.debugDescription)\n" +
+            (editor.exists ? editor.debugDescription : "native editor absent") +
+            "\n" + app.scrollViews["conversation-history"].debugDescription)
+        attachment.name = stage; attachment.lifetime = .keepAlways; add(attachment)
     }
 
     private func assertValue(_ value: String, on element: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {

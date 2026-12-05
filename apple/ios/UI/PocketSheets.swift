@@ -28,9 +28,11 @@ private struct PocketSheetSurface<Content: View>: View {
         content.environment(\.pocketSheetContext, context)
             .frame(maxWidth: 360, maxHeight: .infinity)
             .pocketGlass(in: RoundedRectangle(cornerRadius: 28), dense: true)
-            .clipShape(RoundedRectangle(cornerRadius: 28)).padding(8)
+            .clipShape(RoundedRectangle(cornerRadius: 28))
+            .accessibilityElement(children: .contain).accessibilityIdentifier("pocket-sheet-panel")
+            .padding(8)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-            .presentationBackground(.clear).presentationCornerRadius(0)
+            .presentationBackground { Color.clear }.presentationCornerRadius(0)
             .presentationDragIndicator(.hidden).presentationDetents([.height(height)])
     }
 }

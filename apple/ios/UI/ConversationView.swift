@@ -12,6 +12,7 @@ struct ConversationView: View {
     @State private var readingScope: String?
     @State private var userScrolling = false
     @State private var transcriptScrolling = false
+    @State private var scrollEvidence = ConversationScrollEvidence()
     @State private var menuOpen = false
     @State private var controls = false
     @State private var importing = false
@@ -82,6 +83,7 @@ struct ConversationView: View {
                 position.scrollTo(y: viewport.bottom)
             }
             .onScrollPhaseChange { _, phase, context in
+                scrollEvidence.observe(phase)
                 transcriptMotion.scrolling = phase != .idle
                 transcriptScrolling = phase == .interacting || phase == .decelerating || phase == .animating
                 if phase == .interacting, !model.timeline.items.isEmpty {
@@ -281,6 +283,7 @@ struct ConversationView: View {
     private var composer: some View {
         ConversationComposer(readingHistory: !follow, transcriptScrolling: transcriptScrolling,
                              interactionOpen: menuOpen || controls || importing || references || referenceCatalog != nil || permissions || rename || children || workspace,
+                             scrollEvidence: scrollEvidence.description,
                              onModels: { controls = true }, onAttach: { importing = true },
                              onNotes: { references = true }, onReferences: {
             do { referenceCatalog = try model.referenceContext() }
@@ -288,6 +291,22 @@ struct ConversationView: View {
         }, onPermissions: { permissions = true }, onWillSend: { transcriptMotion.arm(rows.map(\.id)) },
                              onTextFrame: { transcriptMotion.source = $0 })
     }
+}
+
+/// Records existing phase callbacks without publishing or scheduling a render.
+/// Only the UI-test fixture exposes it through the composer's accessibility value.
+private final class ConversationScrollEvidence {
+    #if DEBUG
+    private var phases: [String] = []
+    func observe(_ phase: ScrollPhase) {
+        phases.append(String(describing: phase))
+        if phases.count > 12 { phases.removeFirst() }
+    }
+    var description: String { "phases=" + phases.joined(separator: ",") }
+    #else
+    func observe(_ phase: ScrollPhase) { }
+    var description: String { "" }
+    #endif
 }
 
 struct InlineEditView: View {

@@ -9,6 +9,7 @@ struct ConversationComposer: View {
     let readingHistory: Bool
     let transcriptScrolling: Bool
     let interactionOpen: Bool
+    var scrollEvidence = ""
     let onModels: () -> Void
     let onAttach: () -> Void
     let onNotes: () -> Void
@@ -20,18 +21,28 @@ struct ConversationComposer: View {
     @State private var adding = false
     @State private var sent = 0
     private var motion = PocketMotionPolicy()
-    init(readingHistory: Bool, transcriptScrolling: Bool = false, interactionOpen: Bool = false,
+    init(readingHistory: Bool, transcriptScrolling: Bool = false, interactionOpen: Bool = false, scrollEvidence: String = "",
          onModels: @escaping () -> Void, onAttach: @escaping () -> Void,
          onNotes: @escaping () -> Void, onReferences: @escaping () -> Void, onPermissions: @escaping () -> Void,
          onWillSend: @escaping () -> Void = {}, onTextFrame: ((CGRect) -> Void)? = nil) {
         self.readingHistory = readingHistory; self.onModels = onModels; self.onAttach = onAttach
         self.transcriptScrolling = transcriptScrolling; self.interactionOpen = interactionOpen
+        self.scrollEvidence = scrollEvidence
         self.onNotes = onNotes; self.onReferences = onReferences; self.onPermissions = onPermissions
         self.onWillSend = onWillSend; self.onTextFrame = onTextFrame
     }
 
     private var interactionMenuOpen: Bool { adding || interactionOpen }
     private var compact: Bool { focus.compact(readingHistory: readingHistory, menuOpen: interactionMenuOpen) }
+    private var accessibilityState: String {
+        let layout = compact ? "紧凑" : "多行"
+        #if DEBUG
+        if model.testFixture {
+            return "\(layout) | \(focus.diagnosticDescription) reading=\(readingHistory) scrolling=\(transcriptScrolling) menu=\(interactionMenuOpen) | \(scrollEvidence)"
+        }
+        #endif
+        return layout
+    }
     private var running: Bool { model.timeline.activeTurn != nil }
     private var sendable: Bool { model.canSend && (!model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !model.attachmentInputs.isEmpty) && !model.busy.contains("send") }
 
@@ -49,7 +60,7 @@ struct ConversationComposer: View {
                 }.pocketGlass(in: RoundedRectangle(cornerRadius: 28), dense: true)
                     .accessibilityElement(children: .contain)
                     .accessibilityIdentifier("composer-surface")
-                    .accessibilityValue(compact ? "紧凑" : "多行")
+                    .accessibilityValue(accessibilityState)
                 if !compact {
                     HStack(spacing: 5) {
                         PocketGlyph(icon: "Lock", size: 12)

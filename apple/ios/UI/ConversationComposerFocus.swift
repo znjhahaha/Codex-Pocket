@@ -37,4 +37,10 @@ struct ConversationComposerFocus: Equatable {
     func compact(readingHistory: Bool, menuOpen: Bool) -> Bool {
         readingHistory && !focused && !restoringFocus && !keyboardVisible && !menuOpen
     }
+
+    #if DEBUG
+    var diagnosticDescription: String {
+        "focused=\(focused) restoring=\(restoringFocus) keyboard=\(keyboardVisible) wasKeyboard=\(keyboardWasVisible) gesture=\(historyGestureSeen) focusRequest=\(focusRequest) resignRequest=\(resignRequest)"
+    }
+    #endif
 }
