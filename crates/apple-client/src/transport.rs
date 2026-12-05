@@ -67,12 +67,42 @@ fn public_failure(error: tokio_tungstenite::tungstenite::Error) -> PocketWireErr
     use tokio_tungstenite::tungstenite::Error;
     transport(match error {
         Error::Tls(_) => "relay_tls",
+        Error::Io(ref error)
+            if error
+                .get_ref()
+                .is_some_and(|cause| cause.is::<rustls::Error>()) =>
+        {
+            "relay_tls"
+        }
         Error::Http(response) if matches!(response.status().as_u16(), 401 | 403) => {
             "relay_unauthorized"
         }
         Error::Http(_) => "relay_unavailable",
         _ => "disconnected",
     })
+}
+
+#[cfg(test)]
+mod public_error_tests {
+    use super::*;
+    use tokio_tungstenite::tungstenite::Error;
+
+    #[test]
+    fn rustls_handshake_error_wrapped_by_tokio_remains_a_tls_failure() {
+        let cause = rustls::Error::InvalidCertificate(rustls::CertificateError::UnknownIssuer);
+        let error = Error::Io(std::io::Error::new(std::io::ErrorKind::InvalidData, cause));
+        assert!(
+            matches!(public_failure(error), PocketWireError::Transport { code } if code == "relay_tls")
+        );
+    }
+
+    #[test]
+    fn connection_reset_does_not_claim_a_certificate_failure() {
+        let error = Error::Io(std::io::ErrorKind::ConnectionReset.into());
+        assert!(
+            matches!(public_failure(error), PocketWireError::Transport { code } if code == "disconnected")
+        );
+    }
 }
 
 #[derive(Debug)]

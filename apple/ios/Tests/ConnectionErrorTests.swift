@@ -33,8 +33,9 @@ final class ConnectionErrorTests: XCTestCase {
         let message = PocketModel.friendly(PocketWireError.Transport(code: "timeout"))
         XCTAssertTrue(message.contains("连接超时"))
     }
-    @MainActor func testComputerPinFailureKeepsIdentityCheckExplicit() {
+    @MainActor func testInterruptedHandshakeDoesNotBlamePairingCode() {
         let message = PocketModel.friendly(PocketWireError.Transport(code: "tls_handshake"))
-        XCTAssertTrue(message.contains("电脑身份"))
+        XCTAssertTrue(message.contains("加密连接"))
+        XCTAssertFalse(message.contains("配对码"))
     }
 }
