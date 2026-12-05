@@ -1,0 +1,57 @@
+name: iOS simulator package
+on:
+  push:
+    branches: ['codex/simulator-startup']
+  workflow_dispatch:
+    inputs:
+      source_run:
+        description: Apple run retaining simulator-products
+        required: true
+        default: '47080707998'
+      source_sha:
+        description: Exact source commit of the simulator app
+        required: true
+        default: e87d5b465bea01d1bb24d28ced5ba88168b3e9c4
+permissions:
+  contents: read
+  actions: read
+jobs:
+  package:
+    runs-on: macos-15
+    timeout-minutes: 15
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.2.app/Contents/Developer
+      SOURCE_RUN: ${{ inputs.source_run || '47080707998' }}
+      SOURCE_SHA: ${{ inputs.source_sha || 'e87d5b465bea01d1bb24d28ced5ba88168b3e9c4' }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {persist-credentials: false}
+      - name: Bind the app artifact to its source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: test "$(gh api "repos/$GH_REPO/actions/runs/$SOURCE_RUN" --jq .head_sha)" = "$SOURCE_SHA"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: simulator-products
+          run-id: ${{ env.SOURCE_RUN }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}
+      - name: Verify normal startup and package simulator app
+        env:
+          POCKET_SIMULATOR_PRODUCTS: ${{ runner.temp }}/Products
+          POCKET_SIMULATOR_OUT: ${{ runner.temp }}/simulator-package
+        run: |
+          tar -xzf "$RUNNER_TEMP/simulator-products.tar.gz" -C "$RUNNER_TEMP"
+          bash scripts/apple/package-simulator.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: ios-simulator-package
+          path: |
+            ${{ runner.temp }}/simulator-package/*.zip
+            ${{ runner.temp }}/simulator-package/*.log
+            ${{ runner.temp }}/simulator-package/*.png
+            ${{ runner.temp }}/simulator-package/*.plist
+          if-no-files-found: error
+          retention-days: 14
