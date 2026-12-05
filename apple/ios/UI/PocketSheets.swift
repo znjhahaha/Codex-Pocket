@@ -32,6 +32,7 @@ struct PocketDismiss: DynamicProperty {
 private struct PocketSheetSurface<Content: View>: View {
     let fraction: CGFloat
     let visible: Bool
+    let ready: Bool
     let close: () -> Void
     @ViewBuilder let content: Content
     @StateObject private var context = PocketSheetContext()
@@ -49,6 +50,7 @@ private struct PocketSheetSurface<Content: View>: View {
                     .pocketGlass(in: RoundedRectangle(cornerRadius: 28), dense: true)
                     .clipShape(RoundedRectangle(cornerRadius: 28))
                     .accessibilityElement(children: .contain).accessibilityIdentifier("pocket-sheet-panel")
+                    .accessibilityHidden(!ready).allowsHitTesting(ready)
                     .offset(y: (visible ? 0 : height + geometry.safeAreaInsets.bottom + 24) + context.drag)
                     .padding(8)
             }.frame(width: geometry.size.width, height: geometry.size.height)
@@ -80,21 +82,31 @@ private struct PocketSheetModifier<Sheet: View>: ViewModifier {
     @ViewBuilder let sheet: () -> Sheet
     @State private var mounted = false
     @State private var visible = false
+    @State private var ready = false
     private var motion = PocketMotionPolicy()
     init(isPresented: Binding<Bool>, fraction: CGFloat, onDismiss: (() -> Void)?, @ViewBuilder sheet: @escaping () -> Sheet) {
         _isPresented = isPresented; self.fraction = fraction; self.onDismiss = onDismiss; self.sheet = sheet
     }
     func body(content: Content) -> some View {
         content.fullScreenCover(isPresented: $mounted, onDismiss: {
-            visible = false; isPresented = false; onDismiss?()
+            visible = false; ready = false; isPresented = false; onDismiss?()
         }) {
-            PocketSheetSurface(fraction: fraction, visible: visible, close: { isPresented = false }, content: sheet)
-                .onAppear { withAnimation(motion.animation(PocketMotion.morph)) { visible = true } }
+            PocketSheetSurface(fraction: fraction, visible: visible, ready: ready, close: { isPresented = false }, content: sheet)
+                .onAppear {
+                    // iOS 18 otherwise caches offscreen AX coordinates from the
+                    // first frame of the entering native navigation content.
+                    withAnimation(motion.animation(PocketMotion.morph), completionCriteria: .removed) { visible = true } completion: {
+                        if isPresented { ready = true }
+                    }
+                }
         }.onChange(of: isPresented, initial: true) { _, presented in
             if presented {
                 var transaction = Transaction(); transaction.disablesAnimations = true
                 withTransaction(transaction) { mounted = true }
-            } else { withAnimation(motion.animation(PocketMotion.exit)) { visible = false } }
+            } else {
+                ready = false
+                withAnimation(motion.animation(PocketMotion.exit)) { visible = false }
+            }
         }.task(id: isPresented) {
             if !isPresented && mounted {
                 if motion.allowed { try? await Task.sleep(for: .milliseconds(140)) }
@@ -158,6 +170,7 @@ struct PocketSheetNavigationBar<Title: View, Trailing: View>: View {
     }
     var body: some View {
         bar.modifier(PocketSheetMeasurement(header: true))
+            .contentShape(Rectangle())
             .gesture(DragGesture().onChanged { value in
                 let distance = value.translation.height
                 context.drag = distance >= 0 ? distance : -120 * (1 - 1 / (abs(distance) / 120 + 1))
