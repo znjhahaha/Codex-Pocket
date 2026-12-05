@@ -24,6 +24,11 @@ private struct PocketDialogModifier<Fields: View>: ViewModifier {
     @State private var mounted = false
     @State private var visible = false
     private var motion = PocketMotionPolicy()
+    init(title: String, isPresented: Binding<Bool>, confirm: String, message: String?, destructive: Bool, enabled: Bool,
+         onConfirm: @escaping () -> Void, @ViewBuilder fields: @escaping () -> Fields) {
+        self.title = title; _isPresented = isPresented; self.confirm = confirm; self.message = message
+        self.destructive = destructive; self.enabled = enabled; self.onConfirm = onConfirm; self.fields = fields
+    }
     func body(content: Content) -> some View {
         content.overlay {
             if mounted {
@@ -38,7 +43,7 @@ private struct PocketDialogModifier<Fields: View>: ViewModifier {
                             HStack(spacing: 12) {
                                 Spacer(minLength: 0)
                                 Button("取消") { isPresented = false }.buttonStyle(PocketButtonStyle())
-                                Button(confirm) { isPresented = false; onConfirm() }
+                                Button(confirm) { onConfirm(); isPresented = false }
                                     .buttonStyle(PocketButtonStyle(kind: destructive ? .danger : .primary)).disabled(!enabled)
                             }
                         }.padding(20).frame(maxWidth: 360).pocketGlass(in: RoundedRectangle(cornerRadius: 24), dense: true)

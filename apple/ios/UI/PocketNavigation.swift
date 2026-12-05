@@ -26,7 +26,7 @@ struct PocketNavigationBar<Title: View, Trailing: View>: View {
 
     var body: some View {
         if insideSheet, let sheet {
-            PocketSheetNavigationBar(context: sheet, back: back, title: title, trailing: trailing)
+            PocketSheetNavigationBar(context: sheet, back: back) { title } trailing: { trailing }
         } else {
         HStack(spacing: 8) {
             if back {

@@ -66,6 +66,9 @@ private struct PocketMenuPanel: View {
     @State private var shown = false
     @State private var closing = false
     private var motion = PocketMotionPolicy()
+    init(anchor: CGRect, actions: [PocketMenuAction], close: @escaping (@escaping () -> Void) -> Void) {
+        self.anchor = anchor; self.actions = actions; self.close = close
+    }
     var body: some View {
         GeometryReader { geometry in
             let width = min(300.0, geometry.size.width - 24)
