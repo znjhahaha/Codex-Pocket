@@ -262,6 +262,22 @@ private struct StashQuickButtonStyle: ButtonStyle {
     }
 }
 
+/// StashEditor.kt uses bare PIconButtons inside its own top and bottom rows.
+private struct StashEditorIconButton: View {
+    let icon: String
+    let label: String
+    let action: () -> Void
+    @State private var taps = 0
+    @Environment(\.isEnabled) private var enabled
+    var body: some View {
+        Button { taps += 1; action() } label: {
+            PocketGlyph(icon: icon, size: 20, trigger: taps)
+                .foregroundStyle(enabled ? PColor.ink : PColor.muted.opacity(0.6))
+                .frame(width: 48, height: 48).accessibilityHidden(true)
+        }.buttonStyle(StashQuickButtonStyle(pressedScale: 0.92)).accessibilityLabel(label)
+    }
+}
+
 struct NoteReferencePicker: View {
     @EnvironmentObject private var model: PocketModel
     @Environment(\.dismiss) private var dismiss
@@ -394,6 +410,8 @@ private struct StashPictureThumbnail: View {
 struct StashEditorView: View {
     @EnvironmentObject private var model: PocketModel
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.pocketBackAction) private var backAction
+    private var dismiss = PocketDismiss()
     let noteID: Int
     @State private var bodyText = ""
     @State private var titleText = ""
@@ -426,7 +444,6 @@ struct StashEditorView: View {
     @State private var savingImages = false
     private var motion = PocketMotionPolicy()
     private var note: StashNote? { model.notes.first { $0.id == noteID } }
-    private var lines: [String] { bodyText.components(separatedBy: "\n") }
     private var tasks: [StashTask] { StashText.tasks(bodyText) }
     private var fields: [StashEditorField] { StashEditorText.fields(bodyText) }
     init(noteID: Int) { self.noteID = noteID }
@@ -466,10 +483,6 @@ struct StashEditorView: View {
                                 .frame(minHeight: field.id == fields.last?.id ? 180 : nil, alignment: .topLeading)
                         }
                     }
-                    if lines.last?.isEmpty != true, fields.last?.prefix != "\n" {
-                        Button("继续写…") { bodyText += "\n"; focusSelection(NSRange(location: bodyText.utf16.count, length: 0)) }
-                            .pocketText(PType.body).foregroundStyle(PColor.muted).frame(minHeight: 44)
-                    }
                 }
                 noteLinks
                 ForEach(note?.links ?? []) { link in
@@ -494,16 +507,25 @@ struct StashEditorView: View {
                 }
             }
             .pocketScreen().safeAreaInset(edge: .bottom, spacing: 0) { editorTools }
-            .pocketHeader {
-                HStack(spacing: 6) {
-                    Text("#\(noteID)")
-                    if let note { Text("·"); Text(StashPresentation.whenWritten(note.created, now: Date())) }
-                }.pocketText(PType.bodySmall).foregroundStyle(PColor.muted).lineLimit(1)
-                    .accessibilityElement(children: .ignore).accessibilityLabel(note?.title ?? "灵感")
-                    .accessibilityIdentifier("pocket-navigation-title")
-            } trailing: {
-                PocketActionMenu(title: "灵感工具", identifier: "stash-editor-menu", actions: menuActions, width: 240).frame(width: 48, height: 48)
-            }
+            .pocketHeader(back: false, horizontal: 8, top: 6, bottom: 6) {
+                HStack(spacing: 4) {
+                    StashEditorIconButton(icon: "ArrowBack", label: "返回灵感") {
+                        if let backAction { backAction() } else { dismiss() }
+                    }.accessibilityIdentifier("pocket-back")
+                    Text(editorAbout).pocketText(PType.bodySmall).foregroundStyle(PColor.muted).lineLimit(1)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .accessibilityElement(children: .ignore).accessibilityLabel(note?.title ?? "灵感")
+                        .accessibilityIdentifier("pocket-navigation-title")
+                    Button(action: toggleDone) {
+                        StashCheckmark(checked: note?.done == true, size: 22)
+                            .frame(width: 48, height: 48).contentShape(Rectangle())
+                    }.buttonStyle(StashQuickButtonStyle(pressedScale: 0.92))
+                        .accessibilityLabel(note?.done == true ? "标为未完成" : "标为已完成")
+                        .accessibilityValue(note?.done == true ? "已完成" : "未完成")
+                        .accessibilityIdentifier("stash-editor-done")
+                    PocketActionMenu(title: "灵感工具", identifier: "stash-editor-menu", actions: menuActions, width: 240).frame(width: 48, height: 48)
+                }
+            } trailing: { EmptyView() }
             .task {
                 ai.bind(model)
                 bodyText = note?.body ?? ""
@@ -604,8 +626,8 @@ struct StashEditorView: View {
                         StashAIMenuButton(ai: ai, model: model, note: noteID,
                             written: !bodyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                             selected: (linkSelection?.length ?? 0) > 0, run: requestAI, undo: undoAI)
-                        PocketIconButton(icon: "Checklist", label: "待办") { addTaskAtCaret() }.accessibilityIdentifier("stash-task")
-                        PocketIconButton(icon: "NotificationsNone", label: "提醒我") {
+                        StashEditorIconButton(icon: "Checklist", label: "待办") { addTaskAtCaret() }.accessibilityIdentifier("stash-task")
+                        StashEditorIconButton(icon: "NotificationsNone", label: "提醒我") {
                             let caret = linkSelection?.location ?? bodyText.utf16.count
                             remindLine = fields.first { $0.kind == .task && $0.contains(caret) }?.firstLine
                             remindDate = tasks.first { $0.line == remindLine }?.due ?? note?.remind ?? Date().addingTimeInterval(3600)
@@ -616,11 +638,30 @@ struct StashEditorView: View {
                     }
                 }.scrollIndicators(.hidden)
                 Button { implementing = true } label: { PocketLabel("实施", icon: "PlayCircle") }
-                    .buttonStyle(PocketButtonStyle()).disabled(bodyText.isEmpty && titleText.isEmpty).padding(.leading, 6).accessibilityIdentifier("stash-implement")
+                    .buttonStyle(PocketButtonStyle(primary: true)).disabled(bodyText.isEmpty && titleText.isEmpty).padding(.leading, 6).accessibilityIdentifier("stash-implement")
             }.padding(.leading, 6).padding(.trailing, 12).padding(.top, 2).padding(.bottom, 8).background(PColor.background)
                 .accessibilityElement(children: .contain).accessibilityIdentifier("stash-tools")
         }
         }.background(PColor.background)
+    }
+
+    private var editorAbout: String {
+        var words = ["#\(noteID)"]
+        if let note {
+            words.append(StashPresentation.whenWritten(note.created, now: Date()))
+            if note.status == "ready" { words.append("已成需求") }
+            if note.status == "doing" { words.append("实施中") }
+            if note.pinned { words.append("已置顶") }
+            if let remind = note.remind { words.append("提醒 " + StashReminderPresentation.label(remind, now: Date())) }
+        }
+        return words.filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+    private func toggleDone() {
+        let finished = note?.done != true
+        saveTask?.cancel()
+        model.run("stash-done") {
+            if var saved = try await persist() { saved.status = finished ? "done" : "collect"; try await model.saveNote(saved) }
+        }
     }
 
     private func requestAI(_ action: StashAIAction) {
@@ -792,7 +833,13 @@ struct StashEditorView: View {
     @discardableResult private func persist() async throws -> StashNote? {
         guard loadedEditor else { return nil }
         adoptAI()
-        guard var next = note else { return nil }; next.body = bodyText; next.explicitTitle = titleText; next.updated = Date(); if StashText.onlyTasks(bodyText) { next.done = StashText.tasks(bodyText).allSatisfy(\.done) }; try await model.saveNote(next)
+        guard var next = note else { return nil }
+        let bodyChanged = next.body != bodyText
+        next.body = bodyText; next.explicitTitle = titleText; next.updated = Date()
+        // Only an edit of the task lines settles their note automatically. A
+        // later flush must retain the completion chosen in the header.
+        if bodyChanged && StashText.onlyTasks(bodyText) { next.done = StashText.tasks(bodyText).allSatisfy(\.done) }
+        try await model.saveNote(next)
         return next
     }
     private func finishRecording() { audio.stopCapture(); saveRecordings() }

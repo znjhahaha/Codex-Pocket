@@ -37,6 +37,11 @@ final class StashEditingUITests: XCTestCase {
         expect(app.textViews["stash-editor-prose:0"], value: "周末去看展\n带上相机，记下喜欢的构图。\n#生活")
         XCTAssertTrue(app.buttons["stash-ai"].isHittable)
         XCTAssertTrue(app.buttons["stash-remind-open"].isHittable)
+        let completion = app.buttons["stash-editor-done"]
+        expect(completion, value: "未完成")
+        completion.tap(); expect(completion, value: "已完成")
+        completion.tap(); expect(completion, value: "未完成")
+        XCTAssertFalse(app.buttons["继续写…"].exists)
         app.buttons["pocket-back"].firstMatch.tap()
         XCTAssertTrue(card.waitForExistence(timeout: 5))
         card.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.8)

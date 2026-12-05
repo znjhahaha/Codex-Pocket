@@ -90,7 +90,7 @@ private struct StashAIMenuPanel: View {
             ZStack(alignment: .topLeading) {
                 Color.black.opacity(shown ? 0.18 : 0).ignoresSafeArea().contentShape(Rectangle()).onTapGesture { finish({}) }
                 ScrollView {
-                    VStack(spacing: 0) {
+                    VStack(alignment: .leading, spacing: 0) {
                         if modelMenu { modelRows } else { actionRows }
                     }.padding(6).onGeometryChange(for: CGFloat.self) { $0.size.height } action: { next in
                         height = next
