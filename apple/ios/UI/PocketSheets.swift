@@ -171,7 +171,7 @@ struct PocketSheetNavigationBar<Title: View, Trailing: View>: View {
     var body: some View {
         bar.modifier(PocketSheetMeasurement(header: true))
             .contentShape(Rectangle())
-            .gesture(DragGesture().onChanged { value in
+            .gesture(DragGesture(coordinateSpace: .global).onChanged { value in
                 let distance = value.translation.height
                 context.drag = distance >= 0 ? distance : -120 * (1 - 1 / (abs(distance) / 120 + 1))
             }.onEnded { value in
