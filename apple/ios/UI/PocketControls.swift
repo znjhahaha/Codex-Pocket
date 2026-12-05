@@ -125,7 +125,7 @@ struct PocketTextFieldStyle: TextFieldStyle {
 
     func _body(configuration: TextField<Self._Label>) -> some View {
         let active = focused ?? nativeFocused
-        configuration.pocketText(PType.body)
+        configuration.textFieldStyle(.plain).pocketText(PType.body)
             .foregroundStyle(enabled ? PColor.ink : PColor.inkMuted)
             .tint(PColor.accent)
             .padding(bare ? 0 : 15)

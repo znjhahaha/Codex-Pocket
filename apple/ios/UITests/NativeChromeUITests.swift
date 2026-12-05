@@ -28,6 +28,12 @@ final class NativeChromeUITests: XCTestCase {
         app.buttons["pocket-segment-2"].firstMatch.tap()
         XCTAssertTrue(app.staticTexts["外观"].firstMatch.waitForExistence(timeout: 5))
         capture("pocket-management-app", app)
+        let version = app.buttons.containing(.staticText, identifier: "版本信息").firstMatch
+        for _ in 0..<8 { if version.isHittable { break }; app.swipeUp() }
+        XCTAssertTrue(version.isHittable); version.tap()
+        XCTAssertTrue(app.buttons["知道了"].waitForExistence(timeout: 5))
+        capture("pocket-version-information", app)
+        app.buttons["知道了"].tap()
     }
     func testConversationRetainsNativeSwipeBack() {
         let app = XCUIApplication()
@@ -43,6 +49,26 @@ final class NativeChromeUITests: XCTestCase {
         let home = app.buttons["home-tab-chats"]
         XCTAssertTrue(home.waitForExistence(timeout: 5))
         XCTAssertTrue(home.isHittable)
+    }
+
+    func testUsageKeepsReadStatisticsWhenTheConnectionDrops() {
+        let app = launch("light")
+        XCTAssertTrue(app.buttons["home-tab-devices"].waitForExistence(timeout: 10))
+        app.buttons["home-tab-devices"].tap()
+        app.buttons["pocket-segment-1"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["未提供费用"].waitForExistence(timeout: 5))
+        app.buttons["pocket-segment-0"].firstMatch.tap()
+        let reconnect = app.buttons.containing(.staticText, identifier: "重新连接").firstMatch
+        for _ in 0..<5 { if reconnect.isHittable { break }; app.swipeUp() }
+        XCTAssertTrue(reconnect.isHittable); reconnect.tap()
+        app.buttons["pocket-segment-1"].firstMatch.tap()
+        let refresh = app.buttons["刷新用量"]
+        let disconnected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == false"), object: refresh)
+        XCTAssertEqual(XCTWaiter.wait(for: [disconnected], timeout: 5), .completed)
+        XCTAssertTrue(app.staticTexts["未提供费用"].exists)
+        XCTAssertTrue(app.otherElements["usage-metrics"].exists)
+        XCTAssertFalse(app.staticTexts["电脑暂时离线"].exists)
+        capture("pocket-usage-retained-offline", app)
     }
 
     func testNativeTabsKeepTheirDestinations() {
@@ -111,7 +137,7 @@ final class NativeChromeUITests: XCTestCase {
         let composer = app.textViews["conversation-composer"]
         XCTAssertTrue(composer.waitForExistence(timeout: 10))
         app.buttons["conversation-menu"].tap()
-        let modelAction = app.buttons["模型与思考"]
+        let modelAction = app.otherElements["pocket-menu-panel"].buttons["模型与思考"]
         XCTAssertTrue(modelAction.waitForExistence(timeout: 5)); modelAction.tap()
         let picker = app.buttons["conversation-model-picker"]
         XCTAssertTrue(picker.waitForExistence(timeout: 5)); picker.tap()
@@ -130,6 +156,48 @@ final class NativeChromeUITests: XCTestCase {
         note.tap()
         XCTAssertTrue(composer.waitForExistence(timeout: 5))
         XCTAssertEqual(composer.value as? String, "[Stash #2]")
+    }
+
+    func testStashEditorKeepsItsAnchoredAIAndModelMenus() {
+        let app = launch("light")
+        XCTAssertTrue(app.buttons["home-tab-stash"].waitForExistence(timeout: 10))
+        app.buttons["home-tab-stash"].tap()
+        let welcome = app.buttons["stash-welcome-dismiss"]
+        if welcome.exists {
+            let widget = app.buttons["stash-add-widget"]
+            XCTAssertTrue(widget.isHittable); widget.tap()
+            XCTAssertTrue(app.otherElements["stash-home-screen-help"].waitForExistence(timeout: 5))
+            capture("pocket-stash-widget-instructions", app)
+            app.buttons["知道了"].firstMatch.tap()
+            app.buttons["stash-add-control"].tap()
+            XCTAssertTrue(app.otherElements["stash-control-center-help"].waitForExistence(timeout: 5))
+            capture("pocket-stash-control-instructions", app)
+            app.buttons["知道了"].firstMatch.tap()
+            welcome.tap()
+        }
+        let note = app.staticTexts["周末去看展"].firstMatch
+        XCTAssertTrue(note.waitForExistence(timeout: 5)); note.tap()
+        let ai = app.buttons["stash-ai"]
+        XCTAssertTrue(ai.waitForExistence(timeout: 5))
+        capture("pocket-stash-editor", app)
+        let anchor = ai.frame
+        ai.tap()
+        let models = app.buttons["stash-ai-model"]
+        XCTAssertTrue(models.waitForExistence(timeout: 5))
+        XCTAssertLessThanOrEqual(models.frame.maxY, anchor.minY)
+        capture("pocket-stash-ai-menu", app)
+        models.tap()
+        let defaultModel = app.buttons["stash-ai-model:default"]
+        XCTAssertTrue(defaultModel.waitForExistence(timeout: 5))
+        XCTAssertLessThanOrEqual(defaultModel.frame.maxY, anchor.minY)
+        capture("pocket-stash-ai-model-menu", app)
+        defaultModel.tap()
+        XCTAssertTrue(ai.waitForExistence(timeout: 5)); XCTAssertTrue(ai.isHittable)
+        app.buttons["stash-remind-open"].tap()
+        XCTAssertTrue(app.buttons["stash-remind-custom"].waitForExistence(timeout: 5))
+        capture("pocket-stash-reminder-sheet", app)
+        app.buttons["pocket-back"].firstMatch.tap()
+        XCTAssertTrue(ai.isHittable)
     }
 
     private func launch(_ appearance: String) -> XCUIApplication {

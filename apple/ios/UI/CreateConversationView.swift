@@ -11,6 +11,7 @@ struct CreateConversationView: View {
     @State private var project: String?
     @State private var projects: [JSON] = []
     @State private var mode = "desktop"
+    @State private var choseRuntime = false
     @State private var register = false
     @State private var directoryKind = 0
     @State private var advanced = false
@@ -102,12 +103,12 @@ struct CreateConversationView: View {
                 if advanced {
                     divider
                     ForEach(available) { item in
-                        Button { runtime = item.id } label: { PRow(title: item.label, subtitle: item.raw["version"].optionalString, icon: runtime == item.id ? "CheckCircle" : "RadioButtonUnchecked", chevron: false) }
+                        Button { choseRuntime = true; runtime = item.id; mode = item.source } label: { PRow(title: item.label, subtitle: item.raw["version"].optionalString, icon: runtime == item.id ? "CheckCircle" : "RadioButtonUnchecked", chevron: false) }
                     }
                     if available.isEmpty {
                         HStack(spacing: 8) {
-                            if !model.capabilities.contains("runtime.desktop.unavailable") { Button("跟随桌面") { mode = "desktop" }.buttonStyle(PocketButtonStyle(primary: mode == "desktop")) }
-                            Button("独立 CLI") { mode = "cli" }.buttonStyle(PocketButtonStyle(primary: mode == "cli"))
+                            if !model.capabilities.contains("runtime.desktop.unavailable") { Button("跟随桌面") { choseRuntime = true; mode = "desktop" }.buttonStyle(PocketButtonStyle(primary: mode == "desktop")) }
+                            Button("独立 CLI") { choseRuntime = true; mode = "cli" }.buttonStyle(PocketButtonStyle(primary: mode == "cli"))
                         }.padding(6)
                         Button("启动运行端") { prepareRuntime() }.buttonStyle(PocketButtonStyle()).padding(12).disabled(!model.capabilities.contains("runtime/ensure"))
                     }
@@ -128,7 +129,16 @@ struct CreateConversationView: View {
             .pocketNavigation(title: "新建对话")
             .navigationDestination(isPresented: $pickingProject) { projectPicker }
             .animation(motion.animation(PocketMotion.unfold), value: directoryKind)
-            .task { runtime = available.first?.id ?? ""; mode = target?.source ?? (model.capabilities.contains("runtime.desktop.unavailable") ? "cli" : "desktop") }
+            .task(id: model.computer?.id) {
+                let computer = model.computer?.id
+                mode = SessionMode.initial(preferred: .desktop, capabilities: model.capabilities, runtimes: model.runtimes).rawValue
+                runtime = available.first(where: { $0.source == mode })?.id ?? ""
+                do {
+                    let initial = try await model.initialCreationSessionMode()
+                    guard !Task.isCancelled, model.computer?.id == computer, !choseRuntime else { return }
+                    mode = initial.rawValue; runtime = available.first(where: { $0.source == mode })?.id ?? ""
+                } catch is CancellationError {} catch PocketError.staleConnection {} catch { model.error = PocketModel.friendly(error) }
+            }
             .task(id: runtime) {
                 projects = []; project = nil; register = false
                 let requested = runtime
@@ -194,6 +204,7 @@ struct CreateConversationView: View {
     }
     private func create() {
         guard let target else { return }
+        choseRuntime = true
         let directory = path, selectedProject = makeDirectory ? nil : project
         let priorChats = Set(model.chats.map(\.id)), computer = model.computer?.id
         model.run("create-chat") {

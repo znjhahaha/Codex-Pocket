@@ -100,6 +100,7 @@ jobs:
             .local/p2p
           key: ${{ steps.native-cache.outputs.cache-primary-key }}
       - name: Compile iOS app and interface tests
+        id: compile-ios
         run: bash scripts/apple/test-ios.sh compile-tests
       - name: Run iOS connection error and system TLS tests
         env:
@@ -124,6 +125,7 @@ jobs:
           PY
           bash scripts/apple/test-ios.sh run-tests
       - name: Pocket layout, navigation and editor acceptance
+        if: always() && steps.compile-ios.outcome == 'success'
         env:
           POCKET_IOS_ONLY_TEST: PocketUITests/NativeChromeUITests,PocketUITests/ConversationLayoutUITests
           POCKET_IOS_TEST_TIME_LIMIT: '120'
@@ -138,6 +140,14 @@ jobs:
             xcrun xcresulttool get test-results summary --path .local/apple-parity.xcresult > .local/apple-parity-screenshots/summary.json
             xcrun xcresulttool export attachments --path .local/apple-parity.xcresult --output-path .local/apple-parity-screenshots
           fi
+      - name: Retain iOS 26 screenshots before compatibility tests
+        if: always() && steps.compile-ios.outcome == 'success'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ios-26-layout-evidence
+          path: .local/apple-parity-screenshots/
+          if-no-files-found: warn
+          retention-days: 14
       - name: Verify the same layout on the supported iOS 18 runtime
         env:
           POCKET_IOS_ONLY_TEST: PocketUITests/NativeChromeUITests

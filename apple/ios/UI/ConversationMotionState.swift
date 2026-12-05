@@ -37,6 +37,12 @@ struct ConversationViewport: Equatable {
     var viewport: CGFloat
     var bottomInset: CGFloat
     var bottom: CGFloat { max(0, height + bottomInset - viewport) }
+    func needsFollow(after previous: Self) -> Bool {
+        // A scroll-offset notification is the result of scrolling, not another
+        // request to scroll. Follow only when the measured content/viewport changes.
+        (height != previous.height || viewport != previous.viewport || bottomInset != previous.bottomInset) &&
+            abs(offset - bottom) > 1
+    }
 }
 
 struct ConversationSettleGate {

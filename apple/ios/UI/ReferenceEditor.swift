@@ -15,6 +15,8 @@ struct ReferenceEditor: UIViewRepresentable {
     var focusRequest = 0
     var editable = true
     var onTextFrame: ((CGRect) -> Void)? = nil
+    var exposedToAccessibility = true
+    var accessibilityID: String? = nil
     func makeUIView(context: Context) -> UITextView {
         let view = PocketComposerTextView(frame: .zero, textContainer: nil); view.delegate = context.coordinator
         view.backgroundColor = .clear; view.font = PFont.uiBody; view.textColor = UIColor(PColor.ink); view.tintColor = UIColor(PColor.accent)
@@ -33,6 +35,9 @@ struct ReferenceEditor: UIViewRepresentable {
         (view as? PocketComposerTextView)?.onTextFrame = onTextFrame
         view.isEditable = editable
         view.isSelectable = editable
+        view.isAccessibilityElement = exposedToAccessibility
+        view.accessibilityElementsHidden = !exposedToAccessibility
+        if let accessibilityID { view.accessibilityIdentifier = accessibilityID }
         if focusRequest != context.coordinator.focusRequest {
             context.coordinator.focusRequest = focusRequest
             if focusRequest > 0, editable { view.becomeFirstResponder() }
@@ -110,7 +115,7 @@ struct ReferenceEditor: UIViewRepresentable {
 private final class PocketComposerTextView: UITextView {
     private let hint = UILabel()
     var onTextFrame: ((CGRect) -> Void)?
-    var placeholder = "" { didSet { refreshPlaceholder() } }
+    var placeholder = "" { didSet { if placeholder != oldValue { refreshPlaceholder() } } }
     override init(frame: CGRect, textContainer: NSTextContainer?) {
         super.init(frame: frame, textContainer: textContainer)
         hint.isUserInteractionEnabled = false; hint.isAccessibilityElement = false

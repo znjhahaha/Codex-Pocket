@@ -71,11 +71,12 @@ struct ConversationView: View {
             .onScrollGeometryChange(for: ConversationViewport.self) { geometry in
                 ConversationViewport(height: geometry.contentSize.height, offset: geometry.contentOffset.y,
                                      viewport: geometry.containerSize.height, bottomInset: geometry.contentInsets.bottom)
-            } action: { _, viewport in
+            } action: { previous, viewport in
                 transcriptMotion.viewport = viewport
                 // A streamed paragraph can grow the same lazy row by more than a screen.
                 // Follow its measured layout, including changes in the composer's height.
-                guard follow, !userScrolling, let scope = readingScope, scope == model.selected?.id else { return }
+                guard follow, !userScrolling, viewport.needsFollow(after: previous),
+                      let scope = readingScope, scope == model.selected?.id else { return }
                 position.scrollTo(y: viewport.bottom)
             }
             .onScrollPhaseChange { _, phase, context in

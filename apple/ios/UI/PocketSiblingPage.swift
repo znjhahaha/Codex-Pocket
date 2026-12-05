@@ -17,6 +17,7 @@ struct PocketSiblingPage<Content: View>: View {
         Group {
             if visited || selected == index {
                 content().opacity(alpha).offset(x: shift)
+                    .accessibilityElement(children: .contain)
                     .allowsHitTesting(selected == index).accessibilityHidden(selected != index)
                     .zIndex(selected == index ? 1 : 0)
             }

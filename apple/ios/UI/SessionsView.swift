@@ -107,10 +107,12 @@ struct SessionsView: View {
                     }.foregroundStyle(PColor.muted).padding(.horizontal, 20).padding(.vertical, 8)
                 }
                 if shown.isEmpty && !directoryLoading { emptyDirectory }
-                ForEach(groups) { group in
-                    groupHeader(group)
-                    if !collapsed.contains(group.id) {
-                        ForEach(group.chats) { chat in chatRow(chat) }
+                // Each lazy identity owns exactly one interactive row. A header
+                // and its nested chat buttons must not share a lazy item's frame.
+                ForEach(SessionsPresentation.directoryRows(groups, collapsed: collapsed)) { row in
+                    switch row {
+                    case .group(let group): groupHeader(group)
+                    case .chat(let chat): chatRow(chat)
                     }
                 }
                 if !model.nextChats.isNull, model.online {
@@ -191,6 +193,7 @@ struct SessionsView: View {
                 Spacer(minLength: 0)
                 PocketGlyph(icon: "ChevronRight", size: 14).rotationEffect(.degrees(expanded ? 90 : 0))
             }.foregroundStyle(PColor.muted).padding(.horizontal, 12).padding(.top, 6).frame(minHeight: 44)
+                .contentShape(Rectangle())
         }.buttonStyle(PocketRowButtonStyle()).padding(.horizontal, 10)
             .accessibilityAddTraits(.isHeader).accessibilityValue(expanded ? "已展开，\(group.chats.count) 个会话" : "已收起，\(group.chats.count) 个会话")
             .accessibilityIdentifier("home-group-" + group.id)
@@ -217,7 +220,8 @@ struct SessionsView: View {
                 if !line.isEmpty { Text(line).font(PFont.body).foregroundStyle(status == "failed" ? PColor.danger : PColor.muted).lineLimit(1) }
             }.padding(.horizontal, 12).padding(.vertical, 10).frame(maxWidth: .infinity, minHeight: 64, alignment: .leading)
                 .contentShape(RoundedRectangle(cornerRadius: 16))
-        }.buttonStyle(PocketRowButtonStyle()).pocketMorphSource("chat:" + chat.id, radius: 16).padding(.horizontal, 10)
+        }.buttonStyle(PocketRowButtonStyle()).pocketMorphSource("chat:" + chat.id, radius: 16)
+            .contentShape(RoundedRectangle(cornerRadius: 16)).padding(.horizontal, 10)
             .accessibilityIdentifier("home-chat-" + chat.id)
             .onLongPressGesture { actionChat = chat }
             .accessibilityAction(named: "聊天操作") { actionChat = chat }

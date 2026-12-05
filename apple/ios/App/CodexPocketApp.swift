@@ -13,7 +13,9 @@ struct CodexPocketApp: App {
                 .pocketAccessibilityFixture()
                 .preferredColorScheme(appearance == "light" ? .light : appearance == "dark" ? .dark : nil)
                 .task { delegate.model = model; await model.initialize(); delegate.flushPending() }
-                .onChange(of: model.initialized) { _, ready in if ready { delegate.flushPending() } }
+                .onChange(of: model.initialized) { _, ready in
+                    if ready { delegate.flushPending(); StashAIController.shared.bind(model) }
+                }
                 .onChange(of: scenePhase) { _, phase in Task { await model.setForeground(phase == .active) } }
                 .onOpenURL { url in model.run("deep-link") { try await model.route(url) } }
                 .onReceive(NotificationCenter.default.publisher(for: .pocketIntentDestination)) { _ in model.consumeIntentDestination() }
@@ -33,10 +35,10 @@ struct PocketRoot: View {
             } else {
                 NavigationStack {
                 ZStack {
-                    PocketSiblingPage(index: 0, selected: homeSelection) { SessionsView().safeAreaInset(edge: .bottom, spacing: 0) { homeDock } }
-                    PocketSiblingPage(index: 1, selected: homeSelection) { StashHomeView().safeAreaInset(edge: .bottom, spacing: 0) { homeDock } }
-                    PocketSiblingPage(index: 3, selected: homeSelection) { SettingsView().safeAreaInset(edge: .bottom, spacing: 0) { homeDock } }
-                }
+                    PocketSiblingPage(index: 0, selected: homeSelection) { SessionsView() }
+                    PocketSiblingPage(index: 1, selected: homeSelection) { StashHomeView() }
+                    PocketSiblingPage(index: 3, selected: homeSelection) { SettingsView() }
+                }.safeAreaInset(edge: .bottom, spacing: 0) { homeDock }
                     .navigationDestination(isPresented: Binding(get: { model.tab == 2 }, set: { if !$0 { model.tab = previousHomeTab } })) {
                         AssistantView().pocketScreen()
                     }

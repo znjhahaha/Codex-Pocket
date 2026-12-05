@@ -7,9 +7,15 @@ final class ConversationLayoutUITests: XCTestCase {
         XCTAssertTrue(chat.waitForExistence(timeout: 10))
         let group = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "home-group-", "Pocket")).firstMatch
         XCTAssertTrue(group.exists)
+        let groupID = group.identifier
+        let fixedGroup = app.buttons[groupID]
         group.tap()
-        XCTAssertFalse(chat.isHittable)
-        group.tap()
+        XCTAssertTrue(fixedGroup.waitForExistence(timeout: 5), "Folding keeps the group header on the home page")
+        assertValue("已收起，1 个会话", on: fixedGroup)
+        XCTAssertFalse(app.scrollViews["conversation-history"].exists, "A group tap must never open a chat")
+        XCTAssertFalse(chat.exists, "Collapsed rows leave the accessible directory")
+        fixedGroup.tap()
+        assertValue("已展开，1 个会话", on: fixedGroup)
         XCTAssertTrue(chat.waitForExistence(timeout: 5))
         XCTAssertTrue(chat.isHittable)
     }
@@ -34,9 +40,15 @@ final class ConversationLayoutUITests: XCTestCase {
         XCTAssertTrue(chat.waitForExistence(timeout: 10)); chat.tap()
         XCTAssertTrue(history.waitForExistence(timeout: 5))
         let preview = app.buttons["composer-history-preview"]
-        XCTAssertTrue(preview.waitForExistence(timeout: 5)); preview.tap()
+        XCTAssertTrue(preview.waitForExistence(timeout: 5))
+        XCTAssertEqual(app.buttons.matching(identifier: "composer-history-preview").count, 1)
+        XCTAssertFalse(app.textViews["conversation-composer"].exists, "The retained hidden editor must leave the accessibility tree")
+        preview.tap()
         let editor = app.textViews["conversation-composer"]
         XCTAssertTrue(editor.waitForExistence(timeout: 5))
+        XCTAssertEqual(app.textViews.matching(identifier: "conversation-composer").count, 1)
+        XCTAssertTrue(app.buttons["composer-add"].exists)
+        XCTAssertTrue(app.buttons["composer-send"].exists)
         editor.typeText("Draft survives history")
         history.swipeDown()
         XCTAssertTrue(preview.waitForExistence(timeout: 5)); preview.tap()
@@ -44,6 +56,10 @@ final class ConversationLayoutUITests: XCTestCase {
         XCTAssertEqual(editor.value as? String, "Draft survives history")
     }
 
+    private func assertValue(_ value: String, on element: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+        let expected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", value), object: element)
+        XCTAssertEqual(XCTWaiter.wait(for: [expected], timeout: 5), .completed, file: file, line: line)
+    }
     private func launch(_ fixture: String) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["--ui-testing", "--ui-fixture", fixture, "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]

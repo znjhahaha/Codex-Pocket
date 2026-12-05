@@ -54,6 +54,7 @@ struct PocketActionMenu: UIViewRepresentable {
                 host?.dismiss(animated: false, completion: action)
             }
             host.view.backgroundColor = .clear; host.modalPresentationStyle = .overFullScreen
+            host.view.accessibilityViewIsModal = true
             presented = host; controller.present(host, animated: false)
             onPresented(true)
         }
@@ -107,6 +108,7 @@ private struct PocketMenuPanel: View {
                     .buttonStyle(PocketRowButtonStyle()).foregroundStyle(PColor.ink).font(PFont.body)
                     .scaleEffect(x: shown || !motion.allowed ? 1 : max(0.34, anchor.width / width), y: shown || !motion.allowed ? 1 : max(0.2, anchor.height / height), anchor: below ? (alignStart ? .topLeading : .topTrailing) : (alignStart ? .bottomLeading : .bottomTrailing))
                     .opacity(shown || !motion.allowed ? 1 : 0).offset(x: left, y: top)
+                    .accessibilityElement(children: .contain).accessibilityIdentifier("pocket-menu-panel")
                     .accessibilityAddTraits(.isModal)
             }.onAppear { withAnimation(motion.animation(PocketMotion.morph)) { shown = true } }
         }.ignoresSafeArea().interactiveDismissDisabled()

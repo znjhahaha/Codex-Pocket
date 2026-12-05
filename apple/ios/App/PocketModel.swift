@@ -308,6 +308,7 @@ final class PocketModel: ObservableObject {
         case "codex/event": try await consumeEvent(notification["params"])
         case "assistant/stream": if assistant.stream(notification["params"]) { try await loadAssistant() }
         case "assistant/changed": try await loadAssistant()
+        case "session/preferences/changed": publishSessionPreferencesChanged()
         case "pocket/resync": try await synchronize(); if selected != nil { try await loadHistory() }
         case "runtimes/changed": runtimes = notification["params"]["data"].array.map(Runtime.init); access = [:]; try await loadChats()
         case "thread/access/changed": access = [:]; if selected != nil { try await refreshAccess() }

@@ -2,6 +2,17 @@ import XCTest
 @testable import CodexPocket
 
 final class ConversationMotionTests: XCTestCase {
+    func testFollowRespondsToGrowingContentAndKeyboardButNeverItsOwnScrollOffset() {
+        let before = ConversationViewport(height: 1200, offset: 600, viewport: 700, bottomInset: 100)
+        var moved = before; moved.offset = 500
+        XCTAssertFalse(moved.needsFollow(after: before))
+        var streamed = before; streamed.height += 200
+        XCTAssertTrue(streamed.needsFollow(after: before))
+        var keyboard = before; keyboard.bottomInset += 250
+        XCTAssertTrue(keyboard.needsFollow(after: before))
+        var landed = streamed; landed.offset = landed.bottom
+        XCTAssertFalse(landed.needsFollow(after: before))
+    }
     func testOneArmingOnlyCarriesTheFirstNewEligibleUserRow() {
         var state = ConversationArrivalLedger()
         let source = CGRect(x: 50, y: 600, width: 240, height: 48)

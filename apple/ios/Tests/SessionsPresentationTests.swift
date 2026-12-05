@@ -3,6 +3,16 @@ import PocketCore
 @testable import CodexPocket
 
 final class SessionsPresentationTests: XCTestCase {
+    func testFoldingKeepsTheSameHeaderAndEachLazyIdentityOwnsExactlyOneRow() {
+        let first = chat("a", path: "/Pocket", updated: 20), second = chat("b", path: "/Notes", updated: 10)
+        let groups = SessionsPresentation.groups([first, second], project: nil, search: "", archived: false, pinned: [], pending: [])
+        let expanded = SessionsPresentation.directoryRows(groups, collapsed: [])
+        XCTAssertEqual(expanded.map(\.id), ["group:" + groups[0].id, "chat:" + first.id, "group:" + groups[1].id, "chat:" + second.id])
+        XCTAssertEqual(Set(expanded.map(\.id)).count, 4)
+        let folded = SessionsPresentation.directoryRows(groups, collapsed: [groups[0].id])
+        XCTAssertEqual(folded.map(\.id), ["group:" + groups[0].id, "group:" + groups[1].id, "chat:" + second.id])
+        XCTAssertEqual(SessionsPresentation.directoryRows(groups, collapsed: []).map(\.id), expanded.map(\.id))
+    }
     func testDirectoryGroupsUseExactHostPathAndKeepNewestFirst() {
         let older = chat("older", path: "D:\\work", updated: 1_700_000_000)
         let newer = chat("newer", path: "D:\\work", updated: 1_700_000_100_000)

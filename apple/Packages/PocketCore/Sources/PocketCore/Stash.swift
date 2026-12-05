@@ -16,13 +16,15 @@ public struct StashAttachment: Identifiable, Hashable, Sendable {
 }
 public struct StashNote: Codable, Hashable, Identifiable, Sendable {
     public var id: Int
-    public var body: String
+    public var body: String { didSet { if body != oldValue { textRevision = UUID().uuidString } } }
     public var created: Date
     public var updated: Date
     public var pinned = false
     public var done = false
     public var remind: Date?
-    public var explicitTitle: String?
+    public var explicitTitle: String? { didSet { if (explicitTitle ?? "") != (oldValue ?? "") { textRevision = UUID().uuidString } } }
+    /// Optional for notes saved before AI support. Metadata-only edits keep this token.
+    public var textRevision: String?
     public var project: String?
     public var progress: String?
     public var links: [StashConversationLink]?

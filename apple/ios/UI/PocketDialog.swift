@@ -1,14 +1,14 @@
 import SwiftUI
 
 extension View {
-    func pocketDialog<Fields: View>(_ title: String, isPresented: Binding<Bool>, confirm: String, message: String? = nil,
+    func pocketDialog<Fields: View>(_ title: String, isPresented: Binding<Bool>, confirm: String, message: String? = nil, dismissLabel: String? = "取消",
         destructive: Bool = false, enabled: Bool = true, onConfirm: @escaping () -> Void, @ViewBuilder fields: @escaping () -> Fields) -> some View {
         modifier(PocketDialogModifier(title: title, isPresented: isPresented, confirm: confirm, message: message,
-            destructive: destructive, enabled: enabled, onConfirm: onConfirm, fields: fields))
+            dismissLabel: dismissLabel, destructive: destructive, enabled: enabled, onConfirm: onConfirm, fields: fields))
     }
-    func pocketDialog(_ title: String, isPresented: Binding<Bool>, confirm: String, message: String? = nil,
+    func pocketDialog(_ title: String, isPresented: Binding<Bool>, confirm: String, message: String? = nil, dismissLabel: String? = "取消",
         destructive: Bool = false, enabled: Bool = true, onConfirm: @escaping () -> Void) -> some View {
-        pocketDialog(title, isPresented: isPresented, confirm: confirm, message: message, destructive: destructive, enabled: enabled, onConfirm: onConfirm) { EmptyView() }
+        pocketDialog(title, isPresented: isPresented, confirm: confirm, message: message, dismissLabel: dismissLabel, destructive: destructive, enabled: enabled, onConfirm: onConfirm) { EmptyView() }
     }
 }
 
@@ -17,6 +17,7 @@ private struct PocketDialogModifier<Fields: View>: ViewModifier {
     @Binding var isPresented: Bool
     let confirm: String
     let message: String?
+    let dismissLabel: String?
     let destructive: Bool
     let enabled: Bool
     let onConfirm: () -> Void
@@ -25,10 +26,11 @@ private struct PocketDialogModifier<Fields: View>: ViewModifier {
     @State private var visible = false
     @State private var contentHeight: CGFloat = 0
     private var motion = PocketMotionPolicy()
-    init(title: String, isPresented: Binding<Bool>, confirm: String, message: String?, destructive: Bool, enabled: Bool,
+    init(title: String, isPresented: Binding<Bool>, confirm: String, message: String?, dismissLabel: String?, destructive: Bool, enabled: Bool,
          onConfirm: @escaping () -> Void, @ViewBuilder fields: @escaping () -> Fields) {
         self.title = title; _isPresented = isPresented; self.confirm = confirm; self.message = message
         self.destructive = destructive; self.enabled = enabled; self.onConfirm = onConfirm; self.fields = fields
+        self.dismissLabel = dismissLabel
     }
     func body(content: Content) -> some View {
         content.fullScreenCover(isPresented: $mounted, onDismiss: { isPresented = false }) {
@@ -48,7 +50,7 @@ private struct PocketDialogModifier<Fields: View>: ViewModifier {
                                 .scrollDismissesKeyboard(.interactively)
                             HStack(spacing: 12) {
                                 Spacer(minLength: 0)
-                                Button("取消") { isPresented = false }.buttonStyle(PocketButtonStyle())
+                                if let dismissLabel { Button(dismissLabel) { isPresented = false }.buttonStyle(PocketButtonStyle()) }
                                 Button(confirm) { onConfirm(); isPresented = false }
                                     .buttonStyle(PocketButtonStyle(kind: destructive ? .danger : .primary)).disabled(!enabled)
                             }

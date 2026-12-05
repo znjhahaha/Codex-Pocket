@@ -17,7 +17,22 @@ struct SessionsGroup: Identifiable {
     var chats: [Chat]
 }
 
+enum SessionsDirectoryRow: Identifiable {
+    case group(SessionsGroup), chat(Chat)
+    var id: String {
+        switch self {
+        case .group(let group): return "group:" + group.id
+        case .chat(let chat): return "chat:" + chat.id
+        }
+    }
+}
+
 enum SessionsPresentation {
+    static func directoryRows(_ groups: [SessionsGroup], collapsed: Set<String>) -> [SessionsDirectoryRow] {
+        groups.flatMap { group in
+            [SessionsDirectoryRow.group(group)] + (collapsed.contains(group.id) ? [] : group.chats.map(SessionsDirectoryRow.chat))
+        }
+    }
     static func pathName(_ path: String) -> String {
         path.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last.map(String.init) ?? path
     }

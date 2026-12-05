@@ -60,8 +60,8 @@ struct PocketUsageView: View {
                 if loading && data.isNull { HStack(spacing: 10) { QuietWorking(); Text("正在读取用量").font(PFont.bodySmall) }.padding(12) }
                 else if let failure, data.isNull { notice("暂时无法读取用量", detail: failure) }
                 else if model.computer == nil { notice("连接电脑后查看用量", detail: "用量来自所选电脑保存的记录。") }
-                else if !model.online { notice("电脑暂时离线", detail: "连接恢复后会自动读取。") }
-                else if !available { notice("电脑需要更新", detail: "更新电脑上的 Pocket 后即可读取用量。") }
+                else if !model.online && data.isNull { notice("电脑暂时离线", detail: "连接恢复后会自动读取。") }
+                else if !available && data.isNull { notice("电脑需要更新", detail: "更新电脑上的 Pocket 后即可读取用量。") }
                 else if data.isNull { notice("尚无可读取的记录", detail: availabilityText) }
                 else if number(totals["requests"]) == 0 { notice("这段时间还没有用量", detail: "换一个时间范围看看。") }
                 else {

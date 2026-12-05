@@ -44,6 +44,7 @@ struct ConversationComposer: View {
                     editor
                     actions
                 }.pocketGlass(in: RoundedRectangle(cornerRadius: 28), dense: true)
+                    .accessibilityElement(children: .contain)
                     .accessibilityIdentifier("composer-surface")
                     .accessibilityValue(compact ? "紧凑" : "多行")
                 if !compact {
@@ -112,10 +113,11 @@ struct ConversationComposer: View {
                                     guard model.selection == selection else { return }
                                     model.updateReferenceText(text, edit: edit)
                                 }, maxHeight: 168, contentInsets: UIEdgeInsets(top: 5, left: 0, bottom: 5, right: 0),
-                                onFocusChange: { focused = $0 }, focusRequest: focusRequest, editable: !compact, onTextFrame: onTextFrame)
+                                onFocusChange: { focused = $0 }, focusRequest: focusRequest, editable: !compact, onTextFrame: onTextFrame,
+                                exposedToAccessibility: !compact, accessibilityID: "conversation-composer")
                     .id(model.selection).padding(.horizontal, 18).padding(.top, 6).padding(.bottom, 2)
                     .accessibilityIdentifier("conversation-composer")
-            }.opacity(compact ? 0 : 1).accessibilityHidden(compact)
+            }.opacity(compact ? 0 : 1).allowsHitTesting(!compact).accessibilityHidden(compact)
             if compact {
                 Button { focused = true; focusRequest += 1 } label: {
                     Text(model.draft.isEmpty ? "给 Codex 发消息" : model.draft.replacingOccurrences(of: "\n", with: " "))

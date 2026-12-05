@@ -12,7 +12,8 @@ final class PocketSlideState: NSObject, ObservableObject {
     private var leftStiffness = 300.0, rightStiffness = 640.0
     private var link: CADisplayLink?
     private var lastTime = 0.0
-    init(_ selected: Int) { start = Double(selected); end = Double(selected + 1); shown = selected; target = Double(selected) + 0.5 }
+    private let haptic: Bool
+    init(_ selected: Int, haptic: Bool = true) { start = Double(selected); end = Double(selected + 1); shown = selected; target = Double(selected) + 0.5; self.haptic = haptic }
     deinit { link?.invalidate() }
     func settle(_ selected: Int, animated: Bool) {
         held = false; shown = selected; aim(Double(selected) + 0.5, animated: animated)
@@ -26,7 +27,7 @@ final class PocketSlideState: NSObject, ObservableObject {
         let wanted = finger + grip, low = 0.5, high = Double(count) - 0.5
         let centre = wanted < low ? low - resistance(low - wanted) : wanted > high ? high + resistance(wanted - high) : wanted
         let next = min(count - 1, max(0, Int(floor(centre))))
-        if next != shown { shown = next; UISelectionFeedbackGenerator().selectionChanged() }
+        if next != shown { shown = next; if haptic { UISelectionFeedbackGenerator().selectionChanged() } }
         aim(centre, animated: animated)
     }
     func landing(velocity: Double, count: Int) -> Int { min(count - 1, max(0, Int(floor(target + velocity * 0.1)))) }
@@ -74,14 +75,15 @@ struct PocketSlideRow<Label: View>: View {
     var tint: Color = PColor.accentSoft
     var inset: CGFloat = 0
     var identifiers: [String] = []
+    var haptic = true
     @ViewBuilder let label: (Int, Bool) -> Label
     @StateObject private var slide: PocketSlideState
     @Environment(\.layoutDirection) private var direction
     private var motion = PocketMotionPolicy()
-    init(selection: Binding<Int>, count: Int, height: CGFloat = 48, radius: CGFloat = 24, lift: CGFloat = -0.05, tint: Color = PColor.accentSoft, inset: CGFloat = 0, identifiers: [String] = [], @ViewBuilder label: @escaping (Int, Bool) -> Label) {
+    init(selection: Binding<Int>, count: Int, height: CGFloat = 48, radius: CGFloat = 24, lift: CGFloat = -0.05, tint: Color = PColor.accentSoft, inset: CGFloat = 0, identifiers: [String] = [], haptic: Bool = true, @ViewBuilder label: @escaping (Int, Bool) -> Label) {
         _selection = selection; self.count = count; self.height = height; self.radius = radius; self.lift = lift; self.tint = tint; self.label = label
-        _slide = StateObject(wrappedValue: PocketSlideState(selection.wrappedValue))
-        self.identifiers = identifiers; self.inset = inset
+        _slide = StateObject(wrappedValue: PocketSlideState(selection.wrappedValue, haptic: haptic))
+        self.identifiers = identifiers; self.inset = inset; self.haptic = haptic
     }
     var body: some View {
         GeometryReader { geometry in
@@ -96,7 +98,7 @@ struct PocketSlideRow<Label: View>: View {
                     .allowsHitTesting(false).accessibilityHidden(true)
                 HStack(spacing: 0) {
                     ForEach(0..<count, id: \.self) { index in
-                        Button { selection = index } label: {
+                        Button { if selection != index && haptic { UISelectionFeedbackGenerator().selectionChanged() }; selection = index } label: {
                             label(index, slide.held ? slide.shown == index : selection == index)
                                 .frame(maxWidth: .infinity).frame(height: height).contentShape(RoundedRectangle(cornerRadius: radius))
                         }.buttonStyle(.plain).accessibilityAddTraits(selection == index ? [.isSelected] : [])
@@ -124,9 +126,11 @@ struct PocketSlideRow<Label: View>: View {
 struct PocketSegments: View {
     let labels: [String]
     @Binding var selection: Int
+    var haptic = true
     var body: some View {
-        PocketSlideRow(selection: $selection, count: labels.count) { index, selected in
+        PocketSlideRow(selection: $selection, count: labels.count, haptic: haptic) { index, selected in
             Text(labels[index]).pocketText(PType.labelSmall).foregroundStyle(selected ? PColor.onAccentSoft : PColor.inkMuted)
         }.padding(5).background(PColor.fill, in: RoundedRectangle(cornerRadius: 28))
+            .accessibilityElement(children: .contain)
     }
 }

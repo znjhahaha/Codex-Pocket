@@ -284,6 +284,19 @@ public actor PocketStore {
     }
     public func notes() throws -> [StashNote] { try rows("SELECT value FROM notes ORDER BY id DESC").map { try JSONDecoder().decode(StashNote.self, from: $0) } }
     public func saveNote(_ note: StashNote) throws { try execute("UPDATE notes SET value=? WHERE id=?", [encode(note), String(note.id)]) }
+    /// Compare and write under SQLite's writer lock, including other app-group processes.
+    public func saveNote(_ note: StashNote, ifCurrent expected: StashNote) throws -> Bool {
+        guard note.id == expected.id else { return false }
+        try execute("BEGIN IMMEDIATE")
+        do {
+            let saved = try rows("SELECT value FROM notes WHERE id=?", [String(note.id)]).first
+            guard let saved, try JSONDecoder().decode(StashNote.self, from: saved) == expected else {
+                try execute("COMMIT"); return false
+            }
+            try saveNote(note)
+            try execute("COMMIT"); return true
+        } catch { try? execute("ROLLBACK"); throw error }
+    }
     public func deleteNote(_ id: Int) throws { try execute("DELETE FROM notes WHERE id=?", [String(id)]) }
     public func addAttachment(noteID: Int, name: String, data: Data, isImage: Bool) throws -> String {
         guard try notes().contains(where: { $0.id == noteID }), data.count <= 50 * 1024 * 1024 else { throw PocketError.storage("attachment") }
