@@ -72,15 +72,16 @@ struct PocketSlideRow<Label: View>: View {
     var radius: CGFloat = 24
     var lift: CGFloat = -0.05
     var tint: Color = PColor.accentSoft
+    var inset: CGFloat = 0
     var identifiers: [String] = []
     @ViewBuilder let label: (Int, Bool) -> Label
     @StateObject private var slide: PocketSlideState
     @Environment(\.layoutDirection) private var direction
     private var motion = PocketMotionPolicy()
-    init(selection: Binding<Int>, count: Int, height: CGFloat = 48, radius: CGFloat = 24, lift: CGFloat = -0.05, tint: Color = PColor.accentSoft, identifiers: [String] = [], @ViewBuilder label: @escaping (Int, Bool) -> Label) {
+    init(selection: Binding<Int>, count: Int, height: CGFloat = 48, radius: CGFloat = 24, lift: CGFloat = -0.05, tint: Color = PColor.accentSoft, inset: CGFloat = 0, identifiers: [String] = [], @ViewBuilder label: @escaping (Int, Bool) -> Label) {
         _selection = selection; self.count = count; self.height = height; self.radius = radius; self.lift = lift; self.tint = tint; self.label = label
         _slide = StateObject(wrappedValue: PocketSlideState(selection.wrappedValue))
-        self.identifiers = identifiers
+        self.identifiers = identifiers; self.inset = inset
     }
     var body: some View {
         GeometryReader { geometry in
@@ -88,9 +89,9 @@ struct PocketSlideRow<Label: View>: View {
             let left = min(Double(count), max(0, slide.start)), right = min(Double(count), max(left, slide.end))
             ZStack(alignment: .leading) {
                 RoundedRectangle(cornerRadius: radius, style: .circular).fill(tint)
-                    .frame(width: cell * (right - left), height: geometry.size.height)
+                    .frame(width: max(0, cell * (right - left) - inset * 2), height: max(0, geometry.size.height - inset * 2))
                     .scaleEffect(slide.held && motion.allowed ? 1 + lift : 1)
-                    .offset(x: cell * (direction == .rightToLeft ? Double(count) - right : left))
+                    .offset(x: cell * (direction == .rightToLeft ? Double(count) - right : left) + inset)
                     .animation(motion.animation(slide.held ? PocketMotion.press : PocketMotion.release), value: slide.held)
                     .allowsHitTesting(false).accessibilityHidden(true)
                 HStack(spacing: 0) {

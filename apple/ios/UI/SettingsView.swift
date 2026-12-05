@@ -10,6 +10,8 @@ struct SettingsView: View {
     @State private var locations = false
     @State private var creation = false
     @State private var page = 0
+    @State private var clearing = false
+    @State private var diagnostic: String?
     @AppStorage("glass-effects") private var glass = true
     @State private var tutorial = false
     @State private var forget: PairedComputer?
@@ -21,7 +23,7 @@ struct SettingsView: View {
                 .padding(.horizontal, 16).padding(.vertical, 12).accessibilityIdentifier("settings-segments")
             ZStack {
                 PocketSiblingPage(index: 0, selected: page) { connectionPage }
-                PocketSiblingPage(index: 1, selected: page) { PocketUsageView() }
+                PocketSiblingPage(index: 1, selected: page) { PocketUsageView { locations = true } }
                 PocketSiblingPage(index: 2, selected: page) { appPage }
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
         }.pocketScreen()
@@ -42,9 +44,22 @@ struct SettingsView: View {
             .pocketSheet(isPresented: $locations, fraction: 0.8) { NavigationStack { locationPage } }
             .navigationDestination(isPresented: $pairing) { PairingView() }
             .fullScreenCover(isPresented: $tutorial) { TutorialView() }
-            .confirmationDialog("移除配对后，需要电脑上的新配对码才能重新连接。", isPresented: Binding(get: { forget != nil }, set: { if !$0 { forget = nil } })) { Button("移除配对", role: .destructive) { if let computer = forget { model.run("forget") { try await model.forget(computer) } }; forget = nil } }
-            .confirmationDialog("撤销“\(revoke?.name ?? "设备")”的配对？这台设备将失去访问这台电脑的权限。", isPresented: Binding(get: { revoke != nil }, set: { if !$0 { revoke = nil } })) {
-                Button("撤销配对", role: .destructive) { if let target = revoke { model.run("revoke-device") { try await model.revokeDevice(target) } }; revoke = nil }
+            .pocketDialog("移除配对", isPresented: Binding(get: { forget != nil }, set: { if !$0 { forget = nil } }), confirm: "移除配对",
+                message: "移除配对后，需要电脑上的新配对码才能重新连接。", destructive: true) {
+                    if let computer = forget { model.run("forget") { try await model.forget(computer) } }; forget = nil
+                }
+            .pocketDialog("撤销配对", isPresented: Binding(get: { revoke != nil }, set: { if !$0 { revoke = nil } }), confirm: "撤销配对",
+                message: "这台设备将失去访问这台电脑的权限。", destructive: true) {
+                    if let target = revoke { model.run("revoke-device") { try await model.revokeDevice(target) } }; revoke = nil
+                }
+            .pocketDialog("清除历史缓存", isPresented: $clearing, confirm: "清除缓存", message: "清除这台电脑在手机上的历史缓存，下次连接时重新读取。草稿和灵感仍然保留。", destructive: true) {
+                if let computer = model.computer {
+                    model.run("clear-history") {
+                        await model.saveDrafts()
+                        try await model.store?.clearHistory(computer: computer.id)
+                        await model.stopConnection(); model.cursors = [:]; model.timeline = Timeline(); model.startConnection()
+                    }
+                }
             }
             .task(id: "\(model.computer?.id ?? ""):\(model.online)") {
                 pushConfigured = nil
@@ -78,7 +93,13 @@ struct SettingsView: View {
                     if let route = model.activeRoute {
                         PRow(title: route == "p2p" ? "点对点连接" : route == "lan" ? "局域网连接" : route == "ssh" ? "SSH 连接" : "公网连接", icon: "Link", chevron: false)
                     }
-                    Button { model.startConnection() } label: { PRow(title: "重新连接", icon: "Refresh") }
+                    if let diagnostic { Text(diagnostic).pocketText(PType.bodySmall).padding(.horizontal,12).padding(.vertical,4) }
+                    Button { model.run("diagnostics") {
+                        let owner = model.computer?.id
+                        let result = try await model.read("diagnostics", timeout: 5_000)
+                        if model.computer?.id == owner { diagnostic = "手机业务会话已建立 · \(result["runtimes"].array.count) 个运行时" }
+                    } } label: { PRow(title: "连接诊断", icon: "Search") }.disabled(!model.online)
+                    Button { model.run("reconnect") { await model.stopConnection(); model.startConnection() } } label: { PRow(title: "重新连接", icon: "Refresh") }
                     Button { pairing = true } label: { PRow(title: "重新扫码配对", subtitle: "更新此电脑的授权，保留会话缓存与草稿", icon: "QrCodeScanner") }
                 }
                 if !model.runtimes.isEmpty {
@@ -88,7 +109,7 @@ struct SettingsView: View {
                                 PocketGlyph(icon: "Computer", size: 22).frame(width: 44, height: 44).background(PColor.fill, in: Circle())
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(runtime.label + " · \(index + 1)").pocketText(PType.body)
-                                    Text(runtime.id).pocketText(PType.caption).foregroundStyle(PColor.muted).lineLimit(1)
+                                    Text(runtime.raw["version"].optionalString ?? "版本未提供").pocketText(PType.caption).foregroundStyle(PColor.muted).lineLimit(1)
                                 }.frame(maxWidth: .infinity, alignment: .leading)
                                 Text(runtime.online ? "已连接" : "离线").pocketText(PType.caption)
                             }.padding(12)
@@ -149,6 +170,7 @@ struct SettingsView: View {
             }
             if let computer = model.computer {
                 PSection("本机数据") {
+                    Button { clearing = true } label: { PRow(title: "清除历史缓存", icon: "DeleteOutline") }
                     Button(role: .destructive) { forget = computer } label: { PRow(title: "忘记此电脑", icon: "Unplug") }
                 }
             }

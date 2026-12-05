@@ -51,6 +51,7 @@ struct PocketForm<Content: View>: View {
                 .padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 24)
                 .frame(maxWidth: 760)
                 .frame(maxWidth: .infinity, alignment: .top)
+                .pocketSheetContent()
         }
         .environment(\.pocketForm, true)
         .scrollDismissesKeyboard(.interactively)
@@ -116,6 +117,7 @@ struct PocketPage<Content: View>: View {
                 .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 24)
                 .frame(maxWidth: 760)
                 .frame(maxWidth: .infinity, alignment: .top)
+                .pocketSheetContent()
         }
         .environment(\.pocketForm, false)
         .scrollDismissesKeyboard(.interactively)

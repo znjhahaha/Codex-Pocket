@@ -23,6 +23,7 @@ final class NativeChromeUITests: XCTestCase {
         capture("pocket-management-connection", app)
         app.buttons["pocket-segment-1"].firstMatch.tap()
         XCTAssertTrue(app.otherElements["usage-screen"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["未提供费用"].waitForExistence(timeout: 5))
         capture("pocket-management-usage", app)
         app.buttons["pocket-segment-2"].firstMatch.tap()
         XCTAssertTrue(app.staticTexts["外观"].firstMatch.waitForExistence(timeout: 5))
@@ -133,7 +134,7 @@ final class NativeChromeUITests: XCTestCase {
 
     private func launch(_ appearance: String) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["--ui-testing", "--ui-fixture", "home", "-appearance", appearance, "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launchArguments = ["--ui-testing", "--ui-fixture", "home", "--usage-fixture", "-appearance", appearance, "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
         app.launch()
         return app
     }

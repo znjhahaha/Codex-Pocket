@@ -30,11 +30,10 @@ private struct PocketDialogModifier<Fields: View>: ViewModifier {
         self.destructive = destructive; self.enabled = enabled; self.onConfirm = onConfirm; self.fields = fields
     }
     func body(content: Content) -> some View {
-        content.overlay {
-            if mounted {
+        content.fullScreenCover(isPresented: $mounted, onDismiss: { isPresented = false }) {
                 GeometryReader { geometry in
                     ZStack {
-                        Color.black.opacity(visible ? 0.32 : 0).ignoresSafeArea()
+                        Color.black.opacity(visible ? 0.18 : 0).ignoresSafeArea()
                             .contentShape(Rectangle()).onTapGesture { isPresented = false }
                         VStack(alignment: .leading, spacing: 14) {
                             Text(title).pocketText(PType.titleLarge).accessibilityAddTraits(.isHeader)
@@ -50,17 +49,20 @@ private struct PocketDialogModifier<Fields: View>: ViewModifier {
                             .scaleEffect(visible ? 1 : 0.92).opacity(visible ? 1 : 0).offset(y: visible ? 0 : 10)
                             .padding(12).accessibilityAddTraits(.isModal)
                     }.frame(width: geometry.size.width, height: geometry.size.height)
-                }.zIndex(100)
-            }
+                }.presentationBackground(.clear).interactiveDismissDisabled()
+                    .onAppear { withAnimation(motion.animation(PocketMotion.morph)) { visible = true } }
         }.onChange(of: isPresented, initial: true) { _, presented in
             if presented {
-                mounted = true
-                DispatchQueue.main.async { withAnimation(motion.animation(PocketMotion.morph)) { visible = true } }
+                var transaction = Transaction(); transaction.disablesAnimations = true
+                withTransaction(transaction) { mounted = true }
             } else { withAnimation(motion.animation(PocketMotion.exit)) { visible = false } }
         }.task(id: isPresented) {
             if !isPresented && mounted {
                 if motion.allowed { try? await Task.sleep(for: .milliseconds(140)) }
-                if !Task.isCancelled && !isPresented { mounted = false }
+                if !Task.isCancelled && !isPresented {
+                    var transaction = Transaction(); transaction.disablesAnimations = true
+                    withTransaction(transaction) { mounted = false }
+                }
             }
         }
     }

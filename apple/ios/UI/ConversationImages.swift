@@ -13,6 +13,7 @@ struct ViewedImageRecord: View {
     let chat: Chat?
     @State private var expanded = false
     private var motion = PocketMotionPolicy()
+    init(item: TimelineItem, chat: Chat?) { self.item = item; self.chat = chat }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {

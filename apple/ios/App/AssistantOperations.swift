@@ -140,7 +140,7 @@ extension PocketModel {
     func admittedTaskDraft(_ snapshot: DraftSnapshot, scope: String, entries: [OutboxEntry]) -> DraftSnapshot {
         AssistantTaskActions.draftAfterTransfer(snapshot, scope: scope, receiptFloor: draftAcceptanceFloor[scope] ?? 0, entries: entries)
     }
-    func sendTaskFollowup(task original: JSON, text: String, revision: UInt64, context: AssistantContext) async throws {
+    func sendTaskFollowup(task original: JSON, text: String, revision: UInt64, context: AssistantContext, attachments: [DraftAttachment] = []) async throws {
         try checkAssistantContext(context)
         guard online, let store else { throw PocketError.unavailable("连接电脑后可继续这项任务。") }
         let conversation = AssistantTaskActions.conversation(original, fallback: assistant.conversation)
@@ -151,11 +151,13 @@ extension PocketModel {
         guard target.identity == context.identity, target.runtime == context.runtime, target.conversation == conversation, target.accepting,
               let task = snapshot["tasks"].array.first(where: { $0["id"] == original["id"] }),
               AssistantTaskActions.conversation(task, fallback: conversation) == conversation else { throw PocketError.unavailable("任务还在同步，补充要求已保留。") }
-        let action = try AssistantTaskActions.followup(task: task, context: context, fallbackConversation: conversation, text: StashText.wire(text, notes: notes))
+        try AssistantAttachments.validate(attachments)
+        let prompt = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !attachments.isEmpty ? "请结合附件继续这项任务。" : text
+        let action = try AssistantTaskActions.followup(task: task, context: context, fallbackConversation: conversation, text: StashText.wire(prompt, notes: notes))
         try await store.saveDraft(text, scope: scope, revision: revision)
         try checkAssistantContext(context)
-        let entry = OutboxEntry(computer: context.computer, scope: scope, action: action, draft: text, draftRevision: revision)
-        try await store.enqueue(entry)
+        let entry = OutboxEntry(computer: context.computer, scope: scope, action: action, draft: text, draftRevision: revision, attachmentIDs: Set(attachments.map(\.id)))
+        try await retainAssistantAttachments(attachments, entry: entry); try await store.enqueue(entry)
         admitDraftReceipt(scope: scope, nextRevision: revision &+ 1)
         try await store.consumeDraft(scope: scope, sent: text, revision: revision)
         try checkAssistantContext(context)

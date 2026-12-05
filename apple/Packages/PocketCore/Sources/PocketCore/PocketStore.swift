@@ -94,6 +94,17 @@ public actor PocketStore {
         try rows("SELECT value FROM records WHERE bucket=? AND key=?", [bucket, key]).first.map { try JSONDecoder().decode(type, from: $0) }
     }
     public func remove(bucket: String, key: String) throws { try execute("DELETE FROM records WHERE bucket=? AND key=?", [bucket, key]) }
+    /// History is a cache. Scope deletion to one computer, preserving drafts,
+    /// pending commands, notes, attachments and every other computer's records.
+    public func clearHistory(computer: String) throws {
+        let prefix = try JSON.array([.string(computer)]).encoded().dropLast() + ","
+        try execute("BEGIN IMMEDIATE")
+        do {
+            try execute("DELETE FROM records WHERE bucket IN ('timeline','reading') AND substr(key,1,length(?))=?", [String(prefix),String(prefix)])
+            try execute("DELETE FROM records WHERE bucket='chats' AND key=?", [computer])
+            try execute("COMMIT")
+        } catch { try? execute("ROLLBACK"); throw error }
+    }
     private func attachmentDraft(scope: String) throws -> AttachmentDraft {
         var draft: AttachmentDraft
         if let saved = try get(AttachmentDraft.self, bucket: "attachmentDraft", key: scope) { draft = saved }

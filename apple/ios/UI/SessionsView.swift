@@ -47,13 +47,7 @@ struct SessionsView: View {
             }
         }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top).pocketScreen()
             .pocketHeader(back: false) {
-                Menu {
-                    ForEach(model.computers) { computer in
-                        Button(computer.name) { model.run("switch-computer") { try await model.chooseComputer(computer) } }
-                    }
-                    Divider()
-                    Button { pairing = true } label: { PocketLabel("连接另一台电脑", icon: "Add") }
-                } label: {
+                PocketAnchoredMenu(title: "选择电脑", identifier: "home-host", actions: hostActions) {
                     HStack(spacing: 8) {
                         Text("Codex").font(PFont.titleLarge).foregroundStyle(PColor.ink)
                         Circle().fill(model.online ? PColor.positive : PColor.inkFaint).frame(width: 6, height: 6).frame(width: 26, height: 18)
@@ -92,6 +86,14 @@ struct SessionsView: View {
             .navigationDestination(isPresented: Binding(get: { model.selected != nil }, set: { if !$0 { Task { await model.closeChat() } } })) {
                 ConversationView().id(model.selected?.id)
             }
+    }
+
+    private var hostActions: [PocketMenuAction] {
+        model.computers.map { computer in
+            PocketMenuAction(computer.name, icon: computer.id == model.computer?.id ? "Check" : "Computer") {
+                model.run("switch-computer") { try await model.chooseComputer(computer) }
+            }
+        } + [PocketMenuAction("连接另一台电脑", icon: "Add") { pairing = true }]
     }
 
     private var directory: some View {

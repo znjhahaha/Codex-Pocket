@@ -253,6 +253,9 @@ final class PocketModel: ObservableObject {
         }
     }
     func read(_ method: String, _ params: JSON = [:], timeout: UInt32 = 15_000) async throws -> JSON {
+        #if DEBUG
+        if let fixture = try usageFixtureReply(method, params: params) { return fixture }
+        #endif
         guard let client = connection else { throw PocketError.unavailable("连接电脑后可继续。") }
         let ticket = generation
         let value = try await client.request(method: method, params: params, commandID: nil, timeout: timeout)

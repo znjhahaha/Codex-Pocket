@@ -17,7 +17,12 @@ struct CreateConversationView: View {
     @State private var editingPath = false
     @State private var pickingProject = false
     @State private var query = ""
+    private let onCreated: ((Chat) async throws -> Void)?
     private var motion = PocketMotionPolicy()
+    init(initialDirectory: String = "", onCreated: ((Chat) async throws -> Void)? = nil) {
+        _cwd = State(initialValue: initialDirectory)
+        self.onCreated = onCreated
+    }
     private var makeDirectory: Bool { directoryKind == 1 }
     var available: [Runtime] { model.runtimes.filter { $0.online && $0.role != "managedHost" && $0.supports("thread/start") } }
     var target: Runtime? { available.first { $0.id == runtime } }
@@ -190,9 +195,17 @@ struct CreateConversationView: View {
     private func create() {
         guard let target else { return }
         let directory = path, selectedProject = makeDirectory ? nil : project
+        let priorChats = Set(model.chats.map(\.id)), computer = model.computer?.id
         model.run("create-chat") {
             try await model.createChat(runtime: target, cwd: directory, project: selectedProject, register: makeDirectory || register, makeDirectory: makeDirectory)
-            dismiss()
+            // The chat now exists. A staging failure must not leave a Create
+            // button that would create it again; model.run still reports it.
+            defer { dismiss() }
+            if let onCreated {
+                guard let chat = model.selected, !priorChats.contains(chat.id), chat.key.computer == computer,
+                      chat.key.store == target.storeID, chat.runtimeID == target.id else { throw PocketError.staleConnection }
+                try await onCreated(chat)
+            }
         }
     }
 }

@@ -24,6 +24,15 @@ extension PocketModel {
         guard connection != nil else { throw PocketError.unavailable("连接电脑后可继续。") }
         #endif
         let ticket = generation
+        var preparedParams: JSON?
+        if let waiting = try await store.entry(id), waiting.method == "assistant/send", waiting.state == .waiting,
+           waiting.attachmentIDs?.isEmpty == false {
+            guard waiting.computer == computer.id, generation == ticket, self.connection === connection else { throw PocketError.staleConnection }
+            // Keep the message waiting while separately journaled uploads settle.
+            // Submitted/unknown messages never enter preparation or get replayed.
+            preparedParams = try await prepareAssistantSend(waiting)
+            guard generation == ticket, self.computer?.id == computer.id, self.connection === connection else { throw PocketError.staleConnection }
+        }
         guard let entry = try await store.claim(id) else { throw PocketError.uncertain(id) }
         guard entry.computer == computer.id, generation == ticket, self.connection === connection else {
             try await store.settle(id, state: .rejected)
@@ -34,7 +43,7 @@ extension PocketModel {
         catch { try await store.settle(id, state: .rejected); throw error }
         do {
             guard entry.computer == computer.id, generation == ticket else { throw PocketError.staleConnection }
-            var params = entry.params
+            var params = preparedParams ?? entry.params
             if entry.method.hasPrefix("assistant/") || entry.method.hasPrefix("session/") || entry.method.hasPrefix("thread/access/") || entry.method == "runtime/ensure" { params["commandId"] = .string(id) }
             let value: JSON
             #if DEBUG
@@ -112,7 +121,7 @@ extension PocketModel {
     }
     func send(steer: Bool = false) async throws {
         guard let selected else { return }
-        let ticket = selection, text = draft, attachments = attachmentDraft, sendSettings = settings, sentRevision = draftRevision
+        let ticket = selection, link = generation, text = draft, attachments = attachmentDraft, sendSettings = settings, sentRevision = draftRevision
         let references = ReferenceDraft(text: text, spans: draftReferences)
         let referenceContext = references.spans.isEmpty ? nil : try self.referenceContext(draftRevision: sentRevision)
         let chat = try await requireAccess(selected)
@@ -132,6 +141,9 @@ extension PocketModel {
             if settings == sendSettings { pendingSettings = false }
             if draft == text, draftRevision == sentRevision { updateDraft("") }
             let turn = reply["turn"]["id"].optionalString ?? reply["turnId"].optionalString
+            if steer, selection == ticket, generation == link, let turn {
+                timeline.recordConfirmedSteer(expectedTurn: action.params["params"]["expectedTurnId"].string, returnedTurn: turn)
+            }
             if let turn, !timeline.completedTurns.contains(turn), timeline.activeTurn == nil { timeline.activeTurn = turn }
             await saveDrafts(); try await loadHistory(); try await loadQueue()
         }
@@ -159,8 +171,12 @@ extension PocketModel {
     }
     func steerQueued(_ id: String) async throws {
         guard let selected, let entry = queue.first(where: { $0["id"].string == id }), let turn = timeline.activeTurn else { return }
+        let ticket = selection, link = generation
         let chat = try await requireAccess(selected)
-        _ = try await mutate(Payloads.native(runtime: chat.runtimeID, method: "turn/steer", params: ["threadId": .string(chat.key.thread), "expectedTurnId": .string(turn), "clientUserMessageId": .string(UUID().uuidString), "input": entry["input"]]), scope: chat.id)
+        guard selection == ticket, generation == link, self.selected?.id == chat.id else { throw PocketError.staleConnection }
+        let reply = try await mutate(Payloads.native(runtime: chat.runtimeID, method: "turn/steer", params: ["threadId": .string(chat.key.thread), "expectedTurnId": .string(turn), "clientUserMessageId": .string(UUID().uuidString), "input": entry["input"]]), scope: chat.id)
+        guard selection == ticket, generation == link, self.selected?.id == chat.id else { throw PocketError.staleConnection }
+        timeline.recordConfirmedSteer(expectedTurn: turn, returnedTurn: reply["turn"]["id"].optionalString ?? reply["turnId"].string)
         try await queueAction("thread/queue/delete", id: id)
     }
     func moveQueued(_ id: String, delta: Int) async throws {

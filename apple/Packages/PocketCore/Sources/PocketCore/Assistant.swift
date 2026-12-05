@@ -5,10 +5,16 @@ public struct AssistantMessage: Codable, Identifiable, Sendable {
     public var role: String
     public var text: String
     public var operation: String?
+    public var atMs: Int64?
+    public var eventID: String?
+    public var memberID: String?
     public init?(_ raw: JSON) {
         guard !raw["id"].string.isEmpty, ["User", "Assistant"].contains(raw["role"].string) else { return nil }
         id = raw["id"].string; role = raw["role"].string; text = raw["text"].string
         operation = raw["operationId"].optionalString ?? raw["operation_id"].optionalString
+        atMs = raw["atMs"].isNull ? (raw["at_ms"].isNull ? nil : raw["at_ms"].int) : raw["atMs"].int
+        eventID = raw["eventId"].optionalString ?? raw["event_id"].optionalString
+        memberID = raw["memberId"].optionalString ?? raw["member_id"].optionalString
     }
 }
 
@@ -62,9 +68,9 @@ public struct AssistantState: Codable, Sendable {
         let page = value["conversationPage"].isNull ? value : value["conversationPage"]
         let incoming = page["messages"].array.compactMap(AssistantMessage.init)
         if older { let ids = Set(messages.map(\.id)); messages = incoming.filter { !ids.contains($0.id) } + messages }
-        else { messages = incoming; raw = value }
+        else { messages = incoming; raw = AssistantQuestionHistory.cacheSafe(value) }
         nextBefore = page["nextBefore"]
-        if let operation = streamOperation, messages.contains(where: { $0.operation == operation && $0.role == "Assistant" }) {
+        if let operation = streamOperation, messages.contains(where: { $0.operation == operation && $0.role == "Assistant" && $0.text.hasPrefix(streamText) }) {
             streamText = ""; streamOperation = nil
         }
     }

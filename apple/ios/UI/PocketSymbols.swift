@@ -99,13 +99,14 @@ enum PocketMotion {
 struct PocketMotionPolicy: DynamicProperty {
     @Environment(\.accessibilityReduceMotion) private var reduced
     @Environment(\.colorSchemeContrast) private var contrast
-    @StateObject private var power = PocketPowerState()
+    @StateObject private var power = PocketPowerState.shared
     var allowed: Bool { !reduced && contrast != .increased && !power.lowPower && !PocketAccessibilityFixture.reducedEffects }
     var glassAllowed: Bool { contrast != .increased && !power.lowPower && !PocketAccessibilityFixture.reducedEffects }
     func animation(_ value: Animation) -> Animation? { allowed ? value : nil }
 }
 
 private final class PocketPowerState: ObservableObject {
+    static let shared = PocketPowerState()
     @Published var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
     private var observer: NSObjectProtocol?
     init() {

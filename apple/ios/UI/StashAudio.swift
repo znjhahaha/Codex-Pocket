@@ -187,5 +187,5 @@ struct StashRecording: Identifiable, Equatable {
 }
 
 private extension CGFloat {
-    func clamped(to range: ClosedRange<CGFloat>) -> CGFloat { min(range.upperBound, max(range.lowerBound, self)) }
+    func clamped(to range: ClosedRange<CGFloat>) -> CGFloat { Swift.min(range.upperBound, Swift.max(range.lowerBound, self)) }
 }

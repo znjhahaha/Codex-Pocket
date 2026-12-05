@@ -150,7 +150,7 @@ public enum HistoryMerge {
             // Unfenced snapshots cannot say which deltas they contain. Overlay full observed turns;
             // never append those deltas to potentially already-updated snapshot text.
             var seen: Set<String> = []
-            let order = (current.items.map(\.turnID) + [current.activeTurn].compactMap { $0 }).filter { liveTurns.contains($0) && seen.insert($0).inserted }
+            let order = (current.items.map(\.turnID) + [current.activeTurn].compactMap { $0 } + current.turns.keys.sorted()).filter { liveTurns.contains($0) && seen.insert($0).inserted }
             for turn in order {
                 let live = current.items.filter { $0.turnID == turn }
                 let saved = next.items.filter { $0.turnID == turn }

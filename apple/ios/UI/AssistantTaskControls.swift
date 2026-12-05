@@ -9,6 +9,7 @@ struct TaskFollowupComposer: View {
     @State private var revision: UInt64 = 0
     @State private var loaded = false
     @State private var scope = ""
+    @StateObject private var attachments = AssistantAttachmentDraft()
     private var current: Bool { context.matches(computer: model.computer?.id, state: model.assistant, generation: model.generation) }
     private var entries: [OutboxEntry] { model.outbox.filter { $0.scope == scope && ![.accepted, .cancelled].contains($0.state) } }
     private var receiptFloor: UInt64 {
@@ -28,14 +29,15 @@ struct TaskFollowupComposer: View {
                     .background(PColor.sunken, in: RoundedRectangle(cornerRadius: PRadii.field))
                     .overlay(RoundedRectangle(cornerRadius: PRadii.field).strokeBorder(PColor.line.opacity(0.5), lineWidth: 1).allowsHitTesting(false))
                     .disabled(!loaded).accessibilityIdentifier("assistant-task-followup")
+                AssistantAttachmentPicker(draft: attachments)
                 Button("发送到此任务") {
                     let sent = text, sentRevision = revision
                     model.run("task-followup:" + task["id"].string) {
-                        try await model.sendTaskFollowup(task: task, text: sent, revision: sentRevision, context: context)
+                        try await model.sendTaskFollowup(task: task, text: sent, revision: sentRevision, context: context, attachments: attachments.items)
                         if text == sent, revision == sentRevision { edit("") }
                     }
                 }.buttonStyle(PocketButtonStyle(primary: true))
-                    .disabled(!loaded || !current || !model.online || !model.assistant.ready || task["reconciliation_required"] != false || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || entries.contains(where: { $0.state == .waiting || $0.state.unresolved }) || model.busy.contains("task-followup:" + task["id"].string))
+                    .disabled(!loaded || !current || !model.online || !model.assistant.ready || task["reconciliation_required"] != false || (text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && attachments.items.isEmpty) || entries.contains(where: { $0.state == .waiting || $0.state.unresolved }) || model.busy.contains("task-followup:" + task["id"].string))
             }.padding(16)
         }.task {
             scope = AssistantTaskActions.scope(task: task, context: context, fallbackConversation: model.assistant.conversation)
@@ -46,8 +48,10 @@ struct TaskFollowupComposer: View {
                 guard current else { return }
                 let admitted = model.admittedTaskDraft(saved, scope: scope, entries: journal)
                 text = admitted.text; revision = admitted.revision; loaded = true
+                try await attachments.load(scope, model: model)
             } catch { model.storageError = PocketModel.friendly(error) }
-        }.onChange(of: receiptFloor) { _, floor in
+        }.onChange(of: model.outbox.map { "\($0.id):\($0.state)" }) { _, _ in model.run { try await attachments.load(scope, model: model) } }
+        .onChange(of: receiptFloor) { _, floor in
             guard loaded, current, revision < floor else { return }
             text = ""; revision = floor
         }

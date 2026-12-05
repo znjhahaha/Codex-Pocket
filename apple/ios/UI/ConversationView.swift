@@ -24,11 +24,18 @@ struct ConversationView: View {
     @State private var expandedProcesses = Set<String>()
     @State private var folding = false
     @State private var foldRevision = 0
+    @State private var projectedRows: [ConversationRow] = []
+    @State private var projectedInput: ConversationProjectionInput?
+    @StateObject private var transcriptMotion = ConversationMotionState()
     private var motion = PocketMotionPolicy()
-    private var rows: [ConversationRow] {
-        let blocked = Set(model.approvals.filter { !$0.deliveryPending && $0.runtimeID == model.selected?.runtimeID && $0.threadID == model.selected?.key.thread }.compactMap { $0.params["turnId"].optionalString })
-        return ConversationPresentation.rows(model.timeline, expanded: expandedProcesses, blockedTurns: blocked)
+    private var projectionInput: ConversationProjectionInput {
+        let blocked = Set(model.approvals.filter { $0.runtimeID == model.selected?.runtimeID && $0.threadID == model.selected?.key.thread }.compactMap {
+            $0.params["turnId"].optionalString ?? model.timeline.activeTurn
+        })
+        return ConversationProjectionInput(timeline: model.timeline, expanded: expandedProcesses, blocked: blocked)
     }
+    private var rows: [ConversationRow] { transcriptMotion.landed ? projectedRows : [] }
+    private var awaitingRows: Bool { !transcriptMotion.settled && (model.historyLoading || !model.timeline.items.isEmpty) }
     private var history: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 8) {
@@ -37,11 +44,12 @@ struct ConversationView: View {
                     if let failure = model.historyError { Text(failure).foregroundStyle(PColor.muted); Button("重新读取") { model.run("history") { try await model.loadHistory() } } }
                 }
                 ForEach(rows) { row in
-                    Group {
+                    ConversationRowMotion(key: row.id, user: row.processID == nil && row.items[0].kind == "userMessage", tail: rows.suffix(2).contains { $0.id == row.id },
+                                          state: transcriptMotion, animations: .android) {
                         if let process = row.processID {
                             ConversationProcessHeader(row: row, expanded: expandedProcesses.contains(process)) { toggleProcess(process) }
                         } else if row.activity && row.items.count > 1 { ConversationActivityGroup(items: row.items, chat: model.selected) }
-                        else { TimelineRow(item: row.items[0]) }
+                        else { TimelineRow(item: row.items[0], sendAnimations: .android) }
                     }.padding(.top, row.top).id(row.id)
                         .transition(folding ? .opacity : .identity)
                 }
@@ -50,23 +58,28 @@ struct ConversationView: View {
                     VStack(alignment: .leading, spacing: 6) { if !entry.draft.isEmpty { Text(entry.draft) }; PocketLabel("正在确认发送结果", icon: "clock").font(PFont.bodySmall).foregroundStyle(PColor.muted) }.padding(14).background(PColor.sunken, in: RoundedRectangle(cornerRadius: 16))
                 }
                 ForEach(model.approvals.filter { $0.threadID == model.selected?.key.thread }) { ApprovalView(approval: $0) }
-                if model.timeline.activeTurn != nil { HStack(spacing: 8) { QuietWorking(); Text("正在处理").font(PFont.bodySmall).foregroundStyle(PColor.muted) } }
+                if model.timeline.activeTurn != nil { ConversationLiveStatus(timeline: model.timeline, online: model.online).id(model.timeline.activeTurn) }
             }.scrollTargetLayout().padding(.top, 12).padding(.bottom, 20).frame(maxWidth: 720)
                 .padding(.horizontal, 16).frame(maxWidth: .infinity, alignment: .top)
+                .opacity(transcriptMotion.settled ? 1 : 0)
+                .accessibilityHidden(!transcriptMotion.settled)
         }.background(PColor.background).scrollDismissesKeyboard(.interactively)
             .accessibilityIdentifier("conversation-history")
             .scrollPosition($position, anchor: .top)
             .defaultScrollAnchor(.bottom, for: .initialOffset)
             .defaultScrollAnchor(.top, for: .alignment)
-            .onScrollGeometryChange(for: CGFloat.self) { geometry in
-                max(0, geometry.contentSize.height + geometry.contentInsets.bottom - geometry.containerSize.height)
-            } action: { _, bottomOffset in
+            .onScrollGeometryChange(for: ConversationViewport.self) { geometry in
+                ConversationViewport(height: geometry.contentSize.height, offset: geometry.contentOffset.y,
+                                     viewport: geometry.containerSize.height, bottomInset: geometry.contentInsets.bottom)
+            } action: { _, viewport in
+                transcriptMotion.viewport = viewport
                 // A streamed paragraph can grow the same lazy row by more than a screen.
                 // Follow its measured layout, including changes in the composer's height.
                 guard follow, !userScrolling, let scope = readingScope, scope == model.selected?.id else { return }
-                position.scrollTo(y: bottomOffset)
+                position.scrollTo(y: viewport.bottom)
             }
             .onScrollPhaseChange { _, phase, context in
+                transcriptMotion.scrolling = phase != .idle
                 if phase == .interacting, !model.timeline.items.isEmpty {
                     readingScope = model.selected?.id
                     userScrolling = true
@@ -85,11 +98,8 @@ struct ConversationView: View {
             .onChange(of: position.viewID(type: String.self)) { _, row in
                 if userScrolling { rememberReadingRow(row) }
             }
-            .onChange(of: model.timeline.items.first?.id, initial: true) { _, first in
-                if first != nil { restoreReading() }
-            }
             .onChange(of: model.historyLoading) { _, loading in
-                if !loading { restoreReading() }
+                if !loading { placeTranscript() }
             }
             .onChange(of: rows.map(\.id)) { _, keys in
                 guard !follow, !userScrolling, let scope = readingScope,
@@ -108,7 +118,7 @@ struct ConversationView: View {
             }
         }
             .overlay {
-                if model.timeline.items.isEmpty, !model.historyLoading, model.historyError == nil, model.timeline.activeTurn == nil {
+                if transcriptMotion.landed, projectedInput == projectionInput, model.timeline.items.isEmpty, !model.historyLoading, model.historyError == nil, model.timeline.activeTurn == nil {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("接下来做点什么？").pocketText(PType.titleLarge)
                         Text("在手机上继续电脑里的对话。").pocketText(PType.body).foregroundStyle(PColor.muted)
@@ -130,9 +140,22 @@ struct ConversationView: View {
             }
             .toolbar(.hidden, for: .navigationBar).pocketTransitions()
             .safeAreaInset(edge: .top, spacing: 0) { header }
-            .task(id: model.historyLoading && model.timeline.items.isEmpty) {
-                showLoading = false
-                guard model.historyLoading && model.timeline.items.isEmpty else { return }
+            .background(ConversationAppearance(state: transcriptMotion).allowsHitTesting(false))
+            .onChange(of: motion.allowed, initial: true) { _, allowed in transcriptMotion.motionAllowed = allowed }
+            .onChange(of: follow, initial: true) { _, value in transcriptMotion.following = value }
+            .onChange(of: transcriptMotion.landed) { _, landed in if landed { placeTranscript() } }
+            .task(id: projectionInput) {
+                let input = projectionInput
+                let work = Task.detached(priority: .userInitiated) { input.rows() }
+                let result = await withTaskCancellationHandler(operation: { await work.value }, onCancel: { work.cancel() })
+                guard !Task.isCancelled, input == projectionInput else { return }
+                transcriptMotion.prepare(result.map(\.id))
+                var transaction = Transaction(animation: folding ? motion.animation(PocketMotion.state) : nil)
+                transaction.disablesAnimations = !folding
+                withTransaction(transaction) { projectedRows = result; projectedInput = input; placeTranscript() }
+            }
+            .task(id: awaitingRows) {
+                guard awaitingRows else { withAnimation(motion.animation(PocketMotion.entrance)) { showLoading = false }; return }
                 do { try await Task.sleep(for: .milliseconds(150)); try Task.checkCancellation(); withAnimation(motion.animation(PocketMotion.entrance)) { showLoading = true } }
                 catch { }
             }
@@ -144,15 +167,24 @@ struct ConversationView: View {
             .pocketSheet(isPresented: $permissions) { NavigationStack { ConversationPermissionsView() } }
             .pocketSheet(isPresented: $references, fraction: 0.8) { NavigationStack { NoteReferencePicker { note in model.updateDraft(model.draft + (model.draft.isEmpty ? "" : " ") + note.marker); references = false } } }
             .pocketSheet(item: $referenceCatalog, fraction: 0.8) { context in NavigationStack { ReferenceCatalogPicker(context: context) } }
-            .alert("重命名", isPresented: $rename) { TextField("名称", text: $name); Button("保存") { if let chat = model.selected { model.run("rename") { try await model.rename(chat, name: name) } } }; Button("取消", role: .cancel) {} }
+            .pocketDialog("重命名", isPresented: $rename, confirm: "保存", enabled: !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                          onConfirm: { if let chat = model.selected { model.run("rename") { try await model.rename(chat, name: name) } } }) {
+                TextField("名称", text: $name).pocketTextField()
+            }
             .fileImporter(isPresented: $importing, allowedContentTypes: [.image, .plainText, .sourceCode, .json, .commaSeparatedText], allowsMultipleSelection: true) { result in model.run("attachment") { for url in try result.get() { try await model.addInputAttachment(url: url) } } }
             .onDisappear { persistReading(); Task { await model.saveDrafts() } }
             .onChange(of: scenePhase) { _, phase in if phase == .background { persistReading() } }
             .navigationDestination(isPresented: $children) { SubagentsView() }
             .navigationDestination(isPresented: $workspace) { WorkspaceView() }
     }
+    private func placeTranscript() {
+        guard transcriptMotion.landed, projectedInput != nil,
+              !projectedRows.isEmpty || !model.historyLoading else { return }
+        restoreReading()
+        transcriptMotion.placed = true
+    }
     private func restoreReading() {
-        guard !userScrolling, let chat = model.selected, !model.timeline.items.isEmpty else { return }
+        guard !userScrolling, transcriptMotion.landed, !projectedRows.isEmpty, let chat = model.selected, !model.timeline.items.isEmpty else { return }
         let previous = model.readingPositions[chat.id] ?? ReadingPosition()
         let saved = previous.restored(in: model.timeline.items.map(\.id))
         // Refreshing or prepending history keeps the current viewport. Only a
@@ -247,7 +279,8 @@ struct ConversationView: View {
                              onNotes: { references = true }, onReferences: {
             do { referenceCatalog = try model.referenceContext() }
             catch { model.error = PocketModel.friendly(error) }
-        }, onPermissions: { permissions = true })
+        }, onPermissions: { permissions = true }, onWillSend: { transcriptMotion.arm(rows.map(\.id)) },
+                             onTextFrame: { transcriptMotion.source = $0 })
     }
 }
 
@@ -306,7 +339,9 @@ struct QueueView: View {
     private var enabled: Bool { model.canSend && !model.busy.contains("queue") && model.selected?.conflict == false && model.selected?.archived == false }
     var body: some View {
         VStack(spacing: 0) {
-            ForEach(Array(shown.enumerated()), id: \.element["id"]) { index, entry in
+            ForEach(shown.map { QueueEntry(raw: $0) }) { value in
+                let entry = value.raw
+                let index = entries.firstIndex { $0["id"].string == value.id } ?? 0
                 if index > 0 { queueDivider }
                 HStack(spacing: 0) {
                     PocketGlyph(icon: "PlaylistPlay", size: 15).foregroundStyle(PColor.muted).padding(.trailing, 10)
@@ -319,11 +354,9 @@ struct QueueView: View {
                     ChatGlyphAction(icon: "DeleteOutline", label: "移除排队消息", size: 17, target: 36) {
                         model.run("queue") { try await model.queueAction("thread/queue/delete", id: entry["id"].string) }
                     }.disabled(!enabled || !model.supports("thread/queue/delete"))
-                    Menu {
-                        Button { editing = entry; text = queueText(entry) } label: { PocketLabel("编辑", icon: "Edit") }.disabled(!model.supports("thread/queue/update"))
-                        Button { model.run("queue") { try await model.moveQueued(entry["id"].string, delta: -1) } } label: { PocketLabel("上移", icon: "ArrowUpward") }.disabled(index == 0 || !model.supports("thread/queue/reorder"))
-                        Button { model.run("queue") { try await model.moveQueued(entry["id"].string, delta: 1) } } label: { PocketLabel("下移", icon: "ArrowDownward") }.disabled(index == entries.count - 1 || !model.supports("thread/queue/reorder"))
-                    } label: { PocketGlyph(icon: "MoreHoriz", size: 17).frame(width: 36, height: 44) }
+                    PocketAnchoredMenu(title: "队列消息操作", identifier: "queue-menu:" + value.id, actions: queueActions(entry, index: index)) {
+                        PocketGlyph(icon: "MoreHoriz", size: 17).frame(width: 36, height: 44)
+                    }
                         .accessibilityLabel("队列消息操作").disabled(!enabled)
                 }.padding(.leading, 14).padding(.trailing, 2).frame(minHeight: 44)
             }
@@ -348,6 +381,18 @@ struct QueueView: View {
             }
     }
     private var queueDivider: some View { Rectangle().fill(PColor.line.opacity(0.5)).frame(height: 0.5).padding(.leading, 40).padding(.trailing, 12) }
+    private struct QueueEntry: Identifiable { let raw: JSON; var id: String { raw["id"].string } }
+    private func queueActions(_ entry: JSON, index: Int) -> [PocketMenuAction] {
+        [
+            PocketMenuAction("编辑", icon: "Edit", enabled: enabled && model.supports("thread/queue/update")) { editing = entry; text = queueText(entry) },
+            PocketMenuAction("上移", icon: "ArrowUpward", enabled: enabled && index > 0 && model.supports("thread/queue/reorder")) {
+                model.run("queue") { try await model.moveQueued(entry["id"].string, delta: -1) }
+            },
+            PocketMenuAction("下移", icon: "ArrowDownward", enabled: enabled && index < entries.count - 1 && model.supports("thread/queue/reorder")) {
+                model.run("queue") { try await model.moveQueued(entry["id"].string, delta: 1) }
+            }
+        ]
+    }
     private func queueText(_ entry: JSON) -> String { entry["input"].array.filter { $0["type"].string == "text" }.map { $0["text"].string }.joined(separator: "\n") }
 }
 

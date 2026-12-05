@@ -11,6 +11,8 @@ final class ConversationImageGalleryUITests: XCTestCase {
 
     func testMessageOpensAtTappedPhotoAndPagesWithinMessage() {
         let app = launch("gallery-message")
+        let expand = app.buttons["image-deck-toggle-message"]
+        XCTAssertTrue(expand.waitForExistence(timeout: 10)); expand.tap()
         let thumbnail = app.buttons["gallery-thumbnail-message-2"]
         XCTAssertTrue(thumbnail.waitForExistence(timeout: 10))
         thumbnail.tap()
@@ -64,6 +66,8 @@ final class ConversationImageGalleryUITests: XCTestCase {
     }
 
     private func expandTool(in app: XCUIApplication) -> [XCUIElement] {
+        let process = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "process:")).firstMatch
+        if process.waitForExistence(timeout: 2), process.value as? String == "已折叠" { process.tap() }
         let title = app.buttons["viewed-images-tool"]
         XCTAssertTrue(title.waitForExistence(timeout: 10))
         XCTAssertEqual(title.label, "已查看 3 张图像")

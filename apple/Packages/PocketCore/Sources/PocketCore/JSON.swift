@@ -2,13 +2,14 @@ import Foundation
 
 /// Lossless protocol values. Unknown broker fields survive caching and forwarding.
 public enum JSON: Codable, Hashable, Sendable {
-    case null, bool(Bool), integer(Int64), number(Double), string(String), array([JSON]), object([String: JSON])
+    case null, bool(Bool), integer(Int64), unsigned(UInt64), number(Double), string(String), array([JSON]), object([String: JSON])
 
     public init(from decoder: Decoder) throws {
         let value = try decoder.singleValueContainer()
         if value.decodeNil() { self = .null }
         else if let v = try? value.decode(Bool.self) { self = .bool(v) }
         else if let v = try? value.decode(Int64.self) { self = .integer(v) }
+        else if let v = try? value.decode(UInt64.self) { self = .unsigned(v) }
         else if let v = try? value.decode(Double.self) { self = .number(v) }
         else if let v = try? value.decode(String.self) { self = .string(v) }
         else if let v = try? value.decode([JSON].self) { self = .array(v) }
@@ -20,6 +21,7 @@ public enum JSON: Codable, Hashable, Sendable {
         case .null: try c.encodeNil()
         case .bool(let v): try c.encode(v)
         case .integer(let v): try c.encode(v)
+        case .unsigned(let v): try c.encode(v)
         case .number(let v): try c.encode(v)
         case .string(let v): try c.encode(v)
         case .array(let v): try c.encode(v)

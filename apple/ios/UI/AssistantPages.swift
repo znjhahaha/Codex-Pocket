@@ -197,10 +197,9 @@ struct AssistantMemoryView: View {
             ForEach(model.assistant.raw["memories"].array, id: \.["id"]) { memory in
                 AssistantReadingCard { VStack(alignment: .leading, spacing: 12) {
                     MarkdownView(text: memory["text"].string)
-                    HStack { Button("编辑") { editing = memory["id"].string; text = memory["text"].string; editor = true }; Spacer(); Menu {
-                        if model.supports("assistant/memory/undo") { Button("撤销上次修改") { model.run { _ = try await model.assistantAction("assistant/memory/undo", fields: ["memoryId": memory["id"]]) } } }
-                        Button("删除", role: .destructive) { model.run { _ = try await model.assistantAction("assistant/memory/delete", fields: ["memoryId": memory["id"]]) } }
-                    } label: { Image(pocket: "ellipsis").resizable().scaledToFit().frame(width: 18, height: 18).frame(width: 44, height: 44) } }.pocketText(PType.bodySmall)
+                    HStack { Button("编辑") { editing = memory["id"].string; text = memory["text"].string; editor = true }; Spacer()
+                        PocketActionMenu(title: "记忆选项", identifier: "assistant-memory-menu:" + memory["id"].string, actions: memoryActions(memory)).frame(width: 48, height: 48)
+                    }.pocketText(PType.bodySmall)
                 }.padding(16) }
             }
         }.pocketNavigation(title: "记忆") { PocketIconButton(icon: "plus", label: "新增记忆") { editing = nil; text = ""; editor = true } }
@@ -211,15 +210,25 @@ struct AssistantMemoryView: View {
                 } }.buttonStyle(PocketButtonStyle(primary: true)).disabled(text.isEmpty) }.pocketNavigation(title: editing == nil ? "新增记忆" : "编辑记忆") }
             }
     }
+    private func memoryActions(_ memory: JSON) -> [PocketMenuAction] {
+        var actions: [PocketMenuAction] = []
+        if model.supports("assistant/memory/undo") { actions.append(PocketMenuAction("撤销上次修改", icon: "Refresh") { model.run { _ = try await model.assistantAction("assistant/memory/undo", fields: ["memoryId": memory["id"]]) } }) }
+        actions.append(PocketMenuAction("删除", icon: "DeleteOutline") { model.run { _ = try await model.assistantAction("assistant/memory/delete", fields: ["memoryId": memory["id"]]) } })
+        return actions
+    }
 }
 
 struct AssistantArtifactsView: View {
     @EnvironmentObject private var model: PocketModel
+    var taskID: String? = nil
     @State private var preview: URL?
+    private var artifacts: [JSON] { model.assistant.raw["artifacts"].array.filter { artifact in
+        (taskID == nil || artifact["taskId"].string == taskID || artifact["task_id"].string == taskID) && !(artifact["kind"].string == "text" && artifact["id"].string == "result:" + artifact["operationId"].string)
+    } }
     var body: some View {
         AssistantPage {
-            if model.assistant.raw["artifacts"].array.isEmpty { PocketEmpty(icon: "doc.on.doc", title: "做好的东西，收在这里", detail: "助理交付的文档、图片和代码会跟随任务保留。") }
-            ForEach(model.assistant.raw["artifacts"].array, id: \.["id"]) { artifact in
+            if artifacts.isEmpty { PocketEmpty(icon: "doc.on.doc", title: "做好的东西，收在这里", detail: "助理交付的文档、图片和代码会跟随任务保留。") }
+            ForEach(artifacts, id: \.["id"]) { artifact in
                 AssistantReadingCard {
                     VStack(alignment: .leading, spacing: 12) {
                         PocketLabel(artifact["name"].optionalString ?? "成果", icon: "doc.text").pocketText(PType.titleSmall)

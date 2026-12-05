@@ -16,6 +16,7 @@ extension PocketModel {
         let code: JSON = ["v": 1, "expiresAt": .integer(Int64(Date().timeIntervalSince1970) + 3600), "relayUrl": "wss://fixture.invalid", "room": "test", "phoneToken": "test-token", "certificateSha256": .string(String(repeating: "a", count: 64)), "pairingToken": "test", "computerName": "我的 Mac"]
         let pair = try PairedComputer(code: PairingCode(text: code.encoded()), reply: ["computerId": "fixture", "deviceId": "test", "deviceSecret": "test", "computerName": "我的 Mac"])
         computer = pair; computers = [pair]; online = true
+        if args.contains("--usage-fixture") { capabilities.insert("usage.v2") }
         let runtime = Runtime(["id": "runtime", "configStoreId": "account", "source": "desktop", "online": true, "capabilities": ["thread/start", "turn/start", "turn/steer", "thread/queue/add", "turn/interrupt", "model/list", "thread/edit/prepare"], "capabilityFields": ["thread/settings/update": ["serviceTier"]]])
         runtimes = [runtime]
         installReferenceFixtureIfRequested()

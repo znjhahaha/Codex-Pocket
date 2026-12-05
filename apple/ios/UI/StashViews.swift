@@ -5,6 +5,8 @@ import AVFoundation
 import QuickLook
 
 struct StashHomeView: View {
+    @State private var choosingProject = false
+    @State private var confirmMerge = false
     @EnvironmentObject private var model: PocketModel
     private var motion = PocketMotionPolicy()
     @State private var quick = ""
@@ -45,6 +47,8 @@ struct StashHomeView: View {
                             let notes = model.notes.filter { selectedIDs.contains($0.id) }, pin = !model.notes.filter { selectedIDs.contains($0.id) }.allSatisfy(\.pinned)
                             model.run { for var note in notes { note.pinned = pin; try await model.saveNote(note) } }
                         }
+                        PocketIconButton(icon: "Folder", label: "关联项目") { choosingProject = true }
+                        PocketIconButton(icon: "CallSplit", label: "合并") { confirmMerge = true }.disabled(selectedIDs.count < 2)
                         PocketIconButton(icon: "DeleteOutline", label: "删除") { scheduleDelete(model.notes.filter { selectedIDs.contains($0.id) }); selectedIDs = [] }
                             .foregroundStyle(PColor.danger).accessibilityIdentifier("stash-delete")
                     }.padding(.horizontal, 2).padding(.vertical, 4)
@@ -137,6 +141,14 @@ struct StashHomeView: View {
             .onChange(of: todoOnly) { _, value in todo = value }
             .onChange(of: model.notes.map(\.id)) { _, ids in selectedIDs.formIntersection(ids) }
             .task { now = Date() }
+            .task(id: model.outbox.map { "\($0.id):\($0.state)" }) { do { try await model.synchronizeStashLinks() } catch { model.storageError = PocketModel.friendly(error) } }
+            .pocketSheet(isPresented: $choosingProject) { NavigationStack { StashProjectPicker(selected: nil) { project in
+                let ids = selectedIDs; choosingProject = false
+                model.run { for var note in model.notes where ids.contains(note.id) { note.project = project; try await model.saveNote(note) } }
+            } } }
+            .pocketDialog("合并 \(selectedIDs.count) 条灵感", isPresented: $confirmMerge, confirm: "合并", message: "内容按编号顺序并入 #\(selectedIDs.min() ?? 0)，图片和关联的会话一起带过去，其余几条随后删除。", onConfirm: {
+                let ids = selectedIDs; model.run { editing = try await model.mergeStashNotes(ids); selectedIDs = [] }
+            })
             .onDisappear { if !removed.isEmpty { let ids = removed.map(\.id); removed = []; deletion?.cancel(); model.run { for id in ids { try await model.deleteNote(id) } } } }
     }
     private func capture(open: Bool = false) { let text = quick; model.run("stash-capture") { let note = try await model.createNote(text, todo: todo); if quick == text { quick = "" }; now = Date(); if open { editing = note.id } } }
@@ -146,10 +158,11 @@ struct StashHomeView: View {
         let limit = todoOnly ? 8 : 6
         return HStack(spacing: 6) {
             VStack(alignment: .leading, spacing: 4) {
-                if !prose.isEmpty {
-                    Text(StashText.title(prose)).pocketText(PType.body).foregroundStyle(PColor.ink).lineLimit(3).frame(maxWidth: .infinity, alignment: .leading)
+                let explicit = note.explicitTitle ?? ""
+                if !prose.isEmpty || !explicit.isEmpty {
+                    Text(explicit.isEmpty ? prose : explicit).pocketText(PType.body).foregroundStyle(PColor.ink).lineLimit(3).frame(maxWidth: .infinity, alignment: .leading)
                 }
-                let excerpt = StashText.cardExcerpt(prose)
+                let excerpt = explicit.isEmpty ? "" : prose
                 if !excerpt.isEmpty { Text(excerpt).pocketText(PType.bodySmall).foregroundStyle(PColor.muted).lineLimit(2) }
                 if !listed.isEmpty {
                     VStack(spacing: 0) {
@@ -171,6 +184,8 @@ struct StashHomeView: View {
                 HStack(spacing: 6) {
                     if note.pinned { Image(pocket: "pin").resizable().scaledToFit().frame(width: 12, height: 12) }
                     Text(StashPresentation.whenWritten(note.created, now: now))
+                    if let project = note.project { Text("· " + SessionsPresentation.pathName(project)) }
+                    if ["ready", "doing"].contains(note.status) { Text(note.status == "ready" ? "已成需求" : "实施中").foregroundStyle(PColor.accent) }
                     if note.tasks.count > 1 { Text("· 待办 \(note.tasks.filter(\.done).count)/\(note.tasks.count)") }
                     if let due = note.remind, !note.done { StashDueLabel(date: due) }
                 }.pocketText(PType.caption).foregroundStyle(PColor.faint).lineLimit(1)
@@ -275,8 +290,7 @@ private struct StashDueLabel: View {
     var body: some View {
         HStack(spacing: 3) {
             Image(pocket: "bell").resizable().scaledToFit().frame(width: 12, height: 12)
-            if date < Date() { Text("已逾期") }
-            else { Text(date, format: .dateTime.month().day().hour().minute()) }
+            Text(StashReminderPresentation.label(date, now: Date()))
         }.pocketText(PType.caption).foregroundStyle(date < Date() ? PColor.danger : PColor.muted).lineLimit(1)
     }
 }
@@ -318,6 +332,12 @@ struct StashEditorView: View {
     @Environment(\.scenePhase) private var scenePhase
     let noteID: Int
     @State private var bodyText = ""
+    @State private var titleText = ""
+    @State private var titled = false
+    @State private var choosingProject = false
+    @State private var implementing = false
+    @State private var creatingConversation = false
+    @State private var implementWorktree = false
     @State private var importing = false
     @State private var reminding = false
     @State private var remindLine: Int?
@@ -333,8 +353,10 @@ struct StashEditorView: View {
     @State private var inputFocus: StashInputFocus?
     @State private var savingRecordings = false
     @State private var saveTask: Task<Void, Never>?
-    @State private var voiceMenu = false
-    @State private var toolsMenu = false
+    @State private var imagePicking = false
+    @State private var camera = false
+    @State private var pendingImages: [UIImage] = []
+    @State private var savingImages = false
     private var motion = PocketMotionPolicy()
     private var note: StashNote? { model.notes.first { $0.id == noteID } }
     private var lines: [String] { bodyText.components(separatedBy: "\n") }
@@ -344,6 +366,10 @@ struct StashEditorView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
+                if titled || !titleText.isEmpty {
+                    TextField("标题", text: $titleText).pocketText(PType.titleLarge).padding(.vertical, 6).accessibilityIdentifier("stash-title")
+                }
+                if let project = note?.project { Text("@" + SessionsPresentation.pathName(project)).pocketText(PType.bodySmall).foregroundStyle(PColor.muted).padding(.bottom, 8) }
                 if editingMarkdown {
                     StashTextInput(text: bodyText, placeholder: "编辑 Markdown", fieldID: "markdown", monospaced: true, focus: inputFocus,
                         edit: { text, selection in bodyText = text; rememberSelection(selection); inputFocus = nil },
@@ -376,6 +402,11 @@ struct StashEditorView: View {
                     }
                 }
                 noteLinks
+                ForEach(note?.links ?? []) { link in
+                    Button { if let chat = model.chats.first(where: { $0.id == link.chat }) { model.run { try await model.open(chat) } } } label: {
+                        PRow(title: model.chats.first { $0.id == link.chat }?.title ?? link.title, subtitle: [SessionsPresentation.pathName(link.project), link.last].filter { !$0.isEmpty }.joined(separator: " · "), icon: "ChatBubbleOutline")
+                    }.disabled(!model.chats.contains { $0.id == link.chat })
+                }
                 if !audio.pending.isEmpty {
                     HStack { Text("已保留 \(audio.pending.count) 段录音"); Spacer(); Button(savingRecordings ? "正在保存…" : "存入灵感") { saveRecordings() }.disabled(savingRecordings) }
                         .pocketText(PType.bodySmall).padding().background(PColor.sunken, in: RoundedRectangle(cornerRadius: 14))
@@ -392,10 +423,11 @@ struct StashEditorView: View {
                     .accessibilityElement(children: .ignore).accessibilityLabel(note?.title ?? "灵感")
                     .accessibilityIdentifier("pocket-navigation-title")
             } trailing: {
-                PocketActionMenu(title: "灵感工具", identifier: "stash-editor-menu", actions: menuActions).frame(width: 48, height: 48)
+                PocketActionMenu(title: "灵感工具", identifier: "stash-editor-menu", actions: menuActions, width: 240).frame(width: 48, height: 48)
             }
             .task {
                 bodyText = note?.body ?? ""
+                titleText = note?.explicitTitle ?? ""
                 do {
                     guard let store = model.store else { throw PocketError.storage("unavailable") }
                     let root = await store.root
@@ -407,6 +439,15 @@ struct StashEditorView: View {
                 saveTask?.cancel()
                 guard !savingRecordings else { return }
                 saveTask = Task { do { try await Task.sleep(for: .milliseconds(350)); try await persist() } catch is CancellationError {} catch { model.storageError = PocketModel.friendly(error) } }
+            }
+            .onChange(of: titleText) { _, value in
+                titleText = value.replacingOccurrences(of: "\n", with: " ")
+                saveTask?.cancel(); saveTask = Task { do { try await Task.sleep(for: .milliseconds(350)); try await persist() } catch is CancellationError {} catch { model.storageError = PocketModel.friendly(error) } }
+            }
+            .pocketSheet(isPresented: $choosingProject) { NavigationStack { StashProjectPicker(selected: note?.project) { path in model.run { try await persist(); if var next = note { next.project = path; try await model.saveNote(next) }; choosingProject = false } } } }
+            .pocketSheet(isPresented: $implementing) { NavigationStack { if let note { StashImplementationSheet(note: note) { worktree in model.run { try await persist(); implementWorktree = worktree; implementing = false; creatingConversation = true } } } } }
+            .navigationDestination(isPresented: $creatingConversation) {
+                CreateConversationView(initialDirectory: note?.project ?? "") { chat in try await model.stageStashImplementation(noteID, worktree: implementWorktree, chat: chat) }
             }
             .onChange(of: audio.recording) { wasRecording, isRecording in if wasRecording && !isRecording { saveRecordings() } }
             .onChange(of: scenePhase) { _, phase in
@@ -439,21 +480,8 @@ struct StashEditorView: View {
             }
             .quickLookPreview($preview)
             .sheet(isPresented: $sharing) { PocketTextShare(text: shareText) }
-            .pocketSheet(isPresented: $voiceMenu, fraction: 0.45) {
-                NavigationStack {
-                    VStack(spacing: 0) {
-                        Button { voiceMenu = false; dictation.stop(); model.run("record") { try await audio.start() } } label: { PRow(title: "录音", subtitle: "存成一段可以回放的录音", icon: "Mic", chevron: false) }.disabled(audio.starting || savingRecordings)
-                        Button { voiceMenu = false; Task { await dictation.start { words in insertDictation(words) } } } label: { PRow(title: "语音转文字", subtitle: "边说边写进这条灵感", icon: "Edit", chevron: false) }.disabled(audio.recording || audio.starting)
-                    }.padding(.horizontal, 14).frame(maxHeight: .infinity, alignment: .top).pocketScreen().pocketNavigation(title: "用说的")
-                }
-            }
-            .pocketSheet(isPresented: $toolsMenu, fraction: 0.62) {
-                NavigationStack { AssistantPage {
-                    ForEach(Array(menuActions.enumerated()), id: \.offset) { _, action in
-                        Button { toolsMenu = false; action.perform() } label: { PRow(title: action.title, icon: action.icon, chevron: false) }.disabled(!action.enabled)
-                    }
-                }.pocketNavigation(title: "图片、附件和格式") }
-            }
+            .sheet(isPresented: $imagePicking) { StashImagePicker(camera: false) { image in keepImage(image) } }
+            .sheet(isPresented: $camera) { StashImagePicker(camera: true) { image in keepImage(image) } }
     }
     @ViewBuilder private var editorTools: some View {
         if audio.recording || dictation.listening || dictation.starting {
@@ -473,12 +501,12 @@ struct StashEditorView: View {
                             remindDate = tasks.first { $0.line == remindLine }?.due ?? note?.remind ?? Date().addingTimeInterval(3600)
                             reminding = true
                         }.disabled(bodyText.isEmpty).accessibilityIdentifier("stash-remind-open")
-                        PocketIconButton(icon: "Mic", label: "录音和语音转文字") { voiceMenu = true }.accessibilityIdentifier("stash-voice")
-                        PocketIconButton(icon: "Add", label: "图片、附件和格式") { toolsMenu = true }.accessibilityIdentifier("stash-add")
+                        PocketActionMenu(title: "用说的", identifier: "stash-voice", actions: voiceActions, icon: "Mic", width: 260, alignStart: true, below: false).frame(width: 48, height: 48)
+                        PocketActionMenu(title: "添加", identifier: "stash-add", actions: addActions, icon: "Add", width: 220, alignStart: true, below: false).frame(width: 48, height: 48)
                     }
                 }.scrollIndicators(.hidden)
-                Button { sendToAssistant() } label: { PocketLabel("交给助理", icon: "PlayCircle") }
-                    .buttonStyle(PocketButtonStyle()).disabled(bodyText.isEmpty).padding(.leading, 6)
+                Button { implementing = true } label: { PocketLabel("实施", icon: "PlayCircle") }
+                    .buttonStyle(PocketButtonStyle()).disabled(bodyText.isEmpty && titleText.isEmpty).padding(.leading, 6).accessibilityIdentifier("stash-implement")
             }.padding(.leading, 6).padding(.trailing, 12).padding(.top, 2).padding(.bottom, 8).background(PColor.background).accessibilityIdentifier("stash-tools")
         }
     }
@@ -494,6 +522,40 @@ struct StashEditorView: View {
     }
     private func sendToAssistant() {
         saveTask?.cancel(); model.run { try await persist(); model.updateAssistantDraft("[Stash #\(noteID)]"); model.tab = 2 }
+    }
+    private var voiceActions: [PocketMenuAction] {
+        [PocketMenuAction("录音", icon: "Mic", enabled: !audio.starting && !savingRecordings) { dictation.stop(); model.run("record") { try await audio.start() } },
+         PocketMenuAction("语音转文字", icon: "Edit", enabled: !audio.recording && !audio.starting) { Task { await dictation.start { words in insertDictation(words) } } }]
+    }
+    private var addActions: [PocketMenuAction] {
+        [PocketMenuAction("图片", icon: "Image") { imagePicking = true },
+         PocketMenuAction("拍照", icon: "PhotoCamera", enabled: UIImagePickerController.isSourceTypeAvailable(.camera)) { camera = true },
+         PocketMenuAction("文件", icon: "Link") { importing = true },
+         PocketMenuAction("小标题", icon: "Edit") { prefixLine("## ") },
+         PocketMenuAction("列表", icon: "ListTree") { prefixLine("- ") },
+         PocketMenuAction("引用", icon: "ChatBubbleOutline") { prefixLine("> ") },
+         PocketMenuAction("代码块", icon: "Code") { insertDictation("\n```\n\n```\n") }]
+    }
+    private func prefixLine(_ prefix: String) {
+        let source = bodyText as NSString
+        let caret = min(source.length, linkSelection?.location ?? source.length)
+        let line = source.lineRange(for: NSRange(location: caret, length: 0))
+        bodyText = source.replacingCharacters(in: NSRange(location: line.location, length: 0), with: prefix)
+        focusSelection(NSRange(location: caret + prefix.utf16.count, length: 0))
+    }
+    private func keepImage(_ image: UIImage) {
+        pendingImages.append(image)
+        guard !savingImages else { return }; savingImages = true
+        model.run {
+            defer { savingImages = false }
+            while let image = pendingImages.first {
+                try await persist()
+                guard let data = image.jpegData(compressionQuality: 0.92), let store = model.store else { throw PocketError.storage("image") }
+                let marker = try await store.addAttachment(noteID: noteID, name: "图片.jpg", data: data, isImage: true)
+                bodyText += (bodyText.isEmpty || bodyText.hasSuffix("\n") ? "" : "\n") + marker + "\n"
+                try await persist(); pendingImages.removeFirst()
+            }
+        }
     }
     @ViewBuilder private var noteLinks: some View {
         if let selection = linkSelection, let query = StashText.linkQuery(in: bodyText, selection: selection) {
@@ -530,6 +592,8 @@ struct StashEditorView: View {
     }
     private var menuActions: [PocketMenuAction] {
         [
+            PocketMenuAction("加标题", icon: "Edit", enabled: !titled && titleText.isEmpty) { titled = true },
+            PocketMenuAction("关联项目", icon: "Folder") { choosingProject = true },
             PocketMenuAction("附加图片或文件", icon: "paperclip") { importing = true },
             PocketMenuAction(audio.recording ? "完成录音" : "录音", icon: "mic", enabled: !audio.starting && !savingRecordings) {
                 if audio.recording { finishRecording() }
@@ -547,7 +611,9 @@ struct StashEditorView: View {
                 editingMarkdown.toggle(); focusSelection(NSRange(location: offset, length: 0))
             },
             PocketMenuAction("分享文字", icon: "square.and.arrow.up") { shareText = bodyText; sharing = true }
-        ]
+        ] + [("collect", "收集"), ("ready", "已成需求"), ("doing", "实施中"), ("done", "已完成")].map { value, label in
+            PocketMenuAction(label, icon: note?.status == value ? "Check" : "RadioButtonUnchecked") { model.run { try await persist(); if var next = note { next.status = value; try await model.saveNote(next) } } }
+        }
     }
     private func fieldInput(_ field: StashEditorField, placeholder: String, completed: Bool = false) -> some View {
         StashTextInput(text: field.text, placeholder: placeholder, fieldID: field.id, completed: completed, focus: inputFocus,
@@ -582,7 +648,7 @@ struct StashEditorView: View {
         bodyText = result.text; focusSelection(NSRange(location: result.utf16Offset, length: 0))
     }
     private func persist() async throws {
-        guard var next = note else { return }; next.body = bodyText; next.updated = Date(); if StashText.onlyTasks(bodyText) { next.done = StashText.tasks(bodyText).allSatisfy(\.done) }; try await model.saveNote(next)
+        guard var next = note else { return }; next.body = bodyText; next.explicitTitle = titleText; next.updated = Date(); if StashText.onlyTasks(bodyText) { next.done = StashText.tasks(bodyText).allSatisfy(\.done) }; try await model.saveNote(next)
     }
     private func finishRecording() { audio.stopCapture(); saveRecordings() }
     private func saveRecordings() {

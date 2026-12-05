@@ -68,21 +68,18 @@ struct ConversationPermissionsView: View {
                 }
             }
             PSection {
-                Button("重新读取", systemImage: "arrow.clockwise") { Task { await reload() } }
+                Button { Task { await reload() } } label: { PocketLabel("重新读取", icon: "Refresh") }
                     .disabled(loading || saving || !model.online || context == nil)
                     .accessibilityIdentifier("permission-refresh")
             }
         }
         .pocketNavigation(title: "会话权限")
         .accessibilityIdentifier("conversation-permissions")
-        .alert("授予完全访问权限？", isPresented: Binding(get: { fullAccess != nil }, set: { if !$0 { fullAccess = nil } }), presenting: fullAccess) { snapshot in
-            Button("授予完全访问权限", role: .destructive) {
-                fullAccess = nil; submit("full", snapshot: snapshot, confirmed: true)
-            }
-            Button("取消", role: .cancel) { fullAccess = nil }
-        } message: { _ in
-            Text("此会话后续回合将不受工作区和网络沙箱限制，并且不再请求批准。")
-        }
+        .pocketDialog("授予完全访问权限？", isPresented: Binding(get: { fullAccess != nil }, set: { if !$0 { fullAccess = nil } }),
+                      confirm: "授予完全访问权限", message: "此会话后续回合将不受工作区和网络沙箱限制，并且不再请求批准。",
+                      destructive: true, enabled: canChoose, onConfirm: { [snapshot = fullAccess] in
+            if let snapshot { submit("full", snapshot: snapshot, confirmed: true) }
+        })
         .task(id: identity) {
             #if DEBUG
             model.installConversationPermissionsFixtureIfRequested()

@@ -43,18 +43,19 @@ extension PocketModel {
         } else { try checkAssistantContext(context) }
         try await loadAssistant(); return reply
     }
-    func sendAssistant(workspace: Chat? = nil, task: String? = nil) async throws {
+    func sendAssistant(workspace: Chat? = nil, task: String? = nil, attachments: [DraftAttachment] = []) async throws {
         guard canSendAssistant, let computer, let store else { throw PocketError.unavailable("先连接电脑，准备好助理后就可以交办事情。") }
         let originalDraft = assistantDraft
         let text = originalDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, text.utf8.count <= 65_536 else { throw PocketError.unavailable("请输入消息，最多 64 KiB。") }
+        guard !text.isEmpty || !attachments.isEmpty, text.utf8.count <= 65_536 else { throw PocketError.unavailable("请输入消息，最多 64 KiB。") }
+        try AssistantAttachments.validate(attachments)
         let scope = assistantScope
-        var params: JSON = ["runtimeId": .string(assistant.runtime), "conversationId": .string(assistant.conversation), "message": .string(StashText.wire(text, notes: notes))]
+        var params: JSON = ["runtimeId": .string(assistant.runtime), "scopeId": .string(assistant.identity), "conversationId": .string(assistant.conversation), "message": .string(StashText.wire(text.isEmpty ? "请查看附件。" : text, notes: notes))]
         if let workspace { params = params.merging(["threadId": .string(workspace.key.thread), "sourceRuntimeId": .string(workspace.runtimeID), "sourceConfigStoreId": .string(workspace.key.store)]) }
         if let task { params["taskId"] = .string(task) }
         let revision = assistantDraftRevision
-        let entry = OutboxEntry(computer: computer.id, scope: scope, action: WireAction("assistant/send", params), draft: originalDraft, draftRevision: revision)
-        await saveDrafts(); try await store.enqueue(entry)
+        let entry = OutboxEntry(computer: computer.id, scope: scope, action: WireAction("assistant/send", params), draft: originalDraft, draftRevision: revision, attachmentIDs: Set(attachments.map(\.id)))
+        await saveDrafts(); try await retainAssistantAttachments(attachments, entry: entry); try await store.enqueue(entry)
         admitDraftReceipt(scope: scope, nextRevision: revision &+ 1)
         try await store.consumeDraft(scope: scope, sent: originalDraft, revision: revision)
         if assistantScope == scope, assistantDraftRevision == revision, assistantDraft.trimmingCharacters(in: .whitespacesAndNewlines) == text { updateAssistantDraft("") }

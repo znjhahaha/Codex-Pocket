@@ -37,6 +37,27 @@ final class ConversationPresentationTests: XCTestCase {
         timeline.turns.removeValue(forKey: "task")
         XCTAssertFalse(ConversationPresentation.rows(timeline).contains { $0.processID != nil })
     }
+    func testPendingAsyncQuestionOnlyClosesAfterAnActualAnswer() throws {
+        var native = task(status: "completed")
+        var items = native["items"].array
+        items.insert(["id": "question", "type": "agentMessage", "delivery": "async", "status": "completed", "questions": [["title": "Which option?"]]], at: 2)
+        native["items"] = .array(items)
+        var timeline = Timeline(); timeline.snapshot([native])
+        XCTAssertFalse(ConversationPresentation.rows(timeline).contains { $0.processID != nil })
+        let id = try JSON.array(["request_user_input_async", "question", 0]).encoded()
+        let answer: JSON = [["questionItemId": .string(id), "answer": "A"]]
+        items.insert(["id": "response", "type": "userMessage", "content": [["type": "text", "text": .string("<send_user_message_question_reply>\n" + (try answer.encoded()) + "\n</send_user_message_question_reply>")]]], at: 3)
+        native["items"] = .array(items); timeline.snapshot([native])
+        XCTAssertTrue(ConversationPresentation.rows(timeline).contains { $0.processID != nil })
+    }
+    func testItemlessLinkedFailureAndNoncontiguousTasksDoNotFold() {
+        var timeline = Timeline()
+        timeline.snapshot([task(status: "completed"), ["id": "empty", "rootTurnId": "task", "status": "failed", "items": []]])
+        XCTAssertFalse(ConversationPresentation.rows(timeline).contains { $0.processID != nil })
+        timeline.snapshot([task(status: "completed")])
+        timeline.items.insert(item("outside", "agentMessage", turn: "other"), at: 2)
+        XCTAssertFalse(ConversationPresentation.rows(timeline).contains { $0.processID != nil })
+    }
     private func task(status: String) -> JSON {
         ["id": "task", "status": .string(status), "items": [
             ["id": "user", "type": "userMessage", "content": [["type": "text", "text": "request"]]],

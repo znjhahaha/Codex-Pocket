@@ -14,6 +14,7 @@ struct ReferenceEditor: UIViewRepresentable {
     var onFocusChange: ((Bool) -> Void)? = nil
     var focusRequest = 0
     var editable = true
+    var onTextFrame: ((CGRect) -> Void)? = nil
     func makeUIView(context: Context) -> UITextView {
         let view = PocketComposerTextView(frame: .zero, textContainer: nil); view.delegate = context.coordinator
         view.backgroundColor = .clear; view.font = PFont.uiBody; view.textColor = UIColor(PColor.ink); view.tintColor = UIColor(PColor.accent)
@@ -29,6 +30,7 @@ struct ReferenceEditor: UIViewRepresentable {
         context.coordinator.syncText(view)
         context.coordinator.decorate(view)
         (view as? PocketComposerTextView)?.placeholder = placeholder
+        (view as? PocketComposerTextView)?.onTextFrame = onTextFrame
         view.isEditable = editable
         view.isSelectable = editable
         if focusRequest != context.coordinator.focusRequest {
@@ -107,6 +109,7 @@ struct ReferenceEditor: UIViewRepresentable {
 
 private final class PocketComposerTextView: UITextView {
     private let hint = UILabel()
+    var onTextFrame: ((CGRect) -> Void)?
     var placeholder = "" { didSet { refreshPlaceholder() } }
     override init(frame: CGRect, textContainer: NSTextContainer?) {
         super.init(frame: frame, textContainer: textContainer)
@@ -122,5 +125,8 @@ private final class PocketComposerTextView: UITextView {
         super.layoutSubviews()
         let left = textContainerInset.left + textContainer.lineFragmentPadding
         hint.frame = CGRect(x: left, y: textContainerInset.top, width: max(0, bounds.width - left - textContainerInset.right), height: font?.lineHeight ?? 22)
+        if let window {
+            onTextFrame?(convert(CGRect(x: left, y: textContainerInset.top, width: max(0, bounds.width - left - textContainerInset.right), height: bounds.height), to: window))
+        }
     }
 }

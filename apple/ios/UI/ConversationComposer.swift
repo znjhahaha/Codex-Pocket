@@ -12,12 +12,21 @@ struct ConversationComposer: View {
     let onNotes: () -> Void
     let onReferences: () -> Void
     let onPermissions: () -> Void
+    var onWillSend: () -> Void = {}
+    var onTextFrame: ((CGRect) -> Void)? = nil
     @State private var focused = false
     @State private var focusRequest = 0
     @State private var keyboardVisible = false
     @State private var adding = false
     @State private var sent = 0
     private var motion = PocketMotionPolicy()
+    init(readingHistory: Bool, onModels: @escaping () -> Void, onAttach: @escaping () -> Void,
+         onNotes: @escaping () -> Void, onReferences: @escaping () -> Void, onPermissions: @escaping () -> Void,
+         onWillSend: @escaping () -> Void = {}, onTextFrame: ((CGRect) -> Void)? = nil) {
+        self.readingHistory = readingHistory; self.onModels = onModels; self.onAttach = onAttach
+        self.onNotes = onNotes; self.onReferences = onReferences; self.onPermissions = onPermissions
+        self.onWillSend = onWillSend; self.onTextFrame = onTextFrame
+    }
 
     private var compact: Bool { readingHistory && !focused && !keyboardVisible && !adding }
     private var running: Bool { model.timeline.activeTurn != nil }
@@ -63,12 +72,14 @@ struct ConversationComposer: View {
             .accessibilityLabel("模型与思考").accessibilityIdentifier("composer-model")
     }
     private var addButton: some View {
-        Menu {
-            Button(action: onAttach) { PocketLabel("附加图片或文本", icon: "Image") }
-            Button(action: onNotes) { PocketLabel("引用灵感", icon: "Lightbulb") }
-            Button(action: onReferences) { PocketLabel("引用文件、技能或插件", icon: "AlternateEmail") }
-            Button(action: onModels) { PocketLabel("模型与思考", icon: "Tune") }
-        } label: {
+        PocketAnchoredMenu(title: "添加与设置", identifier: "composer-add", actions: [
+            PocketMenuAction("附加图片或文本", icon: "Image", perform: onAttach),
+            PocketMenuAction("引用灵感", icon: "Lightbulb", perform: onNotes),
+            PocketMenuAction("引用文件、技能或插件", icon: "AlternateEmail", perform: onReferences),
+            PocketMenuAction("模型与思考", icon: "Tune", perform: onModels)
+        ], onPresented: { presented in
+            withAnimation(motion.animation(PocketMotion.state)) { adding = presented }
+        }) {
             PocketToggleGlyph(name: "PlusClose", progress: adding ? 1 : 0, size: 24).frame(width: 48, height: 48)
                 .overlay(alignment: .topTrailing) {
                     if !model.attachmentDraft.items.isEmpty {
@@ -101,7 +112,7 @@ struct ConversationComposer: View {
                                     guard model.selection == selection else { return }
                                     model.updateReferenceText(text, edit: edit)
                                 }, maxHeight: 168, contentInsets: UIEdgeInsets(top: 5, left: 0, bottom: 5, right: 0),
-                                onFocusChange: { focused = $0 }, focusRequest: focusRequest, editable: !compact)
+                                onFocusChange: { focused = $0 }, focusRequest: focusRequest, editable: !compact, onTextFrame: onTextFrame)
                     .id(model.selection).padding(.horizontal, 18).padding(.top, 6).padding(.bottom, 2)
                     .accessibilityIdentifier("conversation-composer")
             }.opacity(compact ? 0 : 1).accessibilityHidden(compact)
@@ -133,6 +144,7 @@ struct ConversationComposer: View {
             else {
                 Button {
                     sent += 1
+                    if !running { onWillSend() }
                     model.run("send") { try await model.send() }
                 } label: {
                     Group {

@@ -33,6 +33,7 @@ struct TimelineRow: View {
     let item: TimelineItem
     var chat: Chat? = nil
     var editable = true
+    var sendAnimations: ConversationMotionAnimations? = nil
     private var owner: Chat? { chat ?? model.selected }
 
     var body: some View {
@@ -41,9 +42,7 @@ struct TimelineRow: View {
             VStack(alignment: .trailing, spacing: 6) {
                 ConversationImages(item: item, chat: owner)
                 if !item.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    ReferenceMessage(text: StashText.displayed(item.text)).padding(.horizontal, 16).padding(.vertical, 11)
-                        .background(PColor.fillStrong, in: RoundedRectangle(cornerRadius: 22))
-                        .frame(maxWidth: 560, alignment: .trailing).fixedSize(horizontal: false, vertical: true)
+                    userBubble
                 }
                 HStack(spacing: 2) {
                     ConversationCopyAction(text: StashText.displayed(item.text))
@@ -51,14 +50,8 @@ struct TimelineRow: View {
                         ChatGlyphAction(icon: "Edit", label: "编辑此消息", size: 17, target: 40) { model.run("prepare-edit") { try await model.prepareEdit(item) } }
                             .disabled(model.timeline.activeTurn != nil)
                     }
-                }.foregroundStyle(PColor.muted)
+                }.foregroundStyle(PColor.muted).modifier(ConversationSendTrail())
             }.frame(maxWidth: .infinity, alignment: .trailing).padding(.leading, 48)
-                .contextMenu {
-                    Button { UIPasteboard.general.string = StashText.displayed(item.text) } label: { PocketLabel("复制", icon: "ContentCopy") }
-                    if editable && model.supports("thread/edit/prepare") {
-                        Button { model.run("prepare-edit") { try await model.prepareEdit(item) } } label: { PocketLabel("编辑", icon: "Edit") }.disabled(model.timeline.activeTurn != nil)
-                    }
-                }
         } else if item.kind == "agentMessage" {
             VStack(alignment: .leading, spacing: 0) {
                 MarkdownView(text: ConversationPresentation.answer(item.text))
@@ -86,6 +79,14 @@ struct TimelineRow: View {
             ConversationToolRow(item: item, chat: owner)
         }
     }
+    @ViewBuilder private var userBubble: some View {
+        let bubble = ReferenceMessage(text: StashText.displayed(item.text)).padding(.horizontal, 16).padding(.vertical, 11)
+            .background(PColor.fillStrong, in: RoundedRectangle(cornerRadius: 22))
+            .fixedSize(horizontal: false, vertical: true)
+        if let sendAnimations {
+            bubble.modifier(ConversationSendLanding(animations: sendAnimations)).frame(maxWidth: 560, alignment: .trailing)
+        } else { bubble.frame(maxWidth: 560, alignment: .trailing) }
+    }
 }
 
 struct ConversationActivityGroup: View {
@@ -95,6 +96,7 @@ struct ConversationActivityGroup: View {
     private var motion = PocketMotionPolicy()
     private var folded: Bool { items.allSatisfy(\.complete) }
     private var showing: Bool { expanded ?? !folded }
+    init(items: [TimelineItem], chat: Chat?) { self.items = items; self.chat = chat }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -127,6 +129,7 @@ struct ConversationToolRow: View {
     let chat: Chat?
     @State private var expanded = false
     private var motion = PocketMotionPolicy()
+    init(item: TimelineItem, chat: Chat?) { self.item = item; self.chat = chat }
     private var failed: Bool {
         item.raw["status"].string == "failed" || item.raw["result"]["isError"].bool ||
         (item.kind == "commandExecution" && !item.raw["exitCode"].isNull && item.raw["exitCode"].int != 0)
@@ -163,6 +166,7 @@ private struct ConversationPlan: View {
     let item: TimelineItem
     @State private var expanded = true
     private var motion = PocketMotionPolicy()
+    init(item: TimelineItem) { self.item = item }
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Button { withAnimation(motion.animation(PocketMotion.unfold)) { expanded.toggle() } } label: {
@@ -181,6 +185,7 @@ struct ConversationCopyAction: View {
     let text: String
     @State private var copied = false
     private var motion = PocketMotionPolicy()
+    init(text: String) { self.text = text }
     var body: some View {
         Button {
             UIPasteboard.general.string = text

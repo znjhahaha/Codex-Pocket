@@ -15,6 +15,9 @@ struct SubagentReader: View {
     @State private var failure: String?
     @State private var failureSince: Date?
     @State private var follow = true
+    @State private var expandedProcesses = Set<String>()
+    private var motion = PocketMotionPolicy()
+    init(chat: Chat) { self.chat = chat }
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
@@ -27,13 +30,20 @@ struct SubagentReader: View {
                         if loaded { PocketEmpty(icon: "person.2", title: "子任务还没有消息", detail: "这里会显示它的工作进展。") }
                         else { QuietWorking().frame(maxWidth: .infinity, minHeight: 120) }
                     }
-                    ForEach(ConversationPresentation.rows(timeline.items)) { row in
+                    ForEach(ConversationPresentation.rows(timeline, expanded: expandedProcesses)) { row in
                         Group {
-                            if row.activity && row.items.count > 1 { ConversationActivityGroup(items: row.items, chat: chat) }
+                            if let process = row.processID {
+                                ConversationProcessHeader(row: row, expanded: expandedProcesses.contains(process)) {
+                                    withAnimation(motion.animation(PocketMotion.state)) {
+                                        if expandedProcesses.contains(process) { expandedProcesses.remove(process) }
+                                        else { expandedProcesses.insert(process) }
+                                    }
+                                }
+                            } else if row.activity && row.items.count > 1 { ConversationActivityGroup(items: row.items, chat: chat) }
                             else { TimelineRow(item: row.items[0], chat: chat, editable: false) }
                         }.padding(.top, row.top).id(row.id)
                     }
-                    if timeline.activeTurn != nil { QuietWorking() }
+                    if timeline.activeTurn != nil { ConversationLiveStatus(timeline: timeline, online: model.online).id(timeline.activeTurn) }
                     Color.clear.frame(height: 1).id("child-bottom").onAppear { follow = true }.onDisappear { follow = false }
                 }.padding(.top, 12).padding(.bottom, 20).frame(maxWidth: 720)
                     .padding(.horizontal, 16).frame(maxWidth: .infinity, alignment: .top)

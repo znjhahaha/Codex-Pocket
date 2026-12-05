@@ -1,7 +1,7 @@
 import Foundation
 import PocketCore
 
-struct ConversationRow: Identifiable {
+struct ConversationRow: Identifiable, Sendable {
     var items: [TimelineItem]
     var processID: String? = nil
     var processDetail: String? = nil
@@ -33,6 +33,7 @@ enum ConversationPresentation {
         }
         let occurrences = Dictionary(grouping: spans, by: { root($0[0].turnID) }).mapValues(\.count)
         let metadata = Dictionary(grouping: timeline.turns.values, by: { root($0.id) })
+        let answered = answeredQuestions(timeline.items)
         var result: [ConversationRow] = []
         for items in spans {
             let task = root(items[0].turnID), finalTurn = items[items.count - 1].turnID
@@ -44,13 +45,13 @@ enum ConversationPresentation {
             let finalIDs = Set(answers.map(\.id))
             let finals = visible.filter { finalIDs.contains($0.id) || ($0.turnID == finalTurn && $0.kind == "plan" && !$0.text.isEmpty) }
             let firstUser = visible.first { $0.kind == "userMessage" && $0.turnID == task }
-            let pending = blockedTurns.contains { root($0) == task } || visible.contains(unresolvedRequest) || agentNeedsAttention(items)
+            let pending = blockedTurns.contains { root($0) == task } || items.contains { unresolvedRequest($0, answered: answered) } || agentNeedsAttention(items)
             let successful = !meta.isEmpty && meta.allSatisfy { $0.status == "completed" } && !pending &&
                 timeline.activeTurn.map { root($0) != task } != false && occurrences[task] == 1 &&
                 timeline.turns[task] != nil && turns.allSatisfy { timeline.turns[$0] != nil && !invalid.contains($0) } &&
                 firstUser != nil && !finals.isEmpty && finals.allSatisfy(\.complete)
             guard successful, let firstUser else {
-                result += rows(visible.filter { $0.kind != "reasoning" }); continue
+                result += rows(visible.filter { $0.kind != "reasoning" && !($0.kind == "contextCompaction" && !$0.complete && $0.turnID == timeline.activeTurn) }); continue
             }
             let kept = Set(finals.map(\.id)).union([firstUser.id])
             // Keep reasoning in the process so expanding never drops a summary segment.
@@ -84,10 +85,34 @@ enum ConversationPresentation {
         ["error", "turn/error", "thread/error", "turn/failed"].contains(item.kind) || item.raw["result"]["isError"].bool ||
         (item.kind == "commandExecution" && !item.raw["exitCode"].isNull && item.raw["exitCode"].int != 0)
     }
-    private static func unresolvedRequest(_ item: TimelineItem) -> Bool {
+    private static func unresolvedRequest(_ item: TimelineItem, answered: Set<String>) -> Bool {
         guard attentionBoundary(item) else { return false }
+        if item.kind == "agentMessage", !item.raw["questions"].array.isEmpty {
+            guard item.raw["delivery"].string == "async" else { return true }
+            return !item.raw["questions"].array.enumerated().allSatisfy { index, question in
+                guard !question["title"].string.isEmpty,
+                      let key = try? JSON.array(["request_user_input_async", .string(item.itemID), .integer(Int64(index))]).encoded() else { return false }
+                return answered.contains(key)
+            }
+        }
         let status = item.raw["status"].string.lowercased()
-        return !item.complete || !["completed", "success", "succeeded", "failed", "interrupted", "cancelled", "canceled"].contains(status)
+        // NativeActivityPresentation treats an ended tool without an explicit
+        // status as completed. Async assistant questions above need an answer.
+        return !item.complete || (!status.isEmpty && !["completed", "success", "succeeded", "failed", "errored", "error", "declined", "rejected", "interrupted", "cancelled", "canceled", "shutdown"].contains(status))
+    }
+    private static func answeredQuestions(_ items: [TimelineItem]) -> Set<String> {
+        let open = "<send_user_message_question_reply>", close = "</send_user_message_question_reply>"
+        return Set(items.filter { $0.kind == "userMessage" }.flatMap { item -> [String] in
+            let text = item.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard text.hasPrefix(open), text.hasSuffix(close), text.count >= open.count + close.count,
+                  let value = try? JSONDecoder().decode(JSON.self, from: Data(text.dropFirst(open.count).dropLast(close.count).utf8)) else { return [] }
+            let entries: [JSON]
+            if case .array(let array) = value { entries = array } else { entries = [value] }
+            return entries.compactMap { entry in
+                guard case .string(let answer) = entry["answer"], !answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+                return entry["questionItemId"].optionalString
+            }
+        })
     }
     private static func agentNeedsAttention(_ items: [TimelineItem]) -> Bool {
         var states: [String: String] = [:]

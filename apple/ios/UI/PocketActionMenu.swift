@@ -16,6 +16,10 @@ struct PocketActionMenu: UIViewRepresentable {
     let identifier: String
     let actions: [PocketMenuAction]
     var icon: String? = "MoreHoriz"
+    var width: CGFloat = 280
+    var alignStart = false
+    var below = true
+    var onPresented: (Bool) -> Void = { _ in }
     func makeCoordinator() -> Coordinator { Coordinator() }
     func makeUIView(context: Context) -> UIButton {
         let button = UIButton(type: .custom)
@@ -28,9 +32,15 @@ struct PocketActionMenu: UIViewRepresentable {
         button.accessibilityLabel = title; button.accessibilityIdentifier = identifier
         button.setImage(icon.flatMap { PocketSymbols.assetName(for: $0) }.flatMap { UIImage(named: $0) }, for: .normal)
         button.tintColor = UIColor(PColor.ink); context.coordinator.actions = actions
+        context.coordinator.width = width; context.coordinator.alignStart = alignStart; context.coordinator.below = below
+        context.coordinator.onPresented = onPresented
     }
     final class Coordinator {
         var actions: [PocketMenuAction] = []
+        var width: CGFloat = 280
+        var alignStart = false
+        var below = true
+        var onPresented: (Bool) -> Void = { _ in }
         weak var presented: UIViewController?
         func open(from button: UIButton) {
             guard presented == nil, let window = button.window else { return }
@@ -38,12 +48,14 @@ struct PocketActionMenu: UIViewRepresentable {
             while responder != nil && !(responder is UIViewController) { responder = responder?.next }
             guard let controller = responder as? UIViewController else { return }
             let anchor = button.convert(button.bounds, to: window)
-            let host = UIHostingController(rootView: PocketMenuPanel(anchor: anchor, actions: actions, close: { _ in }))
-            host.rootView = PocketMenuPanel(anchor: anchor, actions: actions) { [weak host] action in
+            let host = UIHostingController(rootView: PocketMenuPanel(anchor: anchor, actions: actions, width: width, alignStart: alignStart, below: below, close: { _ in }))
+            host.rootView = PocketMenuPanel(anchor: anchor, actions: actions, width: width, alignStart: alignStart, below: below) { [weak host, weak self] action in
+                self?.onPresented(false)
                 host?.dismiss(animated: false, completion: action)
             }
             host.view.backgroundColor = .clear; host.modalPresentationStyle = .overFullScreen
             presented = host; controller.present(host, animated: false)
+            onPresented(true)
         }
     }
 }
@@ -52,32 +64,39 @@ struct PocketAnchoredMenu<Label: View>: View {
     let title: String
     let identifier: String
     let actions: [PocketMenuAction]
+    var width: CGFloat = 280
+    var alignStart = false
+    var below = true
+    var onPresented: (Bool) -> Void = { _ in }
     @ViewBuilder let label: Label
     var body: some View {
         label.accessibilityHidden(true).overlay {
-            PocketActionMenu(title: title, identifier: identifier, actions: actions, icon: nil)
+            PocketActionMenu(title: title, identifier: identifier, actions: actions, icon: nil, width: width, alignStart: alignStart, below: below, onPresented: onPresented)
         }
     }
 }
 private struct PocketMenuPanel: View {
     let anchor: CGRect
     let actions: [PocketMenuAction]
+    let width: CGFloat
+    let alignStart: Bool
+    let below: Bool
     let close: (@escaping () -> Void) -> Void
     @State private var shown = false
     @State private var closing = false
     private var motion = PocketMotionPolicy()
-    init(anchor: CGRect, actions: [PocketMenuAction], close: @escaping (@escaping () -> Void) -> Void) {
-        self.anchor = anchor; self.actions = actions; self.close = close
+    init(anchor: CGRect, actions: [PocketMenuAction], width: CGFloat, alignStart: Bool, below: Bool, close: @escaping (@escaping () -> Void) -> Void) {
+        self.anchor = anchor; self.actions = actions; self.close = close; self.width = width; self.alignStart = alignStart; self.below = below
     }
     var body: some View {
         GeometryReader { geometry in
-            let width = min(300.0, geometry.size.width - 24)
+            let width = min(self.width, geometry.size.width - 24)
             let height = min(CGFloat(actions.count) * 48 + 12, geometry.size.height - geometry.safeAreaInsets.top - geometry.safeAreaInsets.bottom - 24)
-            let below = anchor.maxY + height + 8 < geometry.size.height - geometry.safeAreaInsets.bottom
-            let left = min(geometry.size.width - width - 12, max(12, anchor.maxX - width))
+            let below = self.below && anchor.maxY + height + 8 < geometry.size.height - geometry.safeAreaInsets.bottom
+            let left = min(geometry.size.width - width - 12, max(12, alignStart ? anchor.minX : anchor.maxX - width))
             let top = below ? anchor.maxY + 6 : max(geometry.safeAreaInsets.top + 12, anchor.minY - height - 6)
             ZStack(alignment: .topLeading) {
-                Color.black.opacity(shown ? 0.12 : 0).ignoresSafeArea().contentShape(Rectangle()).onTapGesture { finish({}) }
+                Color.black.opacity(shown ? 0.18 : 0).ignoresSafeArea().contentShape(Rectangle()).onTapGesture { finish({}) }
                 ScrollView {
                     VStack(spacing: 0) {
                         ForEach(Array(actions.enumerated()), id: \.offset) { _, action in
@@ -86,7 +105,7 @@ private struct PocketMenuPanel: View {
                     }.padding(6)
                 }.frame(width: width, height: height).pocketGlass(in: RoundedRectangle(cornerRadius: 22), dense: true)
                     .buttonStyle(PocketRowButtonStyle()).foregroundStyle(PColor.ink).font(PFont.body)
-                    .scaleEffect(x: shown || !motion.allowed ? 1 : max(0.34, anchor.width / width), y: shown || !motion.allowed ? 1 : max(0.2, anchor.height / height), anchor: below ? .topTrailing : .bottomTrailing)
+                    .scaleEffect(x: shown || !motion.allowed ? 1 : max(0.34, anchor.width / width), y: shown || !motion.allowed ? 1 : max(0.2, anchor.height / height), anchor: below ? (alignStart ? .topLeading : .topTrailing) : (alignStart ? .bottomLeading : .bottomTrailing))
                     .opacity(shown || !motion.allowed ? 1 : 0).offset(x: left, y: top)
                     .accessibilityAddTraits(.isModal)
             }.onAppear { withAnimation(motion.animation(PocketMotion.morph)) { shown = true } }

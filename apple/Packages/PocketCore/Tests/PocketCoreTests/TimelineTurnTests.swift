@@ -80,6 +80,14 @@ final class TimelineTurnTests: XCTestCase {
         XCTAssertNil(value.turns["t"]?.durationMilliseconds)
     }
 
+    func testItemlessObservedFailureCannotBecomeSuccessfulFromStaleDisk() throws {
+        var value = Timeline()
+        value.snapshot([["id": "empty", "status": "failed", "items": []]])
+        let merged = try HistoryMerge.apply(HistoryPage(turns: [["id": "empty", "status": "completed", "items": []]]),
+                                           to: value, events: [], liveTurns: ["empty"], older: false).timeline
+        XCTAssertEqual(merged.turns["empty"]?.status, "failed")
+    }
+
     private func turn(_ id: String, status: String, text: String, root: String? = nil) -> JSON {
         var value: JSON = ["id": .string(id), "status": .string(status), "items": [["id": "item", "type": "agentMessage", "text": .string(text)]]]
         if let root { value["rootTurnId"] = .string(root) }

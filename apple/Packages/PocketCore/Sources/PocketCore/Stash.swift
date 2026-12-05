@@ -22,17 +22,43 @@ public struct StashNote: Codable, Hashable, Identifiable, Sendable {
     public var pinned = false
     public var done = false
     public var remind: Date?
+    public var explicitTitle: String?
+    public var project: String?
+    public var progress: String?
+    public var links: [StashConversationLink]?
     public init(id: Int, body: String, created: Date = Date(), updated: Date = Date()) {
         self.id = id; self.body = body; self.created = created; self.updated = updated
     }
     public var marker: String { "[Stash #\(id)]" }
-    public var title: String { StashText.title(body) }
+    public var title: String { explicitTitle.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 } ?? StashText.title(body) }
+    public var status: String {
+        get { done ? "done" : ["ready", "doing"].contains(progress ?? "") ? progress! : "collect" }
+        set { done = newValue == "done"; progress = newValue }
+    }
     public var tasks: [StashTask] { StashText.tasks(body) }
     public var tags: [String] { StashText.tags(body) }
     public var attachments: [StashAttachment] { StashText.attachments(body) }
     public mutating func toggle(line: Int) {
         body = StashText.toggle(body, line: line); updated = Date()
-        if StashText.onlyTasks(body) { done = tasks.allSatisfy(\.done) }
+        if StashText.onlyTasks(body) { if done && tasks.contains(where: { !$0.done }) { progress = "collect" }; done = tasks.allSatisfy(\.done) }
+    }
+}
+
+public struct StashConversationLink: Codable, Hashable, Identifiable, Sendable {
+    public var chat: String
+    public var title: String
+    public var project: String
+    public var last: String
+    public var at: Date
+    public var id: String { chat }
+    public init(chat: String, title: String, project: String, last: String, at: Date = Date()) {
+        self.chat = chat; self.title = title; self.project = project; self.last = last; self.at = at
+    }
+}
+
+public extension StashText {
+    static func handoff(_ note: StashNote, worktree: Bool) -> String {
+        note.marker + (worktree ? " 请在一个新的 git worktree 里实施这条需求。" : " 请直接在当前项目里实施这条需求。") + "完成后用一两句话说明做了什么。"
     }
 }
 

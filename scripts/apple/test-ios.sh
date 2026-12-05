@@ -5,7 +5,8 @@ cd "$root"
 phase="${1:-all}"
 test_options=()
 if [[ -n "${POCKET_IOS_ONLY_TEST:-}" ]]; then
-  test_options+=("-only-testing:$POCKET_IOS_ONLY_TEST")
+  IFS=',' read -r -a selected_tests <<< "$POCKET_IOS_ONLY_TEST"
+  for selected_test in "${selected_tests[@]}"; do test_options+=("-only-testing:$selected_test"); done
 fi
 if [[ -n "${POCKET_IOS_TEST_TIME_LIMIT:-}" ]]; then
   [[ "$POCKET_IOS_TEST_TIME_LIMIT" =~ ^[1-9][0-9]*$ ]] || exit 2

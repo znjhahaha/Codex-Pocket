@@ -5,11 +5,11 @@ final class ConversationPermissionsUITests: XCTestCase {
         let app = openPermissions()
         XCTAssertTrue(app.staticTexts["当前原生协议未提供自动审批"].firstMatch.waitForExistence(timeout: 5))
         chooseFull(app)
-        let confirmation = app.alerts.firstMatch
-        let grant = confirmation.buttons["授予完全访问权限"]
+        let confirmation = app.staticTexts["授予完全访问权限？"]
+        let grant = app.buttons["授予完全访问权限"]
         XCTAssertTrue(grant.waitForExistence(timeout: 3))
         capture("permissions-01-confirmation", app)
-        confirmation.buttons["取消"].tap()
+        app.buttons["取消"].tap()
         XCTAssertTrue(confirmation.waitForNonExistence(timeout: 3))
         XCTAssertTrue(current(app, contains: "请求批准"))
         chooseFull(app)

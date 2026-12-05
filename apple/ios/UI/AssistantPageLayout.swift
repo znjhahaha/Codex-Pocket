@@ -7,7 +7,7 @@ struct AssistantPage<Content: View>: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) { content }
                 .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 28)
-                .frame(maxWidth: 760).frame(maxWidth: .infinity)
+                .frame(maxWidth: 760).frame(maxWidth: .infinity).pocketSheetContent()
         }.scrollDismissesKeyboard(.interactively).pocketScreen()
     }
 }

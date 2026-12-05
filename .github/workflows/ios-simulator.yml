@@ -125,7 +125,7 @@ jobs:
           bash scripts/apple/test-ios.sh run-tests
       - name: Pocket layout, navigation and editor acceptance
         env:
-          POCKET_IOS_ONLY_TEST: PocketUITests/NativeChromeUITests
+          POCKET_IOS_ONLY_TEST: PocketUITests/NativeChromeUITests,PocketUITests/ConversationLayoutUITests
           POCKET_IOS_TEST_TIME_LIMIT: '120'
           POCKET_XCTEST_PRODUCTS: ${{ github.workspace }}/.local/apple-derived/Build/Products
           POCKET_IOS_RESULT_BUNDLE: .local/apple-parity.xcresult
