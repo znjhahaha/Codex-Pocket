@@ -31,6 +31,40 @@ final class ConversationImageGalleryUITests: XCTestCase {
         XCTAssertTrue(thumbnail.isHittable)
     }
 
+    func testExpandedMessageThumbnailsDrawBeforeOpeningAndAfterCollapsing() {
+        let app = launch("gallery-message")
+        let toggle = app.buttons["image-deck-toggle-message"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 10))
+        toggle.tap()
+        for index in 1...3 { assertThumbnail(index, channel: index - 1, in: app) }
+        capture("gallery-message-expanded-before-opening", app)
+        toggle.tap()
+        XCTAssertEqual(toggle.value as? String, "图片已收起")
+        toggle.tap()
+        for index in 1...3 { assertThumbnail(index, channel: index - 1, in: app) }
+        capture("gallery-message-expanded-again", app)
+    }
+
+    private func assertThumbnail(_ number: Int, channel: Int, in app: XCUIApplication,
+                                 file: StaticString = #filePath, line: UInt = #line) {
+        let thumbnail = app.buttons["gallery-thumbnail-message-\(number)"]
+        XCTAssertTrue(thumbnail.waitForExistence(timeout: 10), file: file, line: line)
+        let painted = NSPredicate { _, _ in
+            guard thumbnail.isHittable, let image = thumbnail.screenshot().image.cgImage,
+                  let pixel = image.cropping(to: CGRect(x: CGFloat(image.width / 2), y: CGFloat(image.height / 2), width: 1, height: 1)) else { return false }
+            var rgba = [UInt8](repeating: 0, count: 4)
+            return rgba.withUnsafeMutableBytes { bytes in
+                guard let context = CGContext(data: bytes.baseAddress, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                                              space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue) else { return false }
+                context.draw(pixel, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+                let rgb = Array(bytes.prefix(3)).map { Int($0) }
+                return rgb[channel] > 120 && rgb[channel] > rgb[(channel + 1) % 3] + 45 && rgb[channel] > rgb[(channel + 2) % 3] + 45
+            }
+        }
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: painted, object: nil)], timeout: 5), .completed,
+                       file: file, line: line)
+    }
+
     func testViewedToolExpandsIntoThreeTilesAndOpensThird() {
         let app = launch()
         let tiles = expandTool(in: app)
