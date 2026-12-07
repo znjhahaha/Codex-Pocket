@@ -9,7 +9,10 @@ final class NativeChromeUITests: XCTestCase {
         XCTAssertTrue(chats.waitForExistence(timeout: 10))
         let start = chats.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         let finish = notes.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-        start.press(forDuration: 0.1, thenDragTo: finish)
+        // Carry to the destination and stop before lifting. The default drag
+        // releases at roughly 500 pt/s, which can intentionally throw the pill
+        // into the next tab under the shared Android momentum rule.
+        start.press(forDuration: 0.1, thenDragTo: finish, withVelocity: .slow, thenHoldForDuration: 0.3)
         XCTAssertTrue(app.textFields["stash-quick-input"].waitForExistence(timeout: 5))
         XCTAssertTrue(notes.isSelected)
         capture("pocket-dragged-home-pill", app)
