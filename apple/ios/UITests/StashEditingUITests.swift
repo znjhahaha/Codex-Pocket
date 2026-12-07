@@ -149,6 +149,8 @@ final class StashEditingUITests: XCTestCase {
 
     func testEnterContinuesTodoAndTransfersFocusToNewWords() {
         let app = launch()
+        // Keep this short title: in the recorded failure its center (73, 190)
+        // was outside the checkbox, yet tapping it completed and hid the note.
         create("[] first", title: "first", app: app)
         let first = app.textViews["stash-editor-task:0"]
         expect(first, value: "first"); first.tap()
@@ -162,6 +164,25 @@ final class StashEditingUITests: XCTestCase {
         app.typeText("second")
         expect(first, value: "first"); expect(next, value: "second")
         reopenAndCheck("first", markdown: "- [ ] first\n- [ ] second", app: app)
+    }
+
+    func testShortTodoWordsHoldSelectsAndTapOpensWithoutCompleting() {
+        let app = launch()
+        create("[] first", title: "first", app: app)
+        app.buttons["pocket-back"].firstMatch.tap()
+        let words = app.staticTexts["first"].firstMatch
+        let box = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label == %@", "stash-task-", "完成：first")).firstMatch
+        expect(box, value: "未完成")
+        XCTAssertTrue(words.waitForExistence(timeout: 5))
+        words.press(forDuration: 0.8)
+        XCTAssertTrue(app.staticTexts["已选 1 条"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.textViews["stash-editor-task:0"].exists)
+        words.tap()
+        XCTAssertTrue(app.staticTexts["已选 1 条"].waitForNonExistence(timeout: 5))
+        expect(box, value: "未完成")
+        words.tap()
+        expect(app.textViews["stash-editor-task:0"], value: "first")
+        reopenAndCheck("first", markdown: "- [ ] first", app: app)
     }
 
     func testEnterMidTodoKeepsSuffixOnNewTaskWhileTyping() {

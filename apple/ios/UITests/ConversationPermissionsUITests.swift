@@ -1,9 +1,12 @@
 import XCTest
 
 final class ConversationPermissionsUITests: XCTestCase {
+    override func setUpWithError() throws { continueAfterFailure = false }
+
     func testAdvertisedChoicesKeepDisabledReasonAndFullAccessRequiresConfirmation() {
         let app = openPermissions()
         XCTAssertTrue(app.staticTexts["当前原生协议未提供自动审批"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["permission-preset:auto"].isEnabled)
         chooseFull(app)
         let confirmation = app.staticTexts["授予完全访问权限？"]
         let grant = app.buttons["授予完全访问权限"]
@@ -23,10 +26,12 @@ final class ConversationPermissionsUITests: XCTestCase {
         chooseFull(app); app.buttons["授予完全访问权限"].tap()
         XCTAssertTrue(app.staticTexts["permission-uncertain"].waitForExistence(timeout: 5))
         let refresh = app.buttons["permission-refresh"]
-        if !refresh.isHittable { app.swipeUp() }
+        for _ in 0..<4 { if refresh.isHittable { break }; app.otherElements["pocket-sheet-panel"].swipeUp() }
+        XCTAssertTrue(refresh.isHittable)
         refresh.tap()
         XCTAssertTrue(app.staticTexts["permission-uncertain"].exists)
         XCTAssertTrue(current(app, contains: "请求批准"))
+        XCTAssertFalse(app.buttons["permission-preset:full"].isEnabled)
         capture("permissions-03-uncertain", app)
     }
     func testMismatchedReadbackShowsActualChoiceAndNeedsDesktopKeepsChoicesVisible() {
@@ -37,7 +42,8 @@ final class ConversationPermissionsUITests: XCTestCase {
         app.terminate()
         app = openPermissions(["--permission-needs-desktop"])
         XCTAssertTrue(app.staticTexts["permission-needs-desktop"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["完全访问权限"].firstMatch.exists)
+        let full = app.buttons["permission-preset:full"]
+        XCTAssertTrue(full.exists); XCTAssertFalse(full.isEnabled)
         XCTAssertFalse(app.buttons["授予完全访问权限"].exists)
         capture("permissions-04-needs-desktop", app)
     }
@@ -49,15 +55,19 @@ final class ConversationPermissionsUITests: XCTestCase {
         XCTAssertTrue(menu.waitForExistence(timeout: 10)); menu.tap()
         let controls = app.buttons["模型与思考"].firstMatch
         XCTAssertTrue(controls.waitForExistence(timeout: 5)); controls.tap()
-        let permissions = app.buttons["会话权限"].firstMatch
+        // The composer underneath the sheet has another button with this label.
+        let permissions = app.buttons["conversation-permissions-entry"]
         XCTAssertTrue(permissions.waitForExistence(timeout: 5)); permissions.tap()
-        XCTAssertTrue(app.staticTexts["会话权限"].firstMatch.waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["完全访问权限"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(current(app, contains: "请求批准"))
+        let full = app.buttons["permission-preset:full"]
+        XCTAssertTrue(full.waitForExistence(timeout: 5))
+        XCTAssertTrue(full.label.contains("完全访问权限"))
         return app
     }
     private func chooseFull(_ app: XCUIApplication) {
-        let choice = app.staticTexts["完全访问权限"].firstMatch
-        if !choice.isHittable { app.swipeUp() }
+        let choice = app.buttons["permission-preset:full"]
+        for _ in 0..<4 { if choice.isHittable { break }; app.otherElements["pocket-sheet-panel"].swipeUp() }
+        XCTAssertTrue(choice.isHittable); XCTAssertTrue(choice.isEnabled)
         choice.tap()
     }
     private func current(_ app: XCUIApplication, contains text: String) -> Bool {

@@ -1,6 +1,8 @@
 import XCTest
 
 final class AssistantFlowUITests: XCTestCase {
+    override func setUpWithError() throws { continueAfterFailure = false }
+
     private func launchControls(mismatch: Bool = false) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["--ui-testing", "--ui-fixture", "assistant", "--assistant-controls-fixture", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
@@ -20,7 +22,7 @@ final class AssistantFlowUITests: XCTestCase {
     }
     private func replaceFolder(_ field: XCUIElement, with value: String) {
         let old = field.value as? String ?? ""
-        // The visible trailing padding must focus the native field too.
+        // Place the caret beyond the path so deletion starts at its end.
         field.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
         field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: old.count) + value + "\n")
         XCTAssertEqual(field.value as? String, value)
@@ -52,7 +54,9 @@ final class AssistantFlowUITests: XCTestCase {
         let app = launchControls(), path = openFolder(app)
         let original = "/Users/pocket/Conversations"
         let keyboard = app.keyboards.firstMatch
-        for point in [CGVector(dx: 0.95, dy: 0.5), CGVector(dx: 0.05, dy: 0.5),
+        // The field is 328 points wide in the failing run: 5% is 16.4 points,
+        // inside the native editor past its 15-point padding. Use the outer 1%.
+        for point in [CGVector(dx: 0.99, dy: 0.5), CGVector(dx: 0.01, dy: 0.5),
                       CGVector(dx: 0.5, dy: 0.1), CGVector(dx: 0.5, dy: 0.9)] {
             path.coordinate(withNormalizedOffset: point).tap()
             XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
@@ -61,13 +65,15 @@ final class AssistantFlowUITests: XCTestCase {
             XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
             XCTAssertEqual(path.value as? String, original)
         }
-        path.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+        path.coordinate(withNormalizedOffset: CGVector(dx: 0.99, dy: 0.5)).tap()
         XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
         for _ in original { app.typeKey(.rightArrow, modifierFlags: []) }
         for _ in 0..<3 { app.typeKey(.leftArrow, modifierFlags: [.shift]) }
         // A padding tap while editing must not reset the native selection.
-        path.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
-        path.typeText("XYZ\n")
+        capture("assistant-folder-selection-before-padding", app)
+        path.coordinate(withNormalizedOffset: CGVector(dx: 0.99, dy: 0.5)).tap()
+        capture("assistant-folder-selection-after-padding", app)
+        app.typeText("XYZ\n")
         XCTAssertEqual(path.value as? String, String(original.dropLast(3)) + "XYZ")
         XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
     }
@@ -77,25 +83,51 @@ final class AssistantFlowUITests: XCTestCase {
         XCTAssertTrue(schedules.waitForExistence(timeout: 5)); schedules.tap()
         XCTAssertTrue(app.buttons["编辑"].waitForExistence(timeout: 5)); app.buttons["编辑"].tap()
         XCTAssertTrue(app.staticTexts["编辑定时事项"].firstMatch.waitForExistence(timeout: 5))
-        let prompt = app.textViews["schedule-prompt"]
+        let prompt = app.textFields["assistant-schedule-prompt"]
+        let fields = app.scrollViews["assistant-schedule-fields"]
+        let date = app.textFields["assistant-schedule-date"]
+        let time = app.textFields["assistant-schedule-time"]
+        let zone = app.textFields["assistant-schedule-timezone"]
         XCTAssertTrue(prompt.waitForExistence(timeout: 5))
+        XCTAssertTrue(fields.waitForExistence(timeout: 5))
         XCTAssertEqual(prompt.value as? String, "整理昨天的项目记录")
-        prompt.tap(); prompt.typeText(" archive detail")
-        app.buttons["schedule-keyboard-done"].tap()
-        let preserved = app.staticTexts["schedule-retains-expired-time"]
-        for _ in 0..<5 { if preserved.isHittable { break }; app.swipeUp() }
-        XCTAssertTrue(preserved.exists)
+        XCTAssertTrue(date.exists); XCTAssertTrue(time.exists); XCTAssertTrue(zone.exists)
+        let originalDate = date.value as? String, originalTime = time.value as? String
+        XCTAssertFalse(originalDate?.isEmpty ?? true); XCTAssertFalse(originalTime?.isEmpty ?? true)
+        XCTAssertEqual(zone.value as? String, "UTC")
+        let editedPrompt = "整理昨天的项目记录 archive detail"
+        prompt.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+        app.typeText(" archive detail")
+        XCTAssertEqual(prompt.value as? String, editedPrompt)
+        // This form dismisses its keyboard while scrolling; it has no separate
+        // keyboard toolbar or retention notice. Verify the retained fields.
+        fields.swipeUp()
+        XCTAssertEqual(date.value as? String, originalDate)
+        XCTAssertEqual(time.value as? String, originalTime)
+        XCTAssertEqual(zone.value as? String, "UTC")
         capture("assistant-expired-one-shot-editor", app)
-        let missed = app.buttons["schedule-missed-policy"]
-        for _ in 0..<6 { if missed.isHittable { break }; app.swipeUp() }
+        let missed = app.buttons["assistant-schedule-missed"]
+        for _ in 0..<6 { if missed.isHittable { break }; fields.swipeUp() }
         XCTAssertTrue(missed.isHittable); missed.tap()
-        app.buttons["补执行一次"].tap()
-        let save = app.buttons["schedule-save"]
-        for _ in 0..<6 { if save.isHittable { break }; app.swipeUp() }
+        let runOnce = app.buttons["补执行一次"]
+        for _ in 0..<4 { if runOnce.isHittable { break }; fields.swipeUp() }
+        XCTAssertTrue(runOnce.isHittable); runOnce.tap()
+        let save = app.buttons["assistant-schedule-save"]
         XCTAssertTrue(save.isHittable); save.tap()
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "archive detail")).firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(prompt.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts[editedPrompt].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["错过后补执行一次"].waitForExistence(timeout: 5))
         capture("assistant-expired-one-shot-saved", app)
+        // The fixture rejects a changed instant (including milliseconds), zone,
+        // or write authorization. Reopen to verify the saved form as well.
+        app.buttons["编辑"].tap()
+        XCTAssertTrue(prompt.waitForExistence(timeout: 5))
+        XCTAssertEqual(prompt.value as? String, editedPrompt)
+        XCTAssertEqual(date.value as? String, originalDate)
+        XCTAssertEqual(time.value as? String, originalTime)
+        XCTAssertEqual(zone.value as? String, "UTC")
+        XCTAssertEqual(missed.label, "补执行一次")
+        app.buttons["assistant-schedule-cancel"].tap()
     }
     func testTaskContinuationDraftSurvivesNavigation() {
         let app = XCUIApplication()
@@ -107,20 +139,21 @@ final class AssistantFlowUITests: XCTestCase {
         XCTAssertTrue(tasks.waitForExistence(timeout: 5)); tasks.tap()
         let task = app.staticTexts["检查 Pocket 的日常使用流程"]
         XCTAssertTrue(task.waitForExistence(timeout: 5)); task.tap()
+        let panel = app.otherElements["pocket-sheet-panel"]
         let composer = app.textViews["assistant-task-followup"]
         XCTAssertTrue(composer.waitForExistence(timeout: 5))
         expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: composer)
         waitForExpectations(timeout: 5)
-        for _ in 0..<4 { if composer.isHittable { break }; app.swipeUp() }
+        for _ in 0..<4 { if composer.isHittable { break }; panel.swipeUp() }
         composer.tap(); composer.typeText("Keep this task follow-up")
         capture("assistant-task-continuation", app)
-        app.buttons["pocket-back"].firstMatch.tap()
+        panel.buttons["pocket-back"].firstMatch.tap()
         XCTAssertTrue(task.waitForExistence(timeout: 5)); task.tap()
         XCTAssertTrue(composer.waitForExistence(timeout: 5))
         let saved = NSPredicate(format: "value == %@", "Keep this task follow-up")
         expectation(for: saved, evaluatedWith: composer)
         waitForExpectations(timeout: 5)
-        for _ in 0..<4 { if composer.isHittable { break }; app.swipeUp() }
+        for _ in 0..<4 { if composer.isHittable { break }; panel.swipeUp() }
         capture("assistant-task-memory-and-restored-draft", app)
     }
 

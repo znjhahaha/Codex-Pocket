@@ -109,7 +109,7 @@ struct ScheduleEditor: View {
                     Text(existing == nil ? "创建定时事项" : "编辑定时事项").pocketText(PType.titleLarge).accessibilityAddTraits(.isHeader)
                     ScrollView {
                         VStack(alignment: .leading, spacing: 12) { fields }
-                    }.scrollDismissesKeyboard(.interactively)
+                    }.scrollDismissesKeyboard(.interactively).accessibilityIdentifier("assistant-schedule-fields")
                     HStack(spacing: 12) {
                         Spacer(minLength: 0)
                         Button("取消") { finish() }.buttonStyle(PocketButtonStyle()).accessibilityIdentifier("assistant-schedule-cancel")

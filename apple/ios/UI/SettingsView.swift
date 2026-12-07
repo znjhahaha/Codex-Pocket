@@ -190,6 +190,7 @@ struct SettingsView: View {
             }
             PSection("帮助") {
                 Button { tutorial = true } label: { PRow(title: "使用教程", subtitle: "重新看一遍配对、对话、确认和助理的用法", icon: "Lightbulb") }
+                    .accessibilityIdentifier("settings-tutorial")
                 Button { stashHelp = true } label: { PRow(title: "把灵感放到桌面", subtitle: "在主屏幕编辑模式中添加 Pocket 灵感小组件", icon: "Edit") }
             }
             PSection("关于") {

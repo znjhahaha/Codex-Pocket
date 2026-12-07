@@ -107,16 +107,27 @@ final class PocketUITests: XCTestCase {
         XCTAssertTrue(app.buttons["home-tab-chats"].isHittable)
     }
     func testTutorialScenesAndCompletion() {
+        continueAfterFailure = false
         let app = launch("settings")
-        let entry = app.staticTexts["使用教程"]
-        for _ in 0..<6 { if entry.isHittable { break }; app.swipeUp() }
+        let appSettings = app.otherElements["settings-segments"].buttons["pocket-segment-2"]
+        XCTAssertTrue(appSettings.waitForExistence(timeout: 5)); appSettings.tap()
+        let settingsPage = app.scrollViews["settings-page:App"]
+        XCTAssertTrue(settingsPage.waitForExistence(timeout: 5))
+        let entry = app.buttons["settings-tutorial"]
+        for _ in 0..<6 { if entry.isHittable { break }; settingsPage.swipeUp() }
         XCTAssertTrue(entry.isHittable); entry.tap()
         XCTAssertTrue(app.staticTexts["把 Codex 装进口袋"].waitForExistence(timeout: 5))
         capture("13-tutorial-pairing", app: app)
-        for _ in 0..<9 { app.buttons["tutorial-next"].tap() }
+        for page in 1...10 {
+            let progress = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "第 \(page) 页，共 10 页")).firstMatch
+            XCTAssertTrue(progress.waitForExistence(timeout: 5))
+            if page < 10 { app.buttons["tutorial-next"].tap() }
+        }
         XCTAssertTrue(app.buttons["开始使用"].waitForExistence(timeout: 5))
         capture("14-tutorial-capture", app: app)
         app.buttons["开始使用"].tap()
+        XCTAssertTrue(app.scrollViews["tutorial-pager"].waitForNonExistence(timeout: 5))
+        XCTAssertTrue(settingsPage.waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["home-tab-chats"].waitForExistence(timeout: 5))
     }
 }

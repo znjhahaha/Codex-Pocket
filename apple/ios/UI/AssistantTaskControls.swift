@@ -25,10 +25,11 @@ struct TaskFollowupComposer: View {
                     if entry.state == .rejected { Button("取回编辑") { edit(entry.draft) } }
                     if entry.state == .waiting { Button("撤回") { model.run { try await model.store?.cancelWaiting(entry.id); try await model.refreshOutbox(); if current { edit(entry.draft) } } } }
                 }
-                ReferenceEditor(text: Binding(get: { text }, set: edit), placeholder: "写下补充要求", minHeight: 90)
+                ReferenceEditor(text: Binding(get: { text }, set: edit), placeholder: "写下补充要求", minHeight: 90,
+                                editable: loaded, accessibilityID: "assistant-task-followup")
                     .background(PColor.sunken, in: RoundedRectangle(cornerRadius: PRadii.field))
                     .overlay(RoundedRectangle(cornerRadius: PRadii.field).strokeBorder(PColor.line.opacity(0.5), lineWidth: 1).allowsHitTesting(false))
-                    .disabled(!loaded).accessibilityIdentifier("assistant-task-followup")
+                    .disabled(!loaded)
                 AssistantAttachmentPicker(draft: attachments)
                 Button("发送到此任务") {
                     let sent = text, sentRevision = revision

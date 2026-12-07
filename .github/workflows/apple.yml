@@ -145,7 +145,7 @@ jobs:
           path: ${{ runner.temp }}/simulator-products.tar.gz
           retention-days: 2
       - name: iOS 26 app and interface tests
-        timeout-minutes: ${{ inputs.only_test != '' && 15 || 40 }}
+        timeout-minutes: ${{ inputs.only_test != '' && 30 || 40 }}
         env:
           POCKET_IOS_TEST_TIME_LIMIT: '180'
           POCKET_IOS_ONLY_TEST: ${{ inputs.only_test }}

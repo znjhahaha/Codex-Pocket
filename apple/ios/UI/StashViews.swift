@@ -190,7 +190,7 @@ struct StashHomeView: View {
                         HStack(spacing: 1) {
                             StashTaskBox(checked: task.done, label: task.done ? "取消完成：\(task.words)" : "完成：\(task.words)",
                                 tap: { if !selectedIDs.isEmpty { toggleSelection(note.id) } else { var next = note; next.toggle(line: task.line); model.run { try await model.saveNote(next) } } },
-                                hold: { toggleSelection(note.id) })
+                                hold: { toggleSelection(note.id) }, open: { activate(note.id) })
                                 .accessibilityIdentifier("stash-task-\(note.id)-\(task.line)")
                             Text(task.words).strikethrough(task.done).pocketText(PType.body).foregroundStyle(task.done ? PColor.faint : PColor.ink).lineLimit(2)
                             Spacer(minLength: 0)
@@ -324,10 +324,20 @@ private struct StashTaskBox: View {
     let label: String
     let tap: () -> Void
     let hold: () -> Void
+    let open: () -> Void
+    private static let touchSize = CGSize(width: 38, height: 34)
     var body: some View {
-        StashCheckmark(checked: checked).frame(width: 38, height: 34).contentShape(Rectangle())
-            .gesture(LongPressGesture().exclusively(before: TapGesture()).onEnded { result in
-                switch result { case .first: hold(); case .second: tap() }
+        StashCheckmark(checked: checked).frame(width: Self.touchSize.width, height: Self.touchSize.height).contentShape(Rectangle())
+            .gesture(LongPressGesture().exclusively(before: SpatialTapGesture()).onEnded { result in
+                switch result {
+                case .first: hold()
+                case .second(let event):
+                    // SwiftUI can accept a touch beyond the drawn hit region.
+                    // The 38-point region already includes Android's finger room;
+                    // a touch past it belongs to the words/card, even for "first".
+                    if CGRect(origin: .zero, size: Self.touchSize).contains(event.location) { tap() }
+                    else { open() }
+                }
             })
             .accessibilityElement().accessibilityLabel(label).accessibilityAddTraits(.isButton)
             .accessibilityValue(checked ? "已完成" : "未完成").accessibilityAction { tap() }
