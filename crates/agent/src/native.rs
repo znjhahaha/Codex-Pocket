@@ -157,9 +157,10 @@ impl Connection {
         match self {
             Self::Desktop { reader, .. } => match reader.next_line().await? {
                 Some(s) => {
-                    if s.len() > 16 * 1024 * 1024 {
-                        bail!("Oversized native RPC")
-                    };
+                    // This is the authenticated local native reply, not a phone
+                    // request. Session/chunk writers enforce the mobile limit
+                    // per reply; a large transcript must not disconnect the
+                    // shared runtime and invalidate every pending operation.
                     Ok(Some(serde_json::from_str(&s)?))
                 }
                 None => Ok(None),
@@ -581,6 +582,34 @@ pub(crate) mod test_peer {
             // Model an old task's queued completion after its online flag clears.
             self.online.store(false, Ordering::Release);
         }
+    }
+
+    #[tokio::test]
+    async fn large_local_history_reply_keeps_native_rpc_online() {
+        let dir = tempfile::tempdir().unwrap();
+        let (events, mut snapshots) = mpsc::channel(8);
+        let (connected, mut peer) = connect("large-history", "desktop", dir.path(), events).await;
+        let rpc = connected.rpc.clone();
+        let read = tokio::spawn(async move {
+            rpc.call("thread/read", json!({"threadId":"long","includeTurns":true})).await
+        });
+        let request = peer.recv().await;
+        let size = 17 * 1024 * 1024;
+        peer.reply(&request, json!({"thread":{"id":"long","text":"x".repeat(size)}})).await;
+        let event = tokio::time::timeout(Duration::from_secs(5), snapshots.recv()).await.unwrap().unwrap();
+        let NativeEvent::Snapshot { value, reply, .. } = event else { panic!("history must reach the broker snapshot fence") };
+        reply.send(Ok(value)).unwrap();
+        let reply = read.await.unwrap().expect("large local reply must not disconnect the reader");
+        assert_eq!(reply["thread"]["text"].as_str().unwrap().len(), size);
+        assert!(connected.rpc.online());
+        let rpc = connected.rpc.clone();
+        let next = tokio::spawn(async move { rpc.call("thread/read", json!({"threadId":"small","includeTurns":false})).await });
+        let request = peer.recv().await;
+        peer.reply(&request, json!({"thread":{"id":"small"}})).await;
+        let event = tokio::time::timeout(Duration::from_secs(5), snapshots.recv()).await.unwrap().unwrap();
+        let NativeEvent::Snapshot { value, reply, .. } = event else { panic!("next history must reach the broker snapshot fence") };
+        reply.send(Ok(value)).unwrap();
+        assert_eq!(next.await.unwrap().unwrap()["thread"]["id"], "small");
     }
 
     #[tokio::test]

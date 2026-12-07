@@ -61,6 +61,13 @@ jobs:
           cargo +1.93.1 test --locked -p pocket-agent --lib storage::tests:: -- --nocapture
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo +1.93.1 test --locked --manifest-path desktop/Cargo.toml -p pocket-desktop-runtime --lib private_file_ -- --nocapture
+      - name: Large history preserves the desktop connection
+        run: |
+          cargo +1.93.1 test --locked -p pocket-bridge --test large_native_frames
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo +1.93.1 test --locked -p pocket-agent --lib native::test_peer::
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo +1.93.1 test --locked -p pocket-agent --lib session::tests::
       - name: Release routing and signing fixtures
         shell: pwsh
         run: |

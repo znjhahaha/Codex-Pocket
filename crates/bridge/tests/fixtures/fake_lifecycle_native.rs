@@ -30,6 +30,13 @@ fn main() {
             continue;
         };
         let id = line[start + 6..].split('"').next().unwrap();
+        if line.contains("\"method\":\"thread/read\"") && line.contains("\"includeTurns\":true") {
+            if let Some(size) = std::env::var("POCKET_TEST_LARGE_HISTORY").ok().and_then(|v| v.parse::<usize>().ok()) {
+                println!("{{\"id\":\"{id}\",\"result\":{{\"thread\":{{\"id\":\"long\",\"turns\":[{{\"id\":\"turn\",\"items\":[{{\"type\":\"agentMessage\",\"text\":\"{}\"}}]}}]}}}}}}", "x".repeat(size));
+                io::stdout().flush().unwrap();
+                continue;
+            }
+        }
         println!("{{\"id\":\"{id}\",\"result\":{{\"version\":\"fake\"}}}}");
         io::stdout().flush().unwrap();
     }

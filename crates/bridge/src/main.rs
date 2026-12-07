@@ -476,7 +476,16 @@ async fn read_stream<R: tokio::io::AsyncRead + Unpin>(
 ) {
     let mut reader = BufReader::new(reader);
     let mut line = Vec::new();
-    while let Ok(true) = read_bounded(&mut reader, &mut line).await {
+    // These two streams belong to the local desktop and its native child.
+    // Long transcripts/images are valid native frames; applying the remote
+    // request limit here turned a large reply into EOF and killed the child.
+    // Authenticated TCP clients still go through read_bounded above.
+    loop {
+        line.clear();
+        match reader.read_until(b'\n', &mut line).await {
+            Ok(0) | Err(_) => break,
+            Ok(_) => {}
+        }
         let Ok(v) = serde_json::from_slice(&line) else {
             continue;
         };
