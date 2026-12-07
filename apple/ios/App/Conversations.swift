@@ -22,6 +22,7 @@ extension PocketModel {
     }
     func open(_ chat: Chat) async throws {
         await saveDrafts(); selection &+= 1; let ticket = selection
+        invalidateHistory(); historyReaderEpoch = nil
         selected = chat; timeline = Timeline(); nextTurns = .null; queue = []; models = []; modes = []; edit = nil; historyLoading = true
         let draftTicket = beginDraftRestoration(scope: chat.id)
         liveTurns = []; bufferedEvents = []
@@ -65,10 +66,13 @@ extension PocketModel {
         historyLoading = false
         if online { try await refreshSelected() }
     }
-    func closeChat() async { await saveDrafts(); selection &+= 1; selected = nil; timeline = Timeline(); edit = nil; historyLoading = false; bufferedEvents = []; liveTurns = [] }
-    func refreshSelected() async throws {
+    func closeChat() async { await saveDrafts(); selection &+= 1; invalidateHistory(); historyReaderEpoch = nil; selected = nil; timeline = Timeline(); edit = nil; historyLoading = false; bufferedEvents = []; liveTurns = [] }
+    func invalidateHistory() {
+        historyReadRevision &+= 1; historyVerifiedContext = nil; historyVersion = nil
+    }
+    func refreshSelected(refresh: Bool = false) async throws {
         guard let chat = selected else { return }
-        try await loadHistory()
+        try await loadHistory(refresh: refresh)
         guard selected?.id == chat.id else { return }
         if supports("threads/takeover"), chat.runtimeID.hasPrefix("history:") {
             let status = try await read("threads/takeover/status", chat.key.selector)
@@ -81,31 +85,66 @@ extension PocketModel {
         if models.isEmpty { try await loadCatalog() }
         try await loadQueue()
     }
-    func loadHistory(older: Bool = false) async throws {
+    func loadHistory(older: Bool = false, refresh: Bool = false) async throws {
         guard let chat = selected, let transport = connection, !historyLoading else { return }
-        let ticket = selection, link = generation
+        let ticket = selection, link = generation, revision = historyReadRevision
+        let context = HistoryReadContext(generation: link, runtime: chat.runtimeID, transport: ObjectIdentifier(transport))
+        let runtime = runtimes.first { $0.id == chat.runtimeID && $0.online }
+        let persistedAvailable = capabilities.contains("threads/history/read")
+        let currentContext = historyVerifiedContext == context && historyError == nil
+        let source = older || (refresh && currentContext && historySource == .persisted) ? historySource :
+            HistoryReader.preferredSource(runtime: runtime, persistedAvailable: persistedAvailable)
+        let verified = currentContext && historySource == source
+        // Live native conversations are maintained by their ordered event stream.
+        // Opening, explicit rereads, reconnects and resync still hydrate them.
+        if refresh, !older, verified, historySource == .native { return }
         historyLoading = true; bufferedEvents = []; historyError = nil
         defer { if selection == ticket { historyLoading = false; bufferedEvents = [] } }
         do {
             if older, nextTurns.isNull { return }
-            let runtime = runtimes.first { $0.id == chat.runtimeID && $0.online }
-            let persistedAvailable = capabilities.contains("threads/history/read")
-            let source = older ? historySource : HistoryReader.preferredSource(runtime: runtime, persistedAvailable: persistedAvailable)
             let knownTurns = older ? Set([timeline.items.first?.turnID].compactMap { $0 }) : Set(timeline.items.map(\.turnID))
             let page = try await HistoryReader.read(transport: transport, chat: chat, source: source,
                                                    cursor: older ? nextTurns : .null,
                                                    knownTurns: knownTurns,
                                                    nativePaging: runtime?.supports("thread/turns/list") == true,
-                                                   persistedFallback: persistedAvailable)
-            guard selection == ticket, generation == link, connection === transport, selected?.id == chat.id else { throw PocketError.staleConnection }
+                                                   persistedFallback: persistedAvailable,
+                                                   refresh: refresh && verified && !older,
+                                                   ifVersion: verified && historySource == .persisted ? historyVersion : nil,
+                                                   previousEpoch: historySource == .persisted ? historyReaderEpoch : nil,
+                                                   oldestKnownTurn: timeline.items.first?.turnID,
+                                                   validate: { @MainActor [weak self] in
+                                                       guard let self, self.selection == ticket, self.generation == link, self.connection === transport,
+                                                             self.selected?.id == chat.id, self.selected?.runtimeID == chat.runtimeID,
+                                                             self.historyReadRevision == revision else { throw PocketError.staleConnection }
+                                                   })
+            guard selection == ticket, generation == link, connection === transport, selected?.id == chat.id,
+                  selected?.runtimeID == chat.runtimeID, historyReadRevision == revision else { throw PocketError.staleConnection }
+            if page.notModified { return }
+            let changedReader = historySource != page.source || historyReaderEpoch != page.readerEpoch
             let merged = try HistoryMerge.apply(page, to: timeline, events: bufferedEvents, liveTurns: liveTurns, older: older)
             timeline = merged.timeline; liveTurns = merged.liveTurns
-            if older || !merged.keptPrefix || historySource != page.source { nextTurns = page.next }
+            if older || !merged.keptPrefix || changedReader { nextTurns = page.next }
             historySource = page.source
             if let store { try await store.put(timeline, bucket: "timeline", key: chat.id) }
+            guard selection == ticket, generation == link, connection === transport, selected?.id == chat.id,
+                  selected?.runtimeID == chat.runtimeID, historyReadRevision == revision else { throw PocketError.staleConnection }
+            if !older {
+                historyVerifiedContext = context; historyVersion = page.version
+            } else if changedReader {
+                historyVerifiedContext = nil; historyVersion = nil
+            }
+            historyReaderEpoch = page.readerEpoch
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch PocketError.staleConnection {
+            throw PocketError.staleConnection
         } catch {
-            if ticket == selection { historyError = Self.friendly(error) }
-            throw error
+            try Task.checkCancellation()
+            guard selection == ticket, generation == link, connection === transport, selected?.runtimeID == chat.runtimeID,
+                  historyReadRevision == revision else { throw PocketError.staleConnection }
+            let message = WireConnection.historyMessage(for: error)
+            historyError = message; historyVerifiedContext = nil; historyVersion = nil
+            throw PocketError.unavailable(message)
         }
     }
     func refreshAccess() async throws {

@@ -8,37 +8,79 @@ public struct HistoryPage: Sendable {
     public var next: JSON
     public var watermark: EventCursor?
     public var source: HistorySource
-    public init(turns: [JSON], next: JSON = .null, watermark: EventCursor? = nil, source: HistorySource = .persisted) {
+    public var version: String?
+    public var readerEpoch: String?
+    public var notModified: Bool
+    public init(turns: [JSON], next: JSON = .null, watermark: EventCursor? = nil, source: HistorySource = .persisted,
+                version: String? = nil, readerEpoch: String? = nil, notModified: Bool = false) {
         self.turns = turns; self.next = next; self.watermark = watermark; self.source = source
+        self.version = version; self.readerEpoch = readerEpoch; self.notModified = notModified
     }
 }
 
 /// Reads are safe to repeat. A cursor always stays with the source that issued it.
 public enum HistoryReader {
     public static func preferredSource(runtime: Runtime?, persistedAvailable: Bool) -> HistorySource {
-        if persistedAvailable, runtime?.source == "desktop" { return .persisted }
+        if persistedAvailable, runtime?.source == "desktop" || runtime?.supports("thread/turns/list") != true { return .persisted }
         return runtime?.supports("thread/read") == true || !persistedAvailable ? .native : .persisted
     }
     public static func read(transport: any PocketTransport, chat: Chat, source: HistorySource,
                             cursor: JSON = .null, knownTurns: Set<String> = [], nativePaging: Bool = false,
-                            persistedFallback: Bool = false) async throws -> HistoryPage {
+                            persistedFallback: Bool = false, refresh: Bool = false, ifVersion: String? = nil,
+                            previousEpoch: String? = nil, oldestKnownTurn: String? = nil,
+                            validate: @Sendable () async throws -> Void = {}) async throws -> HistoryPage {
+        // A legacy native reader has no bounded page. Prefer the available history
+        // service; retain full reads only for peers that have neither interface.
+        let usePersisted = source == .native && !nativePaging && persistedFallback
+        // A source switch invalidates the old cursor. Reach the oldest cached turn
+        // (or the end of disk history) before replacing it with a persisted cursor.
+        let persistedKnownTurns = oldestKnownTurn.map { Set([$0]) } ?? knownTurns
+        let source: HistorySource = usePersisted ? .persisted : source
         do {
-            return try await readSource(transport: transport, chat: chat, source: source, cursor: cursor, knownTurns: knownTurns, nativePaging: nativePaging)
-        } catch let error as any WireRejection where source == .native && persistedFallback &&
-            ["native_history_unavailable", "runtime_offline", "runtime_unavailable", "unsupported", "-32601"].contains(error.code) {
+            return try await readSource(transport: transport, chat: chat, source: source, cursor: usePersisted ? .null : cursor, knownTurns: usePersisted ? persistedKnownTurns : knownTurns, nativePaging: nativePaging,
+                                        refresh: refresh, ifVersion: usePersisted ? nil : ifVersion, previousEpoch: usePersisted ? nil : previousEpoch,
+                                        oldestKnownTurn: oldestKnownTurn, validate: validate)
+        } catch {
+            let code = (error as? any WireRejection)?.code
+            let unavailable = code.map { ["native_history_unavailable", "runtime_offline", "runtime_unavailable", "unsupported", "-32601"].contains($0) } ?? false
+            let unstable = (error as? PocketError) == .protocolFailure("history_unfenced") ||
+                (error as? PocketError) == .protocolFailure("history_changed")
+            guard source == .native, persistedFallback, unavailable || unstable else { throw error }
             // A native cursor is opaque to the persisted reader. Start its own catch-up from the
             // latest page, retaining the actual source/cursor returned to the caller.
-            return try await readSource(transport: transport, chat: chat, source: .persisted, knownTurns: knownTurns)
+            return try await readSource(transport: transport, chat: chat, source: .persisted, knownTurns: persistedKnownTurns, validate: validate)
         }
     }
     private static func readSource(transport: any PocketTransport, chat: Chat, source: HistorySource,
-                            cursor: JSON = .null, knownTurns: Set<String> = [], nativePaging: Bool = false) async throws -> HistoryPage {
+                            cursor: JSON = .null, knownTurns: Set<String> = [], nativePaging: Bool = false,
+                            refresh: Bool = false, ifVersion: String? = nil, previousEpoch: String? = nil, oldestKnownTurn: String? = nil,
+                            validate: @Sendable () async throws -> Void) async throws -> HistoryPage {
         func request(_ method: String, _ params: JSON) async throws -> JSON {
             try Task.checkCancellation()
-            return try await transport.request(method: method, params: params, commandID: nil, timeout: 15_000)
+            try await validate()
+            let value = try await transport.request(method: method, params: params, commandID: nil, timeout: 30_000)
+            try Task.checkCancellation()
+            try await validate()
+            return value
         }
         func native(_ method: String, _ params: JSON) async throws -> JSON {
             try await request("codex/request", ["runtimeId": .string(chat.runtimeID), "method": .string(method), "params": params])
+        }
+        var pageLimit = 10
+        func pageRequest(_ method: String, _ params: JSON, native: Bool) async throws -> JSON {
+            var params = params
+            params["limit"] = .integer(min(params["limit"].int, Int64(pageLimit)))
+            while true {
+                do {
+                    if native { return try await request("codex/request", ["runtimeId": .string(chat.runtimeID), "method": .string(method), "params": params]) }
+                    return try await request(method, params)
+                } catch let error as any WireRejection where error.code == "payload_too_large" && params["limit"].int > 1 {
+                    // Only a rejected read page is repeated. Its cursor stays put
+                    // until one smaller response has actually been received.
+                    pageLimit = max(1, Int(params["limit"].int / 2))
+                    params["limit"] = .integer(Int64(pageLimit))
+                }
+            }
         }
         func parse(_ value: JSON) throws -> EventCursor? {
             let raw = value["pocketCursor"]
@@ -55,30 +97,42 @@ public enum HistoryReader {
             let metadata = try await native("thread/read", ["threadId": .string(chat.key.thread), "includeTurns": false])
             guard metadata["thread"]["id"].string == chat.key.thread else { throw PocketError.protocolFailure("history_identity") }
         }
-        var next = cursor, seen: Set<JSON> = [], turns: [JSON] = [], watermark: EventCursor?, epoch: String?
+        var next = cursor, seen: Set<JSON> = [], turns: [JSON] = [], watermark: EventCursor?, epoch: String?, version: String?
+        var firstPage = true, changedReader = false
         repeat {
             if !next.isNull, !seen.insert(next).inserted { throw PocketError.protocolFailure("history_cursor") }
             let raw: JSON
             if source == .persisted {
-                var params = chat.key.selector.merging(["limit": 30]); if !next.isNull { params["cursor"] = next }
-                raw = try await request("threads/history/read", params)
+                let limit = !cursor.isNull ? 10 : firstPage && refresh ? 1 : 8
+                var params = chat.key.selector.merging(["limit": .integer(Int64(limit))]); if !next.isNull { params["cursor"] = next }
+                let condition = firstPage && cursor.isNull && refresh ? ifVersion : nil
+                if let condition { params["ifVersion"] = .string(condition) }
+                raw = try await pageRequest("threads/history/read", params, native: false)
+                if raw["notModified"].bool {
+                    guard let condition, raw["version"].string == condition else { throw PocketError.protocolFailure("history_version") }
+                    return HistoryPage(turns: [], source: .persisted, version: condition, readerEpoch: previousEpoch, notModified: true)
+                }
                 guard raw["thread"]["id"].string == chat.key.thread else { throw PocketError.protocolFailure("history_identity") }
+                if firstPage {
+                    version = raw["version"].optionalString
+                    changedReader = previousEpoch != nil && previousEpoch != raw["historyEpoch"].optionalString
+                }
                 if let prior = epoch, let incoming = raw["historyEpoch"].optionalString, prior != incoming { throw PocketError.protocolFailure("history_reader_changed") }
                 epoch = raw["historyEpoch"].optionalString ?? epoch
             } else {
-                var params: JSON = ["threadId": .string(chat.key.thread), "limit": 30, "sortDirection": "desc", "itemsView": "full"]
+                var params: JSON = ["threadId": .string(chat.key.thread), "limit": cursor.isNull ? 8 : 10, "sortDirection": "desc", "itemsView": "full"]
                 if !next.isNull { params["cursor"] = next }
-                raw = try await native("thread/turns/list", params)
+                raw = try await pageRequest("thread/turns/list", params, native: true)
             }
             let pageWatermark = try parse(raw)
             if source == .native, pageWatermark == nil {
-                return try await readSource(transport: transport, chat: chat, source: .native, knownTurns: knownTurns, nativePaging: false)
+                throw PocketError.protocolFailure("history_unfenced")
             }
             if let first = watermark, let page = pageWatermark {
                 guard first.epoch == page.epoch else { throw PocketError.protocolFailure("history_epoch") }
                 // Pages read at different fences cannot share one delta replay boundary.
                 if source == .native, first != page {
-                    return try await readSource(transport: transport, chat: chat, source: .native, nativePaging: false)
+                    throw PocketError.protocolFailure("history_changed")
                 }
             }
             if turns.isEmpty { watermark = pageWatermark }
@@ -86,15 +140,23 @@ public enum HistoryReader {
             let existing = Set(turns.map { $0["id"].string })
             turns = page.filter { !existing.contains($0["id"].string) } + turns
             next = raw["nextCursor"]
-            if !cursor.isNull || knownTurns.isEmpty || turns.contains(where: { knownTurns.contains($0["id"].string) }) { break }
+            let overlaps = turns.contains { knownTurns.contains($0["id"].string) }
+            let reachedPreviousReader = !changedReader || oldestKnownTurn == nil || turns.contains { $0["id"].string == oldestKnownTurn }
+            if !cursor.isNull || knownTurns.isEmpty || (overlaps && reachedPreviousReader) { break }
+            firstPage = false
         } while !next.isNull
-        return HistoryPage(turns: turns, next: next, watermark: watermark, source: source)
+        return HistoryPage(turns: turns, next: next, watermark: watermark, source: source, version: version,
+                           readerEpoch: source == .native ? watermark?.epoch : epoch)
     }
 }
 
 public enum HistoryMerge {
     public struct Result: Sendable { public var timeline: Timeline; public var liveTurns: Set<String>; public var keptPrefix: Bool }
     public static func apply(_ page: HistoryPage, to current: Timeline, events: [JSON], liveTurns: Set<String>, older: Bool) throws -> Result {
+        if page.notModified {
+            guard !older, page.source == .persisted else { throw PocketError.protocolFailure("history_version") }
+            return Result(timeline: current, liveTurns: liveTurns, keptPrefix: true)
+        }
         if older {
             var next = current
             let currentTurns = Set(current.items.map(\.turnID)).union(current.completedTurns).union(current.turns.keys)

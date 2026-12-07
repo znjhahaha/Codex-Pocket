@@ -6,6 +6,41 @@ import PocketWire
 final class WireConnection: PocketTransport, @unchecked Sendable {
     private let client = PocketClient()
     private let activity = TransportActivity()
+    #if DEBUG
+    private let testing: (any PocketTransport)?
+    init() { testing = nil }
+    /// Exercises the model's actual read path without contacting a computer.
+    init(testing: any PocketTransport) { self.testing = testing }
+    #endif
+    static func readMessage(code: String) -> String {
+        switch code {
+        case "payload_too_large": return "读取内容超过上限，请尝试较短的会话或在电脑端查看。"
+        case "timeout", "request_timeout": return "电脑读取超时，请稍后重新读取。"
+        case "offline", "disconnected", "closed", "runtime_offline", "runtime_unavailable": return "会话读取连接已断开，连接恢复后会继续读取。"
+        case "native_history_unavailable": return "电脑暂时无法读取这条会话的历史，请稍后重新读取。"
+        case "not_found": return "电脑未找到这条会话，请刷新列表确认。"
+        case "unsupported", "unsupported_method", "method_not_found", "-32601": return "电脑助手不支持此读取，请更新电脑助手。"
+        case "unauthorized", "forbidden", "revoked", "device_revoked": return "读取被拒绝，请检查电脑上的配对与访问权限。"
+        default: return "电脑暂时无法读取所需内容，请稍后重试。"
+        }
+    }
+    static func historyMessage(for error: Error) -> String {
+        if let rejection = error as? any WireRejection { return readMessage(code: rejection.code) }
+        if let wire = error as? PocketWireError, case .Transport(let code) = wire {
+            if ["relay_tls", "tls_configuration", "tls_handshake", "relay_unauthorized"].contains(code), let message = message(for: error) { return message }
+            return readMessage(code: code)
+        }
+        if let failure = error as? PocketError {
+            switch failure {
+            case .protocolFailure(let code):
+                if ["history_changed", "history_epoch", "history_reader_changed"].contains(code) { return "会话在读取期间发生变化，请重新读取。" }
+                return "电脑返回的会话历史无法使用，请稍后重新读取。"
+            case .storage: return failure.localizedDescription
+            default: break
+            }
+        }
+        return "暂时无法读取这段会话，请稍后重新读取。"
+    }
     static func directFallback(for error: Error) -> String? {
         if error is CancellationError || error as? PocketError == .staleConnection { return nil }
         if let wire = error as? PocketWireError, case .Transport(let code) = wire, code == "p2p_timeout" { return "direct_timeout" }
@@ -34,6 +69,9 @@ final class WireConnection: PocketTransport, @unchecked Sendable {
         try activity.begin(); defer { activity.end() }
         let encoded = try params.encoded(), client = client
         do {
+            #if DEBUG
+            if let testing { return try await testing.request(method: method, params: params, commandID: commandID, timeout: timeout) }
+            #endif
             let result = try await Task.detached(priority: .userInitiated) {
                 try client.request(method: method, paramsJson: encoded, commandId: commandID, timeoutMs: timeout)
             }.value

@@ -63,6 +63,15 @@ final class PocketModel: ObservableObject {
     var bufferedEvents: [JSON] = []
     var liveTurns: Set<String> = []
     var historySource: HistorySource = .persisted
+    var historyVersion: String?
+    var historyReaderEpoch: String?
+    struct HistoryReadContext: Equatable {
+        let generation: UInt64
+        let runtime: String
+        let transport: ObjectIdentifier
+    }
+    var historyVerifiedContext: HistoryReadContext?
+    var historyReadRevision: UInt64 = 0
     var foreground = true
     var directoryQuery = ""
     var directoryArchived = false
@@ -274,7 +283,7 @@ final class PocketModel: ObservableObject {
                 if tick % 5 == 0 { try await loadChats(); try await reconcileCommands() }
                 if Date().timeIntervalSince(routesReadAt) >= 60 { try await refreshRouteDirectory() }
                 if supports("assistant.v1") { try await loadAssistant(); try await drainAssistant() }
-                if selected != nil, !historyLoading, tick % 3 == 0 { try await refreshSelected() }
+                if selected != nil, !historyLoading, tick % 3 == 0 { try await refreshSelected(refresh: true) }
                 if let token = notificationToken { try await registerPush(token) }
                 if pendingPush != nil { try await routePendingPush() }
                 considerDirectRoute()
@@ -285,7 +294,7 @@ final class PocketModel: ObservableObject {
             do { try await Task.sleep(for: .seconds(2)) } catch { return }
         }
     }
-    func synchronize() async throws {
+    func synchronize(refreshHistory: Bool = false) async throws {
         guard !syncing else { return }; syncing = true; defer { syncing = false }
         let before = cursors
         let value = try await read("sync", ["cursors": .object(before.mapValues(\.json))])
@@ -302,7 +311,12 @@ final class PocketModel: ObservableObject {
         }
         approvals = value["pendingRequests"].array.compactMap(PendingApproval.init)
         if let computer, let store { try await store.put(cursors, bucket: "cursors", key: computer.id) }
-        if !value["snapshotRequired"].array.isEmpty, selected != nil { try await loadHistory() }
+        if selected != nil, refreshHistory || !value["snapshotRequired"].array.isEmpty {
+            invalidateHistory()
+            do { try await loadHistory() }
+            catch is CancellationError { throw CancellationError() }
+            catch { /* loadHistory keeps the scoped error; a read failure does not close the event channel. */ }
+        }
     }
     func receive(_ notification: JSON) async throws {
         switch notification["method"].string {
@@ -310,7 +324,7 @@ final class PocketModel: ObservableObject {
         case "assistant/stream": if assistant.stream(notification["params"]) { try await loadAssistant() }
         case "assistant/changed": try await loadAssistant()
         case "session/preferences/changed": publishSessionPreferencesChanged()
-        case "pocket/resync": try await synchronize(); if selected != nil { try await loadHistory() }
+        case "pocket/resync": try await synchronize(refreshHistory: true)
         case "runtimes/changed": runtimes = notification["params"]["data"].array.map(Runtime.init); access = [:]; try await loadChats()
         case "thread/access/changed": access = [:]; if selected != nil { try await refreshAccess() }
         case "devices/revoked": try await deviceRevoked(notification["params"]["deviceId"].string)
@@ -325,7 +339,7 @@ final class PocketModel: ObservableObject {
         if let current = cursors[runtime] {
             if incoming.epoch == current.epoch && incoming.sequence <= current.sequence { return }
             if incoming.epoch != current.epoch || incoming.sequence != current.sequence + 1 {
-                if !syncing { try await synchronize(); if selected != nil { try await loadHistory() } }; return
+                if !syncing { try await synchronize(refreshHistory: true) }; return
             }
         } else if incoming.sequence != 1, !syncing { try await synchronize(); return }
         cursors[runtime] = incoming
