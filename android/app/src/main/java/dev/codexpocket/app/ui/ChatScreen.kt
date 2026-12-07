@@ -108,9 +108,14 @@ internal fun ChatScreen(s: PocketState, repo: PocketRepository, onModels: () -> 
         val editingRow = messageEdit?.let { host -> rows.firstOrNull { it.kind == TranscriptKind.User && host.owns(it.items.first()) }?.key }
         val editingKey = if (messageEdit == null) null else editingRow ?: "message-edit"
         val keys = remember(rows, live != null, showSending, editingKey) { listOf("history-control") + rows.map { it.key } + listOfNotNull("message-edit".takeIf { editingKey == it }) + listOfNotNull("live-status".takeIf { live != null || showSending }) + listOf("agent-working", "timeline-end") }
+        val keySet = remember(keys) { keys.toHashSet() }
         var anchorKey by rememberSaveable { mutableStateOf(s.draft?.scrollItemKey) }
         var anchorOffset by rememberSaveable { mutableIntStateOf(s.draft?.scrollOffset ?: 0) }
-        val list = rememberLazyListState(TranscriptAnchor(anchorKey).resolve(keys, s.draft?.scrollIndex ?: 0), anchorOffset)
+        // These arguments only initialise the list. Reading the saved offset on every composition
+        // subscribes the whole screen to every pixel of a fling, before the persistence debounce.
+        val initialAnchor = remember { TranscriptAnchor(anchorKey, anchorOffset) }
+        val initialIndex = remember { initialAnchor.resolve(keys, s.draft?.scrollIndex ?: 0) }
+        val list = rememberLazyListState(initialIndex, initialAnchor.offset)
         val minimapState = rememberConversationMinimapState(list, chat.key.encoded)
         val minimapShown = rememberConversationMinimapVisibility(chat.key.encoded, rows, list)
         var following by rememberSaveable { mutableStateOf(s.draft?.followEnd ?: true) }
@@ -219,8 +224,12 @@ internal fun ChatScreen(s: PocketState, repo: PocketRepository, onModels: () -> 
                 list.layoutInfo.visibleItemsInfo.firstOrNull()?.key as? String) }
             else pauseFollowing()
         }
-        val anchorReady = restoredAnchor && (following || anchorKey == null || anchorKey in keys)
+        // Moving between valid keys does not change readiness or restart the position observer.
+        val anchorReady by remember(keySet) { derivedStateOf {
+            restoredAnchor && (following || anchorKey == null || anchorKey in keySet)
+        } }
         val latestKeys by rememberUpdatedState(keys)
+        val latestKeySet by rememberUpdatedState(keySet)
         LaunchedEffect(list, anchorReady) {
             if (!anchorReady) return@LaunchedEffect
             // Layout can publish before the restoration effect cancels this observer.
@@ -228,8 +237,8 @@ internal fun ChatScreen(s: PocketState, repo: PocketRepository, onModels: () -> 
             snapshotFlow {
                 if (!restoredAnchor || transcriptContact || minimapState.isInteracting ||
                     list.layoutInfo.totalItemsCount != latestKeys.size ||
-                    list.layoutInfo.visibleItemsInfo.any { it.key !in latestKeys } ||
-                    (!following && anchorKey != null && anchorKey !in latestKeys)) null
+                    list.layoutInfo.visibleItemsInfo.any { it.key !in latestKeySet } ||
+                    (!following && anchorKey != null && anchorKey !in latestKeySet)) null
                 else Triple(list.layoutInfo.visibleItemsInfo.firstOrNull { it.index == list.firstVisibleItemIndex }?.key as? String,
                     list.firstVisibleItemScrollOffset, following)
             }.onEach { position -> position?.let { (key, offset, _) -> if (key != null) { anchorKey = key; anchorOffset = offset } } }
@@ -240,11 +249,11 @@ internal fun ChatScreen(s: PocketState, repo: PocketRepository, onModels: () -> 
             }
         }
         LaunchedEffect(list, keys, following) {
-            val resolved = ConversationPresentation.anchorKey(rows, anchorKey)
             // LazyColumn preserves existing keys on prepend/deltas. Restore only on the first
             // nonempty load or when a structural split/merge actually removed our anchor.
             if (rows.isNotEmpty()) {
-                if (!following && (!restoredAnchor || anchorKey !in keys)) {
+                if (!following && (!restoredAnchor || anchorKey !in keySet)) {
+                    val resolved = ConversationPresentation.anchorKey(rows, anchorKey)
                     val fallback = if (!restoredAnchor) s.draft?.scrollIndex ?: 0 else list.firstVisibleItemIndex
                     restoredAnchor = false
                     // A collapsed process header has a different height than its former child.
@@ -253,14 +262,14 @@ internal fun ChatScreen(s: PocketState, repo: PocketRepository, onModels: () -> 
                     // Projection can precede LazyColumn measurement; do not seek its old indices.
                     snapshotFlow { !transcriptContact && !minimapState.isInteracting && !list.isScrollInProgress &&
                         list.layoutInfo.totalItemsCount == keys.size &&
-                        list.layoutInfo.visibleItemsInfo.all { it.key in keys } }.first { it }
+                        list.layoutInfo.visibleItemsInfo.all { it.key in keySet } }.first { it }
                     val restoredIndex = TranscriptAnchor(resolved).resolve(keys, fallback)
                     list.scrollToItem(restoredIndex, restoredOffset)
                     val restoredKey = keys[restoredIndex]
                     snapshotFlow { list.layoutInfo.visibleItemsInfo.any { it.key == restoredKey } &&
-                        list.layoutInfo.visibleItemsInfo.all { it.key in keys } }.first { it }
+                        list.layoutInfo.visibleItemsInfo.all { it.key in keySet } }.first { it }
                     anchorKey = list.layoutInfo.visibleItemsInfo.firstOrNull { it.index == list.firstVisibleItemIndex }?.key as? String ?: restoredKey
-                    if (anchorKey !in keys) anchorKey = restoredKey
+                    if (anchorKey !in keySet) anchorKey = restoredKey
                     anchorOffset = list.firstVisibleItemScrollOffset
                     // Commit a structural relocation immediately. It must survive leaving
                     // the screen before the ordinary scrolling debounce expires.

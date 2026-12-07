@@ -3,6 +3,9 @@ use pocket_tunnel::{ServerIdentity, read_json, write_json};
 use serde_json::{Value, json};
 use std::{sync::Arc, thread};
 
+#[path = "wire/zlib_tests.rs"]
+mod zlib_tests;
+
 fn peer(
     action: impl FnOnce(tokio_rustls::server::TlsStream<tokio::net::TcpStream>) + Send + 'static,
 ) -> (String, thread::JoinHandle<()>) {

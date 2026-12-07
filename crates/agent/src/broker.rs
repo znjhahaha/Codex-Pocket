@@ -2,6 +2,9 @@
 #[path = "history_questions.rs"]
 mod history_questions;
 #[cfg(test)]
+#[path = "broker/history_perf_tests.rs"]
+mod history_perf_tests;
+#[cfg(test)]
 #[path = "broker/history_compat_tests.rs"]
 mod history_compat_tests;
 #[cfg(test)]
@@ -2345,6 +2348,7 @@ impl Broker {
             [
                 "sync",
                 "transport.chunkedReplies.v1",
+                "transport.zlibReplies.v1",
                 "approvals/respond",
                 "attachment/upload",
                 "devices/revoke",

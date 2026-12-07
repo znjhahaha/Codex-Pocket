@@ -19,6 +19,10 @@ cargo test --locked -p pocket-agent --lib native::
 cargo test --locked -p pocket-agent --lib native_host::admission_tests::
 cargo test --locked -p pocket-bridge --lib
 cargo test --locked -p pocket-agent --lib broker::session_access::
+cargo test --locked -p pocket-agent --lib session::
+cargo test --locked -p pocket-agent --lib chunks::
+cargo test --locked -p pocket-agent --lib history_questions::
+cargo test --locked -p pocket-agent --lib history_media::
 cargo test --locked -p pocket-agent --lib v02_push
 cargo test --locked -p pocket-agent --lib broker::desktop_control::
 cargo test --locked -p pocket-agent --lib managed_runtime::discovery::

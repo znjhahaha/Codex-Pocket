@@ -2,6 +2,7 @@
 import base64
 import datetime as dt
 import importlib.util
+import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -22,6 +23,37 @@ release = module("distribution-check")
 
 
 class DistributionTests(unittest.TestCase):
+    def test_joint_version_rejects_each_product_drifting_independently(self):
+        files = {
+            "Cargo.toml": '[workspace.package]\nversion = "1.0.4"\n',
+            "desktop/Cargo.toml": '[workspace.package]\nversion = "1.0.4"\n',
+            "crates/apple-client/Cargo.toml": '[package]\nversion = "1.0.4"\n',
+            "crates/runtime-host/Cargo.toml": '[package]\nversion = "1.0.4"\n',
+            "desktop/package.json": '{"version":"1.0.4"}',
+            "desktop/package-lock.json": json.dumps({"version": "1.0.4", "packages": {"": {"version": "1.0.4"}}}),
+            "desktop/src-tauri/tauri.conf.json": '{"version":"1.0.4"}',
+            "apple/project.yml": 'settings:\n  base:\n    MARKETING_VERSION: "1.0.4"\n',
+            "android/app/build.gradle.kts": 'android {\n    defaultConfig {\n        versionName = "1.0.4"\n    }\n}\n',
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name, body in files.items():
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(body, encoding="utf-8")
+            release.verify_version("1.0.4", root)
+            for name, body in files.items():
+                with self.subTest(source=name):
+                    (root / name).write_text(body.replace("1.0.4", "1.0.1", 1), encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, "expected 1.0.4"):
+                        release.verify_version("1.0.4", root)
+                    (root / name).write_text(body, encoding="utf-8")
+            lock = json.loads(files["desktop/package-lock.json"])
+            lock["packages"][""]["version"] = "1.0.1"
+            (root / "desktop/package-lock.json").write_text(json.dumps(lock), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "expected 1.0.4"):
+                release.verify_version("1.0.4", root)
+
     def test_profiles_must_authorize_the_exact_app_and_extensions(self):
         for bundle in ios.TARGETS.values():
             entitlements = {"application-identifier": "PREFIX." + bundle, "com.apple.developer.team-identifier": "TEAM",

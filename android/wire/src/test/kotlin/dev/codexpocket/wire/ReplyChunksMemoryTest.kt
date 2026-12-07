@@ -33,17 +33,43 @@ object ReplyChunksMemoryProbe {
     @JvmStatic fun main(args: Array<String>) {
         existingAppState = List(166) { ByteArray(1024 * 1024) { 1 } }
         val receiver = ReplyChunks()
-        repeat(3) { decodeHistory(receiver) }
+        repeat(3) { decodeHistory(receiver, compressed = false) }
+        repeat(3) { decodeHistory(receiver, compressed = true) }
         check(existingAppState.sumOf { it[0].toLong() } == 166L)
     }
 
-    private fun decodeHistory(receiver: ReplyChunks) {
+    private fun decodeHistory(receiver: ReplyChunks, compressed: Boolean) {
         val prefix = "{\"id\":\"history\",\"result\":{\"items\":[".toByteArray()
         val row = ("{\"text\":\"" + "测试🚀".repeat(210) + "\",\"status\":\"inProgress\"}").toByteArray()
         val suffix = "]}}".toByteArray()
         val count = 4096
         val total = prefix.size + row.size * count + count - 1 + suffix.size
         check(total in 8_000_000..ReplyChunks.MAX_REPLY)
+        if (compressed) {
+            // Compress the generated rows without ever allocating their complete JSON.
+            val output = java.io.ByteArrayOutputStream()
+            java.util.zip.DeflaterOutputStream(output).use { stream ->
+                stream.write(prefix)
+                repeat(count) { index -> if (index > 0) stream.write(','.code); stream.write(row) }
+                stream.write(suffix)
+            }
+            val zipped = output.toByteArray()
+            var result: JsonObject? = null
+            var at = 0
+            var sequence = 0
+            while (at < zipped.size) {
+                val end = minOf(at + ReplyChunks.BLOCK, zipped.size)
+                result = receiver.accept(buildJsonObject { put("params", buildJsonObject {
+                    put("replyId", "history"); put("sequence", sequence++); put("totalBytes", zipped.size)
+                    put("encoding", "zlib"); put("decodedBytes", total)
+                    put("data", Base64.getEncoder().encodeToString(zipped.copyOfRange(at, end)))
+                }) }, setOf("history"), allowZlib = true)
+                at = end
+            }
+            verify(checkNotNull(result), count)
+            println("compressedBytes=${zipped.size} decodedBytes=$total items=$count heapLimitMiB=192 retainedAppMiB=166")
+            return
+        }
         var block = ByteArray(ReplyChunks.BLOCK)
         var used = 0
         var sequence = 0
@@ -68,12 +94,15 @@ object ReplyChunksMemoryProbe {
         repeat(count) { index -> if (index > 0) append(byteArrayOf(','.code.toByte())); append(row) }
         append(suffix)
         if (used > 0) send()
-        val items = checkNotNull(reply)["result"]!!.jsonObject["items"]!!.jsonArray
+        verify(checkNotNull(reply), count)
+        println("replyBytes=$total items=$count heapLimitMiB=${Runtime.getRuntime().maxMemory() / 1024 / 1024} retainedAppMiB=166")
+    }
+    private fun verify(reply: JsonObject, count: Int) {
+        val items = reply["result"]!!.jsonObject["items"]!!.jsonArray
         check(items.size == count)
         for (item in items) {
             check(item.jsonObject["text"]!!.jsonPrimitive.content == "测试🚀".repeat(210))
             check(item.jsonObject["status"]!!.jsonPrimitive.content == "inProgress")
         }
-        println("replyBytes=$total items=${items.size} heapLimitMiB=${Runtime.getRuntime().maxMemory() / 1024 / 1024} retainedAppMiB=166")
     }
 }

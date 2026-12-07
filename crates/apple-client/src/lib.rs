@@ -86,6 +86,7 @@ struct Write {
 struct Session {
     route_kind: String,
     pending: Mutex<HashMap<String, Pending>>,
+    pending_changed: tokio::sync::Notify,
     writes: mpsc::Sender<Write>,
     events: tokio::sync::Mutex<mpsc::Receiver<String>>,
     closed: AtomicBool,
@@ -208,6 +209,7 @@ impl PocketClient {
         let session = Arc::new(Session {
             route_kind: opened.route_kind.clone(),
             pending: Mutex::new(HashMap::new()),
+            pending_changed: tokio::sync::Notify::new(),
             writes,
             events: tokio::sync::Mutex::new(event_rx),
             closed: AtomicBool::new(false),
@@ -262,7 +264,7 @@ impl PocketClient {
             return Err(invalid("command_id_required"));
         }
         if method == "hello" {
-            let mut caps = vec![chunks::CAPABILITY];
+            let mut caps = vec![chunks::CAPABILITY, chunks::ZLIB_CAPABILITY];
             if pocket_p2p::available() {
                 caps.push("p2p.v1");
             }
@@ -325,6 +327,7 @@ impl PocketClient {
         {
             session.queued_bytes.fetch_sub(bytes, Ordering::SeqCst);
             session.pending.lock().unwrap().remove(&id);
+            session.pending_changed.notify_one();
             return Err(transport_error("backpressure"));
         }
         runtime().block_on(async {
@@ -347,6 +350,7 @@ impl PocketClient {
                             continue;
                         }
                         let pending = session.pending.lock().unwrap().remove(&id);
+                        session.pending_changed.notify_one();
                         if pending.is_none() {
                             if let Ok(result) = rx.try_recv() {
                                 return result;
@@ -397,6 +401,28 @@ impl Drop for PocketClient {
     }
 }
 
+async fn read_message<R: tokio::io::AsyncRead + Unpin>(
+    reader: &mut R,
+    chunks: &mut chunks::Chunks,
+    pending: &Mutex<HashMap<String, Pending>>,
+    changed: &tokio::sync::Notify,
+) -> Result<Value> {
+    // Keep the exact same frame future across timeout notifications. Restarting
+    // read_json here would discard an already consumed prefix or partial body.
+    let frame = pocket_tunnel::read_json(reader);
+    tokio::pin!(frame);
+    loop {
+        tokio::select! {
+            value = &mut frame => return value.map_err(|_| protocol("invalid_frame"))?
+                .ok_or_else(|| transport_error("disconnected")),
+            _ = changed.notified() => {
+                let ids = pending.lock().unwrap().keys().cloned().collect();
+                chunks.retain(&ids);
+            }
+        }
+    }
+}
+
 async fn run(
     session: Arc<Session>,
     opened: transport::Opened,
@@ -411,10 +437,8 @@ async fn run(
     let read = async {
         let mut chunks = chunks::Chunks::default();
         loop {
-            let mut message: Value = pocket_tunnel::read_json(&mut reader)
-                .await
-                .map_err(|_| protocol("invalid_frame"))?
-                .ok_or_else(|| transport_error("disconnected"))?;
+            let mut message = read_message(&mut reader, &mut chunks, &session.pending,
+                &session.pending_changed).await?;
             *session.last_inbound.lock().unwrap() = Instant::now();
             if message["method"] == chunks::METHOD {
                 if !session.chunking.load(Ordering::SeqCst) {
@@ -462,12 +486,11 @@ async fn run(
                         }
                     } else {
                         if p.hello {
-                            session.chunking.store(
-                                message["result"]["capabilities"].as_array().is_some_and(
-                                    |values| values.contains(&json!(chunks::CAPABILITY)),
-                                ),
-                                Ordering::SeqCst,
-                            );
+                            let supports = |cap: &str| message["result"]["capabilities"].as_array()
+                                .is_some_and(|values| values.iter().any(|v| v == cap));
+                            let chunking = supports(chunks::CAPABILITY);
+                            session.chunking.store(chunking, Ordering::SeqCst);
+                            chunks.set_zlib(chunking && supports(chunks::ZLIB_CAPABILITY));
                         }
                         Ok(message["result"].to_string())
                     };

@@ -63,6 +63,7 @@ data class PocketState(
     val nativeQueue: List<JsonObject> = emptyList(), val queueSupported: Boolean? = null,
     val connectionPhase: String = "offline", val connectionDetail: String = "",
     val connectionLoading: Boolean = false, val connectionGraceExpired: Boolean = false,
+    val connectionForegroundEpoch: Long = 0,
     val connectionReadFailures: Set<String> = emptySet(),
     val activeRouteKind: String? = null, val routePhase: String = "offline", val routeFallback: String? = null,
     val relayVersion: RelayVersion? = null, val upstreamVersions: JsonObject? = null,
@@ -1230,6 +1231,12 @@ class PocketRepository(
     fun setForeground(value: Boolean, retainConnection: Boolean = true): Unit = synchronized(connectionGate) {
         val returning = value && !foreground
         foreground = value
+        // Time spent disconnected in the background is not a failed foreground attempt.
+        // Only a real return starts a new grace window; repeated lifecycle signals and
+        // retries within this visit keep the same deadline.
+        if (returning && !_state.value.online) _state.update {
+            it.copy(connectionForegroundEpoch = it.connectionForegroundEpoch + 1)
+        }
         backgroundDisconnectJob?.cancel(); backgroundDisconnectJob = null
         if(!value) invalidateAssistantProject()
         if (value) startRouteDiscovery() else if (!_state.value.watch) { routeDiscovery?.cancel(); routeDiscovery = null }

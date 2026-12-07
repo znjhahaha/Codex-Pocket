@@ -18,6 +18,32 @@ Single-user product, no OpenAI/ChatGPT login. Native provider configuration and 
 - Requests `{id: string, method: string, params: object}`; replies `{id, result}` or `{id,error:{code:string,message:string}}`; notifications `{method,params}`.
 - JSON messages serialized, no batching. Unique command ID for mutating operations. Unknown outcomes never automatically replay.
 
+### Negotiated large replies
+
+Clients advertise `transport.chunkedReplies.v1` in `hello.params.capabilities`;
+the helper advertises it in the hello result. Replies larger than 16 KiB may
+then arrive as `pocket/replyChunk` notifications. `params` contains `replyId`,
+zero-based `sequence`, `totalBytes`, and base64 `data`. Each decoded block is
+16 KiB except the final block. Notifications and replies for other requests can
+arrive between blocks. A cancelled request's remaining blocks are discarded.
+
+When both peers also advertise `transport.zlibReplies.v1`, the helper may
+compress a reply's UTF-8 JSON with one zlib stream. Each compressed chunk also
+contains `encoding: "zlib"` and `decodedBytes`. `totalBytes` is the compressed
+stream length; `decodedBytes` is the exact original JSON byte length. All chunks
+of one reply carry the same metadata. Compression is attempted above 64 KiB
+and used only when it saves at least one eighth of the original bytes. Small or
+incompressible replies retain the ordinary encoding; events are not compressed.
+
+The original JSON and transmitted stream each remain bounded to 16 MiB. Queue
+reservations count the larger length, with a 32 MiB total budget. The receiver
+inflates incrementally, validates UTF-8, checks the exact decoded length and
+zlib checksum, and rejects trailing streams, dictionary requirements, changed
+metadata or mismatched reply IDs. It does not allocate a second complete JSON
+string. Compression changes transport bytes only: fields and history content
+are restored before the application receives the reply. Peers without the new
+capability retain their existing wire format and limits.
+
 ## Pairing QR
 `{"v":1,"relayUrl":"wss://.../pocket","room":"...","phoneToken":"...","certificateSha256":"hex","pairingToken":"...","expiresAt":unixSeconds,"computerName":"..."}`
 Base relay URL includes any Caddy path prefix. One-time pairingToken expires after 5 minutes, consumed atomically by Windows. QR bearer only confers pairing during that window; never log payload.

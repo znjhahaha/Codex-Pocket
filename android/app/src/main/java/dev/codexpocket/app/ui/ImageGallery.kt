@@ -30,10 +30,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
@@ -379,8 +383,23 @@ private fun ImageDeck(images: List<MentionedFile>, geometry: MultiImageGeometry,
                     translationY = (pose.y - (base - pose.size) / 2).toPx()
                     rotationZ = pose.rotation
                     shape = cellShape(index, shown.size, columns, pose.gridFraction, ratio)
-                    clip = true
                     shadowElevation = ((if (index < 3) 4f else 0f) * (1f - pose.gridFraction)).dp.toPx()
+                }.drawWithCache {
+                    // API 31 can lose the content of a transformed outline-clipped RenderNode
+                    // when the transcript is also recorded for glass. Its shadow still draws.
+                    // Clip the same rounded outline in the canvas; keep movement and shadow in
+                    // the layer. Only the short deck animation invalidates this drawing cache.
+                    val pose = imageDeckPose(index, images.size, geometry, alignEnd, progress.value)
+                    val outline = cellShape(index, shown.size, columns, pose.gridFraction, pose.size / base)
+                        .createOutline(size, layoutDirection, this)
+                    val path = Path().apply {
+                        when (outline) {
+                            is Outline.Rectangle -> addRect(outline.rect)
+                            is Outline.Rounded -> addRoundRect(outline.roundRect)
+                            is Outline.Generic -> addPath(outline.path)
+                        }
+                    }
+                    onDrawWithContent { clipPath(path) { this@onDrawWithContent.drawContent() } }
                 }.testTag("image-card:$index")) {
                 Box(Modifier.fillMaxSize()
                     .clickable(enabled = open || index < 3, interactionSource = interaction, indication = null,

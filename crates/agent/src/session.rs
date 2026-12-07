@@ -5,9 +5,81 @@ use pocket_tunnel::{read_json, write_json};
 use serde_json::{Value, json};
 use std::{sync::Arc, time::Duration};
 use tokio::{
-    io::{AsyncRead, AsyncWrite},
-    sync::{Semaphore, mpsc},
+    io::{AsyncRead, AsyncWrite, AsyncWriteExt},
+    sync::{OwnedSemaphorePermit, Semaphore, mpsc},
 };
+#[cfg(test)]
+#[path = "session/zlib_tests.rs"]
+mod zlib_tests;
+
+#[derive(Clone, Copy, Default)]
+struct ReplyOptions { chunking: bool, zlib: bool }
+impl ReplyOptions {
+    fn negotiate(client: &Value, server: &Value) -> Self {
+        let supports = |hello: &Value, capability: &str| hello["capabilities"].as_array()
+            .is_some_and(|caps| caps.iter().any(|cap| cap == capability));
+        let both = |cap| supports(client, cap) && supports(server, cap);
+        let chunking = both(crate::chunks::CAPABILITY);
+        Self { chunking, zlib: chunking && both(crate::chunks::ZLIB_CAPABILITY) }
+    }
+}
+
+#[derive(Debug)]
+enum PreparedReply {
+    Complete(Vec<u8>),
+    Chunked(crate::chunks::ReplyChunks),
+}
+impl PreparedReply {
+    fn new(value: Value, options: ReplyOptions) -> Self {
+        match crate::chunks::ReplyChunks::with_zlib(&value, options.chunking && options.zlib) {
+            Ok(item) if options.chunking && item.accounted_bytes() > crate::chunks::CHUNK_BYTES => Self::Chunked(item),
+            Ok(item) => Self::Complete(item.into_plain_frame()),
+            Err(_) => {
+                let message = if options.chunking { "Reply capacity exceeded" }
+                    else { "Response exceeds bounded preview size" };
+                let error = json!({"id":value["id"],"error":{"code":"payload_too_large","message":message}});
+                Self::Complete(crate::chunks::ReplyChunks::new(&error).expect("bounded error reply").into_plain_frame())
+            }
+        }
+    }
+}
+
+/// Keep the request permit through preparation and handoff, bounding concurrent large replies.
+async fn prepare_and_send<F>(id: Value, permit: OwnedSemaphorePermit, tx: mpsc::Sender<PreparedReply>, prepare: F)
+where F: FnOnce() -> PreparedReply + Send + 'static {
+    let _permit = permit;
+    let prepared = match tokio::task::spawn_blocking(prepare).await {
+        Ok(prepared) => prepared,
+        Err(_) => PreparedReply::new(reply(id, Err(anyhow::anyhow!("Reply preparation failed"))), ReplyOptions::default()),
+    };
+    let _ = tx.send(prepared).await;
+}
+
+#[derive(Default)]
+struct ReplyQueue { pending: std::collections::VecDeque<crate::chunks::ReplyChunks>, bytes: usize }
+impl ReplyQueue {
+    fn push(&mut self, item: crate::chunks::ReplyChunks) -> std::result::Result<(), Value> {
+        let charge = item.accounted_bytes();
+        if charge > crate::chunks::QUEUE_BYTES - self.bytes { return Err(item.id().clone()); }
+        self.bytes += charge;
+        self.pending.push_back(item);
+        Ok(())
+    }
+    fn is_empty(&self) -> bool { self.pending.is_empty() }
+    fn next_frame(&mut self) -> Option<Value> {
+        let mut item = self.pending.pop_front()?;
+        let frame = item.next_frame();
+        if item.finished() { self.bytes -= item.accounted_bytes(); }
+        else { self.pending.push_back(item); }
+        frame
+    }
+}
+
+async fn write_complete<W: AsyncWrite + Unpin>(writer: &mut W, frame: &[u8]) -> Result<()> {
+    writer.write_all(frame).await?;
+    writer.flush().await?;
+    Ok(())
+}
 
 /// One framed reader task prevents select cancellation from losing partial TLS frames.
 pub async fn serve<S>(stream: S, broker: Arc<Broker>) -> Result<()>
@@ -49,9 +121,8 @@ where S:AsyncRead+AsyncWrite+Unpin+Send+'static {
     let result=async{
   let mut events=broker.subscribe();let (finished,mut replies)=mpsc::channel(32);let permits=Arc::new(Semaphore::new(16));
   let mut device:Option<String>=None;
-  let mut chunking=false;
-  let mut chunks=std::collections::VecDeque::<crate::chunks::ReplyChunks>::new();
-  let mut chunk_bytes=0usize;
+  let mut reply_options=ReplyOptions::default();
+  let mut chunks=ReplyQueue::default();
   let mut _authenticated_phone=None;
   let deadline=tokio::time::Instant::now()+Duration::from_secs(30);let mut attempts=0;
   let mut tick=tokio::time::interval(Duration::from_secs(1));
@@ -69,33 +140,30 @@ where S:AsyncRead+AsyncWrite+Unpin+Send+'static {
       device=Some(d);_authenticated_phone=Some(broker.connection.authenticated_phone());let mut hello=broker.hello().await;
       if p2p_enabled{if let Some(caps)=hello["capabilities"].as_array_mut(){caps.push(json!(crate::p2p::CAPABILITY));}}
       Ok(hello)}},Err(e)=>Err(e)},_=>Err(classify(anyhow::anyhow!("Pair or authenticate this device first"),Code::Unauthorized))};
-     if method=="hello"&&result.is_ok(){chunking=p["capabilities"].as_array().is_some_and(|caps|caps.iter().any(|c|c==crate::chunks::CAPABILITY));}
+     if method=="hello"{if let Ok(hello)=&result{reply_options=ReplyOptions::negotiate(&p,hello);}}
      write_json(&mut writer,&reply(id,result)).await?;continue
     }
     let permit=permits.clone().try_acquire_owned();let Ok(permit)=permit else{write_json(&mut writer,&json!({"id":id,"error":{"code":"busy","message":"Too many pending requests"}})).await?;continue};
     let d=device.clone().unwrap();let b=broker.clone();let tx=finished.clone();
     // Tasks finish the durable command ledger even when the phone disconnects.
-    let signal=p2p.clone();let identity=identity.clone();let supports_p2p=p2p_enabled;
-    tokio::spawn(async move{let _permit=permit;let result=if method.starts_with("p2p/") {
+    let signal=p2p.clone();let identity=identity.clone();let supports_p2p=p2p_enabled;let options=reply_options;
+    tokio::spawn(async move{let result=if method.starts_with("p2p/") {
       if supports_p2p {signal.lock().await.request(&method,p,&d,b,identity.unwrap()).await}
       else {Err(classify(anyhow::anyhow!("P2P not negotiated"),Code::Unsupported))}
-    } else {b.request(&d,&method,p).await};let _=tx.send(reply(id,result)).await;});
+    } else {b.request(&d,&method,p).await};
+     prepare_and_send(id.clone(),permit,tx,move||PreparedReply::new(reply(id,result),options)).await;
+    });
    }
    // A history page can be several MB; over a home uplink it legitimately takes longer than
    // 10s. A stalled relay is still detected per chunk by the transport's 5s write timeout.
-   Some(value)=replies.recv()=>{
-    if chunking {
-     match crate::chunks::ReplyChunks::new(&value) {
-      Ok(item) if item.bytes()<=crate::chunks::CHUNK_BYTES=>{tokio::time::timeout(Duration::from_secs(10),write_reply(&mut writer,&value)).await??;}
-      Ok(item) if chunk_bytes+item.bytes()<=crate::chunks::QUEUE_BYTES=>{chunk_bytes+=item.bytes();chunks.push_back(item);}
-      _=>{tokio::time::timeout(Duration::from_secs(10),write_json(&mut writer,&json!({"id":value["id"],"error":{"code":"payload_too_large","message":"Reply capacity exceeded"}}))).await??;}
-     }
-    }else{tokio::time::timeout(Duration::from_secs(120),write_reply(&mut writer,&value)).await??;}
+   Some(prepared)=replies.recv()=>{
+    match prepared {
+     PreparedReply::Complete(frame)=>{tokio::time::timeout(Duration::from_secs(if reply_options.chunking{10}else{120}),write_complete(&mut writer,&frame)).await??;}
+     PreparedReply::Chunked(item)=>{if let Err(id)=chunks.push(item){tokio::time::timeout(Duration::from_secs(10),write_json(&mut writer,&json!({"id":id,"error":{"code":"payload_too_large","message":"Reply capacity exceeded"}}))).await??;}}
+    }
    }
    _=tokio::task::yield_now(),if !chunks.is_empty()=>{
-    let mut item=chunks.pop_front().unwrap();
-    if let Some(frame)=item.next_frame(){tokio::time::timeout(Duration::from_secs(10),write_json(&mut writer,&frame)).await??;}
-    if item.finished(){chunk_bytes-=item.bytes()}else{chunks.push_back(item)}
+    if let Some(frame)=chunks.next_frame(){tokio::time::timeout(Duration::from_secs(10),write_json(&mut writer,&frame)).await??;}
    }
    event=events.recv()=>{match event{
     // Revocation is rechecked at most every 250ms here (and each second on the tick):
@@ -112,19 +180,6 @@ where S:AsyncRead+AsyncWrite+Unpin+Send+'static {
  }.await;
     reader_task.abort();
     result
-}
-async fn write_reply<W: AsyncWrite + Unpin>(writer: &mut W, value: &Value) -> Result<()> {
-    match write_json(writer, value).await {
-        Ok(()) => {}
-        Err(pocket_tunnel::Error::FrameLength) => {
-            // The codec validates the whole frame before writing any bytes.
-            // A read error must not close the authenticated session. Mutation
-            // clients still reconcile because this code never proves rejection.
-            write_json(writer, &json!({"id":value["id"],"error":{"code":"payload_too_large","message":"Response exceeds bounded preview size"}})).await?;
-        }
-        Err(error) => return Err(error.into()),
-    }
-    Ok(())
 }
 pub(crate) fn reply(id: Value, result: Result<Value>) -> Value {
     match result {
@@ -206,10 +261,10 @@ mod tests {
         let task = tokio::spawn(async move {
             let large =
                 json!({"id":"history","result":{"text":"x".repeat(pocket_tunnel::MAX_JSON_FRAME)}});
-            write_reply(&mut writer, &large).await.unwrap();
-            write_reply(&mut writer, &json!({"id":"ping","result":{"ok":true}}))
-                .await
-                .unwrap();
+            for value in [large, json!({"id":"ping","result":{"ok":true}})] {
+                let PreparedReply::Complete(frame) = PreparedReply::new(value, ReplyOptions::default()) else { panic!("legacy reply must be complete"); };
+                write_complete(&mut writer, &frame).await.unwrap();
+            }
         });
         let first: Value = pocket_tunnel::read_json(&mut reader)
             .await

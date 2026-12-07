@@ -1191,7 +1191,7 @@ dependencies = [
 
 [[package]]
 name = "pocket-agent"
-version = "1.0.2"
+version = "1.0.4"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -1199,6 +1199,7 @@ dependencies = [
  "chrono-tz",
  "codex-cli-adapter",
  "dunce",
+ "flate2",
  "fs2",
  "futures-util",
  "hex",
@@ -1232,7 +1233,7 @@ dependencies = [
 
 [[package]]
 name = "pocket-bridge"
-version = "1.0.2"
+version = "1.0.4"
 dependencies = [
  "anyhow",
  "pocket-core",
@@ -1278,7 +1279,7 @@ dependencies = [
 
 [[package]]
 name = "pocket-runtime-host"
-version = "1.0.2"
+version = "1.0.4"
 dependencies = [
  "anyhow",
  "fs2",

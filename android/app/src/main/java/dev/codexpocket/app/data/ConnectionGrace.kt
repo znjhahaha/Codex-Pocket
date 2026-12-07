@@ -12,7 +12,7 @@ internal const val CONNECTION_GRACE_MILLIS = 8_000L
 
 /** Presentation only: this never marks a transport ready or changes a command receipt. */
 data class ConnectionGraceWindow(val computerId: String = "", val epoch: Long = -1, val fault: Boolean = false,
-    val expired: Boolean = false, val startedAt: Long = 0) {
+    val expired: Boolean = false, val startedAt: Long = 0, val foregroundEpoch: Long = 0) {
     internal fun at(now: Long) = copy(expired = fault && now - startedAt >= CONNECTION_GRACE_MILLIS)
 }
 
@@ -56,10 +56,10 @@ private fun PocketState.connectionReadInProgress() = directoryRefreshing || hist
     modelCatalogState == ModelCatalogState.Loading || actionStatus.values.any { it.loading }
 
 internal fun ConnectionGraceWindow.observe(state: PocketState, now: Long): ConnectionGraceWindow {
-    val same = computerId == state.computerId && epoch == state.mediaConnectionEpoch
+    val same = computerId == state.computerId && epoch == state.mediaConnectionEpoch && foregroundEpoch == state.connectionForegroundEpoch
     val failed = state.connectionFault() || (same && fault && state.connectionPhase != "authorization_required" && state.connectionReadInProgress())
     return ConnectionGraceWindow(state.computerId, state.mediaConnectionEpoch, failed,
-        startedAt = if (same && fault && failed) startedAt else now)
+        startedAt = if (same && fault && failed) startedAt else now, foregroundEpoch = state.connectionForegroundEpoch)
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -76,7 +76,7 @@ internal fun connectionGraceWindows(states: StateFlow<PocketState>, scope: Corou
 
 /** A UI copy; all native permissions and outgoing/failed-message journals stay untouched. */
 fun PocketState.withConnectionGrace(window: ConnectionGraceWindow): PocketState {
-    val same = window.computerId == computerId && window.epoch == mediaConnectionEpoch
+    val same = window.computerId == computerId && window.epoch == mediaConnectionEpoch && window.foregroundEpoch == connectionForegroundEpoch
     val fault = connectionFault() || (same && window.fault && connectionPhase != "authorization_required" && connectionReadInProgress())
     val loading = fault && !(same && window.fault && window.expired)
     if (!loading) {

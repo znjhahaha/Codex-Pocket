@@ -3,9 +3,18 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: Three-component iPhone package version
+        description: Three-component product version
         required: true
-        default: '1.0.1'
+        default: '1.0.4'
+      platform:
+        description: Preview packages to build
+        type: choice
+        options: [ios, mac, both]
+        default: ios
+      build_runtime:
+        description: Build and sign same-version Linux hosts from this commit
+        type: boolean
+        default: false
       source_release:
         description: Release containing the signed Linux runtime or Android APK
         required: true
@@ -21,7 +30,7 @@ permissions:
 
 jobs:
   input:
-    if: ${{ !startsWith(github.ref_name, 'codex/preview-mac/') }}
+    if: ${{ !startsWith(github.ref_name, 'codex/preview-mac/') && inputs.platform != 'mac' && inputs.build_runtime != true }}
     runs-on: ubuntu-24.04
     # GitHub only exposes draft assets to users with push access. Keep that
     # token in this job, which never checks out or executes repository code.
@@ -61,13 +70,85 @@ jobs:
           if-no-files-found: error
           retention-days: 2
 
+  linux_hosts:
+    if: github.event_name == 'workflow_dispatch' && inputs.build_runtime == true && inputs.platform != 'mac'
+    strategy:
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 70
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {persist-credentials: false}
+      - name: Check product versions
+        env:
+          VERSION: ${{ inputs.version }}
+        run: python3 scripts/apple/distribution-check.py version "$VERSION"
+      - name: Build static Linux helpers
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          docker run --rm -v "$PWD:/src" -w /src -e CARGO_TARGET_DIR=/src/target/linux \
+            rust:1.93.1-alpine sh -ec 'apk add --no-cache build-base perl cmake linux-headers; cargo build --release --locked -p pocket-agent --bin pocket-agent; cargo build --release --locked --manifest-path crates/runtime-host/Cargo.toml --bin pocket-runtime-host'
+          mkdir -p "bin/$ARCH"
+          cp target/linux/release/{pocket-agent,pocket-runtime-host} "bin/$ARCH/"
+          for binary in "bin/$ARCH/"*; do
+            if readelf -l "$binary" | grep -F 'Requesting program interpreter'; then exit 1; fi
+          done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: preview-linux-${{ matrix.arch }}
+          path: bin/${{ matrix.arch }}/*
+          if-no-files-found: error
+          retention-days: 2
+
+  linux_runtime:
+    needs: linux_hosts
+    runs-on: ubuntu-24.04
+    environment: release
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {persist-credentials: false}
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: preview-linux-*
+          path: input
+      - name: Sign and verify same-version Linux resources
+        env:
+          VERSION: ${{ inputs.version }}
+          SIGNER: ${{ secrets.POCKET_UPDATE_PRIVATE_KEY_PEM }}
+        run: |
+          set -euo pipefail
+          umask 077
+          key=$(mktemp)
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "$SIGNER" > "$key"
+          unset SIGNER
+          for arch in x86_64 aarch64; do
+            /usr/bin/python3 scripts/linux/package-runtime.py --bin "input/preview-linux-$arch" --host-bin "input/preview-linux-$arch" --output "linux-runtime/$arch" --architecture "$arch" --version "$VERSION" --signing-key "$key"
+          done
+          zip -q -r linux-runtime.zip linux-runtime
+          /usr/bin/python3 scripts/apple/stage-linux-runtime.py --input linux-runtime.zip --output "$RUNNER_TEMP/verified" --required-version "$VERSION"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: preview-runtime
+          path: linux-runtime.zip
+          if-no-files-found: error
+          retention-days: 7
+
   ios:
-    needs: input
+    needs: [input, linux_runtime]
+    if: ${{ !cancelled() && (needs.input.result == 'success' || needs.linux_runtime.result == 'success') }}
     runs-on: macos-15
     timeout-minutes: 70
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.2.app/Contents/Developer
-      VERSION: ${{ needs.input.outputs.version }}
+      VERSION: ${{ inputs.version || needs.input.outputs.version }}
       BUILD_NUMBER: ${{ github.run_number }}
       POCKET_CODEX_TEAM_ID: 2DC432GLL2
     steps:
@@ -79,7 +160,7 @@ jobs:
           path: ${{ runner.temp }}/linux-input
       - name: Build and inspect the iPhone device IPA
         env:
-          POCKET_LINUX_RUNTIME_INPUT: ${{ runner.temp }}/linux-input/${{ needs.input.outputs.asset }}
+          POCKET_LINUX_RUNTIME_INPUT: ${{ runner.temp }}/linux-input/${{ needs.input.outputs.asset || 'linux-runtime.zip' }}
           POCKET_PREVIEW_OUT: ${{ runner.temp }}/iphone
         run: |
           brew install xcodegen ninja
@@ -98,7 +179,7 @@ jobs:
           retention-days: 14
 
   mac:
-    if: ${{ github.event_name != 'workflow_dispatch' && !startsWith(github.ref_name, 'codex/preview-iphone/') }}
+    if: ${{ (github.event_name == 'workflow_dispatch' && inputs.platform != 'ios') || (github.event_name == 'push' && !startsWith(github.ref_name, 'codex/preview-iphone/')) }}
     runs-on: macos-15
     timeout-minutes: 100
     env:
@@ -111,9 +192,14 @@ jobs:
       - name: Build, mount and inspect the Apple Silicon package
         env:
           POCKET_MACOS_OUTPUT: ${{ runner.temp }}/mac-preview
+          REQUEST_VERSION: ${{ inputs.version }}
         run: |
-          tag="${GITHUB_REF_NAME##*/v}"
-          export VERSION="${tag%-preview.*}"
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            export VERSION="$REQUEST_VERSION"
+          else
+            tag="${GITHUB_REF_NAME##*/v}"
+            export VERSION="${tag%-preview.*}"
+          fi
           python3 scripts/apple/distribution-check.py version "$VERSION"
           rustup toolchain install 1.93.1 --profile minimal
           rustup override set 1.93.1

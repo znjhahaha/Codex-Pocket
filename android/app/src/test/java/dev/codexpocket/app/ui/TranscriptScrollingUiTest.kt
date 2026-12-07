@@ -38,6 +38,22 @@ class TranscriptScrollingUiTest {
     private var timeline by mutableStateOf(NativeTimeline())
     private var headerHeight by mutableIntStateOf(48)
     private var edit by mutableStateOf<MessageEditState?>(null)
+    private var frozenState by mutableStateOf<PocketState?>(null)
+    private val screenReads = ScreenReads()
+
+    /** A read made directly by ChatScreen, outside its lazy rows and chrome subcompositions. */
+    private class ScreenReads : AbstractList<PendingApproval>() {
+        var compositions = 0
+        override val size = 0
+        override fun get(index: Int): PendingApproval = throw IndexOutOfBoundsException()
+        override fun iterator(): Iterator<PendingApproval> {
+            if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper() &&
+                Thread.currentThread().stackTrace.any {
+                    it.className == "dev.codexpocket.app.ui.ChatScreenKt" && it.methodName == "ChatScreen"
+                }) compositions++
+            return emptyList<PendingApproval>().iterator()
+        }
+    }
 
     private fun content(deferHistory: Boolean = false, savedDraft: DraftEntity? = null, historyNotice: Boolean = false) = runBlocking {
         db = Room.inMemoryDatabaseBuilder(compose.activity, PocketDatabase::class.java).build()
@@ -60,10 +76,10 @@ class TranscriptScrollingUiTest {
                 CompositionLocalProvider(LocalPocketGlass provides false,
                     LocalPocketGlassPreferences provides PocketGlassPreferences(false, false, false)) {
                     Surface { ProvideMarkdownRendering {
-                        val current by repo.state.collectAsState()
+                        val current = frozenState ?: repo.state.collectAsState().value
                         val displayed=if(historyNotice) current.copy(selected=current.selected?.copy(runtimeId="history:store"),
                             online=true,error="所选运行环境尚未就绪，请稍后重试",conversationReadSource="persisted",conversationLoadState=ConversationLoadState.Ready) else current
-                        ChatScreen(displayed.copy(timeline = timeline, conversationCached = true, messageEdit = edit), repo, {}, {}, {},
+                        ChatScreen(displayed.copy(timeline = timeline, conversationCached = true, messageEdit = edit, approvals = screenReads), repo, {}, {}, {},
                             header = { Spacer(Modifier.height(headerHeight.dp)) })
                     } }
                 }
@@ -93,6 +109,41 @@ class TranscriptScrollingUiTest {
 
     private fun scrollPosition(): Float = compose.onNodeWithTag("chat-transcript").fetchSemanticsNode()
         .config[SemanticsProperties.VerticalScrollAxisRange].value()
+
+    @Test fun pixelScrollingDoesNotRecomposeTheWholeChat() {
+        content(savedDraft = DraftEntity(key, followEnd = false))
+        val transcript = compose.onNodeWithTag("chat-transcript")
+        transcript.performScrollToIndex(12)
+        repeat(20) { compose.mainClock.advanceTimeBy(16); compose.waitForIdle() }
+        compose.waitUntil(5_000) { repo.state.value.draft?.scrollIndex == 12 }
+        // Keep repository persistence real, but exclude its later publication from the
+        // composition counter: this test isolates local scroll-state subscriptions.
+        compose.runOnIdle { frozenState = repo.state.value }
+        compose.waitForIdle()
+        val before = scrollPosition()
+        compose.runOnIdle {
+            assertTrue("The probe must observe the real ChatScreen composition", screenReads.compositions > 0)
+            screenReads.compositions = 0
+        }
+        // ScrollBy launches an animation: let each one finish before starting another,
+        // otherwise the next request cancels it before its first non-zero frame.
+        // There is no held pointer, so the real anchor observer sees all intermediate offsets.
+        repeat(6) { step ->
+            val start = scrollPosition()
+            transcript.performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.ScrollBy) { scroll ->
+                assertTrue(scroll(0f, 24f))
+            }
+            compose.waitForIdle()
+            assertTrue("Scroll step ${step + 1} must move: before=$start after=${scrollPosition()}", scrollPosition() > start)
+        }
+        compose.runOnIdle {
+            assertTrue("The transcript must actually move", scrollPosition() > before)
+            assertEquals("Pixel offsets must not invalidate ChatScreen", 0, screenReads.compositions)
+        }
+        repeat(60) { compose.mainClock.advanceTimeBy(16); compose.waitForIdle() }
+        compose.waitUntil(5_000) { repo.state.value.draft?.scrollOffset?.let { it > 0 } == true }
+        assertFalse(repo.state.value.draft!!.followEnd)
+    }
 
     /** Counts only the sampled hotspot; background projection and other readers remain real. */
     private class LiveStatusReads(private val source: Map<String, TimelineItem>) : Map<String, TimelineItem> by source {

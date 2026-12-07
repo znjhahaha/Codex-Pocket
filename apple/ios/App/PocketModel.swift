@@ -199,9 +199,14 @@ final class PocketModel: ObservableObject {
         }
     }
     func setForeground(_ value: Bool) async {
+        let returningOffline = value && !foreground && !online
         foreground = value
         if testFixture { return }
         if value {
+            // Time spent disconnected in the background is not a failed foreground
+            // attempt. Start the grace window when the user actually returns, before
+            // storage work can delay the first connection attempt.
+            if returningOffline { connectingSince = Date() }
             consumeIntentDestination()
             if let store { do { notes = try await store.notes() } catch { storageError = Self.friendly(error) } }
             startConnection()

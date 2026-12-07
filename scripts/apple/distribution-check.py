@@ -12,11 +12,18 @@ import xml.etree.ElementTree as ET
 def verify_version(version, root):
     if not re.fullmatch(r"\d+\.\d+\.\d+", version):
         raise ValueError("Expected a stable three-component version")
+    lock = json.loads((root / "desktop/package-lock.json").read_text(encoding="utf-8"))
     sources = {
         "Cargo.toml": tomllib.loads((root / "Cargo.toml").read_text())["workspace"]["package"]["version"],
+        "desktop/Cargo.toml": tomllib.loads((root / "desktop/Cargo.toml").read_text())["workspace"]["package"]["version"],
         "desktop/package.json": json.loads((root / "desktop/package.json").read_text())["version"],
+        "desktop/package-lock.json": lock["version"],
+        "desktop/package-lock.json packages root": lock["packages"][""]["version"],
+        "desktop/src-tauri/tauri.conf.json": json.loads((root / "desktop/src-tauri/tauri.conf.json").read_text())["version"],
         "crates/apple-client/Cargo.toml": tomllib.loads((root / "crates/apple-client/Cargo.toml").read_text())["package"]["version"],
+        "crates/runtime-host/Cargo.toml": tomllib.loads((root / "crates/runtime-host/Cargo.toml").read_text())["package"]["version"],
         "apple/project.yml": re.search(r'(?m)^    MARKETING_VERSION: "([^"]+)"$', (root / "apple/project.yml").read_text(encoding="utf-8")).group(1),
+        "android/app/build.gradle.kts": re.search(r'(?m)^\s+versionName = "([^"]+)"$', (root / "android/app/build.gradle.kts").read_text(encoding="utf-8")).group(1),
     }
     for source, actual in sources.items():
         if actual != version:

@@ -341,6 +341,16 @@ pub(super) fn project(
     known: &BTreeSet<String>,
     canonical: &mut BTreeMap<String, BTreeSet<String>>,
 ) {
+    // A metadata-only read has no turns to supplement. It precedes each page,
+    // so scanning its entire rollout would repeat the page's most expensive work.
+    // An items page may still need a completed question even when its items are empty.
+    if method != "thread/items/list" {
+        let turns = if method == "thread/turns/list" { native.get("data") }
+            else { native.pointer("/thread/turns") };
+        if turns.and_then(Value::as_array).is_none_or(Vec::is_empty) {
+            return;
+        }
+    }
     let calls = path
         .and_then(|path| completed(path, thread))
         .unwrap_or_default();
@@ -437,6 +447,61 @@ mod tests {
             &mut BTreeMap::new(),
         );
         view
+    }
+    #[test]
+    fn question_scan_preserves_record_layouts_and_unrelated_large_payloads() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("rollout.jsonl");
+        let mut data = records(false);
+        data.insert(3, json!({"type":"response_item","payload":{
+            "type":"function_call_output","call_id":"other","output":"x".repeat(8 * 1024 * 1024 + 1)
+        }}));
+        let expected = vec![data[1].clone(), data[2].clone(), data[4].clone()];
+        for layout in 0..3 {
+            let text = data.iter().map(|record| if layout == 1 {
+                serde_json::to_string_pretty(record).unwrap()
+            } else { record.to_string() }).collect::<Vec<_>>().join(if layout == 2 { " " } else { "\n" }) + "\n";
+            fs::write(&path, text).unwrap();
+            assert_eq!(question_records(&path, "thread").unwrap(), expected, "layout {layout}");
+            let history = view(&path);
+            let items = history["thread"]["turns"][0]["items"].as_array().unwrap();
+            assert_eq!(items.len(), 1);
+            assert_eq!(items[0]["id"], "call-id");
+        }
+    }
+    #[test]
+    fn question_scan_keeps_identity_duplicate_and_selected_value_limits() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("rollout.jsonl");
+        let mut data = records(false);
+        write(&path, &data);
+        assert!(question_records(&path, "foreign").is_err());
+        let duplicate = data.iter().map(Value::to_string).collect::<Vec<_>>().join("\n")
+            .replacen("\"id\":\"thread\"", "\"id\":\"thread\",\"id\":\"foreign\"", 1) + "\n";
+        fs::write(&path, duplicate).unwrap();
+        assert!(question_records(&path, "thread").is_err());
+        data[2]["payload"]["arguments"] = json!("x".repeat(128 * 1024 + 1));
+        write(&path, &data);
+        assert!(question_records(&path, "thread").is_err());
+    }
+    #[test]
+    fn question_scan_does_not_charge_line_endings_to_selected_evidence() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("rollout.jsonl");
+        let mut data = records(false);
+        data.push(data[3].clone());
+        let total = 16 * 1024 * 1024;
+        for (index, record) in data[2..].iter_mut().enumerate() {
+            record["padding"] = json!("");
+            let size = if index == 2 { total - 2 * (total / 3) } else { total / 3 };
+            record["padding"] = json!("x".repeat(size - record.to_string().len()));
+        }
+        write(&path, &data);
+        assert_eq!(question_records(&path, "thread").unwrap().len(), 4);
+        let padding = data[4]["padding"].as_str().unwrap().to_owned() + "x";
+        data[4]["padding"] = json!(padding);
+        write(&path, &data);
+        assert!(question_records(&path, "thread").is_err());
     }
     #[test]
     fn desktop_question_display_turn_can_differ_from_its_result_execution_turn() {

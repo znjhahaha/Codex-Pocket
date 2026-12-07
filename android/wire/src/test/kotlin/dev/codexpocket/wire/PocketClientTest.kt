@@ -49,6 +49,29 @@ class PocketClientTest {
             assertFalse(relay.requests.single()["params"]!!.jsonObject.containsKey("commandId"))
         } }
     }
+    @Test fun negotiatedZlibRepliesPreserveCompleteContentAndEventsThroughTls() = runBlocking {
+        val text = "完整工具输出测试🚀".repeat(20_000)
+        Relay(replyText = text, chunk = 4096, chunkReplies = true, zlibReplies = true).use { relay -> PocketClient(relay).use { client ->
+            client.connect(relay.config)
+            client.request("hello", buildJsonObject { put("protocol", 1) })
+            val offered = relay.requests.first()["params"]!!.jsonObject["capabilities"]!!.jsonArray
+            assertTrue(offered.contains(JsonPrimitive(ReplyChunks.ZLIB_CAPABILITY)))
+            val event = async(start = CoroutineStart.UNDISPATCHED) { client.notifications.first() }
+            assertEquals(text, client.request("threads/list", timeoutMillis = 15_000).jsonPrimitive.content)
+            assertEquals("fixture/event", withTimeout(5_000) { event.await() }["method"]!!.jsonPrimitive.content)
+            assertEquals(LinkState.ONLINE, client.state.value)
+        } }
+    }
+    @Test fun zlibWithoutServerNegotiationFailsClosed() = runBlocking {
+        Relay(chunkReplies = true, zlibReplies = true, advertiseZlib = false).use { relay -> PocketClient(relay).use { client ->
+            client.connect(relay.config)
+            client.request("hello", buildJsonObject { put("protocol", 1) })
+            val failure = runCatching { client.request("threads/list", timeoutMillis = 5_000) }.exceptionOrNull()
+            assertTrue(failure is WireException)
+            assertEquals("invalid_reply", (failure as WireException).code)
+            assertEquals(LinkState.OFFLINE, client.state.value)
+        } }
+    }
     @Test fun largeFragmentedHistoryRemainsConnectedAndCanPing() = runBlocking {
         Relay(replyText = "x".repeat(512 * 1024)).use { relay -> PocketClient(relay).use { client ->
             client.connect(relay.config)
@@ -81,7 +104,8 @@ class PocketClientTest {
     }
     internal class Relay(val respond: Boolean = true, val disconnect: Boolean = false, val errorCode: String? = null, val replyText: String = "ok",
         val chunk: Int = 23, val pacingMillis: Long = 0,
-        val notificationsBeforeReply: List<JsonObject> = emptyList(), val chunkReplies: Boolean = false) : TransportConnector, AutoCloseable {
+        val notificationsBeforeReply: List<JsonObject> = emptyList(), val chunkReplies: Boolean = false,
+        val zlibReplies: Boolean = false, val advertiseZlib: Boolean = zlibReplies) : TransportConnector, AutoCloseable {
         val cert = certificate()
         val config = ConnectionConfig("wss://relay.example/prefix", "room", "secret", fingerprint(cert))
         val requests = CopyOnWriteArrayList<JsonObject>()
@@ -110,16 +134,22 @@ class PocketClientTest {
                                 put("id", request.getValue("id"))
                                 if (errorCode != null || request["method"]?.jsonPrimitive?.content == "error") put("error", buildJsonObject {
                                     put("code", errorCode ?: "not_found"); put("message", "SECRET_PAYLOAD")
-                                }) else if (chunkReplies && request["method"]?.jsonPrimitive?.content == "hello") put("result", buildJsonObject { put("capabilities", buildJsonArray { add(ReplyChunks.CAPABILITY) }) })
+                                }) else if (chunkReplies && request["method"]?.jsonPrimitive?.content == "hello") put("result", buildJsonObject { put("capabilities", buildJsonArray {
+                                    add(ReplyChunks.CAPABILITY); if (advertiseZlib) add(ReplyChunks.ZLIB_CAPABILITY)
+                                }) })
                                 else put("result", JsonPrimitive(replyText))
                             }
                             scope.launch { input.send(byteArrayOf()) } // response is sent below on owner
                             replies.addAll(notificationsBeforeReply)
                             if (chunkReplies && request["method"]?.jsonPrimitive?.content != "hello") {
-                                val body = reply.toString().toByteArray()
+                                val raw = reply.toString().toByteArray()
+                                val body = if (zlibReplies) java.io.ByteArrayOutputStream().also { output ->
+                                    java.util.zip.DeflaterOutputStream(output).use { it.write(raw) }
+                                }.toByteArray() else raw
                                 body.asList().chunked(ReplyChunks.BLOCK).forEachIndexed { index, block ->
                                     replies.add(buildJsonObject { put("method", ReplyChunks.METHOD); put("params", buildJsonObject {
                                         put("replyId", request.getValue("id")); put("sequence", index); put("totalBytes", body.size)
+                                        if (zlibReplies) { put("encoding", "zlib"); put("decodedBytes", raw.size) }
                                         put("data", java.util.Base64.getEncoder().encodeToString(block.toByteArray()))
                                     }) })
                                     if (index == 0) replies.add(buildJsonObject { put("method", "fixture/event"); put("params", buildJsonObject {}) })

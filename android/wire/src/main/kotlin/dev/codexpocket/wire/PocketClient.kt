@@ -36,6 +36,7 @@ class PocketClient internal constructor(private val connector: TransportConnecto
     private val pending = mutableMapOf<String, Pending>()
     private val replyChunks = ReplyChunks()
     private var chunking = false
+    private var zlibReplies = false
     private var queuedBytes = 0L
     /** Any relay bytes, including another reply's fragments, prove the tunnel is still moving. */
     @Volatile private var lastInboundNanos = System.nanoTime()
@@ -151,6 +152,7 @@ class PocketClient internal constructor(private val connector: TransportConnecto
         val item = Pending(UUID.randomUUID().toString(), commandId, method == "hello")
         val wireParams = if (item.hello) JsonObject(params + ("capabilities" to buildJsonArray {
             add(ReplyChunks.CAPABILITY)
+            add(ReplyChunks.ZLIB_CAPABILITY)
             if (DataChannelTransport.available()) add(P2pCandidate.CAPABILITY)
         })) else params
         val bytes = FrameCodec.encode(buildJsonObject {
@@ -211,7 +213,7 @@ class PocketClient internal constructor(private val connector: TransportConnecto
             if (message.containsKey("id")) throw WireException("invalid_reply", "Invalid reply chunk")
             val reply = synchronized(gate) {
                 if (!chunking) throw WireException("invalid_reply", "Unnegotiated reply chunk")
-                replyChunks.accept(message, pending.keys)
+                replyChunks.accept(message, pending.keys, allowZlib = zlibReplies)
             }
             if (reply != null) receiveMessage(reply)
             return
@@ -234,6 +236,7 @@ class PocketClient internal constructor(private val connector: TransportConnecto
             } else if (message.containsKey("result")) {
                 if (item.hello) synchronized(gate) {
                     chunking = ((message["result"] as? JsonObject)?.get("capabilities") as? JsonArray)?.any { (it as? JsonPrimitive)?.content == ReplyChunks.CAPABILITY } == true
+                    zlibReplies = chunking && ((message["result"] as? JsonObject)?.get("capabilities") as? JsonArray)?.any { (it as? JsonPrimitive)?.content == ReplyChunks.ZLIB_CAPABILITY } == true
                 }
                 item.result.complete(message.getValue("result"))
             }

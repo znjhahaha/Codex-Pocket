@@ -292,6 +292,32 @@ class SettingsReconnectSchedulingTest {
         assertFalse(repo.state.value.approvalsFresh)
     }
 
+    @Test fun returningAfterBackgroundDisconnectGetsAFullConnectionGracePeriod() = runBlocking<Unit> {
+        selectReady()
+        repo.setForeground(false, retainConnection = false)
+        val sleeping = awaitState { !it.online }
+        val expired = ConnectionGraceWindow().observe(sleeping, 100).at(8_100)
+        assertEquals("离线", sleeping.withConnectionGrace(expired).automaticConnectionLabel())
+        val gate = Gate().also { server.connectGate = it }
+        try {
+            repo.setForeground(true)
+            withTimeout(5_000) { gate.entered.await() }
+            val returning = repo.state.value
+            // The UI can see the new state before its grace-flow collector has caught up.
+            assertFalse(returning.withConnectionGrace(expired).connectionGraceExpired)
+            val fresh = expired.observe(returning, 60_000)
+            assertFalse(fresh.at(67_999).expired)
+            assertEquals("连接中", returning.withConnectionGrace(fresh.at(67_999)).automaticConnectionLabel())
+            // A lifecycle duplicate or an automatic retry must not hide a sustained failure.
+            repo.setForeground(true)
+            val stillWaiting = fresh.observe(repo.state.value, 67_000).at(68_000)
+            assertTrue(stillWaiting.expired)
+            assertEquals("离线", repo.state.value.withConnectionGrace(stillWaiting).automaticConnectionLabel())
+            assertFalse(repo.state.value.online)
+            assertTrue(server.writes.isEmpty())
+        } finally { gate.release.complete(Unit) }
+    }
+
     private class Gate {
         val entered = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()

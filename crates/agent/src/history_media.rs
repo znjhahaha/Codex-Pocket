@@ -604,12 +604,15 @@ pub(crate) fn question_records(path: &Path, thread: &str) -> Result<Vec<Value>> 
         let mut selected = Vec::new();
         let mut count = 0;
         let mut selected_bytes = 0;
+        let mut record_bytes = Vec::new();
         while reader.skip_whitespace()? {
             if count >= MAX_RECORDS || selected.len() >= 8192 {
                 bail!("History record limit");
             }
             let start = reader.position;
-            let skeleton = parse(&mut reader, &budget, Node::Record)?;
+            // Reuse the bounded image-index parser: ordinary JSONL records avoid
+            // a Read call per byte; large and multiline records keep streaming.
+            let skeleton = parse_index_record(&mut reader, &budget, &mut record_bytes)?;
             let record_end = reader.position;
             let payload = &skeleton["payload"];
             if count == 0 {
@@ -651,7 +654,12 @@ pub(crate) fn question_records(path: &Path, thread: &str) -> Result<Vec<Value>> 
                     bail!("Question evidence limit");
                 }
                 reader.seek_to(start, record_end)?;
-                selected_bytes += (record_end - start) as usize;
+                let consumed = (record_end - start) as usize;
+                // The slice reader also consumes the line ending. Keep the
+                // selected-evidence budget on JSON bytes, as with the stream reader.
+                selected_bytes += if consumed == record_bytes.len() {
+                    record_bytes.trim_ascii_end().len()
+                } else { consumed };
                 if selected_bytes > 16 * 1024 * 1024 {
                     bail!("Question evidence byte limit");
                 }
