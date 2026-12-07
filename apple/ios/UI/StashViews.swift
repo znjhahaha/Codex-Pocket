@@ -468,7 +468,7 @@ struct StashEditorView: View {
                 }
                 if let project = note?.project { Text("@" + SessionsPresentation.pathName(project)).pocketText(PType.bodySmall).foregroundStyle(PColor.muted).padding(.bottom, 8) }
                 if editingMarkdown {
-                    StashTextInput(text: bodyText, placeholder: "编辑 Markdown", fieldID: "markdown", monospaced: true, focus: inputFocus,
+                    StashTextInput(readText: { bodyText }, placeholder: "编辑 Markdown", fieldID: "markdown", monospaced: true, focus: inputFocus,
                         edit: { text, selection in bodyText = text; ai.edited(noteID, body: bodyText, title: titleText); rememberSelection(selection); inputFocus = nil },
                         selection: { rememberSelection($0); inputFocus = nil }).frame(minHeight: 380)
                 }
@@ -809,7 +809,8 @@ struct StashEditorView: View {
         }
     }
     private func fieldInput(_ field: StashEditorField, placeholder: String, completed: Bool = false) -> some View {
-        StashTextInput(text: field.text, placeholder: placeholder, fieldID: field.id, completed: completed, focus: inputFocus,
+        StashTextInput(readText: { fields.first(where: { $0.id == field.id })?.text ?? field.text },
+            placeholder: placeholder, fieldID: field.id, completed: completed, focus: inputFocus,
             edit: { text, selection in
                 // Resolve the current range because preceding fields may have changed.
                 guard let current = fields.first(where: { $0.id == field.id }) else { return }

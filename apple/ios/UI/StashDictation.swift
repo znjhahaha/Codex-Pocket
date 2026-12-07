@@ -133,7 +133,10 @@ final class StashNativeTextView: UITextView {
 /// Value and selection travel together: structural edits can move the caret to
 /// another field without interpreting it against the preceding row's text.
 struct StashTextInput: UIViewRepresentable {
-    let text: String
+    // Read the current document when UIKit is updated. A value captured during
+    // an earlier SwiftUI pass can lag behind native typing and erase characters.
+    let readText: () -> String
+    private var text: String { readText() }
     let placeholder: String
     let fieldID: String
     var monospaced = false
@@ -159,9 +162,10 @@ struct StashTextInput: UIViewRepresentable {
         context.coordinator.parent = self
         context.coordinator.updating = true
         defer { context.coordinator.updating = false }
-        if view.text != text {
-            let caret = StashInsertionAnchor(text: view.text, utf16Offset: view.selectedRange.location).inserting("", into: text).utf16Offset
-            view.text = text; view.selectedRange = NSRange(location: caret, length: 0)
+        let currentText = readText()
+        if view.text != currentText {
+            let caret = StashInsertionAnchor(text: view.text, utf16Offset: view.selectedRange.location).inserting("", into: currentText).utf16Offset
+            view.text = currentText; view.selectedRange = NSRange(location: caret, length: 0)
         }
         if view.markedTextRange == nil {
             let savedSelection = view.selectedRange

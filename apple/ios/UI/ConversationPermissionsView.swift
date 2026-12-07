@@ -62,6 +62,7 @@ struct ConversationPermissionsView: View {
                         }
                     }
                     .disabled(!canChoose)
+                    .accessibilityElement(children: .contain)
                     .accessibilityIdentifier("permission-picker")
                     Text(model.timeline.activeTurn == nil ? "仅影响当前会话。" : "后续回合生效，当前审批保持不变。")
                         .font(PFont.bodySmall).foregroundStyle(PColor.muted).padding(12)

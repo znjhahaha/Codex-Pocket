@@ -59,6 +59,11 @@ final class ConversationPermissionsUITests: XCTestCase {
         let permissions = app.buttons["conversation-permissions-entry"]
         XCTAssertTrue(permissions.waitForExistence(timeout: 5)); permissions.tap()
         XCTAssertTrue(current(app, contains: "请求批准"))
+        for id in ["request", "auto", "full"] {
+            let preset = app.buttons.matching(identifier: "permission-preset:" + id)
+            XCTAssertTrue(preset.firstMatch.waitForExistence(timeout: 5))
+            XCTAssertEqual(preset.count, 1, "Each permission choice must retain its own accessibility identity")
+        }
         let full = app.buttons["permission-preset:full"]
         XCTAssertTrue(full.waitForExistence(timeout: 5))
         XCTAssertTrue(full.label.contains("完全访问权限"))

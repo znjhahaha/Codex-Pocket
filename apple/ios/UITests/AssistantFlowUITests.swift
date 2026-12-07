@@ -1,4 +1,5 @@
 import XCTest
+import Vision
 
 final class AssistantFlowUITests: XCTestCase {
     override func setUpWithError() throws { continueAfterFailure = false }
@@ -129,7 +130,7 @@ final class AssistantFlowUITests: XCTestCase {
         XCTAssertEqual(missed.label, "补执行一次")
         app.buttons["assistant-schedule-cancel"].tap()
     }
-    func testTaskContinuationDraftSurvivesNavigation() {
+    func testTaskContinuationDraftSurvivesNavigation() throws {
         let app = XCUIApplication()
         app.launchArguments = ["--ui-testing", "--ui-fixture", "assistant", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
         app.launch()
@@ -145,8 +146,12 @@ final class AssistantFlowUITests: XCTestCase {
         expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: composer)
         waitForExpectations(timeout: 5)
         for _ in 0..<4 { if composer.isHittable { break }; panel.swipeUp() }
+        // The hint is a native drawing, not the TextView's value. Check pixels
+        // before and after editing, including restoration without a keystroke.
+        XCTAssertTrue(try visibleText(in: composer).contains("写下补充要求"))
         composer.tap(); composer.typeText("Keep this task follow-up")
         capture("assistant-task-continuation", app)
+        try assertFollowupDrawing(composer)
         panel.buttons["pocket-back"].firstMatch.tap()
         XCTAssertTrue(task.waitForExistence(timeout: 5)); task.tap()
         XCTAssertTrue(composer.waitForExistence(timeout: 5))
@@ -155,6 +160,24 @@ final class AssistantFlowUITests: XCTestCase {
         waitForExpectations(timeout: 5)
         for _ in 0..<4 { if composer.isHittable { break }; panel.swipeUp() }
         capture("assistant-task-memory-and-restored-draft", app)
+        try assertFollowupDrawing(composer)
+    }
+
+    private func visibleText(in editor: XCUIElement) throws -> String {
+        let screenshot = editor.screenshot()
+        let image = try XCTUnwrap(screenshot.image.cgImage)
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.recognitionLanguages = ["zh-Hans", "en-US"]
+        request.usesLanguageCorrection = false
+        try VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
+        return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
+    }
+
+    private func assertFollowupDrawing(_ editor: XCUIElement, file: StaticString = #filePath, line: UInt = #line) throws {
+        let drawn = try visibleText(in: editor)
+        XCTAssertTrue(drawn.contains("Keep this task follow-up"), "Rendered draft: \(drawn)", file: file, line: line)
+        XCTAssertFalse(drawn.contains("写下") || drawn.contains("补充要求"), "Placeholder overlaps the draft: \(drawn)", file: file, line: line)
     }
 
     private func capture(_ name: String, _ app: XCUIApplication) {

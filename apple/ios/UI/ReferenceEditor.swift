@@ -106,6 +106,9 @@ struct ReferenceEditor: UIViewRepresentable {
                 let caret = min(view.selectedRange.location, displayedText.utf16.count)
                 view.text = displayedText
                 view.selectedRange = NSRange(location: caret, length: 0)
+                // Restoring/clearing a draft does not call textViewDidChange,
+                // and an unchanged hint string does not trigger its observer.
+                (view as? PocketComposerTextView)?.refreshPlaceholder()
             }
         }
         func textViewDidChange(_ view: UITextView) {

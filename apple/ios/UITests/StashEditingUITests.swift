@@ -101,6 +101,7 @@ final class StashEditingUITests: XCTestCase {
         expect(app.textViews["stash-editor-markdown"], value: "caption\n[sample](1/sample.pdf)\nafter")
         let attachment = XCTAttachment(screenshot: app.screenshot())
         attachment.name = "stash-attachment-caption"; attachment.lifetime = .keepAlways; add(attachment)
+        reopenAndCheck("caption", markdown: "caption\n[sample](1/sample.pdf)\nafter", app: app)
     }
 
     func testEnterMidParagraphKeepsSuffixAndPersistsTypingAfterReturn() {
