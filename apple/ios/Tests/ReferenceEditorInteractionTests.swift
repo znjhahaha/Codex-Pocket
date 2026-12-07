@@ -4,6 +4,23 @@ import XCTest
 @testable import CodexPocket
 
 @MainActor final class ReferenceEditorInteractionTests: XCTestCase {
+    func testProgrammaticDraftRestoreAndClearRefreshThePlaceholder() throws {
+        var draft = ""
+        let container = ReferenceEditorView(frame: CGRect(x: 0, y: 0, width: 320, height: 90))
+        let view = container.textView
+        let hint = try XCTUnwrap(view.subviews.compactMap { $0 as? UILabel }.first)
+        let coordinator = ReferenceEditor(text: Binding(get: { draft }, set: { draft = $0 })).makeCoordinator()
+        XCTAssertFalse(hint.isHidden)
+        draft = "Keep this task follow-up"
+        coordinator.syncText(view)
+        XCTAssertEqual(view.text, draft)
+        XCTAssertTrue(hint.isHidden, "Restoring a draft without typing must hide its hint")
+        draft = ""
+        coordinator.syncText(view)
+        XCTAssertTrue(view.text.isEmpty)
+        XCTAssertFalse(hint.isHidden, "Clearing a draft without typing must restore its hint")
+    }
+
     func testCompactEditorLeavesNativeAccessibilityButRetainsItsTextAndSelection() {
         let container = ReferenceEditorView(frame: CGRect(x: 0, y: 0, width: 320, height: 120))
         let textView = container.textView

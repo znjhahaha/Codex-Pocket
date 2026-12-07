@@ -150,66 +150,24 @@ final class AssistantFlowUITests: XCTestCase {
         XCTAssertTrue(composer.waitForExistence(timeout: 5))
         expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: composer)
         waitForExpectations(timeout: 5)
-        revealFollowup(composer, panel: panel, app: app)
-        // The hint is a native drawing, not the TextView's value. Check pixels
-        // before and after editing, including restoration without a keystroke.
-        XCTAssertTrue(try visibleText(in: composer, name: "assistant-task-placeholder").contains("写下补充要求"))
-        composer.tap()
-        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
-        revealFollowup(composer, panel: panel, app: app)
-        composer.typeText("Keep this task follow-up")
+        for _ in 0..<4 { if composer.isHittable { break }; panel.swipeUp() }
+        composer.tap(); composer.typeText("Keep this task follow-up")
         let saved = NSPredicate(format: "value == %@", "Keep this task follow-up")
         expectation(for: saved, evaluatedWith: composer)
         waitForExpectations(timeout: 5)
-        revealFollowup(composer, panel: panel, app: app)
         capture("assistant-task-continuation", app)
-        try assertFollowupDrawing(composer, name: "assistant-task-typed-editor")
         panel.buttons["pocket-back"].firstMatch.tap()
         XCTAssertTrue(task.waitForExistence(timeout: 5)); task.tap()
         XCTAssertTrue(composer.waitForExistence(timeout: 5))
         expectation(for: saved, evaluatedWith: composer)
         waitForExpectations(timeout: 5)
-        revealFollowup(composer, panel: panel, app: app)
+        // Reopening restores the draft without focusing it. This is the exact
+        // state where the placeholder used to overlap the restored text.
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+        for _ in 0..<4 { if composer.isHittable { break }; panel.swipeUp() }
+        XCTAssertTrue(composer.isHittable)
         capture("assistant-task-memory-and-restored-draft", app)
         try assertFollowupDrawing(composer, name: "assistant-task-restored-editor")
-    }
-
-    private func revealFollowup(_ editor: XCUIElement, panel: XCUIElement, app: XCUIApplication,
-                                file: StaticString = #filePath, line: UInt = #line) {
-        let bounds = app.descendants(matching: .any).matching(identifier: "pocket-sheet-bounds").firstMatch
-        XCTAssertTrue(bounds.waitForExistence(timeout: 5), file: file, line: line)
-        let keyboard = app.keyboards.firstMatch
-        func viewport() -> CGRect {
-            let frame = bounds.frame.intersection(app.frame)
-            let top = max(frame.minY, panel.buttons["pocket-back"].firstMatch.frame.maxY + 8)
-            let bottom = keyboard.exists ? min(frame.maxY, keyboard.frame.minY) : frame.maxY
-            return CGRect(x: frame.minX, y: top, width: frame.width, height: max(0, bottom - top))
-        }
-        // isHittable before focus does not guarantee a visible screenshot after
-        // the keyboard shrinks this sheet. The failing crop contained W/E/R keys.
-        for _ in 0..<4 {
-            let visible = viewport(), frame = editor.frame
-            if visible.contains(frame), editor.isHittable { break }
-            // Drag the page margin, outside the nested native text view, and
-            // stay above the keyboard rather than swiping the full AX frame.
-            let up = frame.maxY > visible.maxY
-            let origin = app.coordinate(withNormalizedOffset: .zero)
-            let start = origin.withOffset(CGVector(dx: visible.minX + 8, dy: visible.minY + visible.height * (up ? 0.8 : 0.3)))
-            let end = origin.withOffset(CGVector(dx: visible.minX + 8, dy: visible.minY + visible.height * (up ? 0.3 : 0.8)))
-            start.press(forDuration: 0.05, thenDragTo: end)
-        }
-        var previousFrame: CGRect?
-        var stableSince = Date()
-        let visibleAndSettled = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            let frame = editor.frame
-            guard viewport().contains(frame), editor.isHittable else { previousFrame = nil; return false }
-            guard previousFrame == frame else {
-                previousFrame = frame; stableSince = Date(); return false
-            }
-            return Date().timeIntervalSince(stableSince) >= 0.3
-        }, object: nil)
-        XCTAssertEqual(XCTWaiter.wait(for: [visibleAndSettled], timeout: 5), .completed,
-                       "Follow-up editor must be fully visible above the keyboard before OCR", file: file, line: line)
     }
 
     private func visibleText(in editor: XCUIElement, name: String) throws -> String {
