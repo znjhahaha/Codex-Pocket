@@ -6,6 +6,11 @@ final class StashEditingUITests: XCTestCase {
     private func launch() -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["--ui-testing", "--ui-fixture", "stash", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        // The simulator's XCTest snapshot logging can block its main thread
+        // in _os_log_impl_mirror_to_stderr/writev (captured in the CI spindump).
+        // Keep assertions, screenshots and test-runner diagnostics; suppress
+        // only the launched fixture app's unified-log console mirroring.
+        app.launchEnvironment["OS_ACTIVITY_MODE"] = "disable"
         app.launch()
         XCTAssertTrue(app.textFields["stash-quick-input"].waitForExistence(timeout: 10))
         return app
