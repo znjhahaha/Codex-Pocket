@@ -74,14 +74,40 @@ final class StashEditingUITests: XCTestCase {
         XCTAssertTrue(app.textViews["stash-editor-task:0"].exists)
     }
 
+    private func openMarkdown(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
+        let tools = app.buttons["stash-editor-menu"]
+        XCTAssertTrue(tools.waitForExistence(timeout: 5), file: file, line: line)
+        tools.tap()
+        let panel = app.descendants(matching: .any).matching(identifier: "pocket-menu-panel").firstMatch
+        XCTAssertTrue(panel.waitForExistence(timeout: 5), file: file, line: line)
+        let edit = panel.buttons["编辑 Markdown"]
+        // iOS 18 exposes the row while the menu is still scaling in. Its early
+        // hit point landed on Remind/Assistant by the time the tap was delivered.
+        var previousFrame: CGRect?
+        var stableSince = Date()
+        let settled = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            guard edit.exists, edit.isHittable else { previousFrame = nil; return false }
+            let frame = edit.frame
+            guard panel.frame.contains(frame) else { previousFrame = nil; return false }
+            guard previousFrame == frame else {
+                previousFrame = frame; stableSince = Date(); return false
+            }
+            return Date().timeIntervalSince(stableSince) >= 0.3
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [settled], timeout: 5), .completed,
+                       "Markdown menu row must be hittable and stationary", file: file, line: line)
+        edit.tap()
+        XCTAssertTrue(panel.waitForNonExistence(timeout: 5), file: file, line: line)
+        return app.textViews["stash-editor-markdown"]
+    }
+
     private func reopenAndCheck(_ title: String, markdown: String, app: XCUIApplication) {
         // Pop the editor so its local body/focus state is discarded. The inbox is
         // refreshed from PocketStore by saveNote; reopening must show that value.
         app.buttons["pocket-back"].firstMatch.tap()
         let saved = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", title.trimmingCharacters(in: .whitespaces))).firstMatch
         XCTAssertTrue(saved.waitForExistence(timeout: 5)); saved.tap()
-        app.buttons["灵感工具"].tap(); app.buttons["编辑 Markdown"].tap()
-        expect(app.textViews["stash-editor-markdown"], value: markdown)
+        expect(openMarkdown(app), value: markdown)
     }
     func testAttachmentOnlyNoteAllowsTextBeforeAndAfter() {
         let app = launch()
@@ -97,8 +123,7 @@ final class StashEditingUITests: XCTestCase {
         let trailing = app.textViews["stash-editor-prose:2"]
         expect(trailing, value: ""); trailing.tap(); trailing.typeText("after")
         expect(trailing, value: "after")
-        app.buttons["灵感工具"].tap(); app.buttons["编辑 Markdown"].tap()
-        expect(app.textViews["stash-editor-markdown"], value: "caption\n[sample](1/sample.pdf)\nafter")
+        expect(openMarkdown(app), value: "caption\n[sample](1/sample.pdf)\nafter")
         let attachment = XCTAttachment(screenshot: app.screenshot())
         attachment.name = "stash-attachment-caption"; attachment.lifetime = .keepAlways; add(attachment)
         reopenAndCheck("caption", markdown: "caption\n[sample](1/sample.pdf)\nafter", app: app)

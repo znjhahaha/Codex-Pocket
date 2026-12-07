@@ -68,14 +68,19 @@ final class AssistantFlowUITests: XCTestCase {
         }
         path.coordinate(withNormalizedOffset: CGVector(dx: 0.99, dy: 0.5)).tap()
         XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
-        for _ in original { app.typeKey(.rightArrow, modifierFlags: []) }
-        for _ in 0..<3 { app.typeKey(.leftArrow, modifierFlags: [.shift]) }
+        // Select Conversations by touch, keeping the software keyboard present.
+        // On iOS 18 hardware arrows hide it; the next touch restores it before
+        // delivery, so the old padding coordinate hits the keyboard's "l" key.
+        path.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).doubleTap()
+        XCTAssertTrue(keyboard.exists)
         // A padding tap while editing must not reset the native selection.
         capture("assistant-folder-selection-before-padding", app)
         path.coordinate(withNormalizedOffset: CGVector(dx: 0.99, dy: 0.5)).tap()
+        XCTAssertEqual(path.value as? String, original)
+        XCTAssertTrue(keyboard.exists)
         capture("assistant-folder-selection-after-padding", app)
         app.typeText("XYZ\n")
-        XCTAssertEqual(path.value as? String, String(original.dropLast(3)) + "XYZ")
+        XCTAssertEqual(path.value as? String, "/Users/pocket/XYZ")
         XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
     }
     func testExpiredOneShotEditorRetainsTimeWhileChangingPrompt() {
