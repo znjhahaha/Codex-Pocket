@@ -32,6 +32,10 @@ for bundle in [*sorted((app/'PlugIns').glob('*.appex')),app]:
 print(version)
 PY
 )
+if [[ -n "${POCKET_LINUX_RUNTIME_INPUT:-}" ]]; then
+  python3 "$(dirname "$0")/stage-linux-runtime.py" --input "$POCKET_LINUX_RUNTIME_INPUT" \
+    --output "$app/LinuxRuntimes" --required-version "$version"
+fi
 for bundle in "$app"/PlugIns/*.appex "$app"; do
   name=$(basename "$bundle"); name=${name%.*}
   codesign --force --sign - --entitlements "$out/$name.entitlements" "$bundle"

@@ -12,6 +12,9 @@ on:
         description: Exact source commit of the simulator app
         required: true
         default: e87d5b465bea01d1bb24d28ced5ba88168b3e9c4
+      runtime_run:
+        description: Optional preview run with same-commit signed Linux resources
+        required: false
 permissions:
   contents: read
   actions: read
@@ -38,6 +41,27 @@ jobs:
           run-id: ${{ env.SOURCE_RUN }}
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}
+      - name: Bind optional Linux resources to the same source
+        if: inputs.runtime_run != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUNTIME_RUN: ${{ inputs.runtime_run }}
+        run: test "$(gh api "repos/$GH_REPO/actions/runs/$RUNTIME_RUN" --jq .head_sha)" = "$SOURCE_SHA"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        if: inputs.runtime_run != ''
+        with:
+          name: preview-runtime
+          run-id: ${{ inputs.runtime_run }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/signed-runtime
+      - name: Prepare signed resource verification
+        if: inputs.runtime_run != ''
+        run: |
+          python3 -m venv "$RUNNER_TEMP/package-python"
+          "$RUNNER_TEMP/package-python/bin/pip" install cryptography==46.0.3
+          echo "$RUNNER_TEMP/package-python/bin" >> "$GITHUB_PATH"
+          echo "POCKET_LINUX_RUNTIME_INPUT=$RUNNER_TEMP/signed-runtime/linux-runtime.zip" >> "$GITHUB_ENV"
       - name: Sign and verify the simulator app and extensions
         env:
           POCKET_SIMULATOR_PRODUCTS: ${{ runner.temp }}/Products
