@@ -13,6 +13,7 @@ final class ConversationImageGalleryUITests: XCTestCase {
         let app = launch("gallery-message")
         let expand = app.buttons["image-deck-toggle-message"]
         XCTAssertTrue(expand.waitForExistence(timeout: 10)); expand.tap()
+        assertExpanded(expand, in: app)
         let thumbnail = app.buttons["gallery-thumbnail-message-2"]
         XCTAssertTrue(thumbnail.waitForExistence(timeout: 10))
         thumbnail.tap()
@@ -36,13 +37,23 @@ final class ConversationImageGalleryUITests: XCTestCase {
         let toggle = app.buttons["image-deck-toggle-message"]
         XCTAssertTrue(toggle.waitForExistence(timeout: 10))
         toggle.tap()
+        assertExpanded(toggle, in: app)
         for index in 1...3 { assertThumbnail(index, channel: index - 1, in: app) }
         capture("gallery-message-expanded-before-opening", app)
         toggle.tap()
         XCTAssertEqual(toggle.value as? String, "图片已收起")
         toggle.tap()
+        assertExpanded(toggle, in: app)
         for index in 1...3 { assertThumbnail(index, channel: index - 1, in: app) }
         capture("gallery-message-expanded-again", app)
+    }
+
+    private func assertExpanded(_ toggle: XCUIElement, in app: XCUIApplication,
+                                file: StaticString = #filePath, line: UInt = #line) {
+        let expanded = NSPredicate(format: "value == %@", "图片已展开")
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: expanded, object: toggle)], timeout: 5),
+                       .completed, file: file, line: line)
+        XCTAssertFalse(app.buttons["gallery-close"].exists, "展开按钮不能被图片的点击范围覆盖", file: file, line: line)
     }
 
     private func assertThumbnail(_ number: Int, channel: Int, in app: XCUIApplication,

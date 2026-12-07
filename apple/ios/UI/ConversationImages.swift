@@ -154,6 +154,7 @@ private struct PhotoStrip: View {
                                 Button { album = Album(photos: photos, start: index) } label: {
                                     Image(uiImage: image).resizable().scaledToFill()
                                         .frame(width: geometry.cell, height: geometry.cell).clipped()
+                                        .contentShape(Rectangle())
                                         .overlay {
                                             if index == 8, photos.count > 9 {
                                                 PColor.solid.opacity(0.45).overlay(Text("+\(photos.count - 9)").font(PFont.titleLarge).foregroundStyle(PColor.onSolid))

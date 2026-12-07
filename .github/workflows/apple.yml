@@ -10,6 +10,10 @@ on:
         description: Optional iPhone XCTest identifier for a focused diagnostic build
         required: false
         default: ''
+      compatibility:
+        description: Also run the selected tests on iOS 18
+        type: boolean
+        default: false
   push:
     branches: ['codex/apple-port']
   pull_request:
@@ -179,7 +183,7 @@ jobs:
           key: ${{ steps.native-cache.outputs.cache-primary-key }}
   iphone-compat:
     needs: iphone
-    if: ${{ !cancelled() && !inputs.only_test && needs.iphone.outputs.compat_products != '' }}
+    if: ${{ !cancelled() && (!inputs.only_test || inputs.compatibility) && needs.iphone.outputs.compat_products != '' }}
     runs-on: macos-15
     timeout-minutes: 40
     env:
@@ -195,6 +199,7 @@ jobs:
         timeout-minutes: 30
         env:
           POCKET_IOS_TEST_TIME_LIMIT: '180'
+          POCKET_IOS_ONLY_TEST: ${{ inputs.only_test }}
         run: |
           mkdir -p .local
           tar -xzf "$RUNNER_TEMP/simulator-products.tar.gz" -C "$RUNNER_TEMP"

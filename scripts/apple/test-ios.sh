@@ -70,7 +70,12 @@ if [[ ( "$phase" == all || "$phase" == compat ) && -n "${POCKET_IOS_COMPAT_RUNTI
   # Release the previous simulator before booting the compatibility runtime.
   # Reusing compiled products does not mean the first device has stopped.
   device=$(select_device "${POCKET_IOS_SIMULATOR_RUNTIME:-26.2}")
-  xcrun simctl shutdown "$device"
+  device_state=$(xcrun simctl list devices -j | python3 -c '
+import json,sys
+devices = [d for group in json.load(sys.stdin)["devices"].values() for d in group]
+print(next(d["state"] for d in devices if d["udid"] == sys.argv[1]))
+' "$device")
+  if [[ "$device_state" != Shutdown ]]; then xcrun simctl shutdown "$device"; fi
   test_runner
   compatibility=$(select_device "$POCKET_IOS_COMPAT_RUNTIME")
   xcrun simctl bootstatus "$compatibility" -b
