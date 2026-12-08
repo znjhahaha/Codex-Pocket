@@ -116,7 +116,7 @@ internal class MarkdownMathPlugin(private val textSize: Float, private val foreg
         val drawable = if (formulas.containsKey(key)) formulas[key] else {
             // TeX macro definitions alter the library's process-wide parser; messages must stay independent.
             val result = if (latex.length > 16_000 || forbidden.containsMatchIn(latex)) null else runCatching {
-                JLatexMathDrawable.builder((if (display) "\\displaystyle " else "\\textstyle ") + latex)
+                JLatexMathDrawable.builder((if (display) "\\displaystyle " else "\\textstyle ") + nativeMathLatex(latex))
                     .textSize(textSize).color(foreground).padding(1).build()
             }.getOrNull()
             formulas[key] = result
@@ -133,6 +133,11 @@ internal class MarkdownMathPlugin(private val textSize: Float, private val foreg
         private val forbidden = Regex("""\\(?:newcommand|renewcommand|newenvironment|renewenvironment|def|gdef|includegraphics|input|include)\b""")
     }
 }
+
+// The native engines support row breaks but not LaTeX's optional row-gap
+// argument. Use their standard row spacing; retain the exact source for copy.
+private val mathRowGap = Regex("""(?<!\\)(\\\\)\*?\s*\[\s*[+-]?(?:\d+(?:\.\d*)?|\.\d+)\s*(?:pt|pc|in|bp|cm|mm|dd|cc|sp|ex|em|mu)\s*\]""")
+internal fun nativeMathLatex(latex: String): String = mathRowGap.replace(latex) { it.groupValues[1] }
 
 internal class MarkdownMathSpan(val latex: String, private val drawable: JLatexMathDrawable,
     private val textSize: Float, private val maxWidth: Int = Int.MAX_VALUE) : ReplacementSpan() {

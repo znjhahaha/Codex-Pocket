@@ -26,6 +26,19 @@ class MarkdownMathTest {
         assertTrue(drawable.intrinsicHeight > 16)
     }
 
+    @Test fun optionalRowSpacingIsNotDrawnAsMathematicalText() = runBlocking {
+        val cache = renderer()
+        val latex = """\begin{cases}F(i-1,j),&j<w_i,\\[2mm]\max\{F(i-1,j),F(i-1,j-w_i)+v_i\},&j\ge w_i.\end{cases}"""
+        val source = "\\[$latex\\]"
+        val spaced = cache.render("row-space", source)
+        val plain = cache.render("row-plain", "\\[${latex.replace("[2mm]", "")}\\]")
+        assertEquals(source, spaced.source)
+        assertEquals(latex, spaced.spans.mathSpans().single().latex)
+        assertEquals("Unsupported row spacing must not add visible [2mm] glyphs", plain.spans.mathSpans().single().naturalWidth, spaced.spans.mathSpans().single().naturalWidth)
+        assertEquals("""a\\[0,1]""", nativeMathLatex("""a\\[0,1]"""))
+        assertEquals("""a\\b""", nativeMathLatex("""a\\*[.5em]b"""))
+    }
+
     @Test fun matricesCasesGreekAndDisplayDollarsRenderAndDoNotLoseFollowingText() = runBlocking {
         val cache = renderer()
         for (latex in listOf("""\begin{pmatrix}a&b\\c&d\end{pmatrix}""", """\begin{cases}x^2&x>0\\0&x\leq0\end{cases}""",
@@ -50,7 +63,7 @@ class MarkdownMathTest {
 
 \[\begin{pmatrix}a&b\\c&d\end{pmatrix}\]
 
-\[f(x)=\begin{cases}x^2&x>0\\0&x\leq0\end{cases}\]
+\[f(x)=\begin{cases}x^2&x>0\\[2mm]0&x\leq0\end{cases}\]
 
 \[\alpha+\beta=\gamma\quad α+β=γ\]
 
