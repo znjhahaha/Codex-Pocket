@@ -98,6 +98,7 @@ struct MarkdownInlineText: View {
         let parts = MarkdownMath.inline(value)
         if parts.contains(where: { $0.formula != nil }) {
             content.textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                .accessibilityLabel(value)
                 .frame(maxWidth: .infinity, alignment: alignment)
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { if $0 > 0 { width = $0.rounded(.down) } }
                 .task(id: "\(value):\(size):\(scheme):\(width)") {
@@ -114,8 +115,8 @@ struct MarkdownInlineText: View {
         return rendered.runs.reduce(Text("")) { result, run in
             switch run {
             case .text(let text): return result + Text(text)
-            case .formula(let value, let source):
-                return result + Text(Image(uiImage: value.image).accessibilityLabel(Text(source))).baselineOffset(-value.descent)
+            case .formula(let value, _):
+                return result + Text(Image(uiImage: value.image)).baselineOffset(-value.descent)
             }
         }
     }
