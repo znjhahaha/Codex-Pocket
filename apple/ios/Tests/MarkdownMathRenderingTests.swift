@@ -3,6 +3,13 @@ import PocketCore
 @testable import CodexPocket
 
 final class MarkdownMathRenderingTests: XCTestCase {
+    func testOptionalRowSpacingIsNotDrawnAsMathematicalText() async throws {
+        let latex = #"\begin{cases}x^2&x>0\\[2mm]0&x\leq0\end{cases}"#
+        let plain = latex.replacingOccurrences(of: "[2mm]", with: "")
+        let spaced = await MarkdownMathRenderer.shared.image(MarkdownFormula(latex: latex, source: latex, display: true), size: 16, dark: false, width: 1000)
+        let normal = await MarkdownMathRenderer.shared.image(MarkdownFormula(latex: plain, source: plain, display: true), size: 16, dark: false, width: 1000)
+        XCTAssertEqual(try XCTUnwrap(spaced).image.size.width, try XCTUnwrap(normal).image.size.width, accuracy: 0.5)
+    }
     func testAlignedBoxedAndInlineFormulaeProduceNativePixels() async {
         for latex in [#"\begin{aligned}F(4,5)&=\max\{33,22+16\}\\&=38\end{aligned}"#,
                       #"\boxed{x^*=(1,1,0,1),\quad W=5,\quad V=38}"#,

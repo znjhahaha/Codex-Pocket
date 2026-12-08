@@ -61,10 +61,12 @@ private struct MarkdownTable: View {
                         ForEach(headers.indices, id: \.self) { column in
                             cell(rows[row][column], column: column)
                                 .background(row.isMultiple(of: 2) ? PColor.surface : PColor.sunken)
+                                .accessibilityIdentifier("markdown-cell-\(row)-\(column)")
                         }
                     }
                 }
-            }.clipShape(RoundedRectangle(cornerRadius: 10))
+            }.fixedSize(horizontal: false, vertical: true)
+                .clipShape(RoundedRectangle(cornerRadius: 10))
                 .overlay(RoundedRectangle(cornerRadius: 10).stroke(PColor.line, lineWidth: 0.6))
         }.accessibilityIdentifier("markdown-table")
     }
@@ -72,6 +74,9 @@ private struct MarkdownTable: View {
         MarkdownInlineText(value, fontSize: PType.bodySmall.size, alignment: alignment[column] > 0 ? .trailing : alignment[column] == 0 ? .center : .leading)
             .font(PFont.bodySmall).textSelection(.enabled).padding(.horizontal, 12).padding(.vertical, 10)
             .frame(minWidth: 80, maxWidth: 260, alignment: alignment[column] > 0 ? .trailing : alignment[column] == 0 ? .center : .leading)
+            // Grid proposes the tallest cell's height to the whole row. Fill it
+            // before drawing the background, including beside tall formulae.
+            .frame(maxHeight: .infinity, alignment: .top)
             .gridColumnAlignment(alignment[column] > 0 ? .trailing : alignment[column] == 0 ? .center : .leading)
     }
 }

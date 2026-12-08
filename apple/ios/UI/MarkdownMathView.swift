@@ -28,7 +28,7 @@ actor MarkdownMathRenderer {
         guard formula.complete, !formula.latex.isEmpty, formula.latex.count <= 16_000 else { return nil }
         let key = "\(size):\(dark):\(width):\(formula.display):\(formula.latex)"
         if let image = cache[key] { order.removeAll { $0 == key }; order.append(key); return image }
-        let math = MTMathImage(latex: formula.latex, fontSize: size,
+        let math = MTMathImage(latex: Self.nativeLatex(formula.latex), fontSize: size,
             textColor: UIColor(PColor.ink).resolvedColor(with: UITraitCollection(userInterfaceStyle: dark ? .dark : .light)),
             labelMode: formula.display ? .display : .text, textAlignment: .left)
         math.font?.fallbackFont = CTFontCreateWithName(PocketFontFace.regular.rawValue as CFString, size, nil)
@@ -56,6 +56,13 @@ actor MarkdownMathRenderer {
             }
         }
         return value
+    }
+
+    // SwiftMath supports row breaks, but treats their optional gap as text.
+    // Use the engine's standard row spacing without changing the copyable source.
+    private static let rowGap = try! NSRegularExpression(pattern: #"(?<!\\)(\\\\)\*?\s*\[\s*[+-]?(?:\d+(?:\.\d*)?|\.\d+)\s*(?:pt|pc|in|bp|cm|mm|dd|cc|sp|ex|em|mu)\s*\]"#)
+    private static func nativeLatex(_ latex: String) -> String {
+        rowGap.stringByReplacingMatches(in: latex, range: NSRange(latex.startIndex..., in: latex), withTemplate: "$1")
     }
 
     func text(_ source: String, size: CGFloat, dark: Bool, width: CGFloat) -> MarkdownMathText {
