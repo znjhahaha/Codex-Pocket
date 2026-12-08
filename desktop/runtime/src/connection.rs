@@ -31,6 +31,15 @@ mod route_failure_tests {
         let missing=anyhow::Error::from(std::io::Error::from(std::io::ErrorKind::NotFound));
         assert_eq!(OperationError::from_error("route_apply",&missing).code,"helper_start_failed");
     }
+    #[test]
+    fn update_verification_failure_does_not_claim_the_helper_is_offline() {
+        let error=anyhow::anyhow!("Update must be newer; PRIVATE path token");
+        let failure=OperationError::from_error("updates",&error);
+        assert_eq!(failure.code,"update_check_failed");
+        assert!(failure.message.contains("更新"));
+        assert!(!failure.message.contains("后台助手"));
+        assert!(!serde_json::to_string(&failure).unwrap().contains("PRIVATE"));
+    }
 }
 impl OperationError {
     pub fn new(stage:&str,code:&str,retryable:bool)->Self {
@@ -41,6 +50,11 @@ impl OperationError {
             "permission_denied"=>"无法访问连接助手状态，请检查当前 Windows 用户及安装权限。",
             "startup_failed"=>"未能启动后台助手，请在连接诊断中检查登录任务。",
             "helper_unavailable"=>"后台助手暂未响应。请稍后重新检查连接状态。",
+            "update_check_failed"=>"更新检查未完成，发布的版本信息或安装包未通过校验。当前安装保持不变。",
+            "update_rate_limited"=>"更新请求过于频繁，GitHub 暂时限制了请求。请稍后再试。",
+            "update_check_timeout"=>"检查更新超时，请稍后再试。",
+            "update_network_failed"=>"暂时无法连接更新下载地址，请检查网络后重试。",
+            "update_service_unavailable"=>"更新下载服务暂时无法提供文件，请稍后再试。",
             "setup_required"=>"尚无可用的手机连接线路。请按引导检查局域网，或配置 Cloudflare／服务器公网连接。",
             "route_not_ready"=>"连接线路还未就绪，请按引导检查网络，再重新检查。",
             "start_required"=>"远程连接已暂停，请先启动连接。",
@@ -91,6 +105,7 @@ impl OperationError {
         else if io.is_some_and(|e|e.kind()==std::io::ErrorKind::PermissionDenied){"permission_denied"}
         else if stage=="route_apply"&&io.is_some_and(|e|e.kind()==std::io::ErrorKind::NotFound){"helper_start_failed"}
         else if stage=="route_apply"&&error.downcast_ref::<serde_json::Error>().is_some(){"control_invalid_response"}
+        else if stage=="updates"{crate::updates::failure_code(error)}
         else {match stage {"installation"=>"installation_invalid","startup"=>"startup_failed","pairing_payload"=>"pairing_payload_invalid","network"=>"network_detection_failed","routes"=>"route_configuration_failed","routes_read"=>"route_read_failed","route_prepare"=>"route_prepare_failed","route_lock"=>"route_lock_failed","route_request_write"=>"route_request_write_failed","route_apply"=>"route_apply_failed","connectivity"|"cloudflare"=>"tunnel_failed","ssh"=>"deployment_failed",_=>"helper_unavailable"}};
         let mut result=Self::new(stage,code,!matches!(code,"path_redirected"|"installation_invalid"|"permission_denied"));
         if let Some(file_policy)=file_policy {

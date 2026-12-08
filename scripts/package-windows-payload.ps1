@@ -60,6 +60,7 @@ Write-PocketJson (Join-Path $windows 'windows-manifest.json') ([ordered]@{schema
 Test-PocketWindowsDirectory $windows | Out-Null
 Write-PocketJson (Join-Path $stage 'release-manifest.json') ([ordered]@{
     schema=1;product='Codex Pocket';version=$version;createdAt=[DateTimeOffset]::UtcNow.ToString('o')
+    release=@{title=('Codex Pocket '+$version);notes=$(if(Test-Path -LiteralPath (Join-Path $root ('.github/release-notes/'+$version+'.md'))){[IO.File]::ReadAllText((Join-Path $root ('.github/release-notes/'+$version+'.md')))}else{''})}
     build=@{buildId=$BuildId;windowsProfile='release';windowsOnly=$true;installationAcceptance='pending-user-installation'}
     files=(Get-PocketInventory $stage (@($names|ForEach-Object {'windows/'+$_})+@('windows/windows-manifest.json')))
 })

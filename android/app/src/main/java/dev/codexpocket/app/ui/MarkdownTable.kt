@@ -96,7 +96,8 @@ internal class MarkdownTableView(context: Context) : View(context) {
             table=value;widths=columns.copyOf();fontSize=textPaint.textSize
             cells=value.rows.mapIndexed { rowIndex,row -> row.mapIndexed { column, text ->
                 val paint=TextPaint(textPaint).apply { color=ink; if(rowIndex in value.headers) typeface=ReadingTypography.typeface(context,true) }
-                StaticLayout.Builder.obtain(text,0,text.length,paint,(widths[column]-24*density).toInt().coerceAtLeast(1))
+                val width = (widths[column]-24*density).toInt().coerceAtLeast(1)
+                StaticLayout.Builder.obtain(text.fitMath(width),0,text.length,paint,width)
                     .setIncludePad(false).setLineSpacing(8*density,1f).setBreakStrategy(android.graphics.text.LineBreaker.BREAK_STRATEGY_HIGH_QUALITY).build()
             } }
             heights=IntArray(cells.size) { index -> (cells[index].maxOfOrNull { it.height } ?: 0)+(20*density).toInt() }

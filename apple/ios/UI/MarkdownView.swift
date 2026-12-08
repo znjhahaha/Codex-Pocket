@@ -15,7 +15,7 @@ struct MarkdownView: View {
         switch block {
         case .paragraph(let value): inline(value).pocketText(PType.body)
         case .heading(let level, let value):
-            inline(value).pocketText(level == 1 ? PType.headline : level == 2 ? PType.titleLarge : PType.title)
+            MarkdownInlineText(value, fontSize: level == 1 ? PType.headline.size : level == 2 ? PType.titleLarge.size : PType.title.size).pocketText(level == 1 ? PType.headline : level == 2 ? PType.titleLarge : PType.title)
                 .accessibilityAddTraits(.isHeader)
         case .quote(let value):
             HStack(alignment: .top, spacing: 12) {
@@ -34,11 +34,12 @@ struct MarkdownView: View {
         case .table(let headers, let rows, let alignment):
             MarkdownTable(headers: headers, rows: rows, alignment: alignment)
         case .image(let label, let url): MarkdownImage(label: label, source: url)
+        case .math(let formula): MarkdownDisplayMath(formula: formula)
         case .rule: Divider().padding(.vertical, 5)
         }
     }
     private func inline(_ value: String) -> some View {
-        Text((try? AttributedString(markdown: value, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(value)).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+        MarkdownInlineText(value)
     }
 }
 
@@ -68,7 +69,7 @@ private struct MarkdownTable: View {
         }.accessibilityIdentifier("markdown-table")
     }
     private func cell(_ value: String, column: Int) -> some View {
-        Text((try? AttributedString(markdown: value, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(value))
+        MarkdownInlineText(value, fontSize: PType.bodySmall.size)
             .font(PFont.bodySmall).textSelection(.enabled).padding(.horizontal, 12).padding(.vertical, 10)
             .frame(minWidth: 80, maxWidth: 260, alignment: alignment[column] > 0 ? .trailing : alignment[column] == 0 ? .center : .leading)
             .gridColumnAlignment(alignment[column] > 0 ? .trailing : alignment[column] == 0 ? .center : .leading)

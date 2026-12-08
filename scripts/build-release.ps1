@@ -58,6 +58,7 @@ function New-PocketReleasePackage {
     }
     Write-PocketJson (Join-Path $stage 'release-manifest.json') ([ordered]@{
         schema=1;product='Codex Pocket';version=$Version;createdAt=[DateTimeOffset]::UtcNow.ToString('o')
+        release=@{title=('Codex Pocket '+$Version);notes=$(if(Test-Path -LiteralPath (Join-Path $Root ('.github/release-notes/'+$Version+'.md'))){[IO.File]::ReadAllText((Join-Path $Root ('.github/release-notes/'+$Version+'.md')))}else{''})}
         build=$BuildEvidence;files=(Get-PocketInventory $stage $names)
     })
     Test-PocketReleaseDirectory $stage | Out-Null

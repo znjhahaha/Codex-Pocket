@@ -30,7 +30,8 @@ Put (Join-Path $scripts 'package-windows-release.ps1') @'
 param($ReleaseDirectory,$PrivateKeyPath,$TrustPath,$AssetBase)
 Add-Content -LiteralPath $global:ciReleaseCallLog -Value 'package-windows-release'
 if(!(Test-Path -LiteralPath $PrivateKeyPath)){throw 'Update signing material missing'}
-if((Get-Content -LiteralPath $TrustPath -Raw|ConvertFrom-Json).feed -ne ($AssetBase+'/windows-update.json')){throw 'Update trust inputs changed'}
+$expectedFeed=if($AssetBase -like 'https://github.com/znjhahaha/Codex-Pocket/releases/download/*'){'https://github.com/znjhahaha/Codex-Pocket/releases/latest/download/windows-update.json'}else{$AssetBase+'/windows-update.json'}
+if((Get-Content -LiteralPath $TrustPath -Raw|ConvertFrom-Json).feed -ne $expectedFeed){throw 'Update trust inputs changed'}
 if($global:failUpdateSignature){throw 'Payload signature failed'}
 if($global:failPackage){$global:LASTEXITCODE=7;return}
 [IO.File]::WriteAllText((Join-Path $ReleaseDirectory 'CodexPocketManager-win-Setup.exe'),'synthetic setup; never execute')
@@ -66,6 +67,14 @@ function Inputs {
     Put $global:ciReleaseCallLog ''
 }
 try {
+    Test 'Pocket packages discover the next stable release instead of pinning themselves' {
+        Inputs
+        $env:POCKET_UPDATE_ASSET_BASE='https://github.com/znjhahaha/Codex-Pocket/releases/download/v1.0.5'
+        $out=Join-Path $fixture 'stable-feed'
+        & (Join-Path $scripts 'ci-release.ps1') -OutputDirectory $out -SkipTests
+        $call=Get-Content (Join-Path $out 'call.json') -Raw|ConvertFrom-Json
+        Assert ($call.feed -eq 'https://github.com/znjhahaha/Codex-Pocket/releases/latest/download/windows-update.json') 'Pocket update discovery is pinned to one version'
+    }
     Test 'legacy CI entry completes without on-device requirements and removes temporary signing inputs' {
         Inputs
         $out=Join-Path $fixture 'legacy'

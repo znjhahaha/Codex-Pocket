@@ -52,8 +52,8 @@ android {
         }
         minSdk = 28
         targetSdk = 36
-        versionCode = 94
-        versionName = "1.0.4"
+        versionCode = 95
+        versionName = "1.0.5"
         buildConfigField("String", "POCKET_BUILD_ID", "\"${providers.environmentVariable("POCKET_BUILD_ID").orElse("development").get().also { require(it.matches(Regex("[A-Za-z0-9._-]{1,96}"))) }}\"")
         buildConfigField("String", "HUAWEI_APP_ID", "\"$huaweiAppId\"")
         manifestPlaceholders["pocketHuaweiAppId"] = huaweiAppId
@@ -157,6 +157,8 @@ dependencies {
     implementation("com.journeyapps:zxing-android-embedded:4.3.0")
     implementation("io.noties.markwon:core:4.6.2")
     implementation("io.noties.markwon:ext-tables:4.6.2")
+    implementation("io.noties.markwon:inline-parser:4.6.2")
+    implementation("ru.noties:jlatexmath-android:0.2.0")
     implementation("io.noties.markwon:syntax-highlight:4.6.2") { exclude(group = "org.jetbrains", module = "annotations-java5") }
     implementation("io.noties:prism4j:2.0.0") { exclude(group = "org.jetbrains", module = "annotations-java5") }
     kapt("io.noties:prism4j-bundler:2.0.0")

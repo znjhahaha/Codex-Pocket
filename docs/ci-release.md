@@ -62,10 +62,22 @@ The GitHub `release` environment stores the original signing identities:
   variables may provide these values when the environment does not override them.
 
 The Windows private key must match the public key in the update trust policy.
-The workflow derives the asset URL from the selected version tag; packaging sets
-the update feed to that release's `windows-update.json` while retaining the
-approved public key and allowed hosts. No per-version asset-base variable is
-needed.
+The workflow derives each signed download URL from the selected version tag.
+Pocket's installed Windows policy discovers updates through
+`releases/latest/download/windows-update.json`, retaining the approved public key
+and allowed hosts. Existing Pocket policies pinned to an older version use this
+same stable discovery address in memory; custom policies keep their original URL.
+An older signed published version is treated as no available update and is never
+staged as a downgrade. Equal versions must still identify the same signed build.
+
+Android checks `releases/latest/download/release-manifest.json`, avoiding the
+anonymous API quota. Keep the existing schema/product/version/files inventory,
+including the APK's basename, bytes and SHA-256. Optional `release.title` and
+`release.notes` fields supply the update dialog's text. The legacy GitHub JSON
+parser remains available to existing callers. Download and APK identity checks
+still apply. Publish the manifest and `SHA256SUMS.txt` with the matching APK.
+Packaging includes `.github/release-notes/<version>.md` in those fields when
+present, so phones can read the release notes without another API request.
 
 Run `python -m unittest discover -s scripts -p test_release_state.py` to check
 release routing. The ordinary **Checks** workflow runs these tests; the relay

@@ -10,6 +10,9 @@ packages:
     path: Packages/PocketCore
   PocketWire:
     path: Transport
+  SwiftMath:
+    url: https://github.com/mgriebling/SwiftMath.git
+    exactVersion: 1.8.0
 settings:
   base:
     SWIFT_VERSION: "5.0"
@@ -17,7 +20,7 @@ settings:
     IPHONEOS_DEPLOYMENT_TARGET: "18.0"
     DEVELOPMENT_TEAM: $(POCKET_DEVELOPMENT_TEAM)
     CODE_SIGN_STYLE: Automatic
-    MARKETING_VERSION: "1.0.4"
+    MARKETING_VERSION: "1.0.5"
     CURRENT_PROJECT_VERSION: "96"
     TARGETED_DEVICE_FAMILY: "1"
     ENABLE_USER_SCRIPT_SANDBOXING: YES
@@ -45,6 +48,7 @@ targets:
     dependencies:
       - package: PocketCore
       - package: PocketWire
+      - package: SwiftMath
       - target: PocketWidgets
         embed: true
       - target: PocketShare

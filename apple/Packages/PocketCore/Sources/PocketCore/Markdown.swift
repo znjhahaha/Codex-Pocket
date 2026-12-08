@@ -8,6 +8,7 @@ public enum MarkdownBlock: Equatable, Sendable {
     case list(marker: String, text: String, depth: Int, checked: Bool?)
     case table(headers: [String], rows: [[String]], alignment: [Int])
     case image(label: String, url: String)
+    case math(MarkdownFormula)
     case rule
 }
 
@@ -19,7 +20,7 @@ public enum MarkdownDocument {
         var cells: [String] = [], cell = "", escaped = false, code = false
         for character in value {
             if escaped {
-                if character != "|", character != "\\" { cell.append("\\") }
+                if character != "|" { cell.append("\\") }
                 cell.append(character); escaped = false; continue
             }
             if character == "\\" { escaped = true; continue }
@@ -54,6 +55,26 @@ public enum MarkdownDocument {
                 blocks.append(.code(language: language.isEmpty ? "code" : language, text: code.joined(separator: "\n"))); continue
             }
             if trimmed.isEmpty { flush(); index += 1; continue }
+            let opening = trimmed.hasPrefix("\\[") ? "\\[" : trimmed.hasPrefix("$$") && !trimmed.hasPrefix("$$$") ? "$$" : ""
+            if !opening.isEmpty {
+                let closing = opening == "\\[" ? "\\]" : "$$"
+                let first = String(trimmed.dropFirst(opening.count))
+                // A same-line formula followed by prose belongs to the inline parser.
+                if first.range(of: closing) == nil || first.hasSuffix(closing) {
+                    flush(); var raw = [line], body: [String] = [], part = first, complete = false
+                    while true {
+                        if part.trimmingCharacters(in: .whitespaces).hasSuffix(closing) {
+                            body.append(String(part.trimmingCharacters(in: .whitespaces).dropLast(closing.count)))
+                            complete = true; index += 1; break
+                        }
+                        body.append(part); index += 1
+                        if index >= lines.count { break }
+                        part = lines[index]; raw.append(part)
+                    }
+                    blocks.append(.math(MarkdownFormula(latex: body.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines),
+                        source: raw.joined(separator: "\n"), display: true, complete: complete))); continue
+                }
+            }
             let hashes = trimmed.prefix(while: { $0 == "#" }).count
             if (1...6).contains(hashes), trimmed.dropFirst(hashes).first == " " {
                 flush(); blocks.append(.heading(level: hashes, text: String(trimmed.dropFirst(hashes + 1)))); index += 1; continue

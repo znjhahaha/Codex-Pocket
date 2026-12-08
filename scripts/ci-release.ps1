@@ -26,6 +26,9 @@ try {
         throw 'Update asset base must be a trusted HTTPS release URL.'
     }
     $updateTrust.feed = $env:POCKET_UPDATE_ASSET_BASE.TrimEnd('/') + '/windows-update.json'
+    if ($env:POCKET_UPDATE_ASSET_BASE.TrimEnd('/') -match '^https://github\.com/znjhahaha/Codex-Pocket/releases/download/v\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?$') {
+        $updateTrust.feed = 'https://github.com/znjhahaha/Codex-Pocket/releases/latest/download/windows-update.json'
+    }
     [IO.File]::WriteAllText((Join-Path $signing 'update-trust.json'),($updateTrust | ConvertTo-Json -Depth 8),[Text.UTF8Encoding]::new($false))
     Remove-Item Env:POCKET_UPDATE_PRIVATE_KEY_PEM
     Remove-Item Env:POCKET_SIGNING_KEY_BASE64

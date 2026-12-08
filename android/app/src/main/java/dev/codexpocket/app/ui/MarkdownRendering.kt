@@ -43,19 +43,22 @@ import org.commonmark.node.Heading
 import org.commonmark.node.OrderedList
 
 internal data class MarkdownPart(val spans: Spanned? = null, val code: String? = null, val language: String = "", val tableColumns: Int = 0,
-    val table: MarkdownTableData? = null)
+    val table: MarkdownTableData? = null, val math: Boolean = false)
 internal data class MarkdownHeading(val title: String, val level: Int, val partIndex: Int, val anchor: String)
 internal data class RenderedMarkdown(val source: String, val spans: Spanned, val code: List<String>, val parts: List<MarkdownPart> = emptyList(), val images: List<String> = emptyList(), val headings: List<MarkdownHeading> = emptyList(),
     val references: List<AssistantConversationLink> = emptyList())
 
 /** All parser, visitor, highlighter and cache access is confined to this dispatcher. */
 internal class MarkdownRenderCache(context: Context, foreground: Int, keyword: Int, literal: Int) {
+    init { ru.noties.jlatexmath.JLatexMathAndroid.init(context) }
     private val inlineDensity = context.resources.displayMetrics.density
     private val dispatcher = Dispatchers.Default.limitedParallelism(1)
     private val cache = LinkedHashMap<String, RenderedMarkdown>(32, .75f, true)
     private var cachedCharacters = 0
     private val syntax = ReadingSyntax(foreground, keyword, literal)
     val markwon: Markwon = Markwon.builder(context)
+        .usePlugin(io.noties.markwon.inlineparser.MarkwonInlineParserPlugin.create())
+        .usePlugin(MarkdownMathPlugin(ReadingTypography.bodySp * context.resources.displayMetrics.scaledDensity, foreground))
         .usePlugin(TablePlugin.create { table ->
             table.tableCellPadding((8 * context.resources.displayMetrics.density).toInt())
                 .tableBorderWidth(1).tableBorderColor((foreground and 0x00FFFFFF) or 0x20000000)
@@ -122,6 +125,7 @@ internal class MarkdownRenderCache(context: Context, foreground: Int, keyword: I
         while (node != null) {
             val next = node.next
             when (val current = node) {
+                is MathBlock -> { flush(); parts += MarkdownPart(spans = SpannedString(markwon.render(current)), math = true) }
                 is FencedCodeBlock -> { flush(); parts += MarkdownPart(code = current.literal, language = current.info.orEmpty().substringBefore(' ')) }
                 is IndentedCodeBlock -> { flush(); parts += MarkdownPart(code = current.literal) }
                 is org.commonmark.ext.gfm.tables.TableBlock -> {
@@ -248,6 +252,15 @@ internal fun MarkdownText(text: String, messageKey: String, assistantReferences:
         key(messageKey, index) {
             if (part.table != null) MarkdownTable(part.table)
             else if (part.code != null) CodeBlock(part.code, part.language)
+            else if (part.math && part.spans != null && part.spans.mathSpans().isNotEmpty()) {
+                val density = LocalDensity.current
+                BoxWithConstraints(Modifier.fillMaxWidth().testTag("math-block")) {
+                    val width = maxOf(maxWidth, with(density) { part.spans.mathSpans().maxOf { it.naturalWidth }.toDp() })
+                    Box(Modifier.horizontalScroll(rememberScrollState())) {
+                        Box(Modifier.width(width)) { MarkdownSpans(part.spans, renderer, color, link) }
+                    }
+                }
+            }
             else MarkdownSpans(part.spans ?: SpannedString(""), renderer, color, link, tableColumns = part.tableColumns)
         }
     }
@@ -269,7 +282,7 @@ internal fun MarkdownText(text: String, messageKey: String, assistantReferences:
 }
 
 @Composable
-internal fun MarkdownSpans(spans: Spanned, renderer: MarkdownRenderCache, color: Int, link: Int, tableColumns: Int = 0, onLink: ((String) -> Unit)? = null) {
+internal fun MarkdownSpans(spans: Spanned, renderer: MarkdownRenderCache, color: Int, link: Int, tableColumns: Int = 0, mathFitted: Boolean = false, onLink: ((String) -> Unit)? = null) {
     val linkHandler = rememberMarkdownLinkHandler(onLink)
     if (tableColumns > 0) {
         BoxWithConstraints(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
@@ -277,6 +290,15 @@ internal fun MarkdownSpans(spans: Spanned, renderer: MarkdownRenderCache, color:
             Box(Modifier.horizontalScroll(rememberScrollState())) {
                 Box(Modifier.width(tableWidth)) { MarkdownSpans(spans, renderer, color, link, onLink = onLink) }
             }
+        }
+        return
+    }
+    if (!mathFitted && spans.mathSpans().isNotEmpty()) {
+        val density = LocalDensity.current
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val width = with(density) { maxWidth.roundToPx() }
+            val fitted = remember(spans, width) { spans.fitMath(width) }
+            MarkdownSpans(fitted, renderer, color, link, onLink = onLink, mathFitted = true)
         }
         return
     }

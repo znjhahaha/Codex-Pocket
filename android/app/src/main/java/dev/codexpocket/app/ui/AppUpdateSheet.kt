@@ -94,7 +94,7 @@ private fun UpdateNotes(release: AppRelease, modifier: Modifier = Modifier) {
     val entrance = rememberPocketEntrance()
     Column(modifier.fillMaxWidth().clip(PocketRadii.card).background(c.sunken).padding(horizontal = 14.dp, vertical = 12.dp).testTag("update-notes"),
         verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (lines.isEmpty()) PText("这个版本没有写更新说明", style = Pocket.type.bodySmall, color = c.inkMuted)
+        if (lines.isEmpty()) PText("更新说明可在发布页查看", style = Pocket.type.bodySmall, color = c.inkMuted)
         lines.forEachIndexed { index, line ->
             val arrive = Modifier.pocketEntrance(entrance, index.coerceAtMost(12))
             when {

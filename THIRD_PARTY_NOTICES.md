@@ -10,6 +10,18 @@ their branding, artwork and application source are not bundled.
 
 Other dependencies retain their licenses in Gradle/npm/Cargo package metadata.
 
+## Native mathematical typesetting
+
+Android uses unmodified JLaTeXMath Android 0.2.0 by Dimitry Ivanov and the
+JLaTeXMath contributors (https://github.com/noties/jlatexmath-android/tree/v0.2.0),
+under GPL-2.0 with its independent-module linking exception. Its full license,
+including the font notices, is bundled in `android/app/src/main/assets/jlatexmath-LICENSE.txt`.
+The dependency's font license files remain in the packaged assets.
+
+iOS uses unmodified SwiftMath 1.8.0 (https://github.com/mgriebling/SwiftMath/tree/1.8.0),
+under MIT; `apple/ios/Resources/swiftmath-LICENSE.txt` contains the license.
+SwiftMath's bundled math fonts retain their license texts in its resource bundle.
+
 ## Cloudflare Tunnel
 
 The Windows delivery bundles unmodified cloudflared 2026.10.7 under Apache License 2.0.

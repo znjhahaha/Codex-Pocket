@@ -1,6 +1,8 @@
 //! Signed, immutable staging plus the shared checkpoint coordinator. Never
 //! launches an installer, kills a process, or sends native/model requests.
 use crate::{launcher, storage, supervisor::upgrade};
+mod discovery;
+pub(crate) use discovery::failure_code;
 use anyhow::{ensure, Context, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::{Deserialize, Serialize};
@@ -724,8 +726,12 @@ fn response(
     let r = client
         .get(url)
         .header("User-Agent", "Codex-Pocket-Updater")
-        .send()?
-        .error_for_status()?;
+        .send()?;
+    if !r.status().is_success() {
+        let status=r.status().as_u16();
+        let limited=status==429 || status==403 && (r.headers().get("x-ratelimit-remaining").is_some_and(|v|v=="0") || r.headers().contains_key("retry-after"));
+        return Err(discovery::HttpFailure{status,limited}.into());
+    }
     ensure!(
         r.content_length().is_none_or(|n| n <= limit),
         "Download exceeds limit"
@@ -799,8 +805,8 @@ fn feed_check(state: &Path) -> Value {
         .unwrap_or(Value::Null)
 }
 fn save_feed_check(state: &Path, phase: &str, failure: Option<&str>, error: Option<&anyhow::Error>) -> Result<()> {
-    let http_status=error.and_then(|e|e.chain().find_map(|cause|cause.downcast_ref::<reqwest::Error>()
-        .and_then(reqwest::Error::status).map(|status|status.as_u16())));
+    let http_status=error.and_then(|e|e.chain().find_map(|cause|cause.downcast_ref::<discovery::HttpFailure>().map(|http|http.status)
+        .or_else(||cause.downcast_ref::<reqwest::Error>().and_then(reqwest::Error::status).map(|status|status.as_u16()))));
     storage::atomic(&directory(state).join("check.json"),&serde_json::json!({"phase":phase,
         "updatedAt":storage::now(),"failure":failure,"httpStatus":http_status}))
 }
@@ -841,9 +847,11 @@ pub fn check_and_stage(root: &Path, state: &Path) -> Result<()> {
         // its terminal receipt until a different signed candidate is admitted.
         if !retain_outcome { save(state, &mut status, "checking")?; }
         ensure!(url_allowed(&policy, &policy.feed), "Feed is not trusted");
+        let feed=discovery::feed_url(&policy.feed);
+        ensure!(url_allowed(&policy,feed),"Feed is not trusted");
         let http = client(&policy)?;
         let mut bytes = Vec::new();
-        response(&http, &policy.feed, MAX_OFFER)?
+        response(&http, feed, MAX_OFFER)?
             .take(MAX_OFFER + 1)
             .read_to_end(&mut bytes)?;
         let envelope: Envelope = serde_json::from_slice(&bytes)?;
@@ -851,29 +859,19 @@ pub fn check_and_stage(root: &Path, state: &Path) -> Result<()> {
         let current_version = current["version"]
             .as_str()
             .context("Installed version missing")?;
-        let installed = semver::Version::parse(current_version)?;
-        let baseline = if installed.patch > 0 {
-            semver::Version::new(installed.major, installed.minor, installed.patch - 1).to_string()
-        } else {
-            "0.0.0".into()
-        };
         let signed = envelope_value(envelope);
-        let candidate = verify_offer(
+        let candidate = discovery::candidate(
             &policy,
             &serde_json::to_vec(&signed)?,
-            &baseline,
+            current_version,
+            &crate::installation::generation(&bin)?,
             storage::now(),
         )?;
-        if semver::Version::parse(&candidate.version)? == installed {
-            ensure!(candidate.generation==crate::installation::generation(&bin)?,"Same version has a different signed build identity");
+        let Some(candidate)=candidate else {
             if retain_outcome { return Ok(()); }
             status.failure = None;
             return save(state, &mut status, "current");
-        }
-        ensure!(
-            semver::Version::parse(&candidate.version)? > installed,
-            "Downgrade refused"
-        );
+        };
         if previous_failed.as_deref() == Some(&candidate.generation) {
             check_failure=Some("candidate_previously_failed");
             return Ok(());

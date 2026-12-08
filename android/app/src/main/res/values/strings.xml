@@ -129,7 +129,7 @@
     <string name="on_device">本机数据</string>
     <string name="clear_histories">清除对话缓存</string>
     <string name="forget_pairing">移除本机配对</string>
-    <string name="app_about">Codex Pocket 0.1.0\n原生 Android 客户端</string>
+    <string name="app_about">Codex Pocket\n原生 Android 客户端</string>
     <string name="forget_title">移除本机配对？</string>
     <string name="forget_body">将移除手机上保存的配对信息。如需同时取消电脑端授权，请在电脑上撤销此设备。已缓存的对话仍保留在本机。</string>
     <string name="forget">移除</string>

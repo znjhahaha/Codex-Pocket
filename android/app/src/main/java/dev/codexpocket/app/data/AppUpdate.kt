@@ -17,14 +17,14 @@ import java.util.concurrent.TimeUnit
 
 /** A published version of the app, as its release on GitHub describes it. */
 data class AppRelease(val version: String, val title: String, val notes: String, val page: String,
-    val apk: String?, val apkName: String?, val size: Long, val sums: String?)
+    val apk: String?, val apkName: String?, val size: Long, val sums: String?, val sha256: String? = null)
 
 /** One line of a release's notes as the phone shows it: a heading, a point, or a sentence. */
 data class AppReleaseLine(val text: String, val heading: Boolean = false, val point: Boolean = false)
 
 object AppReleases {
     const val REPOSITORY = "znjhahaha/Codex-Pocket"
-    const val LATEST = "https://api.github.com/repos/$REPOSITORY/releases/latest"
+    const val LATEST = "https://github.com/$REPOSITORY/releases/latest/download/release-manifest.json"
     const val PAGE = "https://github.com/$REPOSITORY/releases/latest"
 
     /** The numbers of a version in order: `0.7.1-rc.20261130.88` is 0, 7, 1, 20261130, 88. */
@@ -52,6 +52,7 @@ object AppReleases {
 
     /** The release GitHub answered with, or null when it is not one this app can read (a draft, no tag). */
     fun parse(json: JsonObject): AppRelease? {
+        if ("tag_name" !in json) return manifest(json)
         fun text(key: String) = (json[key] as? JsonPrimitive)?.takeIf { it.isString }?.content.orEmpty()
         if ((json["draft"] as? JsonPrimitive)?.booleanOrNull == true) return null
         val tag = text("tag_name").takeIf { numbers(it).size >= 3 } ?: return null
@@ -63,6 +64,28 @@ object AppReleases {
         return AppRelease(tag.removePrefix("v"), text("name").ifBlank { tag }, text("body").replace("\r\n", "\n").take(12_000),
             text("html_url").takeIf { it.startsWith("https://github.com/$REPOSITORY/") } ?: PAGE,
             apk?.field("browser_download_url"), apk?.field("name"), (apk?.get("size") as? JsonPrimitive)?.longOrNull ?: 0, sums?.field("browser_download_url"))
+    }
+
+    /** The same inventory already shipped with stable releases; no GitHub API quota is needed. */
+    private fun manifest(json: JsonObject): AppRelease? {
+        fun JsonObject.text(key: String) = (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content.orEmpty()
+        if ((json["schema"] as? JsonPrimitive)?.intOrNull != 1 || json.text("product") != "Codex Pocket") return null
+        val version = json.text("version").takeIf { it.matches(Regex("\\d+\\.\\d+\\.\\d+")) } ?: return null
+        val files = json["files"] as? JsonArray ?: return null
+        val apks = files.mapNotNull { it as? JsonObject }.filter { it.text("path").endsWith(".apk") }
+        if (apks.size > 1) return null
+        val apk = apks.singleOrNull()
+        val name = apk?.text("path")
+        val bytes = (apk?.get("bytes") as? JsonPrimitive)?.longOrNull ?: 0
+        val hash = apk?.text("sha256")
+        if (apk != null && (name?.matches(Regex("[A-Za-z0-9][A-Za-z0-9._-]*\\.apk")) != true ||
+                bytes !in 1..400L * 1024 * 1024 || hash?.matches(Regex("[a-fA-F0-9]{64}")) != true)) return null
+        val base = "https://github.com/$REPOSITORY/releases/download/v$version"
+        val release = json["release"] as? JsonObject
+        return AppRelease(version, release?.text("title")?.ifBlank { null } ?: "Codex Pocket $version",
+            release?.text("notes").orEmpty().replace("\r\n", "\n").take(12_000),
+            "https://github.com/$REPOSITORY/releases/tag/v$version", name?.let { "$base/$it" }, name, bytes,
+            "$base/SHA256SUMS.txt", hash?.lowercase())
     }
 
     /** The SHA-256 a `SHA256SUMS.txt` gives for [name], lower case; null when it does not list it. */
@@ -171,7 +194,7 @@ class AppUpdater(private val context: Context, private val installed: String, cl
                     _state.value = AppUpdateState.Current(clock())
                 }
             } catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { _state.value = if (quiet) before else AppUpdateState.Failed(null, "没连上 GitHub，稍后再试，或者直接打开发布页") }
+            catch (error: Exception) { _state.value = if (quiet) before else AppUpdateState.Failed(null, updateCheckMessage(error)) }
         }
     }
 
@@ -202,7 +225,7 @@ class AppUpdater(private val context: Context, private val installed: String, cl
                 target.parentFile?.mkdirs()
                 // Older downloads are of no use once a newer version is being fetched.
                 target.parentFile?.listFiles()?.filter { it != target && it != partial }?.forEach { it.delete() }
-                val expected = release.sums?.let { sums -> runCatching { AppReleases.checksum(text(sums), release.apkName.orEmpty()) }.getOrNull() }
+                val expected = release.sha256 ?: release.sums?.let { sums -> runCatching { AppReleases.checksum(text(sums), release.apkName.orEmpty()) }.getOrNull() }
                 client.newCall(Request.Builder().url(url).build()).execute().use { response ->
                     if (!response.isSuccessful) throw java.io.IOException("HTTP ${response.code}")
                     val body = response.body ?: throw java.io.IOException("empty")
@@ -267,11 +290,12 @@ class AppUpdater(private val context: Context, private val installed: String, cl
         return AppUpdateState.Ready(release, file, if (same) null else "安装包的签名和已装的版本不同，系统不会让它覆盖安装；需要先卸载现在的版本")
     }
 
-    private fun latest(): AppRelease? = AppReleases.parse(pocketJson.parseToJsonElement(text(AppReleases.LATEST)).jsonObject)
+    private fun latest(): AppRelease = requireNotNull(AppReleases.parse(pocketJson.parseToJsonElement(text(AppReleases.LATEST)).jsonObject)) { "Invalid release metadata" }
 
     private fun text(url: String): String = client.newCall(Request.Builder().url(url).header("Accept", "application/vnd.github+json")
         .header("User-Agent", "CodexPocket/$installed").build()).execute().use { response ->
-        if (!response.isSuccessful) throw java.io.IOException("HTTP ${response.code}")
+        if (!response.isSuccessful) throw UpdateRequestFailure(response.code,
+            response.code == 429 || response.code == 403 && (response.header("X-RateLimit-Remaining") == "0" || response.header("Retry-After") != null))
         response.body?.string().orEmpty().also { if (it.length > 2_000_000) throw java.io.IOException("too large") }
     }
 

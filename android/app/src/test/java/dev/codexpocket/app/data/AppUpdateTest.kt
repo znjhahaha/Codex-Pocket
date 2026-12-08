@@ -62,6 +62,73 @@ class AppUpdateTest {
 
     private fun settled(updater: AppUpdater) = runBlocking { withTimeout(10_000) { updater.state.first { it !is AppUpdateState.Checking && it !is AppUpdateState.Downloading && it !is AppUpdateState.Idle } } }
 
+    @Test fun thePublishedManifestWorksWhenTheAnonymousApiIsRateLimited() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val manifest = """{"schema":1,"product":"Codex Pocket","version":"1.0.4",
+            "release":{"title":"Pocket 1.0.4","notes":"修复图片显示"},
+            "files":[{"path":"Codex-Pocket-1.0.4-arm64.apk","bytes":2048,"sha256":"${"ab".repeat(32)}"}]}"""
+        val requested = mutableListOf<String>()
+        val updater = AppUpdater(context, "1.0.1", client { url ->
+            requested.add(url)
+            if (url == "https://github.com/${AppReleases.REPOSITORY}/releases/latest/download/release-manifest.json")
+                200 to manifest.toByteArray() else 403 to "API rate limit exceeded".toByteArray()
+        })
+        updater.check()
+        val state = settled(updater)
+        assertTrue("The static published inventory must not need the API: $state", state is AppUpdateState.Available)
+        val found = (state as AppUpdateState.Available).release
+        assertEquals("1.0.4", found.version)
+        assertEquals("修复图片显示", found.notes)
+        assertEquals("https://github.com/${AppReleases.REPOSITORY}/releases/download/v1.0.4/Codex-Pocket-1.0.4-arm64.apk", found.apk)
+        assertFalse(requested.any { it.contains("api.github.com") })
+    }
+
+    @Test fun malformedReleaseDataCannotSayTheInstalledVersionIsCurrent() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val updater = AppUpdater(context, "1.0.4", client { 200 to "{}".toByteArray() })
+        updater.check()
+        val state = settled(updater)
+        assertTrue("A missing version is a bad response, not proof of being current: $state", state is AppUpdateState.Failed)
+        assertTrue((state as AppUpdateState.Failed).reason.contains("版本信息"))
+    }
+
+    @Test fun manifestRejectsForeignOrAmbiguousFilesAndUsesItsDigestForDownloads() {
+        fun manifest(path: String = "pocket-1.0.5.apk", hash: String = "ab".repeat(32), version: String = "1.0.5") =
+            """{"schema":1,"product":"Codex Pocket","version":"$version","files":[{"path":"$path","bytes":2048,"sha256":"$hash"}]}"""
+        for (path in listOf("../pocket.apk", "https://evil.test/pocket.apk", "folder/pocket.apk", "pocket%2fother.apk")) {
+            assertNull(AppReleases.parse(pocketJson.parseToJsonElement(manifest(path)).jsonObject))
+        }
+        assertNull(AppReleases.parse(pocketJson.parseToJsonElement(manifest(hash = "short")).jsonObject))
+        assertNull(AppReleases.parse(pocketJson.parseToJsonElement(manifest(version = "1.0.5-preview.1")).jsonObject))
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        java.io.File(context.cacheDir, "update").deleteRecursively()
+        val updater = AppUpdater(context, "1.0.4", client { url ->
+            when {
+                url == AppReleases.LATEST -> 200 to manifest().toByteArray()
+                url.endsWith(".apk") -> 200 to ByteArray(2048) { 7 }
+                else -> 503 to ByteArray(0)
+            }
+        })
+        updater.check()
+        assertTrue(settled(updater) is AppUpdateState.Available)
+        updater.download()
+        assertTrue((settled(updater) as AppUpdateState.Failed).reason.contains("校验值"))
+        assertTrue(java.io.File(context.cacheDir, "update").listFiles().orEmpty().isEmpty())
+    }
+
+    @Test fun githubThrottlingIsNotReportedAsNoConnection() {
+        val http = OkHttpClient.Builder().addInterceptor { chain ->
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(403).message("Forbidden")
+                .header("X-RateLimit-Remaining", "0").header("X-RateLimit-Reset", "1796707293")
+                .body("rate limit exceeded".toResponseBody()).build()
+        }.build()
+        val updater = AppUpdater(ApplicationProvider.getApplicationContext(), "1.0.4", http)
+        updater.check()
+        val state = settled(updater) as AppUpdateState.Failed
+        assertTrue(state.reason, state.reason.contains("频繁"))
+        assertFalse(state.reason.contains("没连上"))
+    }
+
     @Test fun lookingFindsANewerVersionOrSaysThereIsNoneAndADownloadThatDoesNotCheckOutIsNotKept() {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         val apk = ByteArray(2048) { 7 }
