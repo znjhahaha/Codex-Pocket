@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import CoreText
 import SwiftMath
 import PocketCore
 
@@ -21,14 +22,16 @@ actor MarkdownMathRenderer {
     static let shared = MarkdownMathRenderer()
     private var cache: [String: MarkdownMathImage] = [:]
     private var order: [String] = []
+    private var cachedBytes = 0
 
     func image(_ formula: MarkdownFormula, size: CGFloat, dark: Bool, width: CGFloat) -> MarkdownMathImage? {
         guard formula.complete, !formula.latex.isEmpty, formula.latex.count <= 16_000 else { return nil }
         let key = "\(size):\(dark):\(width):\(formula.display):\(formula.latex)"
-        if let image = cache[key] { return image }
+        if let image = cache[key] { order.removeAll { $0 == key }; order.append(key); return image }
         let math = MTMathImage(latex: formula.latex, fontSize: size,
-            textColor: UIColor(rgb: dark ? 0xEEEEF0 : 0x242426), labelMode: formula.display ? .display : .text, textAlignment: .left)
-        math.font?.fallbackFont = UIFont.systemFont(ofSize: size)
+            textColor: UIColor(PColor.ink).resolvedColor(with: UITraitCollection(userInterfaceStyle: dark ? .dark : .light)),
+            labelMode: formula.display ? .display : .text, textAlignment: .left)
+        math.font?.fallbackFont = CTFontCreateWithName(PocketFontFace.regular.rawValue as CFString, size, nil)
         math.contentInsets = MTEdgeInsets(top: 2, left: 2, bottom: 2, right: 2)
         let (error, drawn) = math.asImage()
         guard error == nil, let drawn else { return nil }
@@ -43,8 +46,15 @@ actor MarkdownMathRenderer {
         }
         // Inline math is centred on the text's mathematical axis, a quarter-em above its baseline.
         let value = MarkdownMathImage(image: image, descent: max(0, natural.height / 2 - size / 4) * scale)
-        cache[key] = value; order.append(key)
-        while order.count > 96 { cache.removeValue(forKey: order.removeFirst()) }
+        let bytes = image.cgImage.map { $0.bytesPerRow * $0.height } ?? 0
+        if bytes <= 12_000_000 {
+            cache[key] = value; order.append(key); cachedBytes += bytes
+            while order.count > 96 || cachedBytes > 12_000_000 {
+                if let removed = cache.removeValue(forKey: order.removeFirst()), let pixels = removed.image.cgImage {
+                    cachedBytes -= pixels.bytesPerRow * pixels.height
+                }
+            }
+        }
         return value
     }
 
@@ -76,16 +86,19 @@ actor MarkdownMathRenderer {
 
 struct MarkdownInlineText: View {
     let value: String
+    let alignment: Alignment
     @ScaledMetric(relativeTo: .body) private var size: CGFloat
     @Environment(\.colorScheme) private var scheme
     @State private var width: CGFloat = 320
     @State private var rendered: MarkdownMathText?
-    init(_ value: String, fontSize: CGFloat = 16) { self.value = value; _size = ScaledMetric(wrappedValue: fontSize, relativeTo: .body) }
+    init(_ value: String, fontSize: CGFloat = 16, alignment: Alignment = .leading) {
+        self.value = value; self.alignment = alignment; _size = ScaledMetric(wrappedValue: fontSize, relativeTo: .body)
+    }
     var body: some View {
         let parts = MarkdownMath.inline(value)
         if parts.contains(where: { $0.formula != nil }) {
             content.textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: alignment)
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { if $0 > 0 { width = $0.rounded(.down) } }
                 .task(id: "\(value):\(size):\(scheme):\(width)") {
                     let result = await MarkdownMathRenderer.shared.text(value, size: size, dark: scheme == .dark, width: width)

@@ -15,7 +15,8 @@ Other dependencies retain their licenses in Gradle/npm/Cargo package metadata.
 Android uses unmodified JLaTeXMath Android 0.2.0 by Dimitry Ivanov and the
 JLaTeXMath contributors (https://github.com/noties/jlatexmath-android/tree/v0.2.0),
 under GPL-2.0 with its independent-module linking exception. Its full license,
-including the font notices, is bundled in `android/app/src/main/assets/jlatexmath-LICENSE.txt`.
+including the font notices and GPL text, is bundled in
+`android/app/src/main/assets/jlatexmath-LICENSE.txt` and `jlatexmath-COPYING.txt`.
 The dependency's font license files remain in the packaged assets.
 
 iOS uses unmodified SwiftMath 1.8.0 (https://github.com/mgriebling/SwiftMath/tree/1.8.0),

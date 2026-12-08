@@ -69,7 +69,7 @@ private struct MarkdownTable: View {
         }.accessibilityIdentifier("markdown-table")
     }
     private func cell(_ value: String, column: Int) -> some View {
-        MarkdownInlineText(value, fontSize: PType.bodySmall.size)
+        MarkdownInlineText(value, fontSize: PType.bodySmall.size, alignment: alignment[column] > 0 ? .trailing : alignment[column] == 0 ? .center : .leading)
             .font(PFont.bodySmall).textSelection(.enabled).padding(.horizontal, 12).padding(.vertical, 10)
             .frame(minWidth: 80, maxWidth: 260, alignment: alignment[column] > 0 ? .trailing : alignment[column] == 0 ? .center : .leading)
             .gridColumnAlignment(alignment[column] > 0 ? .trailing : alignment[column] == 0 ? .center : .leading)
