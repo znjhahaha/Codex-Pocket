@@ -107,7 +107,12 @@ internal class MarkdownRenderCache(context: Context, foreground: Int, keyword: I
         val images = mutableListOf<String>()
         val lists = mutableListOf<Pair<OrderedList, Int>>()
         document.accept(object : AbstractVisitor() {
-            override fun visit(node: FencedCodeBlock) { blocks += node.literal }
+            override fun visit(node: FencedCodeBlock) {
+                if (node.info.trim() == "math") {
+                    val formula = MathBlock("```math", "```").apply { lines.append(node.literal); closed = true }
+                    node.insertBefore(formula); node.unlink()
+                } else blocks += node.literal
+            }
             override fun visit(node: IndentedCodeBlock) { blocks += node.literal }
             override fun visit(node: Image) { images += node.destination }
             override fun visit(node: OrderedList) { lists += node to node.startNumber; visitChildren(node) }
@@ -125,7 +130,11 @@ internal class MarkdownRenderCache(context: Context, foreground: Int, keyword: I
         while (node != null) {
             val next = node.next
             when (val current = node) {
-                is MathBlock -> { flush(); parts += MarkdownPart(spans = SpannedString(markwon.render(current)), math = true) }
+                is MathBlock -> {
+                    flush()
+                    val formula = Document().apply { appendChild(current) }
+                    parts += MarkdownPart(spans = SpannedString(markwon.render(formula)), math = true)
+                }
                 is FencedCodeBlock -> { flush(); parts += MarkdownPart(code = current.literal, language = current.info.orEmpty().substringBefore(' ')) }
                 is IndentedCodeBlock -> { flush(); parts += MarkdownPart(code = current.literal) }
                 is org.commonmark.ext.gfm.tables.TableBlock -> {

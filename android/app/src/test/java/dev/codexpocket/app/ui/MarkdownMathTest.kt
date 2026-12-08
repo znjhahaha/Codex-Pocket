@@ -29,7 +29,7 @@ class MarkdownMathTest {
     @Test fun matricesCasesGreekAndDisplayDollarsRenderAndDoNotLoseFollowingText() = runBlocking {
         val cache = renderer()
         for (latex in listOf("""\begin{pmatrix}a&b\\c&d\end{pmatrix}""", """\begin{cases}x^2&x>0\\0&x\leq0\end{cases}""",
-            """\alpha+\beta\leq\infty""", """\int_0^1 x\,dx""", """\frac{1}{2}""")) {
+            """\alpha+\beta\leq\infty""", """\int_0^1 x\,dx""", """\frac{1}{2}""", """\text{容量}=5""", "α+β=γ")) {
             val result = cache.render(latex, "${'$'}${'$'}\n$latex\n${'$'}${'$'}\n\n后文")
             assertEquals(latex, 1, result.spans.mathSpans().size)
             assertTrue(result.spans.toString().endsWith("后文"))
@@ -37,6 +37,9 @@ class MarkdownMathTest {
         val sameLine = cache.render("after", """\[x^2\] 后文""")
         assertEquals(1, sameLine.spans.mathSpans().size)
         assertTrue(sameLine.spans.toString().endsWith("后文"))
+        val fenced = cache.render("fenced-math", "```math\nx^2\n```\n\n```latex\nx^2\n```")
+        assertEquals(1, fenced.spans.mathSpans().size)
+        assertEquals(listOf("x^2\n"), fenced.code)
     }
 
     @Test fun screenshotAlignedAndBoxedEquationsAreTypeset() = runBlocking {
@@ -58,6 +61,7 @@ F(4,5)&=\max\{F(3,5),F(3,3)+16\}\\
         assertEquals(source, result.source)
         assertEquals("Both equations must be rendered, not escaped as Markdown", 2, formulas(result.spans).size)
         assertEquals(2, result.parts.sumOf { it.spans?.let(::formulas)?.size ?: 0 })
+        result.parts.filter { it.math }.forEach { assertFalse("A standalone formula must not reserve trailing empty lines", it.spans!!.endsWith('\n')) }
     }
 
     @Test fun inlineDelimitersWorkInsideListsQuotesAndTableCells() = runBlocking {

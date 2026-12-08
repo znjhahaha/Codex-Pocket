@@ -79,4 +79,18 @@ F(4,5)&=\max\{F(3,5),F(3,3)+16\}\\
         capture("light-360")
     }
     @Test fun formulaeRemainVisibleInDarkTheme() { show("dark"); capture("dark-360") }
+
+    @Test @Config(qualifiers = "w320dp-h1000dp-xxhdpi")
+    fun largeTextAllowsWideFormulaToScrollAndKeepsTableCopy() {
+        org.robolectric.RuntimeEnvironment.setFontScale(1.4f)
+        show("light")
+        compose.onAllNodesWithTag("math-block").onFirst().performTouchInput { swipeLeft() }
+        compose.onNodeWithText("复制表格").performClick()
+        compose.runOnIdle {
+            val clipboard = compose.activity.getSystemService(android.content.ClipboardManager::class.java)
+            val copied = clipboard.primaryClip!!.getItemAt(0).text.toString()
+            assertTrue(copied.contains("\\sum_{i=1}^n i"))
+        }
+        capture("light-320-large-text")
+    }
 }

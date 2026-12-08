@@ -6,7 +6,7 @@ final class MarkdownMathRenderingTests: XCTestCase {
     func testAlignedBoxedAndInlineFormulaeProduceNativePixels() async {
         for latex in [#"\begin{aligned}F(4,5)&=\max\{33,22+16\}\\&=38\end{aligned}"#,
                       #"\boxed{x^*=(1,1,0,1),\quad W=5,\quad V=38}"#,
-                      #"\frac{1}{2}"#, #"\begin{pmatrix}a&b\\c&d\end{pmatrix}"#, #"\sum_{i=1}^n i"#] {
+                      #"\frac{1}{2}"#, #"\begin{pmatrix}a&b\\c&d\end{pmatrix}"#, #"\sum_{i=1}^n i"#, #"\text{容量}=5"#, "α+β=γ"] {
             let result = await MarkdownMathRenderer.shared.image(MarkdownFormula(latex: latex, source: latex, display: true), size: 16, dark: false, width: 1000)
             XCTAssertNotNil(result, latex)
             XCTAssertGreaterThan(result?.image.size.width ?? 0, 5)

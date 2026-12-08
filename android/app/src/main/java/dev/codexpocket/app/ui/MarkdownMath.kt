@@ -136,6 +136,7 @@ internal class MarkdownMathPlugin(private val textSize: Float, private val foreg
 
 internal class MarkdownMathSpan(val latex: String, private val drawable: JLatexMathDrawable,
     private val textSize: Float, private val maxWidth: Int = Int.MAX_VALUE) : ReplacementSpan() {
+    private val graphics = MathGraphics()
     val naturalWidth get() = drawable.intrinsicWidth
     fun fitting(width: Int) = MarkdownMathSpan(latex, drawable, textSize, width.coerceAtLeast(1))
     private fun scale(paint: Paint) = minOf(paint.textSize / textSize, maxWidth.toFloat() / naturalWidth.coerceAtLeast(1))
@@ -151,8 +152,21 @@ internal class MarkdownMathSpan(val latex: String, private val drawable: JLatexM
         val save = canvas.save()
         canvas.translate(x, y - (drawable.intrinsicHeight - drawable.icon().iconDepth) * scale)
         canvas.scale(scale, scale)
-        drawable.draw(canvas)
+        graphics.setCanvas(canvas)
+        drawable.icon().paintIcon(null, graphics, 0, 0)
         canvas.restoreToCount(save)
+    }
+}
+
+/** The library leaves its Paint in STROKE after a box/line. Text is always filled. */
+private class MathGraphics : ru.noties.jlatexmath.awt.AndroidGraphics2D() {
+    private var target: Canvas? = null
+    private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    override fun setCanvas(canvas: Canvas) { super.setCanvas(canvas); target = canvas }
+    override fun drawChars(chars: CharArray, offset: Int, length: Int, x: Int, y: Int) {
+        textPaint.color = color.colorInt
+        font?.let { textPaint.typeface = it.typeface(); textPaint.textSize = it.size() }
+        target?.drawText(chars, offset, length, x.toFloat(), y.toFloat(), textPaint)
     }
 }
 

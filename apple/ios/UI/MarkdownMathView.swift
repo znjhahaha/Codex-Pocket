@@ -26,24 +26,23 @@ actor MarkdownMathRenderer {
         guard formula.complete, !formula.latex.isEmpty, formula.latex.count <= 16_000 else { return nil }
         let key = "\(size):\(dark):\(width):\(formula.display):\(formula.latex)"
         if let image = cache[key] { return image }
-        var error: NSError?
-        guard let list = MTMathListBuilder.build(fromString: formula.latex, error: &error), error == nil,
-              let font = MTFontManager.fontManager.defaultFont?.copy(withSize: size),
-              let display = MTTypesetter.createLineForMathList(list, font: font, style: formula.display ? .display : .text) else { return nil }
-        let natural = CGSize(width: ceil(display.width) + 4, height: ceil(display.ascent + display.descent) + 4)
+        let math = MTMathImage(latex: formula.latex, fontSize: size,
+            textColor: UIColor(rgb: dark ? 0xEEEEF0 : 0x242426), labelMode: formula.display ? .display : .text, textAlignment: .left)
+        math.font?.fallbackFont = UIFont.systemFont(ofSize: size)
+        math.contentInsets = MTEdgeInsets(top: 2, left: 2, bottom: 2, right: 2)
+        let (error, drawn) = math.asImage()
+        guard error == nil, let drawn else { return nil }
+        let natural = drawn.size
         guard natural.width.isFinite, natural.height.isFinite, natural.width > 4, natural.height > 4 else { return nil }
         let scale = min(1, max(1, width) / natural.width)
         let target = CGSize(width: ceil(natural.width * scale), height: ceil(natural.height * scale))
         guard target.width * target.height < 2_000_000 else { return nil }
-        display.textColor = UIColor(rgb: dark ? 0xEEEEF0 : 0x242426)
-        display.position = CGPoint(x: 2, y: display.descent + 2)
         let format = UIGraphicsImageRendererFormat(); format.scale = 2; format.opaque = false
-        let image = UIGraphicsImageRenderer(size: target, format: format).image { renderer in
-            let canvas = renderer.cgContext
-            canvas.translateBy(x: 0, y: target.height); canvas.scaleBy(x: scale, y: -scale)
-            display.draw(canvas)
+        let image = scale == 1 ? drawn : UIGraphicsImageRenderer(size: target, format: format).image { _ in
+            drawn.draw(in: CGRect(origin: .zero, size: target))
         }
-        let value = MarkdownMathImage(image: image, descent: (display.descent + 2) * scale)
+        // Inline math is centred on the text's mathematical axis, a quarter-em above its baseline.
+        let value = MarkdownMathImage(image: image, descent: max(0, natural.height / 2 - size / 4) * scale)
         cache[key] = value; order.append(key)
         while order.count > 96 { cache.removeValue(forKey: order.removeFirst()) }
         return value

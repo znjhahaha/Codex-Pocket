@@ -47,12 +47,16 @@ public enum MarkdownDocument {
         while index < lines.count {
             let line = lines[index], trimmed = line.trimmingCharacters(in: .whitespaces)
             if let (character, count, language) = fence(line) {
-                flush(); index += 1; var code: [String] = []
+                flush(); index += 1; var code: [String] = [], closed = false
                 while index < lines.count {
-                    if let (endCharacter, endCount, suffix) = fence(lines[index]), endCharacter == character, endCount >= count, suffix.isEmpty { index += 1; break }
+                    if let (endCharacter, endCount, suffix) = fence(lines[index]), endCharacter == character, endCount >= count, suffix.isEmpty { closed = true; index += 1; break }
                     code.append(lines[index]); index += 1
                 }
-                blocks.append(.code(language: language.isEmpty ? "code" : language, text: code.joined(separator: "\n"))); continue
+                let content = code.joined(separator: "\n")
+                if language == "math" {
+                    blocks.append(.math(MarkdownFormula(latex: content, source: line + "\n" + content + (closed ? "\n" + String(repeating: character, count: count) : ""), display: true, complete: closed)))
+                } else { blocks.append(.code(language: language.isEmpty ? "code" : language, text: content)) }
+                continue
             }
             if trimmed.isEmpty { flush(); index += 1; continue }
             let opening = trimmed.hasPrefix("\\[") ? "\\[" : trimmed.hasPrefix("$$") && !trimmed.hasPrefix("$$$") ? "$$" : ""
