@@ -30,4 +30,12 @@ final class MarkdownMathTests: XCTestCase {
     func testFormulaRowsInTablesKeepTexLineBreaks() {
         XCTAssertEqual(MarkdownDocument.cells(#"| \(\begin{matrix}a\\b\end{matrix}\) |"#), [#"\(\begin{matrix}a\\b\end{matrix}\)"#])
     }
+    func testComparisonTextDoesNotHideFollowingInlineMath() {
+        XCTAssertEqual(MarkdownMath.inline(#"x < y，结果 \(F(x)\) > 0"#).compactMap(\.formula).map(\.latex), ["F(x)"])
+    }
+    func testMathFenceIsRenderedWhileLatexFenceStaysCode() {
+        guard case .math(let formula) = MarkdownDocument.parse("```math\nx^2\n```").first else { return XCTFail("Missing math fence") }
+        XCTAssertEqual(formula.latex, "x^2"); XCTAssertTrue(formula.complete)
+        XCTAssertEqual(MarkdownDocument.parse("```latex\nx^2\n```"), [.code(language: "latex", text: "x^2")])
+    }
 }

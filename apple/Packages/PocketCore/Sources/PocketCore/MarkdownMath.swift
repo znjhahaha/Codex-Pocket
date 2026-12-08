@@ -53,7 +53,10 @@ public enum MarkdownMath {
                 plain += String(chars[i..<end]); i = end; continue
             }
             if chars[i] == "<", let end = chars[(i + 1)...].firstIndex(of: ">") {
-                plain += String(chars[i...end]); i = end + 1; continue
+                let inside = String(chars[(i + 1)..<end])
+                if inside.range(of: #"^(?:[A-Za-z][A-Za-z0-9+.-]*:[^\s]*|[^\s<>]+@[^\s<>]+|/?[A-Za-z][A-Za-z0-9-]*(?:\s+[^<>]*)?/?)$"#, options: .regularExpression) != nil {
+                    plain += String(chars[i...end]); i = end + 1; continue
+                }
             }
             let opening = has("\\(", i) ? "\\(" : has("\\[", i) ? "\\[" : has("$$", i) ? "$$" : chars[i] == "$" ? "$" : ""
             if opening.isEmpty {
