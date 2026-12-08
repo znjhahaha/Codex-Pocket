@@ -137,7 +137,12 @@ internal class MarkdownMathPlugin(private val textSize: Float, private val foreg
 // The native engines support row breaks but not LaTeX's optional row-gap
 // argument. Use their standard row spacing; retain the exact source for copy.
 private val mathRowGap = Regex("""(?<!\\)(\\\\)\*?\s*\[\s*[+-]?(?:\d+(?:\.\d*)?|\.\d+)\s*(?:pt|pc|in|bp|cm|mm|dd|cc|sp|ex|em|mu)\s*\]""")
-internal fun nativeMathLatex(latex: String): String = mathRowGap.replace(latex) { it.groupValues[1] }
+private val mathCases = Regex("""(?<!\\)\\(begin|end)\s*\{cases\}""")
+internal fun nativeMathLatex(latex: String): String = mathCases.replace(mathRowGap.replace(latex) { it.groupValues[1] }) {
+    // JLaTeXMath's built-in cases uses a negative gap between value and condition.
+    // The usual quad keeps the condition from looking like part of the value.
+    if (it.groupValues[1] == "begin") """\left\{\begin{array}{l@{\quad}l}""" else """\end{array}\right."""
+}
 
 internal class MarkdownMathSpan(val latex: String, private val drawable: JLatexMathDrawable,
     private val textSize: Float, private val maxWidth: Int = Int.MAX_VALUE) : ReplacementSpan() {

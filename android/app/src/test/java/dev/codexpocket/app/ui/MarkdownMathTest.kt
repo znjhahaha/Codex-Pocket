@@ -37,6 +37,9 @@ class MarkdownMathTest {
         assertEquals("Unsupported row spacing must not add visible [2mm] glyphs", plain.spans.mathSpans().single().naturalWidth, spaced.spans.mathSpans().single().naturalWidth)
         assertEquals("""a\\[0,1]""", nativeMathLatex("""a\\[0,1]"""))
         assertEquals("""a\\b""", nativeMathLatex("""a\\*[.5em]b"""))
+        val expected = latex.replace("[2mm]", "").replace("""\begin{cases}""", """\left\{\begin{array}{l@{\quad}l}""").replace("""\end{cases}""", """\end{array}\right.""")
+        val explicit = cache.render("row-explicit", "\\[$expected\\]")
+        assertEquals("Values and conditions must retain their normal column gap", explicit.spans.mathSpans().single().naturalWidth, spaced.spans.mathSpans().single().naturalWidth)
     }
 
     @Test fun matricesCasesGreekAndDisplayDollarsRenderAndDoNotLoseFollowingText() = runBlocking {
