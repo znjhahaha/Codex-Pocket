@@ -42,6 +42,29 @@ class MarkdownMathTest {
         assertEquals(listOf("x^2\n"), fenced.code)
     }
 
+    @Test fun commonFormulaGlyphsAreVisibleInNativeCanvas() = runBlocking {
+        val cache = renderer()
+        val text = cache.render("glyph-sheet", """\[\frac{-b\pm\sqrt{b^2-4ac}}{2a}\]
+
+\[\int_0^1 x^2\,dx=\frac{1}{3}\]
+
+\[\begin{pmatrix}a&b\\c&d\end{pmatrix}\]
+
+\[f(x)=\begin{cases}x^2&x>0\\0&x\leq0\end{cases}\]
+
+\[\alpha+\beta=\gamma\quad α+β=γ\]
+
+\[\text{容量}=5\quad\text{最优值}=38\]
+""").spans
+        assertEquals(6, text.mathSpans().size)
+        val paint = android.text.TextPaint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { textSize = 42f; color = Color.BLACK }
+        val layout = android.text.StaticLayout.Builder.obtain(text.fitMath(840), 0, text.length, paint, 840).setIncludePad(false).build()
+        val image = android.graphics.Bitmap.createBitmap(900, layout.height + 60, android.graphics.Bitmap.Config.ARGB_8888)
+        val canvas = android.graphics.Canvas(image); canvas.drawColor(Color.WHITE); canvas.translate(30f, 30f); layout.draw(canvas)
+        java.io.File("build/reports/math/native-glyphs.png").also { it.parentFile!!.mkdirs() }.outputStream().use { image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+        image.recycle()
+    }
+
     @Test fun screenshotAlignedAndBoxedEquationsAreTypeset() = runBlocking {
         val source = """最后一个状态：
 

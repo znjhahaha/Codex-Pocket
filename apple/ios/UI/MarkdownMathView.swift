@@ -87,7 +87,7 @@ actor MarkdownMathRenderer {
 struct MarkdownInlineText: View {
     let value: String
     let alignment: Alignment
-    @ScaledMetric(relativeTo: .body) private var size: CGFloat
+    @ScaledMetric(relativeTo: .body) private var size = CGFloat(16)
     @Environment(\.colorScheme) private var scheme
     @State private var width: CGFloat = 320
     @State private var rendered: MarkdownMathText?
