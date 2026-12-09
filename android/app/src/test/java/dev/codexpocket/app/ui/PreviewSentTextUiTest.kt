@@ -65,7 +65,7 @@ class PreviewSentTextUiTest {
     }
 
     @Test fun pinsAreALinkAndTheReadersWordsAndTheLinkOpensWhatCodexWasGiven() {
-        bubble(PreviewReport.annotations(5190, "/cart?order=42#pay", 411, 668, desktop = false, pins = pins, pictured = true))
+        bubble(PreviewReport.annotations(5190, "/cart?order=42#pay", 411, 668, desktop = false, pins = pins, shots = listOf(listOf(1))))
         assertTrue(exists("preview-sent-link"))
         compose.onNodeWithTag("preview-sent-link", useUnmergedTree = true).assertTextContains("localhost:5190/", substring = true)
         compose.onNodeWithTag("preview-sent-link", useUnmergedTree = true).assertTextContains("标了 1 处", substring = true)

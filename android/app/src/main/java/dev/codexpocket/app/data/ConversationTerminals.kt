@@ -139,6 +139,27 @@ object ConversationTerminals {
     }
         .filter { it in 1..65535 }.toList().asReversed().distinct().asReversed()
 
+    // A port a server was told to listen on, or said it listens on, without writing an address out.
+    private val flagged = Regex("""(?<![\w-])(?:--port|--listen|--http-port)(?:=|\s+)([0-9]{4,5})(?![\w.:-])|\bPORT=([0-9]{4,5})(?![\w.])|\bhttp\.server(?:\s+-\S+(?:\s+[^\s-]\S*)?)*\s+([0-9]{4,5})(?![\w.])""")
+    // `-p 3000` and `-l 3000` are a port only for something that serves: `mkdir -p 2026` and `git log -p` are not.
+    private val short = Regex("""(?<![\w-])-[pl](?:=|\s+)([0-9]{4,5})(?![\w.:-])""")
+    private val serving = Regex("""\b(?:serve|server|http-server|live-server|vite|next|nuxt|astro|webpack|parcel|uvicorn|gunicorn|hypercorn|flask|runserver|rails|php|hugo|jekyll|storybook|wrangler|dev|start|preview)\b""", RegexOption.IGNORE_CASE)
+    private val spoken = Regex("""\bport[:\s]+([0-9]{2,5})(?![\w.])""", RegexOption.IGNORE_CASE)
+    private fun numbers(regex: Regex, text: String) = regex.findAll(text).mapNotNull { match -> match.groupValues.drop(1).firstOrNull(String::isNotEmpty)?.toIntOrNull() }
+        .filter { it in 1..65535 }.toList()
+
+    /**
+     * The pages a terminal is serving, likeliest first: an address it printed (the latest one), a port it said it
+     * listens on, then the port its command line asked for. `python -m http.server 4173` prints no address at all
+     * once requests scroll its first line away, and names no host to begin with.
+     */
+    fun served(command: String, output: String): List<Int> {
+        val line = plain(command)
+        val bare = if (Regex("""\bhttp\.server\b""").containsMatchIn(line) && numbers(flagged, line).isEmpty()) listOf(8000) else emptyList()
+        val asked = numbers(flagged, line) + if (serving.containsMatchIn(line)) numbers(short, line) else emptyList()
+        return (ports(output).asReversed() + numbers(spoken, plain(output)).asReversed() + ports(line).asReversed() + asked + bare).distinct()
+    }
+
     /** An event after which the list is worth reading again: a command began or ended, or a turn did. */
     fun touches(event: JsonObject): Boolean = when (event.string("method")) {
         "item/started", "item/completed" -> event.obj("params").obj("item").string("type") == "commandExecution"

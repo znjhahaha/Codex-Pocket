@@ -3,9 +3,13 @@
 //! reply is taken apart field by field before any of it goes to the phone.
 use super::*;
 use anyhow::ensure;
+use std::path::Path;
 
 pub(super) const CAPABILITY: &str = "preview.evaluate.v1";
 pub(super) const METHOD: &str = "preview/evaluate";
+/// The request may say how hard the evaluator thinks, and the answer says which model looked.
+pub(super) const OPTIONS: &str = "preview.evaluateOptions.v1";
+const EFFORTS: [&str; 6] = ["none", "minimal", "low", "medium", "high", "xhigh"];
 const MAX_PAGE: usize = 48 * 1024;
 const MAX_GOAL: usize = 4 * 1024;
 const MAX_IMAGES: usize = 2;
@@ -19,13 +23,14 @@ pub(super) struct Request {
     pub goal: String,
     pub images: Vec<String>,
     pub model: Option<String>,
+    pub effort: Option<String>,
     pub runtime: Option<String>,
 }
 
 pub(super) fn parse(p: &Value) -> Result<Request> {
     let object = p.as_object().context("Invalid evaluation request")?;
     ensure!(
-        object.keys().all(|k| matches!(k.as_str(), "page" | "goal" | "images" | "model" | "runtimeId")),
+        object.keys().all(|k| matches!(k.as_str(), "page" | "goal" | "images" | "model" | "effort" | "runtimeId")),
         "Unknown evaluation request field"
     );
     let page = p["page"].as_str().context("Missing page description")?;
@@ -56,7 +61,9 @@ pub(super) fn parse(p: &Value) -> Result<Request> {
             Some(_) => anyhow::bail!("Invalid evaluation {key}"),
         }
     };
-    Ok(Request { page: page.to_owned(), goal: goal.to_owned(), images, model: optional("model")?, runtime: optional("runtimeId")? })
+    let effort = optional("effort")?;
+    ensure!(effort.as_deref().is_none_or(|effort| EFFORTS.contains(&effort)), "Invalid evaluation effort");
+    Ok(Request { page: page.to_owned(), goal: goal.to_owned(), images, model: optional("model")?, effort, runtime: optional("runtimeId")? })
 }
 
 /// Text from the page cannot close the block it is quoted in.
@@ -124,6 +131,18 @@ pub(super) fn evaluation(reply: &str) -> Result<Value> {
     Ok(json!({"summary": line(&parsed["summary"], 600), "issues": issues}))
 }
 
+/// What the evaluator runs as when the request names nothing: the profile's own `model` and
+/// `model_reasoning_effort`. Read only to be shown; a profile that cannot be read says nothing.
+fn configured(home: &Path) -> (Option<String>, Option<String>) {
+    let text = std::fs::metadata(home.join("config.toml")).ok().filter(|m| m.len() <= 1024 * 1024)
+        .and_then(|_| std::fs::read_to_string(home.join("config.toml")).ok()).unwrap_or_default();
+    let table = text.parse::<toml::Table>().unwrap_or_default();
+    let named = |key: &str| table.get(key).and_then(toml::Value::as_str).map(|value| {
+        value.chars().filter(|c| !c.is_control()).take(80).collect::<String>()
+    }).filter(|value| !value.trim().is_empty());
+    (named("model"), named("model_reasoning_effort"))
+}
+
 impl Broker {
     pub(super) async fn preview_evaluate(&self, device: &str, p: &Value) -> Result<Value> {
         let request = parse(p).map_err(|e| classify(e, Code::InvalidParams))?;
@@ -136,6 +155,7 @@ impl Broker {
                 .filter_map(|item| item["path"].as_str().map(PathBuf::from)).collect::<Vec<_>>()
         };
         let home = self.stash_home(request.runtime.as_deref()).await?;
+        let defaults = { let home = home.clone(); tokio::task::spawn_blocking(move || configured(&home)).await? };
         let profile = tokio::task::spawn_blocking(move || crate::managed_runtime::discovery::for_cli_home(&home)).await?
             .map_err(|e| classify(e.context("电脑上没有找到可用的 Codex CLI"), Code::RuntimeUnavailable))?;
         // One-shot helpers share two places: a page is not looked at while two notes are being rewritten.
@@ -143,8 +163,12 @@ impl Broker {
             .map_err(|_| classify(anyhow::anyhow!("电脑正在处理其他请求，请稍后再试"), Code::OperationInProgress))?;
         let scratch = tempfile::Builder::new().prefix("pocket-preview-").tempdir()?;
         let reply = stash_ai::run_prompt(profile.native_binary(), profile.config_home(), scratch.path(),
-            request.model.as_deref(), &images, prompt(&request)).await?;
-        evaluation(&reply).map_err(|e| classify(e, Code::Unknown))
+            request.model.as_deref(), request.effort.as_deref(), &images, prompt(&request)).await?;
+        let mut result = evaluation(&reply).map_err(|e| classify(e, Code::Unknown))?;
+        // Which model looked: the one asked for, else the profile's own.
+        if let Some(model) = request.model.clone().or(defaults.0) { result["model"] = json!(model); }
+        if let Some(effort) = request.effort.clone().or(defaults.1) { result["effort"] = json!(effort); }
+        Ok(result)
     }
 }
 
@@ -154,9 +178,9 @@ mod tests {
 
     #[test]
     fn a_request_names_a_page_and_nothing_that_could_point_the_evaluator_elsewhere() {
-        let ok = parse(&json!({"page":"地址 localhost:5173/","goal":"把结算按钮做好","images":["a"],"model":"gpt-6-luna","runtimeId":"r"})).unwrap();
+        let ok = parse(&json!({"page":"地址 localhost:5173/","goal":"把结算按钮做好","images":["a"],"model":"gpt-6-luna","effort":"low","runtimeId":"r"})).unwrap();
         assert_eq!(ok, Request { page: "地址 localhost:5173/".into(), goal: "把结算按钮做好".into(), images: vec!["a".into()],
-            model: Some("gpt-6-luna".into()), runtime: Some("r".into()) });
+            model: Some("gpt-6-luna".into()), effort: Some("low".into()), runtime: Some("r".into()) });
         assert_eq!(parse(&json!({"page":"x"})).unwrap().goal, "");
         for bad in [
             json!({"page":"x","cwd":"C:/other"}),
@@ -168,6 +192,8 @@ mod tests {
             json!({"page":"x","images":["a","b","c"]}),
             json!({"page":"x","images":[7]}),
             json!({"page":"x","model":"--dangerously-bypass-approvals-and-sandbox"}),
+            json!({"page":"x","effort":"extreme"}),
+            json!({"page":"x","effort":"high\" --sandbox danger-full-access"}),
             json!(["page"]),
         ] {
             assert!(parse(&bad).is_err(), "{bad}");
@@ -224,10 +250,37 @@ mod tests {
         }
     }
 
+    #[test]
+    fn the_profile_says_what_the_evaluator_runs_as_when_nothing_is_asked_for() {
+        let home = tempfile::tempdir().unwrap();
+        assert_eq!(configured(home.path()), (None, None));
+        std::fs::write(home.path().join("config.toml"), "model = \"gpt-6.2-sol\"
+model_reasoning_effort = \"high\"
+[profiles.x]
+model = \"other\"
+").unwrap();
+        assert_eq!(configured(home.path()), (Some("gpt-6.2-sol".into()), Some("high".into())));
+        std::fs::write(home.path().join("config.toml"), "model = 7
+not toml at all [").unwrap();
+        assert_eq!(configured(home.path()), (None, None));
+    }
+
+    #[test]
+    fn the_effort_asked_for_is_one_setting_of_the_evaluator_and_nothing_else() {
+        let args = stash_ai::cli_arguments(Path::new("/tmp/s"), Some("m"), Some("low"), &[]);
+        let args: Vec<String> = args.iter().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert!(args.windows(2).any(|w| w == ["-c", "model_reasoning_effort=low"]));
+        assert!(args.windows(2).any(|w| w == ["--sandbox", "read-only"]));
+        let plain = stash_ai::cli_arguments(Path::new("/tmp/s"), None, None, &[]);
+        assert!(plain.iter().all(|a| a != "-c" && a != "--model"));
+    }
+
     #[tokio::test]
     async fn the_entry_is_advertised_and_answers_for_itself_before_any_preview_is_open() {
         let (_dir, b) = super::super::tests::fixture().await;
-        assert!(b.hello().await["capabilities"].as_array().unwrap().contains(&json!(CAPABILITY)));
+        let capabilities = b.hello().await["capabilities"].clone();
+        assert!(capabilities.as_array().unwrap().contains(&json!(CAPABILITY)));
+        assert!(capabilities.as_array().unwrap().contains(&json!(OPTIONS)));
         let error = b.request("absent", METHOD, json!({"page":"x"})).await.unwrap_err();
         assert_eq!(crate::error::code(&error), Code::Revoked);
         // Its own parameters are checked: it is not taken for one of the tunnel's operations.

@@ -110,11 +110,11 @@ impl Broker {
 
 #[cfg(test)]
 pub(super) fn arguments(scratch: &Path, request: &Request, images: &[PathBuf]) -> Vec<std::ffi::OsString> {
-    cli_arguments(scratch, request.model.as_deref(), images)
+    cli_arguments(scratch, request.model.as_deref(), None, images)
 }
 
 /// One read-only, ephemeral `codex exec` that answers into `reply.md`. The prompt is never on the command line.
-pub(super) fn cli_arguments(scratch: &Path, model: Option<&str>, images: &[PathBuf]) -> Vec<std::ffi::OsString> {
+pub(super) fn cli_arguments(scratch: &Path, model: Option<&str>, effort: Option<&str>, images: &[PathBuf]) -> Vec<std::ffi::OsString> {
     let mut args: Vec<std::ffi::OsString> = ["exec", "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only", "--color", "never"]
         .into_iter().map(Into::into).collect();
     args.push("--cd".into());
@@ -124,6 +124,11 @@ pub(super) fn cli_arguments(scratch: &Path, model: Option<&str>, images: &[PathB
     if let Some(model) = model {
         args.push("--model".into());
         args.push(model.into());
+    }
+    // A word from a fixed list (the caller checks it): not valid TOML by itself, so Codex takes it as the string.
+    if let Some(effort) = effort {
+        args.push("-c".into());
+        args.push(format!("model_reasoning_effort={effort}").into());
     }
     // `--image=` keeps each path bound to its own flag; the prompt itself arrives on stdin.
     for image in images {
@@ -135,14 +140,14 @@ pub(super) fn cli_arguments(scratch: &Path, model: Option<&str>, images: &[PathB
 }
 
 async fn run(binary: &Path, home: &Path, scratch: &Path, request: &Request, images: &[PathBuf]) -> Result<String> {
-    run_prompt(binary, home, scratch, request.model.as_deref(), images, prompt(request.action, &request.text, images.len())).await
+    run_prompt(binary, home, scratch, request.model.as_deref(), None, images, prompt(request.action, &request.text, images.len())).await
 }
 
-pub(super) async fn run_prompt(binary: &Path, home: &Path, scratch: &Path, model: Option<&str>, images: &[PathBuf], prompt: String) -> Result<String> {
+pub(super) async fn run_prompt(binary: &Path, home: &Path, scratch: &Path, model: Option<&str>, effort: Option<&str>, images: &[PathBuf], prompt: String) -> Result<String> {
     use tokio::io::AsyncWriteExt;
     let errors = std::fs::File::create(scratch.join("stderr.txt"))?;
     let mut command = tokio::process::Command::new(binary);
-    command.args(cli_arguments(scratch, model, images)).current_dir(scratch)
+    command.args(cli_arguments(scratch, model, effort, images)).current_dir(scratch)
         .env("CODEX_HOME", home).env_remove("CODEX_CLI_PATH")
         .stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::null()).stderr(errors)
         .kill_on_drop(true);

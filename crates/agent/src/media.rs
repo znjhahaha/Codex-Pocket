@@ -46,12 +46,20 @@ pub struct MediaStore {
     bindings_path: PathBuf,
 }
 /// Whether a runtime event announces a user message that carries a picture by path.
-pub fn live_user_pictures(native: &Value) -> bool {
-    matches!(native["method"].as_str(), Some("item/started" | "item/completed"))
-        && native["params"]["item"]["type"] == "userMessage"
-        && native["params"]["item"]["content"]
+/// A live item whose pictures are named by path: a message just sent, or a picture Codex has just
+/// looked at (`imageView`).
+pub fn live_pictures(native: &Value) -> bool {
+    if !matches!(native["method"].as_str(), Some("item/started" | "item/completed")) {
+        return false;
+    }
+    let item = &native["params"]["item"];
+    match item["type"].as_str() {
+        Some("userMessage") => item["content"]
             .as_array()
-            .is_some_and(|parts| parts.iter().any(|part| part["type"] == "localImage"))
+            .is_some_and(|parts| parts.iter().any(|part| part["type"] == "localImage")),
+        Some("imageView") => item["path"].is_string(),
+        _ => false,
+    }
 }
 impl MediaStore {
     pub(crate) fn storage_cache(&self,clean:bool,unloaded:&std::collections::BTreeSet<(String,String,String)>)->Result<Value> {
@@ -131,7 +139,7 @@ impl MediaStore {
         image_roots: Vec<PathBuf>,
     ) -> Value {
         let mut projected = self.project(native, runtime_id, connection_id, "");
-        if !live_user_pictures(native) {
+        if !live_pictures(native) {
             return projected;
         }
         let params = &native["params"];
@@ -147,6 +155,26 @@ impl MediaStore {
         let proof = proof.with_image_roots(image_roots);
         let item = &mut projected["params"]["item"];
         let id = item["id"].as_str().unwrap_or("").to_owned();
+        if item["type"] == "imageView" {
+            // What Codex has just looked at. Where a rollout keeps no record of the item (a runtime
+            // that writes `user_message` events), this event is the only place its path is ever
+            // named: left for a page of history, the picture would say "expired" for good.
+            if let Some(part) = item.get_mut("toolOutputBlocks").and_then(Value::as_array_mut).and_then(|parts| parts.first_mut()) {
+                if part["status"] != "ready" {
+                    let owner = MediaOwner {
+                        runtime_id: runtime_id.into(),
+                        connection_id: connection_id.into(),
+                        thread_id: thread.into(),
+                        turn_id: turn.into(),
+                        item_id: id,
+                    };
+                    if let Some(local) = self.local_reference(&owner, 0, &proof) {
+                        *part = local;
+                    }
+                }
+            }
+            return projected;
+        }
         if let Some(parts) = item.get_mut("content").and_then(Value::as_array_mut) {
             for (slot, part) in parts.iter_mut().enumerate() {
                 if part["type"] != "image"
@@ -528,6 +556,34 @@ mod tests {
         assert_eq!(renewed["status"], "ready");
         assert_eq!(store.read(&owner("two"),renewed["mediaId"].as_str().unwrap(),0,1024).unwrap()["status"],"ready");
         assert_ne!(project("three",false)["thread"]["turns"][0]["items"][0]["toolOutputBlocks"][0]["status"],"ready");
+    }
+
+    #[test]
+    fn a_picture_codex_has_just_looked_at_is_readable_from_its_live_event() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("shot.png");
+        let bytes = b"\x89PNG\r\n\x1a\nlooked-at";
+        fs::write(&path, bytes).unwrap();
+        let store = MediaStore::new(root.path()).unwrap();
+        let roots = || vec![dunce::canonicalize(root.path()).unwrap()];
+        let event = |method: &str| json!({"method":method,"params":{"threadId":"thread","turnId":"turn",
+            "item":{"type":"imageView","id":"exec-1","path":path}}});
+        assert!(live_pictures(&event("item/started")));
+        assert!(!live_pictures(&json!({"method":"item/completed","params":{"item":{"type":"imageView","id":"exec-1"}}})));
+        // Outside the conversation's roots nothing is read, and the block stays what it was.
+        let outside = store.project_live(&event("item/completed"), "runtime", "one", vec![]);
+        assert_ne!(outside["params"]["item"]["toolOutputBlocks"][0]["status"], "ready");
+        let started = store.project_live(&event("item/started"), "runtime", "one", roots());
+        let block = started["params"]["item"]["toolOutputBlocks"][0].clone();
+        assert_eq!(block["status"], "ready");
+        assert_eq!(block["itemId"], "exec-1");
+        let owner = MediaOwner { runtime_id:"runtime".into(),connection_id:"one".into(),thread_id:"thread".into(),turn_id:"turn".into(),item_id:"exec-1".into() };
+        let read = store.read(&owner, block["mediaId"].as_str().unwrap(), 0, 1024).unwrap();
+        use base64::Engine;
+        assert_eq!(base64::engine::general_purpose::STANDARD.decode(read["data"].as_str().unwrap()).unwrap(), bytes);
+        // The completed event is the same picture, not a second copy.
+        let completed = store.project_live(&event("item/completed"), "runtime", "one", roots());
+        assert_eq!(completed["params"]["item"]["toolOutputBlocks"][0]["mediaId"], block["mediaId"]);
     }
 
     #[test]

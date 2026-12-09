@@ -14,7 +14,7 @@ class PreviewSentTest {
         PreviewIssue(9, PreviewIssue.Category.Visual, PreviewIssue.Severity.Low, "页脚文字太淡"))
 
     @Test fun pinsAreReadBackAsTheReadersWordsWithWhatCodexWasGivenBehindThem() {
-        val text = PreviewReport.annotations(5190, "/cart?tab=1", 411, 668, desktop = false, pins = pins, pictured = true)
+        val text = PreviewReport.annotations(5190, "/cart?tab=1", 411, 668, desktop = false, pins = pins, shots = listOf(listOf(1)))
         val sent = PreviewSent.of(text)!!
         assertEquals(PreviewSent.Kind.Pins, sent.kind)
         assertEquals("localhost:5190/cart?tab=1", sent.address)
@@ -27,13 +27,19 @@ class PreviewSentTest {
             "样式：font-size 13px; color rgb(255, 255, 255)"), sent.entries[0].details)
         assertTrue(sent.before.isEmpty() && sent.after.isEmpty())
         // Without a picture, and as wide as a desk, it is the same hand-over.
-        val wide = PreviewSent.of(PreviewReport.annotations(3000, "", 1280, 2840, desktop = true, pins = pins.take(1), pictured = false))!!
+        val wide = PreviewSent.of(PreviewReport.annotations(3000, "", 1280, 2840, desktop = true, pins = pins.take(1), shots = emptyList()))!!
         assertEquals("localhost:3000/" to "桌面视口 1280×2840", wide.address to wide.viewport)
         assertEquals(1, wide.entries.size)
+        // Marks screens apart go with a picture each, and a box round several things is a mark like any other.
+        val region = PreviewPin(3, "#grid", "div", "Alpha / Beta", 12, 246, 188, 60, note = "这一排太挤", region = true, count = 2, parts = listOf("#c1", "#c2"))
+        val apart = PreviewSent.of(PreviewReport.annotations(5190, "/", 411, 668, desktop = false, pins = pins + region, shots = listOf(listOf(1, 2), listOf(3))))!!
+        assertEquals("标了 3 处", apart.count)
+        assertEquals("③" to "这一排太挤", apart.entries[2].mark to apart.entries[2].text)
+        assertEquals(listOf("区域：`#grid`，文字“Alpha / Beta”", "框选了其中 2 个元素：`#c1`、`#c2`", "位置：x 12, y 246，宽 188，高 60"), apart.entries[2].details)
     }
 
     @Test fun whatTheReaderWroteAroundItInTheDraftStaysWhereItWas() {
-        val body = PreviewReport.annotations(5190, "/", 411, 668, desktop = false, pins = pins.take(1), pictured = true)
+        val body = PreviewReport.annotations(5190, "/", 411, 668, desktop = false, pins = pins.take(1), shots = listOf(listOf(1)))
         val text = "先看这个 \$pdf 再改：\n\n$body\n\n改完告诉我。\n谢谢"
         val sent = PreviewSent.of(text)!!
         assertEquals("先看这个 \$pdf 再改：", sent.before)
@@ -59,7 +65,7 @@ class PreviewSentTest {
     }
 
     @Test fun wordsThatOnlyLookLikeAHandOverArePlainText() {
-        val body = PreviewReport.annotations(5190, "/", 411, 668, desktop = false, pins = pins.take(1), pictured = true)
+        val body = PreviewReport.annotations(5190, "/", 411, 668, desktop = false, pins = pins.take(1), shots = listOf(listOf(1)))
         for (text in listOf("", "打开 localhost:5190/ 看看", body.substringBefore('\n'), "他说：" + body, body.replace("\n\n①", "，\n\n①"),
             "我在预览 localhost:99999/（手机视口 1×1）上标了 1 处：\n\n① x", body.lines().first() + "\n\n没有编号的一行"))
             assertNull(text, PreviewSent.of(text))

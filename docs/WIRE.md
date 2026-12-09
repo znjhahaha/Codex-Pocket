@@ -195,7 +195,7 @@ None of these are ledger commands; all are scoped to the device that opened the 
 - `preview/close {previewId}`.
 
 Helpers advertising `preview.evaluate.v1` also answer `preview/evaluate {page, goal?, images?, model?, runtimeId?}` ->
-`{summary, issues: [{id, category, severity, title, detail, selector}]}`. `page` (at most 48 KiB) is the phone's
+`{summary, issues: [{id, category, severity, title, detail, selector}], model?, effort?}`. `page` (at most 48 KiB) is the phone's
 description of the page in words: address, viewport, a list of elements with selectors and positions, what measuring
 found, and what the console reported. `goal` (at most 4 KiB) is what the reader last asked the conversation for.
 `images` are at most two attachment ids from `attachment/upload`, owned by the calling device. No other field is
@@ -206,6 +206,12 @@ seconds. The prompt and the reading of the reply belong to the helper: the page'
 data, the reply must contain one JSON object, `category` is one of `error`, `layout`, `interaction`, `visual` and
 `severity` one of `high`, `medium`, `low` (anything else becomes `visual` / `medium`), at most twelve issues are kept
 and every string is cut to a fixed length. It is not a ledger command and writes nothing to any conversation.
+
+Helpers advertising `preview.evaluateOptions.v1` also take `effort` (`none`, `minimal`, `low`, `medium`, `high` or
+`xhigh`; anything else is `invalid_params`) and pass it to the evaluator as its `model_reasoning_effort`, and their
+reply carries `model` and `effort`: the ones asked for, else the profile's own `model` and `model_reasoning_effort`
+from its `config.toml`, absent when neither says. A helper without the capability refuses the unknown `effort` field,
+so a phone sends it only where the capability is advertised; `model` has been accepted since `preview.evaluate.v1`.
 
 On the phone a proxy bound only to `127.0.0.1` and `::1` on an ephemeral port serves the WebView through its own
 `preview-<UUID>.localhost` hostname. Separate hosts keep cookies separate while preserving HTTP and JavaScript login

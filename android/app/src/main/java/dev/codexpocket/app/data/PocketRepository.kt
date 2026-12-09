@@ -5170,19 +5170,49 @@ class PocketRepository(
         try { proxy.open() } catch (failure: Exception) { proxy.close(); throw failure }
         return proxy
     }
-    /** What a preview found goes into the open conversation's draft for the reader to send: words, and at most one picture. */
-    fun previewToDraft(text: String, picture: ByteArray?): Job {
+    /**
+     * Whether [port] on the computer answers with a page right now. Asked before a page is pointed out to the reader
+     * (`PreviewOffers`); the preview it takes is given straight back, so nothing stays open on the computer.
+     */
+    internal suspend fun previewServes(port: Int): Boolean {
+        val connection = previewConnection ?: return false
+        if ("preview.v1" !in _state.value.capabilities || PreviewProxy.validPort(port.toString()) == null) return false
+        return try {
+            awaitPreviewRead(scope) {
+                val id = connection.transport.request("preview/open", buildJsonObject { put("port", port) }, timeoutMillis = 15_000).asObject().string("previewId")
+                if (id.isNotBlank()) runCatching { connection.transport.request("preview/close", buildJsonObject { put("previewId", id) }, timeoutMillis = 5_000) }
+                id.isNotBlank()
+            }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled } catch (_: Exception) { false }
+    }
+    private val _previewModel = MutableStateFlow(PreviewModelChoice(preferences.getString("previewModel", null), preferences.getString("previewEffort", null)))
+    /** Which model looks a previewed page over; kept on this phone, null for the computer's own setting. */
+    val previewModel: StateFlow<PreviewModelChoice> = _previewModel
+    fun choosePreviewModel(choice: PreviewModelChoice) {
+        _previewModel.value = choice
+        preferences.edit().apply {
+            if (choice.model == null) remove("previewModel") else putString("previewModel", choice.model)
+            if (choice.effort == null) remove("previewEffort") else putString("previewEffort", choice.effort)
+        }.apply()
+    }
+
+    /** What a preview found goes into the open conversation's draft for the reader to send: words, and the pictures that show them. */
+    fun previewToDraft(text: String, pictures: List<ByteArray>): Job {
         val key = _state.value.selected?.key
         return action(lock = null, globalBusy = false) {
             requireNotNull(key)
             val existing = (drafts[key] ?: dao.draft(key))?.text.orEmpty()
             editDraft(listOf(existing.trimEnd(), text.trim()).filter(String::isNotBlank).joinToString(BLANK_LINE).take(120_000))
-            if (picture != null && picture.size <= 8 * 1024 * 1024) {
-                val id = UUID.randomUUID().toString()
-                File(files, id).writeBytes(picture)
-                val jpeg = picture.size >= 3 && picture[0] == 0xff.toByte() && picture[1] == 0xd8.toByte()
-                saveDraft(attachments = (parseAttachments(drafts[key]?.attachments ?: "[]") + LocalAttachment(id, if (jpeg) "预览批注.jpg" else "预览批注.png",
-                    if (jpeg) "image/jpeg" else "image/png")).takeLast(4), expectedKey = key)
+            val kept = pictures.filter { it.size in 4..(8 * 1024 * 1024) }.take(PreviewReport.MAX_SHOTS)
+            if (kept.isNotEmpty()) {
+                val added = kept.mapIndexed { index, picture ->
+                    val id = UUID.randomUUID().toString()
+                    File(files, id).writeBytes(picture)
+                    val jpeg = picture[0] == 0xff.toByte() && picture[1] == 0xd8.toByte()
+                    val name = "预览批注" + (if (kept.size > 1) " ${index + 1}" else "") + if (jpeg) ".jpg" else ".png"
+                    LocalAttachment(id, name, if (jpeg) "image/jpeg" else "image/png")
+                }
+                saveDraft(attachments = (parseAttachments(drafts[key]?.attachments ?: "[]") + added).takeLast(4), expectedKey = key)
             }
         }
     }
@@ -5192,13 +5222,13 @@ class PocketRepository(
      * the ordinary send, so it is recorded, retried and shown like any other message. When it cannot be sent as it
      * is (Codex is at work, the draft already holds something), it stays in the draft for the reader.
      */
-    fun previewSend(text: String, picture: ByteArray?): Job = scope.launch {
+    fun previewSend(text: String, pictures: List<ByteArray>): Job = scope.launch {
         val s = _state.value
         val chat = s.selected ?: return@launch
         val asking = s.approvals.count { it.runtimeId == chat.runtimeId && it.threadId == chat.key.nativeId && !ConversationPresentation.hookType(it.method) }
         val blocked = PreviewWorks.blocked(s.online, PreviewWorks.of(s.timeline, s.sendBusy, asking),
             s.draft?.takeIf { it.chatKey == chat.key }?.text.orEmpty(), s.attachments.size, s.uncertainSend)
-        previewToDraft(text, picture).join()
+        previewToDraft(text, pictures).join()
         if (blocked == null && _state.value.selected?.key == chat.key) send().join()
     }
 
@@ -5208,7 +5238,7 @@ class PocketRepository(
      * Has a Codex of its own, read-only and knowing nothing of this conversation, look a previewed page over. The
      * picture goes up through the ordinary attachment upload. Throws the computer's refusal.
      */
-    suspend fun previewEvaluate(page: String, picture: ByteArray?): PreviewEvaluation {
+    suspend fun previewEvaluate(page: String, picture: ByteArray?, choice: PreviewModelChoice = PreviewModelChoice()): PreviewEvaluation {
         val s = _state.value
         val transport = client ?: throw WireException("offline", "Offline")
         if (!previewEvaluable(s)) throw WireException(if (s.online) "unsupported" else "offline", "Page evaluation unavailable")
@@ -5226,8 +5256,11 @@ class PocketRepository(
                 PreviewReview.goal(s.timeline).takeIf(String::isNotBlank)?.let { put("goal", it) }
                 image?.let { put("images", JsonArray(listOf(JsonPrimitive(it)))) }
                 runtime?.let { put("runtimeId", it) }
+                choice.model?.takeIf(String::isNotBlank)?.let { put("model", it) }
+                // An older computer refuses a field it does not know: the effort goes only where it is understood.
+                choice.effort?.takeIf { it in PreviewReview.EFFORTS && PreviewReview.OPTIONS in s.capabilities }?.let { put("effort", it) }
             }, timeoutMillis = 180_000).asObject()
-            PreviewReview.parse(reply)
+            PreviewReview.parse(reply).let { result -> if (result.model.isBlank() && choice.model != null) result.copy(model = choice.model) else result }
         }
     }
 

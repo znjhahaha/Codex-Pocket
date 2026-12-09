@@ -38,16 +38,21 @@ class PreviewScreenUiTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var session: PreviewSession? = null
-    private val drafts = mutableListOf<Pair<String, ByteArray?>>()
-    private val sent = mutableListOf<Pair<String, ByteArray?>>()
+    private val drafts = mutableListOf<Pair<String, List<ByteArray>>>()
+    private val sent = mutableListOf<Pair<String, List<ByteArray>>>()
+    private val choices = mutableListOf<PreviewModelChoice>()
     private val answers = mutableListOf<Pair<PendingApproval, JsonObject>>()
     private var closed = 0
     /** What the conversation offers the preview. A test changes it the way the conversation would while the page is open. */
-    private var link by mutableStateOf(PreviewLink(onDraft = { text, picture -> drafts += text to picture }))
+    private var link by mutableStateOf(PreviewLink(onDraft = { text, pictures -> drafts += text to pictures }))
     private fun conversation(blocked: String? = null, work: PreviewWork = PreviewWork(), approvals: List<PendingApproval> = emptyList(),
-        evaluate: (suspend (String, ByteArray?) -> PreviewEvaluation)? = null) = PreviewLink(
-        onDraft = { text, picture -> drafts += text to picture }, onSend = { text, picture -> sent += text to picture }, blocked = blocked, work = work,
-        approvals = approvals, answerable = true, onRespond = { approval, answer -> answers += approval to answer }, evaluate = evaluate)
+        models: List<NativeModel> = emptyList(), choice: PreviewModelChoice = PreviewModelChoice(), efforts: Boolean = false,
+        evaluate: (suspend (String, ByteArray?, PreviewModelChoice) -> PreviewEvaluation)? = null): PreviewLink = PreviewLink(
+        onDraft = { text, pictures -> drafts += text to pictures }, onSend = { text, pictures -> sent += text to pictures }, blocked = blocked, work = work,
+        approvals = approvals, answerable = true, onRespond = { approval, answer -> answers += approval to answer }, evaluate = evaluate,
+        models = models, choice = choice, efforts = efforts,
+        // The conversation keeps the choice and hands it back, as the repository does.
+        onChoice = { chosen -> choices += chosen; link = conversation(blocked, work, approvals, models, chosen, efforts, evaluate) })
     @After fun stop() { scope.cancel() }
 
     private fun proxy(port: Int) = PreviewProxy(port, { method, _, _ ->
@@ -81,8 +86,11 @@ class PreviewScreenUiTest {
         compose.waitUntil(10_000) { exists("preview-page") }
         compose.onNodeWithText("商店").assertIsDisplayed()
         compose.onNodeWithText("localhost:5173/cart").assertIsDisplayed()
-        compose.onNodeWithTag("preview-annotate").assertIsDisplayed()
-        compose.onNodeWithText("点一下元素，告诉 Codex 改哪里").assertIsDisplayed()
+        // Under the page: how a finger is taken. Nothing lies over the page until something is pointed at.
+        compose.onNodeWithTag("preview-mode").assertIsDisplayed()
+        for (mode in listOf("浏览", "点选", "框选")) compose.onNodeWithText(mode).assertIsDisplayed()
+        assertEquals(PreviewMode.Browse, session!!.mode)
+        assertFalse(exists("preview-tray")); assertFalse(exists("preview-hint")); assertFalse(exists("preview-evaluate"))
         assertFalse(exists("preview-to-draft"))
         capture("page")
         compose.onNodeWithTag("preview-close").performClick()
@@ -123,11 +131,27 @@ class PreviewScreenUiTest {
     @Test fun pointingAtElementsNumbersThemAndPutsThemInTheDraftWithWhatWasSaid() {
         show()
         compose.waitUntil(10_000) { exists("preview-page") }
-        compose.onNodeWithTag("preview-annotate").performClick()
+        val pageBefore = compose.onNodeWithTag("preview-page").fetchSemanticsNode().boundsInRoot
+        compose.onNodeWithText("点选").performClick()
+        assertEquals(PreviewMode.Tap, session!!.mode)
         compose.onNodeWithText("点页面上要改的地方").assertIsDisplayed()
         compose.runOnUiThread { session!!.picked(button); session!!.picked("""{"selector":"#title","tag":"H1","text":"购物车","x":16,"y":80,"width":200,"height":32}""") }
-        compose.waitUntil(5_000) { exists("preview-note-2") }
+        compose.waitUntil(5_000) { exists("preview-tray") }
         compose.onNodeWithText("已标 2 处").assertIsDisplayed()
+        // More are usually pointed at before anything is written: the list stays shut, one line over the page's foot.
+        assertFalse(exists("preview-note-1")); assertFalse(exists("preview-hint"))
+        capture("pins-shut")
+        compose.onNodeWithTag("preview-tray-toggle").performClick()
+        compose.waitUntil(5_000) { exists("preview-note-2") }
+        // The list lies over the page: the page is as large as it was, whatever is open.
+        assertEquals(pageBefore, compose.onNodeWithTag("preview-page").fetchSemanticsNode().boundsInRoot)
+        // The mark just made is the one being talked about; a mark tapped again on the page becomes it, and one tapped in the list.
+        assertEquals(2, session!!.selected)
+        compose.runOnUiThread { session!!.marked("select", 1) }
+        compose.waitForIdle()
+        assertEquals(1, session!!.selected); assertEquals(2, session!!.pins.size)
+        compose.onNodeWithContentDescription("第 2 处").performClick()
+        assertEquals(2, session!!.selected)
         compose.onNodeWithTag("preview-note-1").performTextInput("按钮太靠下")
         capture("pins")
         // One taken back keeps the other's number: it matches the mark that is still on the page.
@@ -137,12 +161,12 @@ class PreviewScreenUiTest {
         assertFalse(exists("preview-note-2"))
         compose.onNodeWithTag("preview-to-draft").performClick()
         compose.waitForIdle()
-        val (text, picture) = drafts.single()
+        val (text, pictures) = drafts.single()
         assertTrue(text, text.startsWith("我在预览 localhost:5173/cart"))
         assertTrue(text, "① 按钮太靠下\n   元素：`main > button.checkout`，文字“去结算”\n   源码：CheckoutButton · src/Cart.tsx:42" in text)
         assertTrue(text, "③ （看这里）\n   元素：`footer`" in text)
         assertFalse(text, "②" in text)
-        assertNull("No WebView here, so no picture; the words say so", picture)
+        assertTrue("No WebView here, so no picture; the words say so", pictures.isEmpty())
         assertTrue(text, "编号和附图" !in text)
         assertEquals(1, closed)
     }
@@ -187,8 +211,10 @@ class PreviewScreenUiTest {
         link = conversation()
         show()
         compose.waitUntil(10_000) { exists("preview-page") }
-        compose.onNodeWithTag("preview-annotate").performClick()
+        compose.onNodeWithText("点选").performClick()
         compose.runOnUiThread { session!!.picked(button) }
+        compose.waitUntil(5_000) { exists("preview-tray-toggle") }
+        compose.onNodeWithTag("preview-tray-toggle").performClick()
         compose.waitUntil(5_000) { exists("preview-send") }
         compose.onNodeWithTag("preview-note-1").performTextInput("往上挪")
         compose.onNodeWithTag("preview-to-draft").assertIsDisplayed()
@@ -208,6 +234,8 @@ class PreviewScreenUiTest {
         show()
         compose.waitUntil(10_000) { exists("preview-page") }
         compose.runOnUiThread { session!!.picked(button) }
+        compose.waitUntil(5_000) { exists("preview-tray-toggle") }
+        compose.onNodeWithTag("preview-tray-toggle").performClick()
         compose.waitUntil(5_000) { exists("preview-to-draft") }
         assertFalse(exists("preview-send"))
         compose.onNodeWithText("Codex 正在工作，先放进草稿。").assertIsDisplayed()
@@ -260,13 +288,17 @@ class PreviewScreenUiTest {
     @Test fun codexLooksThePageOverAndOnlyWhatIsTickedGoesToTheConversation() {
         val asked = mutableListOf<String>()
         val gate = kotlinx.coroutines.CompletableDeferred<PreviewEvaluation>()
-        link = conversation(evaluate = { page, _ -> asked += page; gate.await() })
+        link = conversation(evaluate = { page, _, _ -> asked += page; gate.await() })
         show()
         compose.waitUntil(10_000) { exists("preview-page") }
-        // With a second way of looking at the page offered, the row is its two buttons.
-        compose.onNodeWithText("让 Codex 看看").assertIsDisplayed()
         compose.runOnUiThread { session!!.report(PreviewLog.Kind.Request, "GET /api/cart → 500") }
         compose.onNodeWithTag("preview-evaluate").performClick()
+        // Asked for, it first says what it is and which model will look; nothing is sent to the computer yet.
+        compose.waitUntil(5_000) { exists("preview-review-ready") }
+        compose.onNodeWithTag("preview-model").assertIsDisplayed()
+        assertTrue(asked.isEmpty())
+        capture("review-ready")
+        compose.onNodeWithTag("preview-review-start").performClick()
         compose.waitUntil(5_000) { exists("preview-reviewing") }
         compose.onNodeWithText("Codex 正在看这个页面").assertIsDisplayed()
         assertTrue(asked.single(), asked.single().startsWith("地址：localhost:5173/cart\n") && "- [请求] GET /api/cart → 500" in asked.single())
@@ -307,13 +339,15 @@ class PreviewScreenUiTest {
     @Test fun aLookThatFailsSaysSoAndCanBeAskedForAgainOrGivenUp() {
         var attempts = 0
         val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
-        link = conversation(evaluate = { _, _ ->
+        link = conversation(evaluate = { _, _, _ ->
             attempts++
             when (attempts) { 1 -> throw WireException("operation_in_progress", "busy"); 2 -> { gate.await(); error("unreachable") }; else -> PreviewEvaluation("没有问题。", emptyList()) }
         })
         show()
         compose.waitUntil(10_000) { exists("preview-page") }
         compose.onNodeWithTag("preview-evaluate").performClick()
+        compose.waitUntil(5_000) { exists("preview-review-start") }
+        compose.onNodeWithTag("preview-review-start").performClick()
         compose.waitUntil(5_000) { exists("preview-review-failure") }
         compose.onNodeWithText("电脑正在处理别的请求，稍后再试。").assertIsDisplayed()
         compose.onNodeWithText("再试一次").performClick()
@@ -322,11 +356,74 @@ class PreviewScreenUiTest {
         compose.onNodeWithTag("preview-review-cancel").performClick()
         compose.waitUntil(5_000) { !exists("preview-reviewing") }
         assertNull(session!!.review); assertNull(session!!.reviewFailure)
-        compose.onNodeWithText("让 Codex 看看").performClick()
+        compose.waitUntil(5_000) { exists("preview-review-start") }
+        compose.onNodeWithTag("preview-review-start").performClick()
         compose.waitUntil(5_000) { exists("preview-review-summary") }
         compose.onNodeWithText("没有别的要改的地方了").assertIsDisplayed()
         assertFalse(exists("preview-review-send"))
         assertEquals(3, attempts)
+    }
+
+    @Test fun theModelThatLooksIsNamedChosenAndSaidAgainWithWhatItFound() {
+        val asked = mutableListOf<PreviewModelChoice>()
+        val models = listOf(NativeModel("a", "gpt-6.2-sol", "GPT-6.2 Sol", "均衡", listOf("low", "medium", "high"), "medium", images = true, isDefault = true),
+            NativeModel("b", "gpt-6-luna", "GPT-6 Luna", "更快", listOf("low", "medium"), "low", images = true, isDefault = false))
+        link = conversation(models = models, efforts = true, evaluate = { _, _, choice -> asked += choice
+            PreviewEvaluation("没有问题。", emptyList(), model = choice.model ?: "gpt-6.2-sol", effort = choice.effort ?: "high") })
+        show()
+        compose.waitUntil(10_000) { exists("preview-page") }
+        compose.onNodeWithTag("preview-evaluate").performClick()
+        compose.waitUntil(5_000) { exists("preview-model") }
+        // Until the reader chooses, it is the computer's own Codex setting, and the screen says so.
+        compose.onNodeWithText("电脑上的默认模型").assertIsDisplayed()
+        compose.onNodeWithTag("preview-model").performClick()
+        compose.waitUntil(5_000) { exists("preview-models") }
+        capture("models")
+        compose.onNodeWithTag("preview-model-gpt-6-luna").performClick()
+        compose.waitForIdle()
+        assertEquals(PreviewModelChoice("gpt-6-luna", null), choices.last())
+        // Only the efforts the chosen model has are offered.
+        compose.onNodeWithText("高").assertDoesNotExist()
+        compose.onNodeWithText("低").performClick()
+        compose.waitForIdle()
+        assertEquals(PreviewModelChoice("gpt-6-luna", "low"), choices.last())
+        compose.onNodeWithContentDescription("关闭").performClick()
+        compose.waitUntil(5_000) { !exists("preview-models") }
+        compose.onNodeWithText("GPT-6 Luna · 低").assertIsDisplayed()
+        compose.onNodeWithTag("preview-review-start").performClick()
+        compose.waitUntil(5_000) { exists("preview-review-model") }
+        assertEquals(listOf(PreviewModelChoice("gpt-6-luna", "low")), asked)
+        compose.onNodeWithText("由 GPT-6 Luna · 低 检查").assertIsDisplayed()
+        capture("review-model")
+    }
+
+    @Test fun aBoxRoundSeveralThingsIsOneMarkAndTheDozenthIsTheLast() {
+        link = conversation()
+        show()
+        compose.waitUntil(10_000) { exists("preview-page") }
+        compose.onNodeWithText("框选").performClick()
+        assertEquals(PreviewMode.Box, session!!.mode)
+        compose.onNodeWithText("拖一个框，圈住要改的地方").assertIsDisplayed()
+        capture("box-hint")
+        compose.runOnUiThread { session!!.picked("""{"number":1,"selector":"#grid","tag":"DIV","text":"Alpha / Beta","x":12,"y":246,"width":188,"height":60,
+            "region":true,"count":2,"parts":["#c1","#c2"]}""") }
+        compose.waitUntil(5_000) { exists("preview-tray-toggle") }
+        compose.onNodeWithTag("preview-tray-toggle").performClick()
+        compose.waitUntil(5_000) { exists("preview-note-1") }
+        compose.onNodeWithText("框选 2 个元素 · Alpha / Beta").assertIsDisplayed()
+        capture("region")
+        compose.onNodeWithTag("preview-send").performClick()
+        compose.waitUntil(5_000) { sent.isNotEmpty() }
+        assertTrue(sent.single().first, "区域：`#grid`" in sent.single().first && "框选了其中 2 个元素：`#c1`、`#c2`" in sent.single().first)
+        // The page says when it can hold no more marks, and the screen says it for a moment.
+        // It passes by itself: the clock is stepped by hand so that the moment can be looked at.
+        compose.mainClock.autoAdvance = false
+        compose.runOnUiThread { session!!.marked("full", 0) }
+        repeat(30) { compose.mainClock.advanceTimeBy(16); compose.waitForIdle() }
+        compose.onNodeWithText("最多标 12 处").assertIsDisplayed()
+        capture("full")
+        repeat(170) { compose.mainClock.advanceTimeBy(16); compose.waitForIdle() }
+        assertFalse(exists("preview-hint"))
     }
 
     @Test fun aPortIsAskedForByHandAndOnlyARealPortOpens() {

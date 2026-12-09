@@ -2445,6 +2445,7 @@ impl Broker {
                 "assistant/project/read",
                 stash_ai::CAPABILITY,
                 preview_evaluate::CAPABILITY,
+                preview_evaluate::OPTIONS,
                 "push/status",
                 "push.apns.v1",
                 "push/register",
@@ -3291,8 +3292,8 @@ impl Broker {
                     {
                         continue;
                     }
-                    let mut projected = if crate::media::live_user_pictures(&value) {
-                        // The pictures of a message just sent are read from disk: off the event loop,
+                    let mut projected = if crate::media::live_pictures(&value) {
+                        // The pictures of a message just sent, or one Codex has just looked at, are read from disk: off the event loop,
                         // under the roots this conversation's pages are read with.
                         let thread = value["params"]["threadId"].as_str().unwrap_or("").to_owned();
                         let known = self.media_histories.lock().ok().and_then(|cache| {

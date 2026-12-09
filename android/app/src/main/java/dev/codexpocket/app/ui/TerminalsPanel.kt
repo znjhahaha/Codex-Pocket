@@ -116,7 +116,7 @@ private fun TerminalCard(terminal: RunningTerminal, command: String, tail: Strin
     var confirming by remember(terminal.processId) { mutableStateOf(false) }
     // The offer to confirm is withdrawn by itself: a second tap long afterwards should not stop anything.
     LaunchedEffect(confirming) { if (confirming) { pocketPause(4_000); confirming = false } }
-    val ports = remember(tail, command) { ConversationTerminals.ports(tail + "\n" + command).takeLast(2) }
+    val ports = remember(tail, command) { ConversationTerminals.served(command, tail).take(2) }
     PCard(Modifier.testTag("terminal-${terminal.processId}"), color = c.surface, padding = PaddingValues(14.dp), spacing = 10.dp,
         border = androidx.compose.foundation.BorderStroke(1.dp, c.line.copy(alpha = .55f))) {
         Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(10.dp)) {

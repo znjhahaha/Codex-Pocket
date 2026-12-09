@@ -184,9 +184,32 @@ internal fun ChatScreen(s: PocketState, repo: PocketRepository, onModels: () -> 
         var previewPort by rememberSaveable { mutableStateOf<Int?>(null) }
         var previewPath by rememberSaveable { mutableStateOf<String?>(null) }
         var previewAsk by remember { mutableStateOf(false) }
+        // The page last looked at from this conversation: a swipe goes back to it when no terminal names one.
+        var previewLast by rememberSaveable(chat.key.encoded) { mutableStateOf<Int?>(null) }
+        val previewPull = rememberPreviewPull()
+        val previewModel by repo.previewModel.collectAsState()
         val canPreview = s.online && "preview.v1" in s.capabilities && locationKind != ExecutionTargetKind.ThisPhone
         val runningTerminals = remember(s.terminals, s.timeline, chat.key) { ConversationTerminals.shown(s.terminals, s.timeline, chat.key, s.terminals.readAt) }
         DisposableEffect(terminalsPanel) { repo.watchTerminals(terminalsPanel); onDispose { repo.watchTerminals(false) } }
+        // A page one of the running terminals is serving: the capsule above the composer, and a swipe to the left, open it.
+        val served = remember(runningTerminals, s.timeline) { runningTerminals.asReversed().firstNotNullOfOrNull { terminal ->
+            ConversationTerminals.served(ConversationTerminals.display(s.timeline, terminal), ConversationTerminals.tail(s.timeline, terminal)).firstOrNull() } }
+        LaunchedEffect(previewPort) { previewPort?.let { previewLast = it } }
+        // A server Codex started detached is no terminal of its own: its address in what Codex last said is all there is.
+        // Read when a row arrives or a turn ends, never on every streamed character.
+        val mentioned = remember(chat.key, s.timeline.items.size, s.timeline.activeTurn) { PreviewOffers.mentioned(s.timeline) }
+        // The turn that last ended, while this was open, having changed files: the page is worth another look.
+        val activeTurn = s.timeline.activeTurn
+        var watchedTurn by remember(chat.key.encoded) { mutableStateOf(activeTurn) }
+        var changedTurn by remember(chat.key.encoded) { mutableStateOf<String?>(null) }
+        LaunchedEffect(chat.key.encoded, activeTurn) {
+            val over = watchedTurn; watchedTurn = activeTurn
+            if (over != null && activeTurn == null && PreviewOffers.changed(s.timeline, over)) changedTurn = over
+        }
+        // The edge says there is a page once the computer has answered for it, and only while nothing lies over the transcript.
+        val pullPort = rememberPreviewOffer(previewPull, chat.key.encoded, canPreview, served, mentioned, previewLast, changedTurn,
+            busy = transcriptContact, away = previewPort != null || previewAsk || terminalsPanel || attachmentSheet || permissionPanel,
+            serves = { repo.previewServes(it) })?.port
         var permissionAnchor by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
         var trigger by remember { mutableStateOf<ComposerTrigger?>(null) }
         LaunchedEffect(trigger?.kind, trigger?.query, s.online, chat.runtimeId) {
@@ -321,6 +344,7 @@ internal fun ChatScreen(s: PocketState, repo: PocketRepository, onModels: () -> 
                     LocalPreviewOpen provides (if (canPreview) ({ port: Int, path: String -> previewPath = path; previewPort = port }) else null)) {
                 // Only transcript is captured: the glass composer is a sibling, never its own source.
                 LazyColumn(state = list, modifier = Modifier.fillMaxSize().padding(start = gutter, top = statusInset).testTag("chat-transcript")
+                    .previewPull(previewPull, pullPort != null && previewPort == null) { pullPort?.let { previewPath = null; previewPort = it } }
                     .transcriptUserGesture(list, transcriptGesture, pauseFollowing, { transcriptContact = it; if (it) jumpJob?.cancel() })
                     .layerBackdrop(transcriptBackdrop), contentPadding = PaddingValues(start = transcriptInset, end = transcriptInset, top = topInset - statusInset + 12.dp, bottom = bottomInset + 20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     item(key = "history-control") {
@@ -386,6 +410,9 @@ internal fun ChatScreen(s: PocketState, repo: PocketRepository, onModels: () -> 
                     Modifier.align(Alignment.CenterStart).width(gutter).padding(top = topInset + 8.dp, bottom = bottomInset + 8.dp),
                     backdrop = transcriptBackdrop, onSeek = { transcriptGesture.cancelResume(); pauseFollowing() }, state = minimapState,
                     scope = chat.key.encoded, navigationEpoch = s.historyLoading to s.nextTurns?.toString(), onExpandProcess = repo::expandProcess)
+                PreviewPullTab(previewPull, pullPort, maxHeight, topInset + 12.dp, bottomInset + 12.dp, enabled = previewPort == null) {
+                    pullPort?.let { previewPath = null; previewPort = it }
+                }
             CompositionLocalProvider(LocalPocketBackdrop provides transcriptBackdrop, LocalPSendFlight provides flight) {
             Column(Modifier.align(Alignment.TopCenter).fillMaxWidth().onSizeChanged { headerHeight = it.height }) {
                 CompositionLocalProvider(LocalPocketClearGlass provides true) {
@@ -446,8 +473,6 @@ internal fun ChatScreen(s: PocketState, repo: PocketRepository, onModels: () -> 
                 horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 // What the conversation left running on the computer: one capsule, and the panel behind it.
                 // A page one of them is serving is one tap away.
-                val served = remember(runningTerminals, s.timeline) { runningTerminals.asReversed().firstNotNullOfOrNull { terminal ->
-                    ConversationTerminals.ports(ConversationTerminals.tail(s.timeline, terminal)).lastOrNull() } }
                 PreviewCapsuleSlot(served.takeIf { canPreview }) { previewPath = null; previewPort = it }
                 TerminalsCapsuleSlot(runningTerminals.size) { terminalsPanel = true }
             }
@@ -506,19 +531,21 @@ internal fun ChatScreen(s: PocketState, repo: PocketRepository, onModels: () -> 
         }
         if (terminalsPanel) TerminalsSheet(s, onStop = { repo.stopTerminal(it) }, onDismiss = { terminalsPanel = false },
             onPreview = if (canPreview) ({ port -> terminalsPanel = false; previewPath = null; previewPort = port }) else null)
-        if (previewAsk) PreviewPortDialog(remember(s.timeline) { s.timeline.items.values.filter { it.type == "commandExecution" }.toList().takeLast(24)
-            .flatMap { ConversationTerminals.ports(NativeActivityPresentation.commandOutput(it).takeLast(4_000)) }.asReversed().distinct().take(4) },
+        if (previewAsk) PreviewPortDialog(remember(s.timeline, served) { (listOfNotNull(served) + s.timeline.items.values.filter { it.type == "commandExecution" }.toList().takeLast(24)
+            .flatMap { ConversationTerminals.ports(NativeActivityPresentation.commandOutput(it).takeLast(4_000)) }.asReversed()).distinct().take(4) },
             onOpen = { previewAsk = false; previewPath = null; previewPort = it }, onDismiss = { previewAsk = false })
         // What the conversation is doing is worked out only while a preview is open over it.
         val previewWork = if (previewPort == null) PreviewWork() else remember(s.timeline, s.sendBusy, pending.size) { PreviewWorks.of(s.timeline, s.sendBusy, pending.size) }
         PreviewHost(previewPort, open = { repo.openPreview(it) }, onClose = { previewPort = null }, path = previewPath, link = PreviewLink(
-            onDraft = { text, picture -> repo.previewToDraft(text, picture) },
-            onSend = { text, picture -> repo.previewSend(text, picture) },
+            onDraft = { text, pictures -> repo.previewToDraft(text, pictures) },
+            onSend = { text, pictures -> repo.previewSend(text, pictures) },
             blocked = PreviewWorks.blocked(s.online, previewWork, s.draft?.text.orEmpty(), s.attachments.size, s.uncertainSend),
             work = previewWork, approvals = pending,
             answerable = s.online && s.approvalsFresh && !s.busy && s.runtimes.any { it.id == chat.runtimeId && it.online },
             onRespond = { approval, response -> repo.respond(approval, response) },
-            evaluate = if (repo.previewEvaluable(s)) ({ page, picture -> repo.previewEvaluate(page, picture) }) else null))
+            evaluate = if (repo.previewEvaluable(s)) ({ page, picture, choice -> repo.previewEvaluate(page, picture, choice) }) else null,
+            models = remember(s.models) { PreviewReview.models(s.models) }, choice = remember(previewModel, s.models) { PreviewReview.choice(previewModel, s.models) },
+            efforts = PreviewReview.OPTIONS in s.capabilities, onChoice = repo::choosePreviewModel))
         if (permissionPanel) PermissionPanel(s.permissions, s.online, s.timeline.activeTurn != null,
             onDismiss = { permissionPanel = false }, onRefresh = { repo.refreshPermissions() }, onSelect = { repo.choosePermission(it) }, anchor = permissionAnchor)
         if (attachmentSheet) AttachmentActionSheet(s.currentModel?.images == true, onDismiss = { attachmentSheet = false }, onCamera = {

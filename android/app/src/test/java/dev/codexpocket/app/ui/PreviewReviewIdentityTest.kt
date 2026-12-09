@@ -45,8 +45,8 @@ class PreviewReviewIdentityTest {
         val sent = mutableListOf<Pair<String, ByteArray?>>()
         val link = PreviewLink(
             onDraft = { _, _ -> error("Expected direct send") },
-            onSend = { text, picture -> sent += text to picture },
-            evaluate = { page, picture -> entered.complete(page to picture); gate.await() },
+            onSend = { text, pictures -> sent += text to pictures.singleOrNull() },
+            evaluate = { page, picture, _ -> entered.complete(page to picture); gate.await() },
         )
         compose.activity.runOnUiThread { compose.activity.setContent {
             PocketTheme("light") {
@@ -83,6 +83,8 @@ class PreviewReviewIdentityTest {
         }
 
         compose.onNodeWithTag("preview-evaluate").performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag("preview-review-start").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("preview-review-start").performClick()
         compose.waitUntil(5_000) { entered.isCompleted }
         val (asked, reviewedPicture) = runBlocking { entered.await() }
         assertTrue(asked, asked.startsWith("地址：localhost:5173/cart\n"))

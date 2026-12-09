@@ -133,6 +133,24 @@ class ConversationTerminalsTest {
         assertTrue(ConversationTerminals.ports("listening on port 3000").isEmpty())
     }
 
+    @Test fun aServerThatPrintsNoAddressIsKnownByItsCommandLineAndByWhatItSaysItListensOn() {
+        val requests = "127.0.0.1 - - [09/Dec/2026 17:13:57] \"GET /assets/media/tour.mp4 HTTP/1.1\" 200 -"
+        assertEquals(listOf(4173), ConversationTerminals.served("python -m http.server 4173 --bind 127.0.0.1", requests))
+        assertEquals(listOf(4173), ConversationTerminals.served("python -m http.server --bind 127.0.0.1 4173", ""))
+        assertEquals(listOf(8000), ConversationTerminals.served("python3 -m http.server", ""))
+        assertEquals(listOf(8000), ConversationTerminals.served("python -m http.server", "Serving HTTP on :: port 8000 (http://[::]:8000/) ..."))
+        assertEquals(listOf(3000), ConversationTerminals.served("node server.js", "Example app listening on port 3000"))
+        assertEquals(listOf(5174), ConversationTerminals.served("npx vite --port 5174", ""))
+        assertEquals(listOf(8080), ConversationTerminals.served("PORT=8080 npm start", ""))
+        assertEquals(listOf(4321), ConversationTerminals.served("npx serve -l 4321 dist", ""))
+        // What it printed comes before what it was asked for, the latest address first.
+        assertEquals(listOf(5174, 5173), ConversationTerminals.served("npm run dev -- --port 5173", "Port 5173 is in use\n  Local: http://localhost:5174/"))
+        assertEquals(listOf(3001, 3000), ConversationTerminals.served("next dev", "- Local: http://localhost:3000\n- Local: http://localhost:3001"))
+        // A number that is not a port a server listens on is not offered.
+        for (command in listOf("mkdir -p 2026", "ssh -p 22 host", "git log -p 10000 --", "head -l 20 file", "npm test", "curl --port-range 8000"))
+            assertEquals(command, emptyList<Int>(), ConversationTerminals.served(command, ""))
+    }
+
     @Test fun previewPortsNeverComeFromPartOfAHostAnotherUrlsPathOrAnIncompleteNumber() {
         val notLocal = listOf(
             "http://notlocalhost:3000/", "https://localhost:100000/", "http://dev.localhost:4000/",

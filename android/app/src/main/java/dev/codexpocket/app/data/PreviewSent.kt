@@ -37,7 +37,7 @@ data class PreviewSent(
     }
 
     companion object {
-        private val pins = Regex("""我在预览 (localhost:(\d{1,5})\S*?)（((?:手机|桌面)视口 \d+×\d+)）上标了 \d+ 处(?:，编号和附图里的红框一致)?：""")
+        private val pins = Regex("""我在预览 (localhost:(\d{1,5})\S*?)（((?:手机|桌面)视口 \d+×\d+)）上标了 \d+ 处(?:，编号和(?: \d+ 张)?附图里的红框一致(?:（[^（）\n]{1,200}）)?)?：""")
         private val review = Regex("""我让 Codex 单独检查了预览 (localhost:(\d{1,5})\S*?)（((?:手机|桌面)视口 \d+×\d+)），我认同下面 \d+ 条，请照着改(?:；附图是检查时的页面)?：""")
         private val problems = Regex("""预览 (localhost:(\d{1,5})\S*?) 时页面报告了这些问题：""")
         private val pin = Regex("""^([①②③④⑤⑥⑦⑧⑨⑩⑪⑫]|\(\d{1,2}\)) (.*)$""")

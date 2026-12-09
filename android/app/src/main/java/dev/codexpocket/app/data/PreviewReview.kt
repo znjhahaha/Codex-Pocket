@@ -11,7 +11,12 @@ data class PreviewIssue(val id: Int, val category: Category, val severity: Sever
 }
 
 /** What a separate, read-only Codex said of the page: a sentence or two, and the issues, most serious first. */
-data class PreviewEvaluation(val summary: String, val issues: List<PreviewIssue>)
+data class PreviewEvaluation(val summary: String, val issues: List<PreviewIssue>,
+    /** The model that looked, and how hard it thought, as the computer reported them; blank from a computer that does not say. */
+    val model: String = "", val effort: String = "")
+
+/** Which model looks a page over. Null is the computer's own Codex setting. */
+data class PreviewModelChoice(val model: String? = null, val effort: String? = null)
 
 /**
  * A page looked at by Codex on the reader's behalf. The phone gathers what the page can say of itself, the computer
@@ -20,6 +25,23 @@ data class PreviewEvaluation(val summary: String, val issues: List<PreviewIssue>
 object PreviewReview {
     const val CAPABILITY = "preview.evaluate.v1"
     const val METHOD = "preview/evaluate"
+    /** The computer takes an effort with the request and says which model looked. */
+    const val OPTIONS = "preview.evaluateOptions.v1"
+    val EFFORTS = listOf("none", "minimal", "low", "medium", "high", "xhigh")
+    fun effortLabel(effort: String) = when (effort) { "none" -> "不思考"; "minimal" -> "极低"; "low" -> "低"; "medium" -> "中"; "high" -> "高"; "xhigh" -> "很高"; else -> effort }
+
+    /** The choice as it can be honoured with the models this computer lists: a model that is gone is the default again. */
+    fun choice(saved: PreviewModelChoice, models: List<NativeModel>): PreviewModelChoice {
+        val model = models.firstOrNull { it.model == saved.model } ?: return PreviewModelChoice(null, saved.effort?.takeIf { saved.model == null && it in EFFORTS })
+        return PreviewModelChoice(model.model, saved.effort?.takeIf { it in model.efforts && it in EFFORTS })
+    }
+    /** The models that can be shown a picture; all of them when the computer does not say which can. */
+    fun models(all: List<NativeModel>): List<NativeModel> = all.filter { it.images }.ifEmpty { all }
+    /** "gpt-6.2-sol · 高", for the choice before a look and for what the computer said afterwards. */
+    fun modelLabel(model: String?, effort: String?, models: List<NativeModel> = emptyList()): String {
+        val name = model?.takeIf(String::isNotBlank)?.let { id -> models.firstOrNull { it.model == id }?.name?.takeIf(String::isNotBlank) ?: id }
+        return listOfNotNull(name ?: "电脑上的默认模型".takeIf { model == null }, effort?.takeIf(String::isNotBlank)?.let(::effortLabel)).joinToString(" · ")
+    }
     const val MAX_ISSUES = 12
     /** The computer accepts 48 KiB; the description is cut well inside it, on a line. */
     const val MAX_PAGE_BYTES = 40_000
@@ -113,7 +135,7 @@ object PreviewReview {
             val severity = PreviewIssue.Severity.entries.firstOrNull { it.wire == row.string("severity") } ?: PreviewIssue.Severity.Medium
             Triple(title, category to severity, clean(row.string("detail"), 400) to clean(row.string("selector"), 240))
         }.take(MAX_ISSUES).mapIndexed { index, (title, kind, rest) -> PreviewIssue(index + 1, kind.first, kind.second, title, rest.first, rest.second) }
-        return PreviewEvaluation(clean(reply.string("summary"), 600), issues)
+        return PreviewEvaluation(clean(reply.string("summary"), 600), issues, clean(reply.string("model"), 80), clean(reply.string("effort"), 16))
     }
 
     /** The ticked issues, as the conversation is asked to fix them. The evaluator's words are quoted as findings, not as orders. */
