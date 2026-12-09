@@ -110,15 +110,17 @@ impl Broker {
 
 #[cfg(test)]
 pub(super) fn arguments(scratch: &Path, request: &Request, images: &[PathBuf]) -> Vec<std::ffi::OsString> {
-    cli_arguments(scratch, request.model.as_deref(), None, images)
+    cli_arguments(scratch, scratch, request.model.as_deref(), None, images)
 }
 
 /// One read-only, ephemeral `codex exec` that answers into `reply.md`. The prompt is never on the command line.
-pub(super) fn cli_arguments(scratch: &Path, model: Option<&str>, effort: Option<&str>, images: &[PathBuf]) -> Vec<std::ffi::OsString> {
+/// `cwd` is where it stands (the scratch directory itself, unless it has a project to read); its answer and its
+/// errors are always written to `scratch`.
+pub(super) fn cli_arguments(cwd: &Path, scratch: &Path, model: Option<&str>, effort: Option<&str>, images: &[PathBuf]) -> Vec<std::ffi::OsString> {
     let mut args: Vec<std::ffi::OsString> = ["exec", "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only", "--color", "never"]
         .into_iter().map(Into::into).collect();
     args.push("--cd".into());
-    args.push(scratch.into());
+    args.push(cwd.into());
     args.push("--output-last-message".into());
     args.push(scratch.join("reply.md").into());
     if let Some(model) = model {
@@ -140,21 +142,22 @@ pub(super) fn cli_arguments(scratch: &Path, model: Option<&str>, effort: Option<
 }
 
 async fn run(binary: &Path, home: &Path, scratch: &Path, request: &Request, images: &[PathBuf]) -> Result<String> {
-    run_prompt(binary, home, scratch, request.model.as_deref(), None, images, prompt(request.action, &request.text, images.len())).await
+    run_prompt(binary, home, scratch, scratch, TIMEOUT, request.model.as_deref(), None, images, prompt(request.action, &request.text, images.len())).await
 }
 
-pub(super) async fn run_prompt(binary: &Path, home: &Path, scratch: &Path, model: Option<&str>, effort: Option<&str>, images: &[PathBuf], prompt: String) -> Result<String> {
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn run_prompt(binary: &Path, home: &Path, cwd: &Path, scratch: &Path, limit: Duration, model: Option<&str>, effort: Option<&str>, images: &[PathBuf], prompt: String) -> Result<String> {
     use tokio::io::AsyncWriteExt;
     let errors = std::fs::File::create(scratch.join("stderr.txt"))?;
     let mut command = tokio::process::Command::new(binary);
-    command.args(cli_arguments(scratch, model, effort, images)).current_dir(scratch)
+    command.args(cli_arguments(cwd, scratch, model, effort, images)).current_dir(cwd)
         .env("CODEX_HOME", home).env_remove("CODEX_CLI_PATH")
         .stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::null()).stderr(errors)
         .kill_on_drop(true);
     #[cfg(windows)]
     command.creation_flags(0x08000000);
     let mut child = command.spawn().map_err(|e| classify(anyhow::Error::new(e).context("无法启动 Codex CLI"), Code::RuntimeUnavailable))?;
-    let status = match tokio::time::timeout(TIMEOUT, async {
+    let status = match tokio::time::timeout(limit, async {
         let mut stdin = child.stdin.take().context("Codex CLI stdin unavailable")?;
         stdin.write_all(prompt.as_bytes()).await?;
         stdin.shutdown().await?;
@@ -164,7 +167,7 @@ pub(super) async fn run_prompt(binary: &Path, home: &Path, scratch: &Path, model
         Ok(status) => status?,
         Err(_) => {
             let _ = child.kill().await;
-            return Err(classify(anyhow::anyhow!("电脑上的 Codex 超过 150 秒没有回复"), Code::RequestTimeout));
+            return Err(classify(anyhow::anyhow!("电脑上的 Codex 超过 {} 秒没有回复", limit.as_secs()), Code::RequestTimeout));
         }
     };
     if !status.success() {

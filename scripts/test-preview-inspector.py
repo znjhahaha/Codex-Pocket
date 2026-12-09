@@ -14,7 +14,7 @@ def check(condition, message):
     if not condition:
         failures.append(message)
 
-PAGE = '''<html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head>
+PAGE = '''<html><head><meta name="viewport" content="width=device-width, initial-scale=1"><style data-vite-dev-id="D:/shop/src/App.css">.card{}</style></head>
   <body style="margin:0;font:16px sans-serif">
   <div id="top" style="padding:12px">
     <button id="one">One</button><button id="two">Two</button><button id="three">Three</button>
@@ -31,7 +31,7 @@ PAGE = '''<html><head><meta name="viewport" content="width=device-width, initial
   <h3 id="cut" style="padding:0 12px"><span class="ch" style="display:inline-block">口</span><span class="ch" style="display:inline-block">袋</span><span class="ch" style="display:inline-block">里</span><span class="ch" style="display:inline-block">的</span><span class="ch" style="display:inline-block">本</span><span class="ch" style="display:inline-block">子</span></h3>
   <p id="links" style="padding:0 12px"><a href="#a">首</a> <a href="#b">文</a> <a href="#c">下</a></p>
   <div id="many" style="padding:12px">''' + ''.join(f'<p id="p{i}" style="margin:4px 0">Row {i}</p>' for i in range(14)) + '''</div>
-  <div style="height:1600px"></div><h2 id="far">Far below</h2><div style="height:900px"></div>
+  <div style="height:1600px"></div><h2 id="far">Far below</h2><div style="height:900px"></div><footer id="foot" data-source="src/Foot.tsx" data-inspector-line="7">Foot</footer>
   </body></html>'''
 
 def boxes(page):
@@ -49,6 +49,9 @@ with sync_playwright() as p:
     check('synthetic-secret-42' not in audit, 'Password value leaked into audit')
     check('synthetic-token-12' not in audit, 'OTP value leaked into audit')
     check('private-draft-content' not in audit, 'Textarea value leaked into audit')
+    # Where the page's sources are: a dev server's injected style names its file, and an element says where it was written.
+    check(results['audit'].get('sheets') == ['D:/shop/src/App.css'] and results['audit'].get('scripts') == [], 'The page did not name its own style sheets')
+    check([row.get('source') for row in results['audit']['elements'] if row['selector'] == '#foot'] == ['src/Foot.tsx:7'], 'An element did not say where it was written')
 
     # Numbers are never used twice, and a removed mark is gone from the page.
     page.evaluate('() => __pocketInspect.enable()')

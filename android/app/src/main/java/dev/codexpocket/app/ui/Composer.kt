@@ -314,7 +314,7 @@ internal fun PocketComposer(text: String, model: String, detail: String, running
                     if (motion) tween(220) else snap()) { it / 2 } +
                     shrinkVertically(if (motion) tween(220) else snap(), shrinkTowards = Alignment.Bottom)) {
                 Box(Modifier.padding(end = 4.dp, bottom = 6.dp).onGloballyPositioned { reportAnchor(it.boundsInRoot()) }) {
-                    ComposerModelChip(model, detail, menuExpanded, modelChevron, modelDescription, onModels)
+                    ComposerModelChip(model, detail, menuExpanded, modelChevron, modelDescription, onClick = onModels)
                 }
             }
             PocketGlassSurface(modifier = Modifier.fillMaxWidth().testTag("composer-surface")
@@ -459,9 +459,12 @@ internal fun PocketComposer(text: String, model: String, detail: String, running
     }
 }
 
-/** Model capsule at the input's top-right: model, effort in gray, chevron. Fills a shade darker on press or while open. */
+/**
+ * Model capsule at the input's top-right: model, effort in gray, chevron. Fills a shade darker on press or while open.
+ * A preview's look names its model with the same capsule ([tag] tells the two apart).
+ */
 @Composable
-private fun ComposerModelChip(model: String, detail: String, open: Boolean, chevron: Float, description: String, onClick: () -> Unit) {
+internal fun ComposerModelChip(model: String, detail: String, open: Boolean, chevron: Float, description: String, tag: String = "composer-model", onClick: () -> Unit) {
     val c = Pocket.colors
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
@@ -471,7 +474,7 @@ private fun ComposerModelChip(model: String, detail: String, open: Boolean, chev
         tween(pocketMotionMillis(140)), label = "model-chip-fill")
     Row(Modifier.widthIn(max = 240.dp).heightIn(min = 40.dp)
         .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick)
-        .testTag("composer-model").semantics { contentDescription = description; stateDescription = if (open) "已展开" else "已收起" },
+        .testTag(tag).semantics { contentDescription = description; stateDescription = if (open) "已展开" else "已收起" },
         verticalAlignment = Alignment.CenterVertically) {
         Row(Modifier.height(34.dp).graphicsLayer { scaleX = scale; scaleY = scale }.clip(PocketCapsule).background(fill)
             .padding(start = 13.dp, end = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {

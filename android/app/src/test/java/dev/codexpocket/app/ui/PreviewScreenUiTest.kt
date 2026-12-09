@@ -47,12 +47,13 @@ class PreviewScreenUiTest {
     private var link by mutableStateOf(PreviewLink(onDraft = { text, pictures -> drafts += text to pictures }))
     private fun conversation(blocked: String? = null, work: PreviewWork = PreviewWork(), approvals: List<PendingApproval> = emptyList(),
         models: List<NativeModel> = emptyList(), choice: PreviewModelChoice = PreviewModelChoice(), efforts: Boolean = false,
-        evaluate: (suspend (String, ByteArray?, PreviewModelChoice) -> PreviewEvaluation)? = null): PreviewLink = PreviewLink(
+        evaluate: (suspend (String, ByteArray?, PreviewModelChoice) -> PreviewEvaluation)? = null, code: Boolean = false, following: String? = null): PreviewLink = PreviewLink(
         onDraft = { text, pictures -> drafts += text to pictures }, onSend = { text, pictures -> sent += text to pictures }, blocked = blocked, work = work,
         approvals = approvals, answerable = true, onRespond = { approval, answer -> answers += approval to answer }, evaluate = evaluate,
-        models = models, choice = choice, efforts = efforts,
+        // What a look is made with is worked out from what the reader set and what the conversation runs on, as the chat does it.
+        models = models, choice = PreviewReview.choice(choice, models, following), efforts = efforts, saved = choice, conversation = following, code = code,
         // The conversation keeps the choice and hands it back, as the repository does.
-        onChoice = { chosen -> choices += chosen; link = conversation(blocked, work, approvals, models, chosen, efforts, evaluate) })
+        onChoice = { chosen -> choices += chosen; link = conversation(blocked, work, approvals, models, chosen, efforts, evaluate, code, following) })
     @After fun stop() { scope.cancel() }
 
     private fun proxy(port: Int) = PreviewProxy(port, { method, _, _ ->
@@ -364,37 +365,116 @@ class PreviewScreenUiTest {
         assertEquals(3, attempts)
     }
 
-    @Test fun theModelThatLooksIsNamedChosenAndSaidAgainWithWhatItFound() {
+    @Test fun theModelThatLooksIsTheConversationsUntilChosenInTheConversationsOwnPopoverAndSaidAgainWithWhatItFound() {
         val asked = mutableListOf<PreviewModelChoice>()
         val models = listOf(NativeModel("a", "gpt-6.2-sol", "GPT-6.2 Sol", "均衡", listOf("low", "medium", "high"), "medium", images = true, isDefault = true),
             NativeModel("b", "gpt-6-luna", "GPT-6 Luna", "更快", listOf("low", "medium"), "low", images = true, isDefault = false))
-        link = conversation(models = models, efforts = true, evaluate = { _, _, choice -> asked += choice
+        link = conversation(models = models, efforts = true, following = "gpt-6.2-sol", evaluate = { _, _, choice -> asked += choice
             PreviewEvaluation("没有问题。", emptyList(), model = choice.model ?: "gpt-6.2-sol", effort = choice.effort ?: "high") })
         show()
         compose.waitUntil(10_000) { exists("preview-page") }
         compose.onNodeWithTag("preview-evaluate").performClick()
         compose.waitUntil(5_000) { exists("preview-model") }
-        // Until the reader chooses, it is the computer's own Codex setting, and the screen says so.
-        compose.onNodeWithText("电脑上的默认模型").assertIsDisplayed()
+        // Until the reader chooses, a look is made with what the conversation runs on, named in the conversation's own capsule.
+        compose.onNodeWithContentDescription("检查用的模型：GPT-6.2 Sol").assertIsDisplayed()
+        capture("review-ready-model")
         compose.onNodeWithTag("preview-model").performClick()
         compose.waitUntil(5_000) { exists("preview-models") }
+        // The conversation's popover: the effort card and its track first, the catalogue behind the model's name.
+        compose.onNodeWithTag("effort-track").assertIsDisplayed()
+        compose.onNodeWithTag("effort-title", useUnmergedTree = true).assertTextEquals("默认强度")
         capture("models")
-        compose.onNodeWithTag("preview-model-gpt-6-luna").performClick()
-        compose.waitForIdle()
+        compose.onNodeWithTag("model-picker-open").performClick()
+        compose.waitUntil(5_000) { exists("model-search") }
+        compose.onNodeWithText("跟随对话").assertIsDisplayed()
+        compose.onNodeWithTag("preview-model-default").assertIsSelected()
+        capture("models-catalogue")
+        compose.onNodeWithTag("model-row-b").performClick()
+        compose.waitUntil(5_000) { exists("effort-track") }
         assertEquals(PreviewModelChoice("gpt-6-luna", null), choices.last())
-        // Only the efforts the chosen model has are offered.
-        compose.onNodeWithText("高").assertDoesNotExist()
-        compose.onNodeWithText("低").performClick()
+        // Only the efforts the chosen model has are on the track: the second of Luna's two is the last.
+        compose.onNodeWithTag("effort-track").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.SetProgress) { it(5f) }
+        compose.waitForIdle()
+        assertEquals(PreviewModelChoice("gpt-6-luna", "medium"), choices.last())
+        compose.onNodeWithTag("effort-track").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.SetProgress) { it(0f) }
         compose.waitForIdle()
         assertEquals(PreviewModelChoice("gpt-6-luna", "low"), choices.last())
-        compose.onNodeWithContentDescription("关闭").performClick()
+        compose.onNodeWithTag("effort-title", useUnmergedTree = true).assertTextEquals("低")
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
         compose.waitUntil(5_000) { !exists("preview-models") }
-        compose.onNodeWithText("GPT-6 Luna · 低").assertIsDisplayed()
+        compose.onNodeWithContentDescription("检查用的模型：GPT-6 Luna，低").assertIsDisplayed()
         compose.onNodeWithTag("preview-review-start").performClick()
         compose.waitUntil(5_000) { exists("preview-review-model") }
         assertEquals(listOf(PreviewModelChoice("gpt-6-luna", "low")), asked)
         compose.onNodeWithText("由 GPT-6 Luna · 低 检查").assertIsDisplayed()
         capture("review-model")
+        // Asked for again from what was found, the popover gives the model back to the conversation.
+        compose.onNodeWithTag("preview-review-model-change").performClick()
+        compose.waitUntil(5_000) { exists("preview-models") }
+        compose.onNodeWithTag("model-picker-open").performClick()
+        compose.waitUntil(5_000) { exists("preview-model-default") }
+        compose.onNodeWithTag("preview-model-default").performClick()
+        compose.waitForIdle()
+        assertEquals(PreviewModelChoice(), choices.last())
+        assertEquals("gpt-6.2-sol", link.choice.model)
+    }
+
+    @Test fun aLookThatReadsTheProjectSaysWhatToChangeAndWhereAndTheReaderCanKeepItToThePage() {
+        val asked = mutableListOf<PreviewModelChoice>()
+        link = conversation(code = true, evaluate = { _, _, choice -> asked += choice
+            PreviewEvaluation("能用，先让结算按钮够高。", listOf(
+                PreviewIssue(1, PreviewIssue.Category.Interaction, PreviewIssue.Severity.Medium, "结算按钮太矮", "「去结算」只有 31px 高。", "body > button.checkout",
+                    fix = "把 .checkout 的 padding 从 6px 改成 12px 16px", file = "apps/web/src/pages/cart/cart.css", line = 11),
+                PreviewIssue(2, PreviewIssue.Category.Visual, PreviewIssue.Severity.Low, "页脚文字太淡", "对比度 1.5。", "footer")), code = choice.code) })
+        show()
+        compose.waitUntil(10_000) { exists("preview-page") }
+        compose.onNodeWithTag("preview-evaluate").performClick()
+        compose.waitUntil(5_000) { exists("preview-review-code") }
+        // Where the computer can read the project the look does, unless the reader says the page alone.
+        compose.onNodeWithTag("preview-review-code").assertIsOn()
+        compose.onNodeWithTag("preview-review-ready").assertTextContains("并对照这个对话的项目代码", substring = true)
+        capture("review-ready-code")
+        compose.onNodeWithTag("preview-review-start").performClick()
+        compose.waitUntil(5_000) { exists("preview-issues") }
+        assertEquals(listOf(true), asked.map { it.code })
+        compose.onNodeWithText("把 .checkout 的 padding 从 6px 改成 12px 16px").assertIsDisplayed()
+        compose.onNodeWithContentDescription("源码 apps/web/src/pages/cart/cart.css:11").assertIsDisplayed()
+        compose.onNodeWithText("…/cart/cart.css:11").assertIsDisplayed()
+        assertFalse(exists("preview-issue-fix-2")); assertFalse(exists("preview-issue-source-2"))
+        compose.onNodeWithText("对照了项目代码", substring = true).assertIsDisplayed()
+        capture("review-code")
+        compose.onNodeWithTag("preview-issue-check-1").performClick()
+        compose.onNodeWithTag("preview-review-send").performClick()
+        compose.waitForIdle()
+        val text = sent.single().first
+        assertTrue(text, "   建议：把 .checkout 的 padding 从 6px 改成 12px 16px" in text && "   源码：`apps/web/src/pages/cart/cart.css:11`" in text)
+        // Said no to, the next look is asked for the page alone, and the answer is not said to have read anything it did not.
+        session!!.review = null
+        compose.runOnUiThread { session!!.panel = PreviewSession.Panel.Review; session!!.tray = true }
+        compose.waitUntil(5_000) { exists("preview-review-code") }
+        compose.onNodeWithTag("preview-review-code").performClick()
+        compose.waitForIdle()
+        assertEquals(PreviewModelChoice(code = false), choices.last())
+        compose.onNodeWithTag("preview-review-code").assertIsOff()
+        compose.onNodeWithTag("preview-review-ready").assertTextContains("只看这一屏页面", substring = true)
+        compose.onNodeWithTag("preview-review-start").performClick()
+        compose.waitUntil(5_000) { exists("preview-issues") }
+        assertEquals(listOf(true, false), asked.map { it.code })
+        compose.onNodeWithText("没读到项目代码，只看了页面", substring = true).assertIsDisplayed()
+    }
+
+    @Test fun aComputerThatCannotReadTheProjectIsNotOfferedTheSwitch() {
+        link = conversation(evaluate = { _, _, _ -> PreviewEvaluation("没有问题。", emptyList()) })
+        show()
+        compose.waitUntil(10_000) { exists("preview-page") }
+        compose.onNodeWithTag("preview-evaluate").performClick()
+        compose.waitUntil(5_000) { exists("preview-review-ready") }
+        assertFalse(exists("preview-review-code"))
+        // With no models listed and nothing the conversation runs on, it is the computer's own setting, and the capsule says so.
+        compose.onNodeWithContentDescription("检查用的模型：电脑上的默认模型").assertIsDisplayed()
+        compose.onNodeWithTag("preview-review-start").performClick()
+        compose.waitUntil(5_000) { exists("preview-review-summary") }
+        assertFalse(exists("对照了项目代码"))
     }
 
     @Test fun aBoxRoundSeveralThingsIsOneMarkAndTheDozenthIsTheLast() {

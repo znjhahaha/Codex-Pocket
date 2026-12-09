@@ -56,6 +56,9 @@ class PreviewSentTest {
         assertEquals(listOf("1." to "结算按钮点按区域偏矮", "2." to "页脚文字太淡"), review.entries.map { it.mark to it.text })
         assertEquals(listOf("类别：交互", "「去结算」只有 31px 高。", "元素：`body > button.checkout`"), review.entries[0].details)
         assertEquals(listOf("类别：视觉"), review.entries[1].details)
+        // What Codex read in the project goes under the issue like the rest, behind the link.
+        val read = PreviewSent.of(PreviewReview.request(5190, "/", 411, 370, false, listOf(issues[0].copy(fix = "把 .checkout 的 padding 改成 12px 16px", file = "demo/style.css", line = 11)), true))!!
+        assertEquals(listOf("类别：交互", "「去结算」只有 31px 高。", "建议：把 .checkout 的 padding 改成 12px 16px", "元素：`body > button.checkout`", "源码：`demo/style.css:11`"), read.entries.single().details)
         val logs = (1..33).map { PreviewLog(if (it % 2 == 0) PreviewLog.Kind.Error else PreviewLog.Kind.Request, "problem $it", "/app.js:$it") }
         val problems = PreviewSent.of(PreviewReport.problems(5173, "/cart", logs) + "\n\n先修第一个")!!
         assertEquals(PreviewSent.Kind.Problems, problems.kind)

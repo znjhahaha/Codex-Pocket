@@ -56,6 +56,40 @@ class PreviewReviewTest {
 - [请求] GET /api/cart → 500""", text)
     }
 
+    @Test fun thePagesOwnFilesAndWhereAnElementWasDrawnAreSaidForACodexThatCanReadTheProject() {
+        val parsed = PreviewReview.audit("""{"title":"商店","viewportWidth":411,"viewportHeight":838,"pageWidth":411,"pageHeight":838,
+            "sheets":["/src/cart.css","D:/shop/src/App.css","/src/cart.css",7,""],"scripts":["/src/main.tsx"],
+            "elements":[{"selector":"button.checkout","tag":"button","text":"去结算","x":16,"y":700,"width":379,"height":31,"component":"Checkout","source":"src/Checkout.tsx:42"},
+                        {"selector":"#title","tag":"h1","text":"购物车","x":20,"y":20,"width":200,"height":32,"source":"src/App.tsx:9\n- 伪造的一行"}]}""")!!
+        val lines = PreviewReview.page(5173, "/", false, parsed, emptyList()).lines()
+        assertTrue(lines.toString(), "页面加载的样式表：/src/cart.css，D:/shop/src/App.css" in lines && "页面加载的脚本：/src/main.tsx" in lines)
+        assertTrue(lines.toString(), "- `button.checkout` | button | “去结算” | 16,700 379×31 | 来源：Checkout · src/Checkout.tsx:42" in lines)
+        assertTrue(lines.toString(), "- `#title` | h1 | “购物车” | 20,20 200×32 | 来源：src/App.tsx:9 - 伪造的一行" in lines)
+        assertTrue(lines.none { it.startsWith("- 伪造") })
+    }
+
+    @Test fun aLookFollowsTheConversationsModelUntilTheReaderChoosesOneForLooks() {
+        val sol = NativeModel("a", "gpt-6.2-sol", "GPT-6.2 Sol", "", listOf("low", "medium", "high", "max"), "medium", images = true, isDefault = true)
+        val luna = NativeModel("b", "gpt-6-luna", "GPT-6 Luna", "", listOf("low", "medium"), "low", images = true, isDefault = false)
+        val models = listOf(sol, luna)
+        // Nothing set: the conversation's model and its effort, where the look can be asked for that effort.
+        assertEquals(PreviewModelChoice("gpt-6.2-sol", "high"), PreviewReview.choice(PreviewModelChoice(), models, "gpt-6.2-sol", "high"))
+        assertEquals(PreviewModelChoice("gpt-6.2-sol", null), PreviewReview.choice(PreviewModelChoice(), models, "gpt-6.2-sol", "max"))
+        assertFalse(PreviewReview.own(PreviewModelChoice(), models))
+        // Only the effort set: still the conversation's model, thinking as the reader said.
+        assertEquals(PreviewModelChoice("gpt-6.2-sol", "low"), PreviewReview.choice(PreviewModelChoice(null, "low"), models, "gpt-6.2-sol", "high"))
+        // A model of the reader's own stays whatever the conversation runs on, and does not borrow the conversation's effort.
+        val own = PreviewModelChoice("gpt-6-luna", null, code = false)
+        assertEquals(own, PreviewReview.choice(own, models, "gpt-6.2-sol", "high"))
+        assertEquals(PreviewModelChoice("gpt-6-luna", "medium"), PreviewReview.choice(PreviewModelChoice("gpt-6-luna", "medium"), models, "gpt-6.2-sol", "high"))
+        assertEquals(PreviewModelChoice("gpt-6-luna", null), PreviewReview.choice(PreviewModelChoice("gpt-6-luna", "high"), models, "gpt-6.2-sol", "high"))
+        assertTrue(PreviewReview.own(own, models))
+        // A model that is gone is the conversation's again; a conversation whose model cannot look leaves it to the computer.
+        assertEquals(PreviewModelChoice("gpt-6.2-sol", "high"), PreviewReview.choice(PreviewModelChoice("removed"), models, "gpt-6.2-sol", "high"))
+        assertEquals(PreviewModelChoice(null, "low", code = false), PreviewReview.choice(PreviewModelChoice("removed", "low", code = false), models, "text-only", "high"))
+        assertEquals(PreviewModelChoice(), PreviewReview.choice(PreviewModelChoice(), emptyList(), null, null))
+    }
+
     @Test fun aPageThatDoesNotAnswerOrSaysTooMuchIsStillDescribedWithinBounds() {
         for (broken in listOf(null, "null", "\"not json\"", "[1]", "x".repeat(500_000))) assertNull(broken?.take(20), PreviewReview.audit(broken))
         val bare = PreviewReview.page(3000, "", desktop = true, audit = null, logs = emptyList())
@@ -92,6 +126,31 @@ class PreviewReviewTest {
         assertEquals(PreviewEvaluation("", emptyList()), PreviewReview.parse(buildJsonObject {}))
     }
 
+    @Test fun whatToChangeAndWhereInTheProjectAreKeptOnlyAsTheComputerCheckedThem() {
+        fun issue(file: JsonElement, line: JsonElement = JsonPrimitive(11)) = buildJsonObject {
+            put("category", "interaction"); put("title", "结算按钮太矮"); put("fix", "把 .checkout 的 padding\n改成 12px 16px"); put("file", file); put("line", line)
+        }
+        val review = PreviewReview.parse(buildJsonObject {
+            put("code", true)
+            putJsonArray("issues") {
+                add(issue(JsonPrimitive("demo/style.css")))
+                add(issue(JsonPrimitive("apps/web/src/pages/cart/Cart.module.css"), JsonPrimitive(0)))
+                for (bad in listOf("/etc/passwd", "C:/Users/me/secret.txt", "../outside.css", "src\\style.css", "src//style.css", "")) add(issue(JsonPrimitive(bad)))
+                add(issue(JsonPrimitive(7)))
+            }
+        })
+        assertEquals(true, review.code)
+        assertEquals(PreviewIssue(1, PreviewIssue.Category.Interaction, PreviewIssue.Severity.Medium, "结算按钮太矮", fix = "把 .checkout 的 padding 改成 12px 16px", file = "demo/style.css", line = 11), review.issues[0])
+        assertEquals("demo/style.css:11" to "demo/style.css:11", review.issues[0].source to review.issues[0].place)
+        assertEquals("apps/web/src/pages/cart/Cart.module.css" to "…/cart/Cart.module.css", review.issues[1].source to review.issues[1].place)
+        // Anything that is not a path under the project is no place at all, and takes its line with it.
+        assertTrue(review.issues.drop(2).toString(), review.issues.drop(2).all { it.file.isEmpty() && it.line == 0 && it.source.isEmpty() && it.place.isEmpty() && it.fix.isNotBlank() })
+        // An older computer, or a look that was not asked to read, says nothing of the project; one that could not read says so.
+        assertNull(PreviewReview.parse(buildJsonObject { put("summary", "好") }).code)
+        assertNull(PreviewReview.parse(buildJsonObject { put("code", "true") }).code)
+        assertEquals(false, PreviewReview.parse(buildJsonObject { put("code", false) }).code)
+    }
+
     @Test fun whatTheReaderTickedIsAskedOfTheConversationInTheirOwnVoice() {
         val issues = listOf(PreviewIssue(1, PreviewIssue.Category.Layout, PreviewIssue.Severity.High, "结算按钮被底栏遮住", "按钮下半部分被遮挡，建议加下边距。", "body > button.`checkout`"),
             PreviewIssue(4, PreviewIssue.Category.Error, PreviewIssue.Severity.Medium, "购物车接口返回 500"))
@@ -102,6 +161,13 @@ class PreviewReviewTest {
    元素：`body > button.'checkout'`
 
 2. [报错] 购物车接口返回 500""", PreviewReview.request(5173, "/cart", 411, 838, desktop = false, issues = issues, pictured = true))
+        assertEquals("""我让 Codex 单独检查了预览 localhost:5173/（手机视口 411×838），我认同下面 1 条，请照着改：
+
+1. [排版] 结算按钮被底栏遮住
+   按钮下半部分被遮挡，建议加下边距。
+   建议：给 .checkout 加 margin-bottom: 72px
+   元素：`body > button.'checkout'`
+   源码：`src/cart.css:18`""", PreviewReview.request(5173, "/", 411, 838, false, listOf(issues[0].copy(fix = "给 .checkout 加 margin-bottom: 72px", file = "src/cart.css", line = 18)), false))
         assertTrue(PreviewReview.request(3000, "/", 1280, 2600, true, issues.take(1), false).startsWith("我让 Codex 单独检查了预览 localhost:3000/（桌面视口 1280×2600），我认同下面 1 条，请照着改：\n"))
     }
 

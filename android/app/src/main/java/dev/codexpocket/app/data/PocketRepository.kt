@@ -5185,14 +5185,16 @@ class PocketRepository(
             }
         } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled } catch (_: Exception) { false }
     }
-    private val _previewModel = MutableStateFlow(PreviewModelChoice(preferences.getString("previewModel", null), preferences.getString("previewEffort", null)))
-    /** Which model looks a previewed page over; kept on this phone, null for the computer's own setting. */
+    private val _previewModel = MutableStateFlow(PreviewModelChoice(preferences.getString("previewModel", null), preferences.getString("previewEffort", null),
+        preferences.getBoolean("previewCode", true)))
+    /** What the reader set for looks at a previewed page; kept on this phone. With no model here a look follows the conversation's. */
     val previewModel: StateFlow<PreviewModelChoice> = _previewModel
     fun choosePreviewModel(choice: PreviewModelChoice) {
         _previewModel.value = choice
         preferences.edit().apply {
             if (choice.model == null) remove("previewModel") else putString("previewModel", choice.model)
             if (choice.effort == null) remove("previewEffort") else putString("previewEffort", choice.effort)
+            putBoolean("previewCode", choice.code)
         }.apply()
     }
 
@@ -5251,15 +5253,19 @@ class PocketRepository(
                 }).asObject().string("attachmentId").takeIf(String::isNotBlank)
             }
             val runtime = s.selected?.runtimeId?.takeIf { id -> s.runtimes.any { it.id == id && it.online } }
+            // The conversation is named, never a directory: the computer works out the project from it, and only a
+            // computer that knows the field is sent it.
+            val thread = s.selected?.takeIf { choice.code && runtime != null && PreviewReview.CODE in s.capabilities }?.key?.nativeId?.takeIf(String::isNotBlank)
             val reply = transport.request(PreviewReview.METHOD, buildJsonObject {
                 put("page", page)
                 PreviewReview.goal(s.timeline).takeIf(String::isNotBlank)?.let { put("goal", it) }
                 image?.let { put("images", JsonArray(listOf(JsonPrimitive(it)))) }
                 runtime?.let { put("runtimeId", it) }
+                thread?.let { put("threadId", it) }
                 choice.model?.takeIf(String::isNotBlank)?.let { put("model", it) }
                 // An older computer refuses a field it does not know: the effort goes only where it is understood.
                 choice.effort?.takeIf { it in PreviewReview.EFFORTS && PreviewReview.OPTIONS in s.capabilities }?.let { put("effort", it) }
-            }, timeoutMillis = 180_000).asObject()
+            }, timeoutMillis = if (thread != null) 310_000 else 180_000).asObject()
             PreviewReview.parse(reply).let { result -> if (result.model.isBlank() && choice.model != null) result.copy(model = choice.model) else result }
         }
     }

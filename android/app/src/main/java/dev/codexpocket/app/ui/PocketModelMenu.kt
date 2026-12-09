@@ -204,19 +204,61 @@ private fun EffortCard(s: PocketState, model: NativeModel, onEffort: ((NativeMod
     }
     Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.fillMaxWidth()) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = if (onFast != null) 40.dp else 0.dp).heightIn(min = 48.dp).clip(PocketCapsule).pocketPressable(role = null, onClick = onModels)
-            .testTag("model-picker-open").padding(vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            PText(if(model.efforts.isEmpty()) "模型" else shown, Modifier.testTag("effort-title"), style = Pocket.type.label, color = effortAccent())
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                PText(model.name.ifBlank { model.model }, Modifier.weight(1f, fill = false), style = Pocket.type.labelSmall,
-                    color = c.inkMuted, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                PIcon(PocketIcons.ChevronRight, null, Modifier.size(14.dp), tint = c.inkMuted)
-            }
-        }
+        EffortCardHead(if(model.efforts.isEmpty()) "模型" else shown, model.name.ifBlank { model.model }, if (onFast != null) 40.dp else 0.dp, onModels)
         if (onFast != null) Box(Modifier.align(Alignment.TopEnd)) { FastLightning(s, onFast) }
         }
         EffortTrack(choices, effective, selectionKnown, onEffort != null && effortEnabled(s), shown) { value ->
             onEffort?.invoke(model, value)
+        }
+    }
+}
+
+/** The head of the effort card: the effort in the one colour of the popover, over the model's name, which opens the catalogue. */
+@Composable
+private fun EffortCardHead(title: String, name: String, inset: androidx.compose.ui.unit.Dp, onModels: () -> Unit) {
+    val c = Pocket.colors
+    Column(Modifier.fillMaxWidth().padding(horizontal = inset).heightIn(min = 48.dp).clip(PocketCapsule).pocketPressable(role = null, onClick = onModels)
+        .testTag("model-picker-open").padding(vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        PText(title, Modifier.testTag("effort-title"), style = Pocket.type.label, color = effortAccent())
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+            PText(name, Modifier.weight(1f, fill = false), style = Pocket.type.labelSmall,
+                color = c.inkMuted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            PIcon(PocketIcons.ChevronRight, null, Modifier.size(14.dp), tint = c.inkMuted)
+        }
+    }
+}
+
+/**
+ * The conversation's popover for a choice that is not the conversation's own (which model looks a previewed page
+ * over): the same card, track and catalogue, without the switches that belong to a turn. [efforts] are the ones
+ * whoever takes the choice understands; [effort] null draws no thumb, because nothing was chosen. [leading] is the
+ * row above the catalogue for "none of these"; it is handed what closes the catalogue again.
+ */
+@Composable
+internal fun ModelChoiceMenu(models: List<NativeModel>, model: NativeModel?, effort: String?, efforts: List<String>, effortEnabled: Boolean,
+    onSelect: (NativeModel) -> Unit, onEffort: (String?) -> Unit, modifier: Modifier = Modifier, leading: (@Composable (done: () -> Unit) -> Unit)? = null) {
+    val context = LocalContext.current
+    val c = Pocket.colors
+    var browse by rememberSaveable { mutableStateOf(false) }
+    var query by rememberSaveable { mutableStateOf("") }
+    val list = rememberLazyListState()
+    LaunchedEffect(query) { list.scrollToItem(0) }
+    Column(modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+        if (model != null && !browse) {
+            val choices = remember(model, efforts) { supportedEffortChoices(model.efforts).filter { it in efforts } }
+            val chosen = effort?.takeIf { it in choices }
+            val title = chosen?.let(context::effortLabel) ?: "默认强度"
+            Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                EffortCardHead(if (choices.isEmpty()) "模型" else title, model.name.ifBlank { model.model }, 0.dp) { browse = true }
+                EffortTrack(choices, chosen, chosen != null, effortEnabled, title) { onEffort(it) }
+            }
+        } else {
+            if (model != null) PocketMenuItem("返回强度", PocketIcons.ChevronLeft, { browse = false })
+            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                PText("选择模型", Modifier.weight(1f), style = Pocket.type.label, color = c.inkMuted)
+            }
+            ModelCatalogChoices(models, model?.model, query, { query = it }, list, onSelect = { onSelect(it); browse = false },
+                leading = leading?.let { row -> { row { browse = false } } })
         }
     }
 }

@@ -534,6 +534,7 @@ internal fun ChatScreen(s: PocketState, repo: PocketRepository, onModels: () -> 
         if (previewAsk) PreviewPortDialog(remember(s.timeline, served) { (listOfNotNull(served) + s.timeline.items.values.filter { it.type == "commandExecution" }.toList().takeLast(24)
             .flatMap { ConversationTerminals.ports(NativeActivityPresentation.commandOutput(it).takeLast(4_000)) }.asReversed()).distinct().take(4) },
             onOpen = { previewAsk = false; previewPath = null; previewPort = it }, onDismiss = { previewAsk = false })
+        val previewModels = remember(s.models) { PreviewReview.models(s.models) }
         // What the conversation is doing is worked out only while a preview is open over it.
         val previewWork = if (previewPort == null) PreviewWork() else remember(s.timeline, s.sendBusy, pending.size) { PreviewWorks.of(s.timeline, s.sendBusy, pending.size) }
         PreviewHost(previewPort, open = { repo.openPreview(it) }, onClose = { previewPort = null }, path = previewPath, link = PreviewLink(
@@ -544,8 +545,9 @@ internal fun ChatScreen(s: PocketState, repo: PocketRepository, onModels: () -> 
             answerable = s.online && s.approvalsFresh && !s.busy && s.runtimes.any { it.id == chat.runtimeId && it.online },
             onRespond = { approval, response -> repo.respond(approval, response) },
             evaluate = if (repo.previewEvaluable(s)) ({ page, picture, choice -> repo.previewEvaluate(page, picture, choice) }) else null,
-            models = remember(s.models) { PreviewReview.models(s.models) }, choice = remember(previewModel, s.models) { PreviewReview.choice(previewModel, s.models) },
-            efforts = PreviewReview.OPTIONS in s.capabilities, onChoice = repo::choosePreviewModel))
+            models = previewModels, choice = remember(previewModel, previewModels, s.model, s.effort) { PreviewReview.choice(previewModel, previewModels, s.model, s.effort) },
+            efforts = PreviewReview.OPTIONS in s.capabilities, onChoice = repo::choosePreviewModel, saved = previewModel,
+            conversation = s.model?.takeIf { id -> previewModels.any { it.model == id } }, code = PreviewReview.CODE in s.capabilities))
         if (permissionPanel) PermissionPanel(s.permissions, s.online, s.timeline.activeTurn != null,
             onDismiss = { permissionPanel = false }, onRefresh = { repo.refreshPermissions() }, onSelect = { repo.choosePermission(it) }, anchor = permissionAnchor)
         if (attachmentSheet) AttachmentActionSheet(s.currentModel?.images == true, onDismiss = { attachmentSheet = false }, onCamera = {

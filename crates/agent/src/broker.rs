@@ -2446,6 +2446,7 @@ impl Broker {
                 stash_ai::CAPABILITY,
                 preview_evaluate::CAPABILITY,
                 preview_evaluate::OPTIONS,
+                preview_evaluate::CODE,
                 "push/status",
                 "push.apns.v1",
                 "push/register",

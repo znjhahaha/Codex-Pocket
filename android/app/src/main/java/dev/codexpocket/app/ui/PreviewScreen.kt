@@ -50,6 +50,8 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -108,6 +110,9 @@ internal class PreviewSession(val port: Int) {
     var review by mutableStateOf<PreviewEvaluation?>(null)
     var reviewing by mutableStateOf(false)
     var reviewFailure by mutableStateOf<String?>(null)
+    /** The popover that chooses which model looks, and the capsule or action it opens from. */
+    var modelMenu by mutableStateOf(false)
+    var modelAnchor: androidx.compose.ui.geometry.Rect? = null
     /** The issues the reader agrees with. Nothing Codex found goes anywhere until it is ticked. */
     var chosen by mutableStateOf(setOf<Int>())
     /** The issue last pointed out on the page. */
@@ -185,11 +190,19 @@ internal class PreviewLink(
     val onRespond: (PendingApproval, JsonObject) -> Unit = { _, _ -> },
     /** Has a separate, read-only Codex look the page over. Null when the computer cannot. */
     val evaluate: (suspend (page: String, picture: ByteArray?, choice: PreviewModelChoice) -> PreviewEvaluation)? = null,
-    /** The models that look can be made with, which one the reader chose, and whether the computer takes an effort too. */
+    /**
+     * The models that look can be made with; what the next look is made with ([choice]) and what the reader set for
+     * looks ([saved], which is what [onChoice] takes: with no model of its own a look follows the conversation's,
+     * [conversation], when it can be shown pictures); whether the computer takes an effort too, and whether it can
+     * have the evaluator read the conversation's project ([code]).
+     */
     val models: List<NativeModel> = emptyList(),
     val choice: PreviewModelChoice = PreviewModelChoice(),
     val efforts: Boolean = false,
     val onChoice: (PreviewModelChoice) -> Unit = {},
+    val saved: PreviewModelChoice = choice,
+    val conversation: String? = null,
+    val code: Boolean = false,
 )
 
 /** What the page can measure of itself, asked of the inspector. Null from a page that does not answer in time. */
@@ -363,7 +376,6 @@ internal fun PreviewScreen(port: Int, open: suspend (Int) -> PreviewProxy, onClo
     val scope = rememberCoroutineScope()
     var problems by remember { mutableStateOf(false) }
     var asking by remember { mutableStateOf(false) }
-    var choosingModel by remember { mutableStateOf(false) }
     var reviewJob by remember { mutableStateOf<Job?>(null) }
     // Codex has just finished in this conversation: said for a moment, with the way to see the result.
     var finished by remember { mutableStateOf(false) }
@@ -510,7 +522,7 @@ internal fun PreviewScreen(port: Int, open: suspend (Int) -> PreviewProxy, onClo
             if (proxy != null) Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                 PreviewHint(session)
                 PreviewTray(session, link, Modifier.onSizeChanged { trayHeight = it.height }, maxHeight = with(androidx.compose.ui.platform.LocalDensity.current) { (roomHeight * .62f).toDp() },
-                    onEvaluate = ::evaluate, onCancelEvaluate = { reviewJob?.cancel() }, onModel = { choosingModel = true },
+                    onEvaluate = ::evaluate, onCancelEvaluate = { reviewJob?.cancel() }, onModel = { session.modelMenu = true },
                     onPins = ::handOverPins,
                     onReview = { send ->
                         val review = session.review
@@ -536,7 +548,8 @@ internal fun PreviewScreen(port: Int, open: suspend (Int) -> PreviewProxy, onClo
         handOver(PreviewReport.problems(port, session.path, session.logs), emptyList(), send)
     })
     if (asking && link.approvals.isNotEmpty()) PreviewAsking(link, onDismiss = { asking = false })
-    if (choosingModel) PreviewModelSheet(link, onDismiss = { choosingModel = false })
+    // The conversation's own popover, opening out of whatever asked for it.
+    if (session.modelMenu) PocketAnchoredMenu("检查用的模型", { session.modelMenu = false }, session.modelAnchor, widthDp = 320f, alignStart = true) { PreviewModelMenu(link) }
 }
 
 /** What fills the room under the bar: the wait, the page, or why there is no page. */
@@ -858,6 +871,8 @@ private fun PreviewReviewTray(session: PreviewSession, link: PreviewLink, onEval
     }
     PExpand(session.tray) {
     val stage = when { session.reviewing -> "looking"; current != null -> "found"; session.reviewFailure != null -> "failed"; else -> "ready" }
+    // Whether the next look also reads the conversation's project: the computer must be able to, and the reader not have said no.
+    val reading = link.code && link.choice.code
     // Not asked yet, looking, not managed, and what was found take one another's place; the tray eases to each one's height.
     PSwap(stage, Modifier.fillMaxWidth().padding(end = 4.dp).testTag("preview-review"), contentAlignment = Alignment.TopStart, blur = 5.dp, scale = .98f, label = "preview-review") { shown ->
     // What Codex found last stays to be drawn while a new look takes its place.
@@ -867,10 +882,12 @@ private fun PreviewReviewTray(session: PreviewSession, link: PreviewLink, onEval
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         when {
             shown == "ready" -> {
-                PText("一个单独的 Codex 只看这一屏页面，不占用你的对话；它找到的问题，你勾选后才交给对话。", Modifier.testTag("preview-review-ready"),
+                PText(if (reading) "一个单独的 Codex 看这一屏页面，并对照这个对话的项目代码；不占用你的对话，它找到的问题，你勾选后才交给对话。"
+                    else "一个单独的 Codex 只看这一屏页面，不占用你的对话；它找到的问题，你勾选后才交给对话。", Modifier.testTag("preview-review-ready"),
                     style = Pocket.type.bodySmall, color = c.inkMuted)
+                if (link.code) PreviewCodeSwitch(link)
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    PreviewModelChip(link, onModel, Modifier.weight(1f))
+                    Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) { PreviewModelChip(session, link, onModel) }
                     PButton("开始检查", onEvaluate, Modifier.testTag("preview-review-start"), leading = PocketIcons.Sparkle)
                 }
             }
@@ -879,14 +896,15 @@ private fun PreviewReviewTray(session: PreviewSession, link: PreviewLink, onEval
                 PBrandLoader(Modifier.size(22.dp))
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     PText("Codex 正在看这个页面", style = Pocket.type.label)
-                    PText(PreviewReview.modelLabel(link.choice.model, link.choice.effort, link.models) + " · 通常要半分钟到一分钟", style = Pocket.type.caption, color = c.inkMuted)
+                    PText(PreviewReview.modelLabel(link.choice.model, link.choice.effort, link.models) + if (reading) " · 在对照项目代码，通常要一到三分钟" else " · 通常要半分钟到一分钟",
+                        style = Pocket.type.caption, color = c.inkMuted)
                 }
                 PTextAction("停止等待", onCancel, Modifier.testTag("preview-review-cancel"))
             }
             shown == "failed" || review == null -> {
                 PText(session.reviewFailure ?: "Codex 这次没有看成，稍后再试。", Modifier.testTag("preview-review-failure"), style = Pocket.type.bodySmall, color = c.inkMuted)
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    PreviewModelChip(link, onModel, Modifier.weight(1f))
+                    Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) { PreviewModelChip(session, link, onModel) }
                     PButton("再试一次", onEvaluate, kind = PButtonKind.Secondary, leading = PocketIcons.Refresh)
                 }
             }
@@ -914,6 +932,17 @@ private fun PreviewReviewTray(session: PreviewSession, link: PreviewLink, onEval
                                     PText(issue.title, Modifier.weight(1f), style = Pocket.type.label, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                 }
                                 if (issue.detail.isNotBlank()) PText(issue.detail, style = Pocket.type.caption, color = c.inkMuted, maxLines = 4, overflow = TextOverflow.Ellipsis)
+                                // What to change, and where in the project Codex read the cause.
+                                if (issue.fix.isNotBlank()) Row(Modifier.testTag("preview-issue-fix-${issue.id}"), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                    PIcon(PocketIcons.Wrench, null, Modifier.padding(top = 2.dp).size(12.dp), tint = c.inkMuted)
+                                    PText(issue.fix, Modifier.weight(1f), style = Pocket.type.caption, color = c.ink, maxLines = 6, overflow = TextOverflow.Ellipsis)
+                                }
+                                if (issue.source.isNotBlank()) Row(Modifier.testTag("preview-issue-source-${issue.id}").semantics { contentDescription = "源码 ${issue.source}" },
+                                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                    PIcon(PocketIcons.Code, null, Modifier.size(12.dp), tint = c.accent)
+                                    PText(issue.place, Modifier.weight(1f), style = Pocket.type.mono.copy(fontSize = Pocket.type.caption.fontSize, lineHeight = Pocket.type.caption.lineHeight),
+                                        color = c.accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
                             }
                             if (issue.selector.isNotBlank()) PIcon(PocketIcons.PointerFrame, null, Modifier.padding(top = 11.dp).size(16.dp).pocketBounce(pointed), tint = mark)
                         }
@@ -930,9 +959,11 @@ private fun PreviewReviewTray(session: PreviewSession, link: PreviewLink, onEval
                     }
                     // Which model looked, as the computer said: the reader asked, and may want another.
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        PText(if (review.model.isNotBlank()) "由 ${PreviewReview.modelLabel(review.model, review.effort, link.models)} 检查" else "", Modifier.weight(1f).testTag("preview-review-model"),
-                            style = Pocket.type.caption, color = c.inkFaint, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        PTextAction("换模型", onModel, Modifier.testTag("preview-review-model-change"))
+                        // Said as the computer said it: whether the project was read is not assumed from having asked.
+                        val read = when (review.code) { true -> "对照了项目代码"; false -> "没读到项目代码，只看了页面"; null -> null }
+                        PText(listOfNotNull(if (review.model.isNotBlank()) "由 ${PreviewReview.modelLabel(review.model, review.effort, link.models)} 检查" else null, read).joinToString(" · "),
+                            Modifier.weight(1f).testTag("preview-review-model"), style = Pocket.type.caption, color = c.inkFaint, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Box(Modifier.onGloballyPositioned { session.modelAnchor = it.boundsInRoot() }) { PTextAction("换模型", onModel, Modifier.testTag("preview-review-model-change")) }
                     }
                 }
                 if (review.issues.isNotEmpty()) PreviewHandOver(link, session.chosen.isNotEmpty(), "preview-review", onDraft = { onHandOver(false) }, onSend = { onHandOver(true) })
@@ -943,43 +974,51 @@ private fun PreviewReviewTray(session: PreviewSession, link: PreviewLink, onEval
     }
 }
 
-/** Which model will look, said where the look is asked for; tapped, it is changed. */
+/** Which model will look, said where the look is asked for with the conversation's own capsule; tapped, it opens the conversation's own popover. */
 @Composable
-private fun PreviewModelChip(link: PreviewLink, onModel: () -> Unit, modifier: Modifier = Modifier) {
-    val c = Pocket.colors
-    Row(modifier.clip(PocketRadii.capsule).background(c.sunken).clickable(onClickLabel = "选择检查用的模型", onClick = onModel).heightIn(min = 40.dp).padding(start = 12.dp, end = 10.dp)
-        .testTag("preview-model"), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Column(Modifier.weight(1f)) {
-            PText("模型", style = Pocket.type.caption, color = c.inkFaint, maxLines = 1)
-            PSwapText(PreviewReview.modelLabel(link.choice.model, link.choice.effort, link.models), style = Pocket.type.labelSmall, color = c.ink)
-        }
-        PIcon(PocketIcons.ExpandMore, null, Modifier.size(15.dp), tint = c.inkMuted)
+private fun PreviewModelChip(session: PreviewSession, link: PreviewLink, onModel: () -> Unit) {
+    val context = LocalContext.current
+    val name = PreviewReview.modelLabel(link.choice.model, null, link.models)
+    val effort = link.choice.effort?.let(context::effortLabel).orEmpty()
+    val chevron by animateFloatAsState(if (session.modelMenu) 180f else 0f, pocketPressSpring(), label = "preview-model-chevron")
+    Box(Modifier.onGloballyPositioned { session.modelAnchor = it.boundsInRoot() }) {
+        ComposerModelChip(name, effort, session.modelMenu, chevron, "检查用的模型：" + listOf(name, effort).filter(String::isNotBlank).joinToString("，"), "preview-model", onModel)
     }
 }
 
-/** The models a page can be looked over with. The choice is this phone's, and is not the conversation's model. */
+/** Whether the look reads the conversation's project besides the page. The reader's to say: it is slower and costs more. */
 @Composable
-private fun PreviewModelSheet(link: PreviewLink, onDismiss: () -> Unit) {
+private fun PreviewCodeSwitch(link: PreviewLink) {
     val c = Pocket.colors
-    val choice = link.choice
-    PSheet("检查用的模型", onDismiss, subtitle = "只用于“让 Codex 看看”，不改变对话用的模型", maxHeightFraction = .72f) {
-        Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(start = 8.dp, end = 8.dp, bottom = 12.dp).testTag("preview-models")) {
-            // How hard it thinks goes with the request only where the computer takes it.
-            val efforts = (link.models.firstOrNull { it.model == choice.model }?.efforts ?: listOf("low", "medium", "high")).filter { it in PreviewReview.EFFORTS }
-            if (link.efforts && efforts.isNotEmpty()) {
-                PText("思考强度", Modifier.padding(start = 12.dp, top = 4.dp, bottom = 8.dp), style = Pocket.type.labelSmall, color = c.inkMuted)
-                PSegmented(listOf("默认") + efforts.map(PreviewReview::effortLabel), efforts.indexOf(choice.effort) + 1,
-                    { index -> link.onChoice(choice.copy(effort = efforts.getOrNull(index - 1))) }, Modifier.padding(horizontal = 4.dp).testTag("preview-effort"))
-                PText("模型", Modifier.padding(start = 12.dp, top = 16.dp, bottom = 4.dp), style = Pocket.type.labelSmall, color = c.inkMuted)
-            }
-            PRow("电脑上的默认模型", { link.onChoice(PreviewModelChoice(null, choice.effort)) }, Modifier.testTag("preview-model-default"),
-                subtitle = "照电脑上 Codex 自己的设置", selected = choice.model == null)
-            link.models.forEach { model ->
-                PRow(model.name.ifBlank { model.model }, { link.onChoice(PreviewModelChoice(model.model, choice.effort?.takeIf { it in model.efforts })) },
-                    Modifier.testTag("preview-model-${model.model}"), subtitle = model.description.takeIf(String::isNotBlank), selected = choice.model == model.model)
-            }
+    val on = link.choice.code
+    Row(Modifier.fillMaxWidth().clip(PocketRadii.control).background(c.sunken)
+        .pocketToggleable(on, role = androidx.compose.ui.semantics.Role.Switch, pressedScale = .985f) { link.onChoice(link.saved.copy(code = !on)) }
+        .padding(start = 12.dp, end = 8.dp, top = 8.dp, bottom = 8.dp).testTag("preview-review-code"), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        PIcon(PocketIcons.Code, null, Modifier.size(17.dp), tint = if (on) c.accent else c.inkMuted)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            PText("对照项目代码", style = Pocket.type.label)
+            PText("说出问题在哪个文件、该怎么改；更慢，也多用些额度", style = Pocket.type.caption, color = c.inkMuted)
         }
+        PSwitch(on, null)
     }
+}
+
+/**
+ * The models a page can be looked over with, in the conversation's own popover. The choice is for looks and is not
+ * the conversation's model; left alone, a look is made with whatever the conversation runs on.
+ */
+@Composable
+private fun PreviewModelMenu(link: PreviewLink) {
+    val own = link.saved.model != null && link.saved.model == link.choice.model
+    ModelChoiceMenu(link.models, link.models.firstOrNull { it.model == link.choice.model }, link.choice.effort, PreviewReview.EFFORTS, link.efforts,
+        onSelect = { model -> link.onChoice(link.saved.copy(model = model.model, effort = link.choice.effort?.takeIf { it in model.efforts })) },
+        onEffort = { effort -> link.onChoice(link.saved.copy(effort = effort)) }, modifier = Modifier.testTag("preview-models"),
+        leading = { done ->
+            PRow(if (link.conversation != null) "跟随对话" else "电脑上的默认模型", { link.onChoice(PreviewModelChoice(code = link.saved.code)); done() }, Modifier.testTag("preview-model-default"),
+                subtitle = link.conversation?.let { PreviewReview.modelLabel(it, null, link.models) } ?: "照电脑上 Codex 自己的设置", selected = !own)
+        })
+    PText("只用于“让 Codex 看看”，不改变对话用的模型", Modifier.padding(horizontal = 14.dp, vertical = 6.dp), style = Pocket.type.caption, color = Pocket.colors.inkFaint)
 }
 
 @Composable

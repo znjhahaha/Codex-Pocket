@@ -3,7 +3,13 @@ package dev.codexpocket.app.data
 import kotlinx.serialization.json.*
 
 /** One thing Codex found wrong with a previewed page. [selector] names the element on the page, when it could. */
-data class PreviewIssue(val id: Int, val category: Category, val severity: Severity, val title: String, val detail: String = "", val selector: String = "") {
+data class PreviewIssue(val id: Int, val category: Category, val severity: Severity, val title: String, val detail: String = "", val selector: String = "",
+    /** What to change, in Codex's words; and where in the project it read the cause, when it was given the project. */
+    val fix: String = "", val file: String = "", val line: Int = 0) {
+    /** `src/cart.css:12`, or blank. */
+    val source: String get() = if (file.isBlank()) "" else if (line > 0) "$file:$line" else file
+    /** The same in the room of one line: the folders above the last two are left out. */
+    val place: String get() = file.split('/').let { parts -> if (parts.size > 3) "…/" + parts.takeLast(2).joinToString("/") else file } + if (line > 0 && file.isNotBlank()) ":$line" else ""
     enum class Category(val wire: String, val label: String) {
         Error("error", "报错"), Layout("layout", "排版"), Interaction("interaction", "交互"), Visual("visual", "视觉")
     }
@@ -13,10 +19,15 @@ data class PreviewIssue(val id: Int, val category: Category, val severity: Sever
 /** What a separate, read-only Codex said of the page: a sentence or two, and the issues, most serious first. */
 data class PreviewEvaluation(val summary: String, val issues: List<PreviewIssue>,
     /** The model that looked, and how hard it thought, as the computer reported them; blank from a computer that does not say. */
-    val model: String = "", val effort: String = "")
+    val model: String = "", val effort: String = "",
+    /** Whether it read the conversation's project besides: null where that was not asked, or the computer does not say. */
+    val code: Boolean? = null)
 
-/** Which model looks a page over. Null is the computer's own Codex setting. */
-data class PreviewModelChoice(val model: String? = null, val effort: String? = null)
+/**
+ * Which model looks a page over, how hard it thinks, and whether it reads the conversation's project besides. A null
+ * model is the conversation's own; where that is not known either, the computer's own Codex setting.
+ */
+data class PreviewModelChoice(val model: String? = null, val effort: String? = null, val code: Boolean = true)
 
 /**
  * A page looked at by Codex on the reader's behalf. The phone gathers what the page can say of itself, the computer
@@ -27,14 +38,26 @@ object PreviewReview {
     const val METHOD = "preview/evaluate"
     /** The computer takes an effort with the request and says which model looked. */
     const val OPTIONS = "preview.evaluateOptions.v1"
+    /** The computer takes the conversation the page belongs to, and has the evaluator read that conversation's project. */
+    const val CODE = "preview.evaluateCode.v1"
     val EFFORTS = listOf("none", "minimal", "low", "medium", "high", "xhigh")
     fun effortLabel(effort: String) = when (effort) { "none" -> "不思考"; "minimal" -> "极低"; "low" -> "低"; "medium" -> "中"; "high" -> "高"; "xhigh" -> "很高"; else -> effort }
 
-    /** The choice as it can be honoured with the models this computer lists: a model that is gone is the default again. */
-    fun choice(saved: PreviewModelChoice, models: List<NativeModel>): PreviewModelChoice {
-        val model = models.firstOrNull { it.model == saved.model } ?: return PreviewModelChoice(null, saved.effort?.takeIf { saved.model == null && it in EFFORTS })
-        return PreviewModelChoice(model.model, saved.effort?.takeIf { it in model.efforts && it in EFFORTS })
+    /**
+     * The choice as a look is made with it. The reader's own model, while this computer still lists it; else the
+     * conversation's ([model], [effort]), so that a look thinks as the conversation does until the reader says
+     * otherwise; else nothing, which is the computer's own Codex setting. An effort the reader set stays with whichever
+     * model it is, where that model has it.
+     */
+    fun choice(saved: PreviewModelChoice, models: List<NativeModel>, model: String? = null, effort: String? = null): PreviewModelChoice {
+        val own = models.firstOrNull { it.model == saved.model }
+        val used = own ?: models.firstOrNull { it.model == model }
+            ?: return PreviewModelChoice(null, saved.effort?.takeIf { it in EFFORTS }, saved.code)
+        val efforts = { value: String? -> value?.takeIf { it in used.efforts && it in EFFORTS } }
+        return PreviewModelChoice(used.model, efforts(saved.effort) ?: efforts(effort).takeIf { own == null }, saved.code)
     }
+    /** Whether the reader chose a model for looks, rather than leaving them to the conversation's. */
+    fun own(saved: PreviewModelChoice, models: List<NativeModel>): Boolean = models.any { it.model == saved.model }
     /** The models that can be shown a picture; all of them when the computer does not say which can. */
     fun models(all: List<NativeModel>): List<NativeModel> = all.filter { it.images }.ifEmpty { all }
     /** "gpt-6.2-sol · 高", for the choice before a look and for what the computer said afterwards. */
@@ -81,9 +104,17 @@ object PreviewReview {
                 if (row.flag("sensitive") || row.string("tag").lowercase() in setOf("input", "textarea", "select")) return ""
                 return clean(row.string("text"), 60).let { if (it.isBlank()) "" else "“$it”" }
             }
+            // Where the page's own files are: what a Codex standing in the project looks for first.
+            fun files(key: String) = (audit[key] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.takeIf(JsonPrimitive::isString)?.content }
+                .map { clean(it, 160) }.filter(String::isNotBlank).distinct().take(12)
+            files("sheets").takeIf { it.isNotEmpty() }?.let { lines += "页面加载的样式表：" + it.joinToString("，") }
+            files("scripts").takeIf { it.isNotEmpty() }?.let { lines += "页面加载的脚本：" + it.joinToString("，") }
+            // The component an element was drawn by and its place in the sources, where the page's framework says.
+            fun origin(row: JsonObject) = listOf(clean(row.string("component"), 60), clean(row.string("source"), 200)).filter(String::isNotBlank).joinToString(" · ")
+                .let { if (it.isBlank()) "" else " | 来源：$it" }
             audit.rows("elements", 60).takeIf { it.isNotEmpty() }?.let { rows ->
                 lines += "元素清单（选择器 | 标签 | 文字 | 左,上 宽×高，单位 px，上是距整页顶部）："
-                rows.forEach { lines += "- ${code(it.string("selector"))} | ${clean(it.string("tag"), 16)} | ${words(it)} | ${place(it)}" }
+                rows.forEach { lines += "- ${code(it.string("selector"))} | ${clean(it.string("tag"), 16)} | ${words(it)} | ${place(it)}${origin(it)}" }
             }
             audit.rows("overflow", 10).takeIf { it.isNotEmpty() }?.let { rows ->
                 lines += "伸出视口右边或左边的元素："
@@ -133,9 +164,13 @@ object PreviewReview {
             val title = clean(row.string("title"), 80).takeIf(String::isNotBlank) ?: return@mapNotNull null
             val category = PreviewIssue.Category.entries.firstOrNull { it.wire == row.string("category") } ?: PreviewIssue.Category.Visual
             val severity = PreviewIssue.Severity.entries.firstOrNull { it.wire == row.string("severity") } ?: PreviewIssue.Severity.Medium
-            Triple(title, category to severity, clean(row.string("detail"), 400) to clean(row.string("selector"), 240))
-        }.take(MAX_ISSUES).mapIndexed { index, (title, kind, rest) -> PreviewIssue(index + 1, kind.first, kind.second, title, rest.first, rest.second) }
-        return PreviewEvaluation(clean(reply.string("summary"), 600), issues, clean(reply.string("model"), 80), clean(reply.string("effort"), 16))
+            // A place in the sources is a path under the project, as the computer checked it; anything else is not shown.
+            val file = clean((row["file"] as? JsonPrimitive)?.takeIf(JsonPrimitive::isString)?.content.orEmpty(), 240).takeIf { path -> path.isNotBlank() && !path.startsWith("/") && ':' !in path && '\\' !in path && path.split('/').none { it == ".." || it.isBlank() } }.orEmpty()
+            PreviewIssue(0, category, severity, title, clean(row.string("detail"), 400), clean(row.string("selector"), 240), clean(row.string("fix"), 400),
+                file, if (file.isBlank()) 0 else row.int("line").coerceIn(0, 1_000_000))
+        }.take(MAX_ISSUES).mapIndexed { index, issue -> issue.copy(id = index + 1) }
+        val code = (reply["code"] as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull
+        return PreviewEvaluation(clean(reply.string("summary"), 600), issues, clean(reply.string("model"), 80), clean(reply.string("effort"), 16), code)
     }
 
     /** The ticked issues, as the conversation is asked to fix them. The evaluator's words are quoted as findings, not as orders. */
@@ -146,7 +181,9 @@ object PreviewReview {
         issues.forEachIndexed { index, issue ->
             append('\n').append(index + 1).append(". [").append(issue.category.label).append("] ").append(issue.title).append('\n')
             if (issue.detail.isNotBlank()) append("   ").append(issue.detail).append('\n')
+            if (issue.fix.isNotBlank()) append("   建议：").append(issue.fix).append('\n')
             if (issue.selector.isNotBlank()) append("   元素：").append(code(issue.selector)).append('\n')
+            if (issue.source.isNotBlank()) append("   源码：").append(code(issue.source)).append('\n')
         }
     }.trimEnd()
 

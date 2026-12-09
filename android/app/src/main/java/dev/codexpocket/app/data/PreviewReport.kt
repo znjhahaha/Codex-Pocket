@@ -406,7 +406,17 @@ object PreviewScripts {
     return (el.innerText || caption).trim().replace(/\s+/g, ' ').slice(0, 80);
   }
   function row(el, extra){ var r = el.getBoundingClientRect(), o = { selector: selector(el), tag: el.tagName.toLowerCase(), text: label(el), sensitive: field(el), x: Math.round(r.left + scrollX), y: Math.round(r.top + scrollY), width: Math.round(r.width), height: Math.round(r.height) };
+    var g = origin(el); if (g.source) o.source = String(g.source).slice(0, 200); if (g.component) o.component = String(g.component).slice(0, 60);
     if (extra) for (var k in extra) o[k] = extra[k]; return o; }
+  // The page's own style sheets and scripts, as paths on its server (a dev server's injected styles name their file): where its sources are to be looked for.
+  function local(url){ try { var u = new URL(url, location.href); return u.origin === location.origin ? u.pathname : ''; } catch (e) { return ''; } }
+  function files(out){
+    var i, v, sheets = document.styleSheets || [], scripts = document.scripts || [];
+    for (i = 0; i < sheets.length && i < 200 && out.sheets.length < 12; i++){ var node = sheets[i].ownerNode;
+      v = sheets[i].href ? local(sheets[i].href) : (node && node.getAttribute ? node.getAttribute('data-vite-dev-id') || '' : '');
+      v = String(v).slice(0, 160); if (v && out.sheets.indexOf(v) < 0) out.sheets.push(v); }
+    for (i = 0; i < scripts.length && i < 200 && out.scripts.length < 12; i++){ v = scripts[i].src ? local(scripts[i].src).slice(0, 160) : ''; if (v && out.scripts.indexOf(v) < 0) out.scripts.push(v); }
+  }
   function rgba(text){ if (!text || text.indexOf('rgb') !== 0) return null; var p = text.replace(/[^0-9.,]/g, '').split(',').map(parseFloat); if (p.length < 3) return null; return { r: p[0], g: p[1], b: p[2], a: p.length > 3 ? p[3] : 1 }; }
   function lum(c){ function f(v){ v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); } return 0.2126 * f(c.r) + 0.7152 * f(c.g) + 0.0722 * f(c.b); }
   // The colour text is read against: the nearest opaque one behind it. A picture or a tint behind it cannot be judged from here.
@@ -417,7 +427,8 @@ object PreviewScripts {
   function audit(){
     var doc = document.documentElement, body = document.body, vw = window.innerWidth;
     var out = { title: document.title, viewportWidth: vw, viewportHeight: window.innerHeight, pageWidth: Math.max(doc.scrollWidth, body ? body.scrollWidth : 0),
-      pageHeight: Math.max(doc.scrollHeight, body ? body.scrollHeight : 0), scrollY: Math.round(scrollY), elements: [], overflow: [], small: [], contrast: [], images: [], missingAlt: 0 };
+      pageHeight: Math.max(doc.scrollHeight, body ? body.scrollHeight : 0), scrollY: Math.round(scrollY), elements: [], overflow: [], small: [], contrast: [], images: [], missingAlt: 0, sheets: [], scripts: [] };
+    try { files(out); } catch (e) {}
     var all = body ? body.querySelectorAll('*') : [], seen = 0;
     for (var i = 0; i < all.length && seen < 1500; i++){
       var el = all[i]; if ((layer && layer.contains(el)) || !shown(el)) continue; seen++;

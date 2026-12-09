@@ -69,6 +69,8 @@ private class OverlayEntry(val content: @Composable (Boolean) -> Unit) {
     var present by mutableStateOf(true)
     /** Sheets and pages cross the screen to leave; menus and dialogs fade where they are. */
     var travels by mutableStateOf(false)
+    /** A whole page laid over the one beneath: what opens above it has that page behind it, not the recorded one. */
+    var screen by mutableStateOf(false)
 }
 private class OverlayRegistry {
     val entries = mutableStateListOf<OverlayEntry>()
@@ -139,7 +141,11 @@ internal fun PocketOverlayHost(modifier: Modifier = Modifier.fillMaxSize(), cont
                     LaunchedEffect(state.isIdle, state.currentState, entry.present) {
                         if (state.isIdle && !state.currentState && !entry.present) registry.entries.remove(entry)
                     }
+                    // Glass samples the recorded page, which is never an overlay: over a page that is itself an overlay
+                    // a menu or sheet would show the page under that one through itself. It is drawn solid there.
+                    val covered = registry.entries.take(index).any { it.screen }
                     CompositionLocalProvider(LocalOverlayProgress provides progress, LocalOverlayScrim provides scrim,
+                        LocalPocketGlass provides (LocalPocketGlass.current && !covered),
                         LocalOverlayPresent provides { entry.present },
                         LocalPocketInputActive provides { entry.present && registry.entries.lastOrNull() === entry }) {
                         entry.content(index == registry.entries.lastIndex)
@@ -152,16 +158,16 @@ internal fun PocketOverlayHost(modifier: Modifier = Modifier.fillMaxSize(), cont
 
 /** Register in composition order and retain identity until disposed, including nested sheets. */
 @Composable
-private fun PocketOverlay(travels: Boolean = false, content: @Composable (Boolean) -> Unit) {
+private fun PocketOverlay(travels: Boolean = false, screen: Boolean = false, content: @Composable (Boolean) -> Unit) {
     val registry = LocalOverlayRegistry.current
     if (registry == null) {
         // Standalone previews and isolated tests get the same window architecture.
-        PocketOverlayHost { PocketOverlay(travels, content) }
+        PocketOverlayHost { PocketOverlay(travels, screen, content) }
         return
     }
     val latest by rememberUpdatedState(content)
-    val entry = remember { OverlayEntry { top -> latest(top) }.also { it.travels = travels } }
-    SideEffect { entry.travels = travels }
+    val entry = remember { OverlayEntry { top -> latest(top) }.also { it.travels = travels; it.screen = screen } }
+    SideEffect { entry.travels = travels; entry.screen = screen }
     DisposableEffect(registry, entry) {
         registry.entries.add(entry)
         onDispose { entry.present = false }
@@ -183,7 +189,7 @@ internal fun PocketModal(
     maxHeightFraction: Float = .55f,
     content: @Composable ColumnScope.(Modifier) -> Unit,
 ) {
-    PocketOverlay(travels = screen || (sheet && !anchored)) { top ->
+    PocketOverlay(travels = screen || (sheet && !anchored), screen = screen) { top ->
         val focus = remember { FocusRequester() }
         val focusManager = LocalFocusManager.current
         val scope = rememberCoroutineScope()

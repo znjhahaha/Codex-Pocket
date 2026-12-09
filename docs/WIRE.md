@@ -195,7 +195,8 @@ None of these are ledger commands; all are scoped to the device that opened the 
 - `preview/close {previewId}`.
 
 Helpers advertising `preview.evaluate.v1` also answer `preview/evaluate {page, goal?, images?, model?, runtimeId?}` ->
-`{summary, issues: [{id, category, severity, title, detail, selector}], model?, effort?}`. `page` (at most 48 KiB) is the phone's
+`{summary, issues: [{id, category, severity, title, detail, selector, fix?, file?, line?}], model?, effort?, code?}`.
+`page` (at most 48 KiB) is the phone's
 description of the page in words: address, viewport, a list of elements with selectors and positions, what measuring
 found, and what the console reported. `goal` (at most 4 KiB) is what the reader last asked the conversation for.
 `images` are at most two attachment ids from `attachment/upload`, owned by the calling device. No other field is
@@ -212,6 +213,18 @@ Helpers advertising `preview.evaluateOptions.v1` also take `effort` (`none`, `mi
 reply carries `model` and `effort`: the ones asked for, else the profile's own `model` and `model_reasoning_effort`
 from its `config.toml`, absent when neither says. A helper without the capability refuses the unknown `effort` field,
 so a phone sends it only where the capability is advertised; `model` has been accepted since `preview.evaluate.v1`.
+
+Helpers advertising `preview.evaluateCode.v1` also take `threadId`, the conversation the page was opened from, which
+must come with `runtimeId` (`invalid_params` otherwise). The phone never names a directory: the helper reads the
+thread from that runtime, and if its `cwd` is a directory that is not the top of a drive, runs the evaluator there
+(`--cd <cwd>`, still `--sandbox read-only`, its answer still written to the helper's own temporary directory) with a
+prompt that has it find, for each thing it reports, the source that causes it. Each issue then also carries `fix`
+(what to change; present, possibly empty, in every reply of such a helper) and, where the evaluator named a file that
+exists inside that directory, `file` (the path under it, `/` between its parts) and `line` (1 or more, only with
+`file`). A file that does not exist or lies outside the directory is dropped by the helper. The reply to a request
+with `threadId` carries `code`: `true` when the evaluator stood in the project, `false` when the thread could not be
+read or has no usable directory and the page was looked at by itself. Such a look is given 280 seconds instead of
+150. A helper without the capability refuses the unknown `threadId` field.
 
 On the phone a proxy bound only to `127.0.0.1` and `::1` on an ephemeral port serves the WebView through its own
 `preview-<UUID>.localhost` hostname. Separate hosts keep cookies separate while preserving HTTP and JavaScript login
