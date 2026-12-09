@@ -179,6 +179,14 @@ internal fun ChatScreen(s: PocketState, repo: PocketRepository, onModels: () -> 
         val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { repo.attach(it) }
         var attachmentSheet by rememberSaveable { mutableStateOf(false) }
         var permissionPanel by remember { mutableStateOf(false) }
+        var terminalsPanel by remember { mutableStateOf(false) }
+        // A page on the computer being looked at, and the port being asked for by hand.
+        var previewPort by rememberSaveable { mutableStateOf<Int?>(null) }
+        var previewPath by rememberSaveable { mutableStateOf<String?>(null) }
+        var previewAsk by remember { mutableStateOf(false) }
+        val canPreview = s.online && "preview.v1" in s.capabilities && locationKind != ExecutionTargetKind.ThisPhone
+        val runningTerminals = remember(s.terminals, s.timeline, chat.key) { ConversationTerminals.shown(s.terminals, s.timeline, chat.key, s.terminals.readAt) }
+        DisposableEffect(terminalsPanel) { repo.watchTerminals(terminalsPanel); onDispose { repo.watchTerminals(false) } }
         var permissionAnchor by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
         var trigger by remember { mutableStateOf<ComposerTrigger?>(null) }
         LaunchedEffect(trigger?.kind, trigger?.query, s.online, chat.runtimeId) {
@@ -309,7 +317,8 @@ internal fun ChatScreen(s: PocketState, repo: PocketRepository, onModels: () -> 
                 // While one message is being edited the rest of the conversation steps back.
                 val aside = androidx.compose.animation.core.animateFloatAsState(if (editingKey != null) .36f else 1f,
                     PocketMotion.state<Float>().orSnap(rememberPocketMotion()), label = "edit-aside")
-                CompositionLocalProvider(LocalMessageEdit provides messageEdit) {
+                CompositionLocalProvider(LocalMessageEdit provides messageEdit,
+                    LocalPreviewOpen provides (if (canPreview) ({ port: Int, path: String -> previewPath = path; previewPort = port }) else null)) {
                 // Only transcript is captured: the glass composer is a sibling, never its own source.
                 LazyColumn(state = list, modifier = Modifier.fillMaxSize().padding(start = gutter, top = statusInset).testTag("chat-transcript")
                     .transcriptUserGesture(list, transcriptGesture, pauseFollowing, { transcriptContact = it; if (it) jumpJob?.cancel() })
@@ -435,6 +444,12 @@ internal fun ChatScreen(s: PocketState, repo: PocketRepository, onModels: () -> 
             }
             FlowRow(Modifier.weight(1f),
                 horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                // What the conversation left running on the computer: one capsule, and the panel behind it.
+                // A page one of them is serving is one tap away.
+                val served = remember(runningTerminals, s.timeline) { runningTerminals.asReversed().firstNotNullOfOrNull { terminal ->
+                    ConversationTerminals.ports(ConversationTerminals.tail(s.timeline, terminal)).lastOrNull() } }
+                PreviewCapsuleSlot(served.takeIf { canPreview }) { previewPath = null; previewPort = it }
+                TerminalsCapsuleSlot(runningTerminals.size) { terminalsPanel = true }
             }
             }
             QuestionDock(s, repo::respond, { repo.answerAsyncBatch(it) },
@@ -489,12 +504,28 @@ internal fun ChatScreen(s: PocketState, repo: PocketRepository, onModels: () -> 
             }
             }
         }
+        if (terminalsPanel) TerminalsSheet(s, onStop = { repo.stopTerminal(it) }, onDismiss = { terminalsPanel = false },
+            onPreview = if (canPreview) ({ port -> terminalsPanel = false; previewPath = null; previewPort = port }) else null)
+        if (previewAsk) PreviewPortDialog(remember(s.timeline) { s.timeline.items.values.filter { it.type == "commandExecution" }.toList().takeLast(24)
+            .flatMap { ConversationTerminals.ports(NativeActivityPresentation.commandOutput(it).takeLast(4_000)) }.asReversed().distinct().take(4) },
+            onOpen = { previewAsk = false; previewPath = null; previewPort = it }, onDismiss = { previewAsk = false })
+        // What the conversation is doing is worked out only while a preview is open over it.
+        val previewWork = if (previewPort == null) PreviewWork() else remember(s.timeline, s.sendBusy, pending.size) { PreviewWorks.of(s.timeline, s.sendBusy, pending.size) }
+        PreviewHost(previewPort, open = { repo.openPreview(it) }, onClose = { previewPort = null }, path = previewPath, link = PreviewLink(
+            onDraft = { text, picture -> repo.previewToDraft(text, picture) },
+            onSend = { text, picture -> repo.previewSend(text, picture) },
+            blocked = PreviewWorks.blocked(s.online, previewWork, s.draft?.text.orEmpty(), s.attachments.size, s.uncertainSend),
+            work = previewWork, approvals = pending,
+            answerable = s.online && s.approvalsFresh && !s.busy && s.runtimes.any { it.id == chat.runtimeId && it.online },
+            onRespond = { approval, response -> repo.respond(approval, response) },
+            evaluate = if (repo.previewEvaluable(s)) ({ page, picture -> repo.previewEvaluate(page, picture) }) else null))
         if (permissionPanel) PermissionPanel(s.permissions, s.online, s.timeline.activeTurn != null,
             onDismiss = { permissionPanel = false }, onRefresh = { repo.refreshPermissions() }, onSelect = { repo.choosePermission(it) }, anchor = permissionAnchor)
         if (attachmentSheet) AttachmentActionSheet(s.currentModel?.images == true, onDismiss = { attachmentSheet = false }, onCamera = {
             attachmentSheet = false
             runCatching { captureUri(context).also { capture = it.toString(); camera.launch(it) } }.onFailure { capture = null; repo.reportError(context.getString(R.string.v02_camera_unavailable)) }
-        }, onImages = { attachmentSheet = false; picker.launch(arrayOf("image/jpeg", "image/png", "image/webp")) }, onText = { attachmentSheet = false; picker.launch(arrayOf("text/plain", "text/markdown", "application/json")) })
+        }, onImages = { attachmentSheet = false; picker.launch(arrayOf("image/jpeg", "image/png", "image/webp")) }, onText = { attachmentSheet = false; picker.launch(arrayOf("text/plain", "text/markdown", "application/json")) },
+            onPreview = if (canPreview) ({ attachmentSheet = false; previewAsk = true }) else null)
     }
 }
 

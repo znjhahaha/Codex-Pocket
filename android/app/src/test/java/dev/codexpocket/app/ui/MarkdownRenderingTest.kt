@@ -80,4 +80,26 @@ class MarkdownRenderingTest {
         val rendered = renderer().render("images", "![diagram](https://example.invalid/diagram.png)")
         assertEquals(listOf("https://example.invalid/diagram.png"), rendered.images)
     }
+
+    @Test fun codeCommentsTakeTheirPlaceBetweenRenderedMarkdownBlocks() = runBlocking {
+        val line = """::code-comment{title="[P2] Review" body="A {detail}" file="D:/src/Test.kt" start=2 end=4 priority=2}"""
+        val source = "$line\n\n**Before**\n\n$line\n\nAfter"
+        val renderer = renderer()
+        val rendered = renderer.render("review", source, reviewComments = true)
+        assertEquals(listOf("Review", "Before", "Review", "After"), rendered.parts.map {
+            it.comments?.single()?.title ?: it.spans?.toString()
+        })
+        assertEquals("2–4", rendered.parts.first().comments!!.single().lines)
+        // Project file viewers do not turn their document text into interactive cards.
+        val literal = renderer.render("review", source)
+        assertTrue(literal.parts.none { it.comments != null })
+        assertTrue("::code-comment" in literal.spans.toString())
+    }
+
+    @Test fun assistantStreamDoesNotStripEmphasisCharactersFromReviewSyntaxOrExamples() {
+        val example = "见 " + 96.toChar() + """::code-comment{title="[P2] 字面 **" body="例子" file="src/Main.kt"}""" + 96.toChar()
+        assertEquals(example, assistantStreamingText(example))
+        val partial = """::code-comment{title="[P2] 字面 **"""
+        assertEquals(partial, assistantStreamingText(partial))
+    }
 }

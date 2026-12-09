@@ -1,0 +1,685 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Codex Pocket · 把电脑上的 Codex 任务装进口袋</title>
+<meta name="description" content="用 Android 手机接着做电脑上的 Codex 任务：实时看进度、逐行审 Diff、审批命令、随手记灵感并交给 Codex 实施。代码与模型凭据始终留在你的设备上。MIT 开源。">
+<meta name="theme-color" content="#fafafa">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Codex Pocket · 把电脑上的 Codex 任务装进口袋">
+<meta property="og:description" content="实时看进度、逐行审 Diff、审批命令、随手记灵感。代码与凭据始终留在你的设备上。">
+<meta property="og:url" content="https://codex-pocket.pages.dev/">
+<meta property="og:image" content="https://codex-pocket.pages.dev/assets/media/og.jpg">
+<link rel="canonical" href="https://codex-pocket.pages.dev/">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="preload" href="assets/fonts/Geist-latin-wght.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="assets/fonts/shs-700.woff2?v=2" as="font" type="font/woff2" crossorigin>
+<script src="assets/theme.js"></script>
+<link rel="stylesheet" href="assets/site.css">
+</head>
+<body>
+<svg class="sprite" aria-hidden="true" focusable="false">
+<symbol id="i-Terminal" viewBox="0 0 24 24"><path d="M5.5 4.5h13a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2v-11a2 2 0 0 1 2-2z"/><path d="M7 9l3 3-3 3M13 15h4"/></symbol>
+<symbol id="i-Edit" viewBox="0 0 24 24"><path d="M15 4.5l4.5 4.5M4.5 15.5l12-12a2.5 2.5 0 0 1 3.5 3.5l-12 12-4.5 1z"/></symbol>
+<symbol id="i-Lock" viewBox="0 0 24 24"><path d="M7.5 10V7.5a4.5 4.5 0 0 1 9 0V10"/><path d="M6 10h12a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2zM12 14v3"/></symbol>
+<symbol id="i-ShieldCheck" viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 4-4.5 7.5-8 9-3.5-1.5-8-5-8-9V6z"/><path d="M8 12l3 3 5-6"/></symbol>
+<symbol id="i-Wifi" viewBox="0 0 24 24"><path d="M3 8a14 14 0 0 1 18 0M6 12a9 9 0 0 1 12 0M9 16a4 4 0 0 1 6 0M12 20h.01"/></symbol>
+<symbol id="i-Monitor" viewBox="0 0 24 24"><path d="M6 4.5h12a2.5 2.5 0 0 1 2.5 2.5v8a2.5 2.5 0 0 1-2.5 2.5H6A2.5 2.5 0 0 1 3.5 15V7A2.5 2.5 0 0 1 6 4.5z"/><path d="M3.5 13.5h17M12 17.5v3M8.5 20.5h7"/></symbol>
+<symbol id="i-Smartphone" viewBox="0 0 24 24"><path d="M8 3.5h8A2.5 2.5 0 0 1 18.5 6v12a2.5 2.5 0 0 1-2.5 2.5H8A2.5 2.5 0 0 1 5.5 18V6A2.5 2.5 0 0 1 8 3.5z"/><path d="M10 6h4M11 18h2"/></symbol>
+<symbol id="i-QrCodeScanner" viewBox="0 0 24 24"><path d="M3 8V3h5M16 3h5v5M21 16v5h-5M8 21H3v-5"/><path d="M7 7h3v3H7zM14 7h3v3h-3zM7 14h3v3H7zM14 14h3v3h-3z"/></symbol>
+<symbol id="i-Checklist" viewBox="0 0 24 24"><path d="M3.5 7l2 2 3-4M12 7h8M3.5 16l2 2 3-4M12 16h8"/></symbol>
+<symbol id="i-AutoAwesome" viewBox="0 0 24 24"><path d="M12 3l2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5z"/><path d="M19 3v3M17.5 4.5h3"/></symbol>
+<symbol id="i-FolderOpen" viewBox="0 0 24 24"><path d="M4 9V6a2 2 0 0 1 2-2h4l2 3h6a2 2 0 0 1 2 2"/><path d="M5 10h16l-2 9H3L1.5 10H5"/></symbol>
+<symbol id="i-Refresh" viewBox="0 0 24 24"><path d="M20 9a8 8 0 0 0-14-3L3 9M3 3v6h6M4 15a8 8 0 0 0 14 3l3-3M15 15h6v6"/></symbol>
+<symbol id="i-ArrowDownToLine" viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M4 17v4h16v-4"/></symbol>
+<symbol id="i-Check" viewBox="0 0 24 24"><path d="M5 12l4.5 4.5L19 7"/></symbol>
+<symbol id="i-ChevronRight" viewBox="0 0 24 24"><path d="M9 5.5l6.5 6.5L9 18.5"/></symbol>
+<symbol id="i-ExpandMore" viewBox="0 0 24 24"><path d="M5.5 9L12 15.5 18.5 9"/></symbol>
+<symbol id="i-Code" viewBox="0 0 24 24"><path d="M8 6l-5 6 5 6M16 6l5 6-5 6M13 4l-2 16"/></symbol>
+<symbol id="i-Cube" viewBox="0 0 24 24"><path d="M12 2.5l9 5v9l-9 5-9-5v-9z"/><path d="M3 7.5l9 5 9-5M12 12.5v9"/></symbol>
+<symbol id="i-Link" viewBox="0 0 24 24"><path d="M10 8l2-2a4.2 4.2 0 0 1 6 6l-2 2M14 16l-2 2a4.2 4.2 0 0 1-6-6l2-2M8.5 15.5l7-7"/></symbol>
+<symbol id="i-PlayCircle" viewBox="0 0 24 24"><path d="M20.5 12a8.5 8.5 0 1 1-17 0 8.5 8.5 0 0 1 17 0z"/><path d="M10 8l6 4-6 4z"/></symbol>
+<symbol id="i-Tune" viewBox="0 0 24 24"><path d="M3 7h8M16 7h5M3 17h4M12 17h9"/><path d="M11 4.5h5v5h-5zM7 14.5h5v5H7z"/></symbol>
+<symbol id="i-NotificationsNone" viewBox="0 0 24 24"><path d="M7 10a5 5 0 0 1 10 0v5l1.5 2H5.5L7 15z"/><path d="M10 20h4M12 3v2"/></symbol>
+<symbol id="i-ChatBubbleOutline" viewBox="0 0 24 24"><path d="M7 4.5h10a3 3 0 0 1 3 3v7a3 3 0 0 1-3 3H10l-5.5 3V7.5a3 3 0 0 1 3-3"/><path d="M8.5 9h7M8.5 13h4.5"/></symbol>
+<symbol id="i-CallSplit" viewBox="0 0 24 24"><path d="M12 21V11M12 11L6 5M12 11l6-6M3 9V3h6M15 3h6v6"/></symbol>
+<symbol id="i-Description" viewBox="0 0 24 24"><path d="M7 3.5h7l5.5 5.5v9.5a2 2 0 0 1-2 2h-11a2 2 0 0 1-2-2v-13a2 2 0 0 1 2-2z"/><path d="M14 3.5V9h5.5M8 13h8M8 16.5h5"/></symbol>
+<symbol id="i-Search" viewBox="0 0 24 24"><path d="M16.5 10a6.5 6.5 0 1 1-13 0 6.5 6.5 0 0 1 13 0z"/><path d="M15 15l5.5 5.5"/></symbol>
+<symbol id="i-PushPin" viewBox="0 0 24 24"><path d="M8 3h8l-1 7 3 3v2H6v-2l3-3z"/><path d="M12 15v6"/></symbol>
+<symbol id="i-X" viewBox="0 0 24 24"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></symbol>
+<symbol id="i-Plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+<symbol id="i-ArrowUpward" viewBox="0 0 24 24"><path d="M12 20V4M5.5 10.5L12 4l6.5 6.5"/></symbol>
+<symbol id="i-Computer" viewBox="0 0 24 24"><path d="M6 4.5h12a2.5 2.5 0 0 1 2.5 2.5v8a2.5 2.5 0 0 1-2.5 2.5H6A2.5 2.5 0 0 1 3.5 15V7A2.5 2.5 0 0 1 6 4.5z"/><path d="M3.5 13.5h17M12 17.5v3M8.5 20.5h7"/></symbol>
+<symbol id="i-PhoneAndroid" viewBox="0 0 24 24"><path d="M8 3.5h8A2.5 2.5 0 0 1 18.5 6v12a2.5 2.5 0 0 1-2.5 2.5H8A2.5 2.5 0 0 1 5.5 18V6A2.5 2.5 0 0 1 8 3.5z"/><path d="M10 6h4M11 18h2"/></symbol>
+<symbol id="i-Settings" viewBox="0 0 24 24"><path d="M5 4v5M5 14v6M12 4v9M12 18v2M19 4v2M19 11v9"/><path d="M2.5 9h5v5h-5zM9.5 13h5v5h-5zM16.5 6h5v5h-5z"/></symbol>
+<symbol id="i-ContentCopy" viewBox="0 0 24 24"><path d="M9 8h9a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2z"/><path d="M15 4H5a2 2 0 0 0-2 2v10"/></symbol>
+<symbol id="i-Power" viewBox="0 0 24 24"><path d="M12 3v8M7 5a8 8 0 1 0 10 0"/></symbol>
+<symbol id="i-Command" viewBox="0 0 24 24"><path d="M5.5 4.5h13a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2v-11a2 2 0 0 1 2-2z"/><path d="M7 9l3 3-3 3M13 15h4"/></symbol>
+<symbol id="i-RobotOutline" viewBox="0 0 24 24"><path d="M12 2v3M9.5 3h2.5"/><path d="M8 5h8a3 3 0 0 1 3 3v3a3 3 0 0 1-3 3H8a3 3 0 0 1-3-3V8a3 3 0 0 1 3-3z"/><path d="M9 8.5h.01M15 8.5h.01M9.5 11.5h5M4.5 21.5a7.5 5.5 0 0 1 15 0M9.5 17l2.5 2 2.5-2"/></symbol>
+<symbol id="i-Devices" viewBox="0 0 24 24"><path d="M12.5 16H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v2M8 16v4M5.5 20h6"/><path d="M16 10h4a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-4a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1M17.5 18.5h1"/></symbol>
+<symbol id="i-CheckCircle" viewBox="0 0 24 24"><path d="M20.5 12a8.5 8.5 0 1 1-17 0 8.5 8.5 0 0 1 17 0z"/><path d="M8 12l3 3 5-6"/></symbol>
+<symbol id="i-Info" viewBox="0 0 24 24"><path d="M20.5 12a8.5 8.5 0 1 1-17 0 8.5 8.5 0 0 1 17 0z"/><path d="M12 10.5v6M12 7.5h.01"/></symbol>
+<symbol id="i-mark" viewBox="0 0 24 24"><path d="M6,5.5 L6,14.8 Q6,16.4 7.5,17.2 L12,19.6 L16.5,17.2 Q18,16.4 18,14.8 L18,5.5"/><path d="M9,7.8 L12,10.5 L9,13.2"/><path d="M13.5,13.2 L15.7,13.2"/></symbol>
+<symbol id="i-github" viewBox="0 0 24 24"><path d="M12 2.2a10 10 0 0 0-3.16 19.49c.5.09.68-.22.68-.48v-1.7c-2.78.6-3.37-1.34-3.37-1.34-.45-1.16-1.11-1.47-1.11-1.47-.91-.62.07-.6.07-.6 1 .07 1.53 1.03 1.53 1.03.9 1.52 2.34 1.08 2.91.83.09-.65.35-1.09.63-1.34-2.22-.25-4.55-1.11-4.55-4.94 0-1.09.39-1.98 1.03-2.68-.1-.25-.45-1.27.1-2.64 0 0 .84-.27 2.75 1.02a9.6 9.6 0 0 1 5 0c1.91-1.29 2.75-1.02 2.75-1.02.55 1.37.2 2.39.1 2.64.64.7 1.03 1.59 1.03 2.68 0 3.84-2.34 4.68-4.57 4.93.36.31.68.92.68 1.85v2.74c0 .27.18.58.69.48A10 10 0 0 0 12 2.2z"/></symbol>
+<symbol id="i-android" viewBox="0 0 24 24"><path d="M5 17.5a7 7 0 0 1 14 0zM8 8.5L6.2 5.6M16 8.5l1.8-2.9M9.3 14h.01M14.7 14h.01"/></symbol>
+<symbol id="i-windows" viewBox="0 0 24 24"><path d="M4 6.2l7-1v6.3H4zM13 4.9L20 4v7.5h-7zM4 13.5h7v6.3l-7-1zM13 13.5h7V21l-7-.9z"/></symbol>
+<symbol id="i-download" viewBox="0 0 20 20"><path d="M10 3v10m0 0-4-4m4 4 4-4M4 16.5h12"/></symbol>
+<symbol id="i-arrow" viewBox="0 0 20 20"><path d="M4 10h12m-4-4 4 4-4 4"/></symbol>
+<symbol id="i-tick" viewBox="0 0 20 20"><path d="M4.5 10.5l3.5 3.5 7.5-8"/></symbol>
+<symbol id="i-prev" viewBox="0 0 20 20"><path d="M12 5l-5 5 5 5"/></symbol>
+<symbol id="i-next" viewBox="0 0 20 20"><path d="M8 5l5 5-5 5"/></symbol>
+<symbol id="i-out" viewBox="0 0 20 20"><path d="M7 13l6-6M8 7h5v5"/></symbol>
+</svg>
+
+<a class="skip" href="#content">跳到内容</a>
+
+<header class="top" id="bar">
+  <div class="wrap top__in">
+    <a class="brand" href="#top" aria-label="Codex Pocket 首页">
+      <svg class="brand__mark" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-mark"/></svg>
+      <span>Codex Pocket</span>
+    </a>
+    <nav class="top__links" aria-label="页面导航">
+      <a href="#showcase">编码</a>
+      <a href="#craft">界面</a>
+      <a href="#pocket">随身</a>
+      <a href="#more">细节</a>
+      <a href="#connect">连接</a>
+      <a href="#open">开源</a>
+    </nav>
+    <div class="top__end">
+      <a class="top__gh" href="https://github.com/znjhahaha/Codex-Pocket" target="_blank" rel="noopener" aria-label="在 GitHub 查看源码">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-github"/></svg><span>GitHub</span><b data-stars hidden></b>
+      </a>
+      <button class="top__theme" id="theme" type="button" aria-label="切换深色或浅色">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path class="half" d="M10 3a7 7 0 0 0 0 14Z"/></svg>
+      </button>
+      <a class="top__get" href="#download">下载</a>
+    </div>
+  </div>
+</header>
+
+<main id="content" tabindex="-1">
+<section class="sheet tour" id="top" data-exit="recede" data-tour="flip" data-intro="1" aria-label="首屏与编码">
+  <div class="tour__track">
+    <div class="tour__pin">
+      <div class="hero">
+        <div class="wrap hero__copy">
+          <p class="eyebrow" data-in style="--i:0"><span class="eyebrow__live" aria-hidden="true"></span>Codex Pocket <span data-version>v1.0.4</span><i aria-hidden="true">/</i>Android · Windows<i aria-hidden="true">/</i>MIT</p>
+          <h1 aria-label="把电脑上的 Codex 任务，装进口袋">
+            <span class="h1__line" aria-hidden="true"><span style="--i:1">把电脑上的 Codex 任务</span></span>
+            <span class="h1__line" aria-hidden="true"><span style="--i:2">装进口袋</span></span>
+          </h1>
+          <p class="lede" data-in style="--i:4">用 Android 手机接着做电脑上的 Codex 任务：实时看进度、逐行审 Diff、审批命令、随手记下灵感交给它实施。代码与模型凭据，始终留在你的设备上。</p>
+          <div class="actions" data-in style="--i:5">
+            <a class="pill pill--solid dl" data-dl="android" href="https://github.com/znjhahaha/Codex-Pocket/releases/download/v1.0.4/Codex-Pocket-1.0.4-arm64.apk">
+              <span class="dl-label"><svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><use href="#i-download"/></svg>下载 Android 版</span>
+            </a>
+            <a class="pill dl" data-dl="windows" href="https://github.com/znjhahaha/Codex-Pocket/releases/download/v1.0.4/CodexPocketManager-win-Setup.exe">
+              <span class="dl-label"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-windows"/></svg>Windows 电脑端</span>
+            </a>
+            <button class="textlink" type="button" data-film><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-PlayCircle"/></svg>看宣传片<span>1:38</span></button>
+          </div>
+        </div>
+        <p class="hero__cue" data-in style="--i:9" aria-hidden="true"><i></i>往下滚，把它立起来</p>
+      </div>
+
+      <div class="tour__hud" id="showcase">
+        <div class="tabs tour__tabs" role="tablist" aria-label="编码章节" style="--count:5">
+          <span class="tab-leaf" aria-hidden="true"><i></i></span>
+          <button type="button" role="tab" aria-selected="true">实时</button>
+          <button type="button" role="tab" aria-selected="false" tabindex="-1">会话</button>
+          <button type="button" role="tab" aria-selected="false" tabindex="-1">审阅</button>
+          <button type="button" role="tab" aria-selected="false" tabindex="-1">掌控</button>
+          <button type="button" role="tab" aria-selected="false" tabindex="-1">文件</button>
+        </div>
+      </div>
+
+      <div class="tour__scene" data-in style="--i:7">
+        <article class="chapter">
+          <div class="chapter__copy">
+            <p class="part__no">01<span>/ 05 · 实时</span></p>
+            <h2>命令、编辑、测试<br>实时同步</h2>
+            <p>电脑上的 Codex 每跑一条命令、每改一个文件，手机上同一个原生会话里立刻多出一行。正在运行的工具，图标会一直动着。</p>
+          </div>
+          <div class="chapter__phone"><div class="device"><div class="device__body"><div class="device__screen">
+            <video class="screen" poster="assets/media/live.webp" src="assets/media/live.mp4" muted playsinline loop preload="auto" aria-label="实机录屏：命令、编辑与测试实时同步"></video>
+          </div><span class="device__cam" aria-hidden="true"></span></div></div></div>
+          <div class="chapter__side">
+            <ul class="ticks"><li>同一个原生会话，不另起聊天壳</li><li>流式 Markdown、表格与折叠的命令过程</li><li>原生子代理面板，实时看每个子任务</li><li>手机和电脑看到的是同一份上下文</li></ul>
+          </div>
+        </article>
+
+        <article class="chapter">
+          <div class="chapter__copy">
+            <p class="part__no">02<span>/ 05 · 会话</span></p>
+            <h2>每个项目<br>每个会话</h2>
+            <p>按项目归类与筛选，搜索、置顶、重命名、归档。点开一条，它从列表里那一行展开；返回时收回原位。</p>
+          </div>
+          <div class="chapter__phone"><div class="device"><div class="device__body"><div class="device__screen">
+            <video class="screen" poster="assets/media/home.webp" data-src="assets/media/home.mp4" muted playsinline loop preload="none" aria-label="实机录屏：按项目筛选会话并从列表展开"></video>
+          </div><span class="device__cam" aria-hidden="true"></span></div></div></div>
+          <div class="chapter__side">
+            <ul class="ticks"><li>页面从列表行长出来，再折回去</li><li><code>codex://threads/…</code> 深度链接直达</li><li>没发出去的草稿，一直留着</li><li>读过的内容，离线也能看</li></ul>
+          </div>
+        </article>
+
+        <article class="chapter">
+          <div class="chapter__copy">
+            <p class="part__no">03<span>/ 05 · 审阅</span></p>
+            <h2>逐行审阅<br>代码更改</h2>
+            <p>改动按文件汇总增删行数，内联展开或全屏阅读。点按行号，把意见加进下一条消息的草稿，由你确认后再发。</p>
+          </div>
+          <div class="chapter__phone"><div class="device"><div class="device__body"><div class="device__screen">
+            <video class="screen" poster="assets/media/diff.webp" data-src="assets/media/diff.mp4" muted playsinline loop preload="none" aria-label="实机录屏：逐行审阅代码更改"></video>
+          </div><span class="device__cam" aria-hidden="true"></span></div></div></div>
+          <div class="chapter__side">
+            <ul class="ticks"><li>按文件汇总 <b class="add">+增</b> <b class="del">−删</b></li><li>全屏差异阅读，上下跳转改动块</li><li>行内评论先进草稿，不会直接发出</li></ul>
+            <div class="try" aria-label="网页上的还原：给一行改动加评论">
+              <p class="try__label">试一下<span>点行号</span></p>
+              <div class="patch" id="patch">
+                <button type="button" class="patch__line" data-n="41"><i>41</i><code>  const due = parse(input)</code></button>
+                <button type="button" class="patch__line del" data-n="42"><i>42</i><code>− list.sort(byTitle)</code></button>
+                <button type="button" class="patch__line add" data-n="42"><i>42</i><code>+ list.sort(byDue)</code></button>
+                <p class="patch__note" aria-live="polite"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-ChatBubbleOutline"/></svg><span>评论会先进草稿</span></p>
+              </div>
+            </div>
+          </div>
+        </article>
+
+        <article class="chapter">
+          <div class="chapter__copy">
+            <p class="part__no">04<span>/ 05 · 掌控</span></p>
+            <h2>不回电脑<br>也能改方向</h2>
+            <p>续聊、立即引导、加入队列、停止本轮。随时切换模型，拖动思考强度；Codex 要运行的命令，在手机上批准或拒绝。</p>
+          </div>
+          <div class="chapter__phone"><div class="device"><div class="device__body"><div class="device__screen">
+            <video class="screen" poster="assets/media/ctrl.webp" data-src="assets/media/ctrl.mp4" muted playsinline loop preload="none" aria-label="实机录屏：调整模型、思考强度与方向"></video>
+          </div><span class="device__cam" aria-hidden="true"></span></div></div></div>
+          <div class="chapter__side">
+            <ul class="ticks"><li>立即引导 · 加入队列 · 停止本轮</li><li>运行时支持时，开关 Plan 模式与 Fast</li><li>在消息自己的气泡里原位编辑</li></ul>
+            <div class="try" aria-label="网页上的还原：思考强度、Plan 模式与命令审批">
+              <p class="try__label">试一下<span>拖 · 点 · 按住</span></p>
+              <div class="console">
+                <div class="console__dial">
+                  <div class="dial" style="--turn:45deg">
+                    <div class="dial-ticks" aria-hidden="true"></div>
+                    <div class="dial-knob" role="slider" tabindex="0" aria-label="思考强度" aria-valuemin="0" aria-valuemax="3" aria-valuenow="2" aria-valuetext="高"><span class="dial-notch" aria-hidden="true"></span></div>
+                    <output class="dial-value" aria-hidden="true">高</output>
+                  </div>
+                </div>
+                <div class="console__rows">
+                  <p class="console__name">思考强度</p>
+                  <div class="widget plan">
+                    <button class="ink" type="button" role="switch" aria-checked="false" aria-label="Plan 模式">
+                      <span class="ink-fill" aria-hidden="true"></span>
+                      <span class="ink-splash" aria-hidden="true"><i></i><i></i><i></i></span>
+                      <span class="ink-knob" aria-hidden="true"></span>
+                    </button>
+                    <p class="state" aria-live="polite"><span class="swap"><span>直接动手</span><span>先出计划</span></span></p>
+                  </div>
+                </div>
+                <div class="hold-wrap">
+                  <button class="hold" type="button" aria-describedby="hold-status">
+                    <span class="hold-fill" aria-hidden="true"></span>
+                    <span class="hold-label"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-Terminal"/></svg><span>按住批准 npm test</span></span>
+                    <svg class="hold-check" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>
+                  </button>
+                  <p class="hold-hint" id="hold-status" aria-live="polite"></p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </article>
+
+        <article class="chapter">
+          <div class="chapter__copy">
+            <p class="part__no">05<span>/ 05 · 文件</span></p>
+            <h2>项目文件<br>随手翻开</h2>
+            <p>不回电脑也能翻项目目录：按名称筛选、逐级进入。Markdown 直接排成文档，表格和代码块照常显示，也能切到源码。</p>
+          </div>
+          <div class="chapter__phone"><div class="device"><div class="device__body"><div class="device__screen">
+            <video class="screen" poster="assets/media/files.webp" data-src="assets/media/files.mp4" muted playsinline loop preload="none" aria-label="实机录屏：浏览项目文件并预览 Markdown"></video>
+          </div><span class="device__cam" aria-hidden="true"></span></div></div></div>
+          <div class="chapter__side">
+            <ul class="ticks"><li>从会话菜单的「项目文件」进入</li><li>预览与源码，一键切换</li><li>带目录，长文档也好跳转</li><li>按名称筛选当前目录</li></ul>
+          </div>
+        </article>
+      </div>
+
+      <p class="tour__foot"><span>真实 App 的录屏 · 演示项目 pocket-demo · 电脑名与路径已模糊</span><span class="tour__cue">继续滚动，手机翻到下一面</span><span class="tour__swipe">左右滑动，换一章</span></p>
+    </div>
+  </div>
+</section>
+
+<section class="sheet section" id="craft" data-exit="lid">
+  <div class="wrap">
+    <header class="head" data-reveal>
+      <p class="eyebrow"><b>02</b>界面</p>
+      <h2 data-split>为手机重新做的界面</h2>
+      <p class="lede">Android 端没有用一个 Material 组件，从按钮到转场都是项目自己的 <code>ui.kit</code>：页面从你点的那一行长出来，消息从输入框飞进对话，每个图标点一下都有回应。下面几格是网页上的还原，可以直接上手。</p>
+    </header>
+
+    <div class="bento">
+      <article class="tile tile--morph" data-reveal="card" style="--i:0">
+        <div class="tile__stage">
+          <div class="morph" id="morph">
+            <ul class="morph__list">
+              <li><button type="button" class="morph__row"><b aria-hidden="true"></b><span><strong>给清单加截止日期</strong><em>pocket-demo · 正在运行</em></span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-ChevronRight"/></svg></button></li>
+              <li><button type="button" class="morph__row"><b aria-hidden="true"></b><span><strong>整理架构文档</strong><em>pocket-demo · 12 分钟前</em></span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-ChevronRight"/></svg></button></li>
+              <li><button type="button" class="morph__row"><b aria-hidden="true"></b><span><strong>修复导出时的换行</strong><em>pocket-demo · 昨天</em></span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-ChevronRight"/></svg></button></li>
+            </ul>
+            <div class="morph__page" hidden>
+              <div class="morph__bar"><button type="button" class="morph__back" aria-label="返回会话列表"><svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><use href="#i-prev"/></svg></button><strong></strong></div>
+              <div class="morph__body" aria-hidden="true"><i style="--w:62%"></i><i class="me" style="--w:48%"></i><i style="--w:78%"></i><i style="--w:54%"></i></div>
+            </div>
+          </div>
+        </div>
+        <div class="tile__copy"><h3>页面从那一行长出来</h3><p>点开一条会话，它从列表里那一行展开；返回时收回原位，哪怕那一行已经挪了地方。</p><span class="tile__hint">点一行</span></div>
+      </article>
+
+      <article class="tile tile--send" data-reveal="card" style="--i:1">
+        <div class="tile__stage">
+          <div class="flight" id="flight">
+            <div class="flight__talk" aria-live="polite"></div>
+            <div class="flight__field"><span class="flight__text">把排序改成按截止日期</span><button type="button" class="flight__go" aria-label="发送这条消息"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-ArrowUpward"/></svg></button></div>
+          </div>
+        </div>
+        <div class="tile__copy"><h3>消息从输入框飞进对话</h3><p>发出去的那句话离开输入框，落进对话里自己的位置，然后才轮到 Codex 回答。</p><span class="tile__hint">点发送</span></div>
+      </article>
+
+      <article class="tile tile--glyphs" data-reveal="card" style="--i:2">
+        <div class="tile__stage"><div class="glyphs" id="glyphs" role="group" aria-label="图标示例"></div></div>
+        <div class="tile__copy"><h3>66 个会动的图标</h3><p>点一下各有回应；工具运行的时候，它的图标会一直动着。</p><span class="tile__hint">挨个碰一碰</span></div>
+      </article>
+
+      <article class="tile tile--theme" data-reveal="card" style="--i:0">
+        <div class="tile__stage">
+          <button type="button" class="orb" id="orb" aria-label="切换深色或浅色"><span aria-hidden="true"></span></button>
+        </div>
+        <div class="tile__copy"><h3>浅色与深色</h3><p>默认跟随系统，也可以手动切换。这个网站也一样。</p><span class="tile__hint">点圆球</span></div>
+      </article>
+
+      <article class="tile tile--tutor" data-reveal="card" style="--i:1">
+        <div class="tile__stage">
+          <div class="device device--mini"><div class="device__body"><div class="device__screen">
+            <video class="screen" data-auto poster="assets/media/tour.webp" data-src="assets/media/tour.mp4" muted playsinline loop preload="none" aria-label="实机录屏：第一次打开时的动效引导"></video>
+          </div><span class="device__cam" aria-hidden="true"></span></div></div>
+        </div>
+        <div class="tile__copy"><h3>先看 10 章动效引导</h3><p>第一次打开时播放，每一章是一幅会动的画。之后可以在 管理 › 应用设置 › 使用教程 里重看。</p></div>
+      </article>
+
+      <article class="tile tile--calm" data-reveal="card" style="--i:2">
+        <div class="tile__stage">
+          <div class="calm" id="calm">
+            <span class="calm__dot" aria-hidden="true"></span>
+            <button type="button" class="calm__switch" role="switch" aria-checked="false" aria-label="演示：减少动态效果"><i aria-hidden="true"></i></button>
+            <p class="state" aria-live="polite">动效开着</p>
+          </div>
+        </div>
+        <div class="tile__copy"><h3>系统说停，动效就停</h3><p>打开「减少动态效果」、省电模式或高对比度时，所有动效直接到位，不再播放。</p><span class="tile__hint">拨一下开关</span></div>
+      </article>
+    </div>
+  </div>
+</section>
+
+<section class="sheet tour" id="pocket" data-exit="iris" data-tour="deck" data-intro="0" aria-label="随身">
+  <div class="wrap tour__head">
+    <header class="head" data-reveal>
+      <p class="eyebrow"><b>03</b>随身</p>
+      <h2 data-split>口袋里的本子和助理</h2>
+      <p class="lede">不写代码的时候它也用得上：想到什么记一笔，要做的事列成待办，成熟了再交给 Codex；琐事可以交给口袋助理。</p>
+    </header>
+  </div>
+  <div class="tour__track">
+    <div class="tour__pin">
+      <div class="tour__hud">
+        <div class="tabs tour__tabs" role="tablist" aria-label="随身章节" style="--count:5">
+          <span class="tab-leaf" aria-hidden="true"><i></i></span>
+          <button type="button" role="tab" aria-selected="true">灵感</button>
+          <button type="button" role="tab" aria-selected="false" tabindex="-1">待办</button>
+          <button type="button" role="tab" aria-selected="false" tabindex="-1">实施</button>
+          <button type="button" role="tab" aria-selected="false" tabindex="-1">助理</button>
+          <button type="button" role="tab" aria-selected="false" tabindex="-1">用量</button>
+        </div>
+      </div>
+
+      <div class="tour__scene">
+        <article class="chapter">
+          <div class="chapter__copy">
+            <p class="part__no">01<span>/ 05 · 灵感</span></p>
+            <h2>想到就记<br>存进灵感</h2>
+            <p>底部写一句就存好：不用起标题，也不用想放哪里，离线也能记。来不及打字就录一段，存在这条灵感里。</p>
+          </div>
+          <div class="chapter__phone"><div class="device"><div class="device__body"><div class="device__screen">
+            <video class="screen" poster="assets/media/stash.webp" data-src="assets/media/stash.mp4" muted playsinline loop preload="none" aria-label="实机录屏：在灵感页写一句就存好"></video>
+          </div><span class="device__cam" aria-hidden="true"></span></div></div></div>
+          <div class="chapter__side">
+            <ul class="ticks"><li>桌面小组件、快捷设置磁贴、其他 App 的「分享」</li><li>写 <code>#</code> 时按已有标签补全</li><li>删除后 6 秒内可以撤销</li></ul>
+            <div class="try" aria-label="网页上的还原：一段录音">
+              <p class="try__label">试一下<span>播放，或拖动波形</span></p>
+              <div class="wave">
+                <button class="wave-play" type="button" aria-pressed="false" aria-label="播放"><svg class="play" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 2.8v10.4L13 8z"/></svg><svg class="pause" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 3h3v10H4zm5 0h3v10H9z"/></svg></button>
+                <div class="wave-bars" role="slider" tabindex="0" aria-label="录音进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="35"></div>
+              </div>
+            </div>
+          </div>
+        </article>
+
+        <article class="chapter">
+          <div class="chapter__copy">
+            <p class="part__no">02<span>/ 05 · 待办</span></p>
+            <h2>正文里的一行<br>就是一条待办</h2>
+            <p>在卡片上原地勾掉，勾完最后一项，整条收进「已完成」。标题栏的清单按钮，只看还有事要做的笔记。</p>
+          </div>
+          <div class="chapter__phone"><div class="device"><div class="device__body"><div class="device__screen">
+            <video class="screen" poster="assets/media/todo.webp" data-src="assets/media/todo.mp4" muted playsinline loop preload="none" aria-label="实机录屏：在灵感卡片上勾选待办"></video>
+          </div><span class="device__cam" aria-hidden="true"></span></div></div></div>
+          <div class="chapter__side">
+            <ul class="ticks"><li>回车自动续下一项，空项回车结束</li><li>给待办定个时间，到点通知</li><li>通知上直接「完成」或「一小时后」</li></ul>
+            <div class="try" aria-label="网页上的还原：待办与提醒">
+              <p class="try__label">试一下<span>勾掉它，或开关提醒</span></p>
+              <div class="chores">
+                <fieldset class="todo"><legend class="sr-only">待办</legend>
+                  <label><input type="checkbox" checked><span class="box"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7"/></svg></span><span class="text">买咖啡豆</span></label>
+                  <label><input type="checkbox"><span class="box"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7"/></svg></span><span class="text">给猫预约体检</span></label>
+                  <label><input type="checkbox"><span class="box"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7"/></svg></span><span class="text">整理旅行照片</span></label>
+                </fieldset>
+                <div class="bell-wrap">
+                  <button class="bell" type="button" aria-pressed="true" aria-label="待办提醒">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><g class="body"><path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15l1.5-2Z"/><path d="M12 3v2"/></g><path class="clapper" d="M10 20.5a2 2 0 0 0 4 0"/><path class="slash" d="M4 4l16 16"/></svg>
+                    <span class="bell-badge" aria-hidden="true">2</span>
+                  </button>
+                  <p class="state bell-state" aria-live="polite">到点提醒已开</p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </article>
+
+        <article class="chapter">
+          <div class="chapter__copy">
+            <p class="part__no">03<span>/ 05 · 实施</span></p>
+            <h2>一句灵感<br>交给 Codex</h2>
+            <p>点「实施」，直接在项目里开发，或新建 git worktree。Pocket 新开会话，把这条灵感以引用放进草稿，选好项目后由你点发送。</p>
+          </div>
+          <div class="chapter__phone"><div class="device"><div class="device__body"><div class="device__screen">
+            <video class="screen" poster="assets/media/impl.webp" data-src="assets/media/impl.mp4" muted playsinline loop preload="none" aria-label="实机录屏：把一条灵感交给 Codex 实施"></video>
+          </div><span class="device__cam" aria-hidden="true"></span></div></div></div>
+          <div class="chapter__side">
+            <ul class="ticks"><li>引用，而不是粘贴全文</li><li>进度与结果回填到灵感卡片</li><li>也可以先让 Codex 把一句话说清楚</li></ul>
+            <div class="try" aria-label="网页上的还原：把灵感交给 Codex">
+              <p class="try__label">试一下<span>滑到底</span></p>
+              <div class="swipe" style="--x:0">
+                <span class="swipe-hint" aria-hidden="true"><span>滑动交给 Codex</span><i style="--n:0"></i><i style="--n:1"></i><i style="--n:2"></i></span>
+                <button class="swipe-knob" type="button" aria-label="滑动交给 Codex" aria-describedby="swipe-status"><svg class="icon go" viewBox="0 0 20 20" aria-hidden="true"><use href="#i-arrow"/></svg><svg class="icon done" viewBox="0 0 20 20" aria-hidden="true"><use href="#i-tick"/></svg></button>
+                <span class="sr-only" id="swipe-status" aria-live="polite"></span>
+              </div>
+            </div>
+          </div>
+        </article>
+
+        <article class="chapter">
+          <div class="chapter__copy">
+            <p class="part__no">04<span>/ 05 · 助理</span></p>
+            <h2>口袋助理<br>带回结论</h2>
+            <p>入口是一个会眨眼的对话气泡。交代一件事，它去查项目、派出工作会话，再把结论带回来；回复里的引用卡片可以直接打开对应会话。</p>
+          </div>
+          <div class="chapter__phone"><div class="device"><div class="device__body"><div class="device__screen">
+            <video class="screen" poster="assets/media/asst.webp" data-src="assets/media/asst.mp4" muted playsinline loop preload="none" aria-label="实机录屏：口袋助理带回结论"></video>
+          </div><span class="device__cam" aria-hidden="true"></span></div></div></div>
+          <div class="chapter__side">
+            <ul class="ticks"><li>按时间问候，给出几句起手建议</li><li>计划与提醒、文件、记忆与历史对话</li><li>「按需确认」或「完全访问」</li><li>称呼、语气与模型都能调</li></ul>
+          </div>
+        </article>
+
+        <article class="chapter">
+          <div class="chapter__copy">
+            <p class="part__no">05<span>/ 05 · 用量</span></p>
+            <h2>花了多少<br>一眼看清</h2>
+            <p>按日期、上游、模型和会话统计 Token、费用、首字耗时与输出速度。可以在原生 Codex 记录和本机 CC Switch 记录之间切换。</p>
+          </div>
+          <div class="chapter__phone"><div class="device"><div class="device__body"><div class="device__screen">
+            <video class="screen" poster="assets/media/usage.webp" data-src="assets/media/usage.mp4" muted playsinline loop preload="none" aria-label="实机录屏：用量、花费与趋势"></video>
+          </div><span class="device__cam" aria-hidden="true"></span></div></div></div>
+          <div class="chapter__side">
+            <ul class="ticks"><li>今天、7 天、30 天，或自定义范围</li><li>缓存命中率与请求成功率</li><li>CC Switch 记录只读，不动你的配置</li></ul>
+            <div class="try" aria-label="网页上的还原：切换用量范围">
+              <p class="try__label">试一下<span>切换范围 · 示例数据</span></p>
+              <div class="leafs">
+                <div class="tabs" id="usage-tabs" role="tablist" aria-label="用量范围" style="--count:4">
+                  <span class="tab-leaf" aria-hidden="true"></span>
+                  <button type="button" role="tab" aria-selected="false" tabindex="-1">今天</button>
+                  <button type="button" role="tab" aria-selected="true">7 天</button>
+                  <button type="button" role="tab" aria-selected="false" tabindex="-1">30 天</button>
+                  <button type="button" role="tab" aria-selected="false" tabindex="-1">全部</button>
+                </div>
+                <div class="bars" id="usage-bars" role="img" aria-label="用量趋势（示例数据）"></div>
+              </div>
+            </div>
+          </div>
+        </article>
+      </div>
+
+      <p class="tour__foot"><span>真实 App 的录屏 · 章节旁可以上手的控件改编自 <a href="https://github.com/guanmo-ai/ui-moments" target="_blank" rel="noopener">UI Moments</a>（MIT）</span><span class="tour__cue">继续滚动，抽走最上面这一台</span><span class="tour__swipe">左右滑动，换一章</span></p>
+    </div>
+  </div>
+</section>
+
+<section class="sheet section" id="more" data-exit="wipe">
+  <div class="wrap">
+    <header class="head head--split" data-reveal>
+      <div>
+        <p class="eyebrow"><b>04</b>细节</p>
+        <h2 data-split>用久了才会碰到的地方</h2>
+        <p class="lede">这些不会出现在第一眼里，但每天都在用。</p>
+      </div>
+    </header>
+    <ul class="cards">
+      <li class="card" data-tilt data-reveal="card" style="--i:0"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-CallSplit"/></svg><h3>原生子代理</h3><p>展开面板，实时看每个子任务的状态和只读的执行记录。</p></li>
+      <li class="card" data-tilt data-reveal="card" style="--i:1"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-ShieldCheck"/></svg><h3>审批与逐题作答</h3><p>Codex 要运行的命令、要问你的问题，在手机上一条条决定。</p></li>
+      <li class="card" data-tilt data-reveal="card" style="--i:2"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-Edit"/></svg><h3>原位编辑</h3><p>在消息自己的气泡里改，不弹对话框。改的是会话记录，不会撤销已写入磁盘的文件。</p></li>
+      <li class="card" data-tilt data-reveal="card" style="--i:3"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-Link"/></svg><h3>深度链接</h3><p><code>codex://threads/…</code> 在手机上一点，直达那条会话。</p></li>
+      <li class="card" data-tilt data-reveal="card" style="--i:0"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-PushPin"/></svg><h3>不打开 App 也能记</h3><p>桌面小组件、快捷设置磁贴、其他 App 的「分享」，还有选中文字后的「存到灵感」。</p></li>
+      <li class="card" data-tilt data-reveal="card" style="--i:1"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-ArrowDownToLine"/></svg><h3>应用内更新</h3><p>每天自动检查一次，连着 Wi-Fi 时先下载好，再问你要不要现在安装。</p></li>
+      <li class="card" data-tilt data-reveal="card" style="--i:2"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-Wifi"/></svg><h3>掉线不打扰</h3><p>短暂断线会自己重连，过一会儿还没连上才告诉你。草稿和读过的内容都在。</p></li>
+      <li class="card" data-tilt data-reveal="card" style="--i:3"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-Refresh"/></svg><h3>图片找得回来</h3><p>旧会话里的图片优先从原生历史恢复，失败可以重试，看过的离线也能看。</p></li>
+    </ul>
+  </div>
+</section>
+
+<section class="sheet section" id="connect" data-exit="turn">
+  <div class="wrap connect">
+    <div class="connect__copy">
+      <header class="head" data-reveal>
+        <p class="eyebrow"><b>05</b>连接</p>
+        <h2 data-split>扫码一次，<br>连上你的电脑</h2>
+        <p class="lede">同网优先局域网，离网自动切公网。切换线路前先验证是同一台电脑，不会重复发送未确认的操作。</p>
+      </header>
+      <div class="guide" data-reveal>
+        <div class="guide__rail">
+          <div class="steps-track" role="progressbar" aria-label="连接步骤" aria-valuemin="1" aria-valuemax="3" aria-valuenow="1" style="--f:0"><span class="steps-line"></span><i data-on></i><i></i><i></i></div>
+          <div class="steps-nav"><button type="button" data-step="-1" aria-label="上一步"><svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><use href="#i-prev"/></svg></button><button type="button" data-step="1" aria-label="下一步"><svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><use href="#i-next"/></svg></button></div>
+        </div>
+        <div class="guide__panes">
+          <article class="guide__pane is-on"><h3><span>01</span>装好电脑端</h3><p>电脑上已有可用的 Codex。运行 <code>Setup.exe</code>，从开始菜单打开 Codex Pocket。</p></article>
+          <article class="guide__pane"><h3><span>02</span>点「开启连接」</h3><p>局域网自动检测，不用填 IP、不用选网卡。要不要公网，按需决定。</p></article>
+          <article class="guide__pane"><h3><span>03</span>手机扫码配对</h3><p>确认电脑名称，就能直接选项目开始。之后覆盖升级，配对一直在。</p></article>
+        </div>
+      </div>
+    </div>
+
+    <section class="sample sample--link" data-reveal="card">
+      <div class="stage stage--link" id="link">
+        <div class="tabs" id="route-tabs" role="tablist" aria-label="连接方式" style="--count:4">
+          <span class="tab-leaf" aria-hidden="true"></span>
+          <button type="button" role="tab" aria-selected="true">局域网</button>
+          <button type="button" role="tab" aria-selected="false" tabindex="-1">临时隧道</button>
+          <button type="button" role="tab" aria-selected="false" tabindex="-1">固定域名</button>
+          <button type="button" role="tab" aria-selected="false" tabindex="-1">自建中转</button>
+        </div>
+        <div class="string" tabindex="0" role="img" aria-label="手机与电脑之间的端到端加密线路：拖动后松手，或按空格拨一下">
+          <svg viewBox="0 0 520 190" aria-hidden="true">
+            <path class="string__line" d="M96 88 Q260 88 424 88"/>
+            <circle class="string__packet" r="3.4"/><circle class="string__packet" r="3.4"/><circle class="string__packet" r="3.4"/>
+            <g class="string__relay"><rect x="-58" y="-15" width="116" height="30" rx="15"/><text y="4.5">Cloudflare</text></g>
+            <g class="string__node" transform="translate(60 88)"><rect x="-36" y="-36" width="72" height="72" rx="20"/><use href="#i-Smartphone" x="-13" y="-13" width="26" height="26"/><text y="62">你的手机</text></g>
+            <g class="string__node" transform="translate(460 88)"><rect x="-36" y="-36" width="72" height="72" rx="20"/><use href="#i-Monitor" x="-13" y="-13" width="26" height="26"/><text y="62">电脑上的 Codex</text></g>
+          </svg>
+        </div>
+        <div class="route__panes">
+          <p class="route__pane is-on"><b>手机和电脑在同一 Wi-Fi。</b>自动发现，延迟最低，只需专用网络防火墙放行 Pocket 端口。</p>
+          <p class="route__pane"><b>临时外出，不想准备服务器。</b>一键开启 Cloudflare 临时隧道；电脑重启后地址可能变化。</p>
+          <p class="route__pane"><b>长期外出，用固定地址。</b>需要 Cloudflare 账号、域名与受限 API Token，Token 只在电脑本地加密保存。</p>
+          <p class="route__pane"><b>已有 VPS，完全自主可控。</b>在桌面端校验指纹后一键 SSH 部署或回滚，中转只转发密文。</p>
+        </div>
+      </div>
+      <div class="caption"><h3>一条端到端加密的线</h3><p>拨一下</p></div>
+    </section>
+  </div>
+
+  <div class="wrap">
+    <div class="places">
+      <div class="places__phone" data-reveal="card">
+        <div class="device device--mini"><div class="device__body"><div class="device__screen">
+          <video class="screen" data-auto poster="assets/media/loc.webp" data-src="assets/media/loc.mp4" muted playsinline loop preload="none" aria-label="实机录屏：切换执行位置并添加 SSH 主机"></video>
+        </div><span class="device__cam" aria-hidden="true"></span></div></div>
+      </div>
+      <div class="places__copy">
+        <header data-reveal>
+          <h3 data-split>执行位置，不止一台电脑</h3>
+          <p>在手机「管理 › 电脑连接 › 执行位置」里切换，项目、对话与用量都跟着所选位置走。</p>
+        </header>
+        <ul class="places__list">
+          <li data-reveal style="--i:0"><span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-Monitor"/></svg></span><div><h4>Windows 电脑</h4><p>默认「跟随桌面」，和 Codex 桌面端共用同一个原生会话；也可以显式选「独立 CLI」，空闲后再交还桌面。</p></div></li>
+          <li data-reveal style="--i:1"><span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-Terminal"/></svg></span><div><h4>Linux SSH 主机</h4><p>在手机上直接添加。经签名校验的运行时自动部署到远端并保持升级，离开 Windows 也能跑任务。</p></div></li>
+          <li data-reveal style="--i:2"><span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-Smartphone"/></svg></span><div><h4>这台手机</h4><p>把手机本身当作执行位置：配置模型服务商，用压缩包导入导出项目。首次使用需要下载运行环境。</p></div></li>
+        </ul>
+      </div>
+    </div>
+  </div>
+  <div class="wrap">
+    <ul class="facts">
+      <li data-reveal style="--i:0"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-ShieldCheck"/></svg><h3>配对时校验电脑身份</h3><p>线路状态、已安装版本与运行中的桥接版本，手机和桌面端都透明可查。</p></li>
+      <li data-reveal style="--i:1"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-Lock"/></svg><h3>电脑凭据留在电脑</h3><p>连接电脑时复用它已有的 Codex 配置与权限，不向手机同步电脑的 API Key。</p></li>
+      <li data-reveal style="--i:2"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-Devices"/></svg><h3>不止一台 Windows</h3><p>执行位置还可以是一台 Linux SSH 主机，或者这台手机本身。</p></li>
+      <li data-reveal style="--i:3"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-Power"/></svg><h3>关掉窗口也不断</h3><p>管理窗口关闭后继续在托盘运行；只有主动「暂停连接」才会停止。</p></li>
+    </ul>
+  </div>
+</section>
+
+<section class="sheet section" id="open" data-exit="arch">
+  <div class="wrap">
+    <header class="head head--split" data-reveal>
+      <div>
+        <p class="eyebrow"><b>06</b>开源</p>
+        <h2 data-split>每一端，都能读到源码</h2>
+        <p class="lede">Android 客户端、Windows 管理端、Rust 后台与桥接、端到端隧道、密文中转和部署模板，全部以 MIT 协议开源。</p>
+      </div>
+      <div>
+        <a class="pill" href="https://github.com/znjhahaha/Codex-Pocket" target="_blank" rel="noopener"><svg class="icon icon--solid" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-github"/></svg>在 GitHub 查看<svg class="icon icon--sm" viewBox="0 0 20 20" aria-hidden="true"><use href="#i-out"/></svg></a>
+      </div>
+    </header>
+
+    <ul class="figures">
+      <li data-reveal="card" style="--i:0"><span class="reels" data-reels="0" role="img" aria-label="0"></span><p>Material 依赖<br>界面全部自研</p></li>
+      <li data-reveal="card" style="--i:1"><span class="reels" data-reels="66" role="img" aria-label="66"></span><p>个会动的图标<br>点一下各有回应</p></li>
+      <li data-reveal="card" style="--i:2"><span class="reels" data-reels="10" role="img" aria-label="10"></span><p>章动效引导<br>第一次打开时播放</p></li>
+      <li data-reveal="card" style="--i:3"><span class="reels" data-reels="4" role="img" aria-label="4"></span><p>种连接线路<br>自动择优切换</p></li>
+    </ul>
+
+    <div class="spec" data-reveal>
+      <div class="spec__row"><code>android/app</code><p>Kotlin · Jetpack Compose · Room · OkHttp</p><p>手机界面与物理动效、会话与 Diff 审阅、灵感、用量、口袋助理</p></div>
+      <div class="spec__row"><code>android/wire</code><p>Kotlin</p><p>WSS、端到端 TLS、设备配对与消息同步协议</p></div>
+      <div class="spec__row"><code>crates/agent · bridge</code><p>Rust 2024 · Tokio</p><p>电脑后台助手、Codex 桌面桥接、双端审批仲裁与用量采集</p></div>
+      <div class="spec__row"><code>crates/tunnel · relay</code><p>Rust</p><p>端到端 TLS 隧道、多线路竞速切换与密文中转</p></div>
+      <div class="spec__row"><code>crates/p2p · native/p2p</code><p>Rust · C++ · CMake</p><p>独立运行时宿主与 P2P DataChannel 适配</p></div>
+      <div class="spec__row"><code>desktop</code><p>Tauri 2 · React 19 · TypeScript</p><p>Windows 管理端、三步连接引导、托盘与可恢复升级器</p></div>
+      <div class="spec__row"><code>deploy · scripts</code><p>Docker · Caddy · PowerShell · Python</p><p>自建中转模板、签名打包发布与端到端测试</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="sheet section section--get invert" id="download" data-exit="fall">
+  <div class="wrap">
+    <header class="head head--center" data-reveal>
+      <svg class="get__mark" viewBox="0 0 24 24" aria-hidden="true"><path pathLength="100" d="M6,5.5 L6,14.8 Q6,16.4 7.5,17.2 L12,19.6 L16.5,17.2 Q18,16.4 18,14.8 L18,5.5"/><path pathLength="100" d="M9,7.8 L12,10.5 L9,13.2"/><path pathLength="100" d="M13.5,13.2 L15.7,13.2"/></svg>
+      <h2 data-split>现在，装进口袋</h2>
+      <p class="lede">电脑端和手机端请安装同一版本。当前正式版 <b data-version>v1.0.4</b><span data-date>，发布于 2026 年 12 月 8 日</span>。</p>
+    </header>
+
+    <div class="gets">
+      <article class="get" data-tilt data-reveal="door" style="--i:0">
+        <div class="get__head"><span class="get__icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-android"/></svg></span><div><h3>Android</h3><p>手机端</p></div></div>
+        <dl class="get__meta"><div><dt>格式</dt><dd>APK · ARM64</dd></div><div><dt>系统</dt><dd>Android 9 及以上</dd></div><div><dt>大小</dt><dd data-size="android">57.5 MB</dd></div></dl>
+        <p class="get__note">升级直接覆盖安装，配对记录与本地草稿都会保留。之后可在 设置 › 关于 › 检查更新 里升级。</p>
+        <a class="pill pill--solid pill--wide dl" data-dl="android" href="https://github.com/znjhahaha/Codex-Pocket/releases/download/v1.0.4/Codex-Pocket-1.0.4-arm64.apk">
+          <span class="dl-label"><svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><use href="#i-download"/></svg>下载 APK</span>
+        </a>
+      </article>
+      <article class="get get--b" data-tilt data-reveal="door" style="--i:1">
+        <div class="get__head"><span class="get__icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-windows"/></svg></span><div><h3>Windows</h3><p>电脑端</p></div></div>
+        <dl class="get__meta"><div><dt>格式</dt><dd>Setup.exe</dd></div><div><dt>系统</dt><dd>Windows x64</dd></div><div><dt>大小</dt><dd data-size="windows">53.2 MB</dd></div></dl>
+        <p class="get__note">双击即装，覆盖升级不会中断正在运行的 Codex。安装包暂无商用代码签名，首次运行系统可能提示未知发布者。</p>
+        <a class="pill pill--solid pill--wide dl" data-dl="windows" href="https://github.com/znjhahaha/Codex-Pocket/releases/download/v1.0.4/CodexPocketManager-win-Setup.exe">
+          <span class="dl-label"><svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><use href="#i-download"/></svg>下载 Setup.exe</span>
+        </a>
+      </article>
+    </div>
+    <ul class="more" data-reveal>
+      <li><a href="https://github.com/znjhahaha/Codex-Pocket/releases/tag/v1.0.1-preview.2" target="_blank" rel="noopener">iPhone 与 Mac 预览版</a></li>
+      <li><a href="https://github.com/znjhahaha/Codex-Pocket/releases/download/v1.0.4/codex-pocket-1.0.4-windows.zip" data-link="zip">Windows 便携 ZIP</a></li>
+      <li><a href="https://github.com/znjhahaha/Codex-Pocket/releases/download/v1.0.4/SHA256SUMS.txt" target="_blank" rel="noopener" data-link="sums">SHA-256 校验清单</a></li>
+      <li><a href="https://github.com/znjhahaha/Codex-Pocket/releases" target="_blank" rel="noopener">全部版本与更新说明</a></li>
+    </ul>
+  </div>
+</section>
+
+<section class="sheet section" id="faq">
+  <div class="wrap faq">
+    <header class="head" data-reveal>
+      <p class="eyebrow"><b>07</b>问答</p>
+      <h2 data-split>常见问题</h2>
+    </header>
+    <div class="faq__list" data-reveal>
+      <details><summary>需要交出 API Key，或者放开额外权限吗？<i aria-hidden="true"></i></summary><div class="faq__a"><p>连接电脑时，Pocket 复用电脑已有的 Codex 配置与权限，不向手机同步电脑的 API Key，中转只转发端到端加密后的字节。选择手机本地运行并添加第三方模型服务时，需要在手机上单独配置该服务的 API Key。配对二维码里有设备授权信息，请不要公开或发给他人。</p></div></details>
+      <details><summary>关掉 Windows 管理窗口，会断开连接吗？<i aria-hidden="true"></i></summary><div class="faq__a"><p>不会。关闭窗口后 Pocket 继续在系统托盘和后台运行，只有在界面里主动点「暂停连接」才会停止。开启开机自启动后会自动拉起后台与托盘，默认不弹窗。</p></div></details>
+      <details><summary>电脑需要一直开着吗？<i aria-hidden="true"></i></summary><div class="faq__a"><p>连接电脑使用时，电脑需要保持开机并联网，因为命令和代码改动都在它上面执行。也可以把执行位置换成一台 Linux SSH 主机，或者这台手机本身。</p></div></details>
+      <details><summary>在手机上编辑或撤回一条消息，会把代码改动一起撤销吗？<i aria-hidden="true"></i></summary><div class="faq__a"><p>不会。编辑或回退只作用于原生会话的历史记录，已经写入磁盘的文件修改不会被自动撤销。</p></div></details>
+      <details><summary>升级后，为什么手机仍提示部分新功能不可用？<i aria-hidden="true"></i></summary><div class="faq__a"><p>看一下管理页的「电脑已安装」和「运行桥接版本」。安装器会安全重启 Pocket 自己的后台，但不会强行结束正在跑任务的 Codex 桌面进程；等当前任务完成后退出并重新打开 Codex，就会载入新版桥接。</p></div></details>
+      <details><summary>Fast 模式点不了，或者是灰的？<i aria-hidden="true"></i></summary><div class="faq__a"><p>Fast 需要同时满足三个条件：原生运行时开放了对应的设置接口、当前所选模型声明支持速度档位、会话处于允许修改的状态。没满足时，界面会直接说明是哪一条。</p></div></details>
+      <details><summary>旧会话里的图片打不开怎么办？<i aria-hidden="true"></i></summary><div class="faq__a"><p>客户端会优先从原生历史里的内嵌图片恢复，兼容读取本地临时文件，失败可以重试，看过的会缓存下来。如果原生历史和本地都已经没有原图，界面会明确提示。</p></div></details>
+      <details><summary>这是 OpenAI 的官方产品吗？<i aria-hidden="true"></i></summary><div class="faq__a"><p>不是。Codex Pocket 是社区个人开源项目，采用 MIT 协议，与 OpenAI 没有任何隶属关系。</p></div></details>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer class="foot">
+  <div class="wrap">
+    <div class="foot__grid">
+      <div class="foot__brand">
+        <a class="brand" href="#top"><svg class="brand__mark" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-mark"/></svg><span>Codex Pocket</span></a>
+        <p>把电脑上的 Codex 任务装进口袋。社区个人开源项目，与 OpenAI 官方产品没有任何隶属关系。</p>
+      </div>
+      <nav aria-label="项目"><strong>项目</strong><a href="https://github.com/znjhahaha/Codex-Pocket" target="_blank" rel="noopener">GitHub</a><a href="https://github.com/znjhahaha/Codex-Pocket/releases" target="_blank" rel="noopener">版本发布</a><a href="https://github.com/znjhahaha/Codex-Pocket/blob/main/LICENSE" target="_blank" rel="noopener">MIT 许可</a></nav>
+      <nav aria-label="文档"><strong>文档</strong><a href="https://github.com/znjhahaha/Codex-Pocket/blob/main/docs/windows-user-guide.md" target="_blank" rel="noopener">Windows 使用指南</a><a href="https://github.com/znjhahaha/Codex-Pocket/blob/main/docs/DEVELOPMENT.md" target="_blank" rel="noopener">从源码构建</a><a href="https://github.com/znjhahaha/Codex-Pocket/blob/main/deploy/README.md" target="_blank" rel="noopener">自建中转</a></nav>
+      <nav aria-label="致谢"><strong>致谢</strong><a href="https://linux.do/" target="_blank" rel="noopener">LINUX DO</a><a href="https://github.com/guanmo-ai/ui-moments" target="_blank" rel="noopener">UI Moments</a><a href="assets/LICENSE-ui-moments.txt" target="_blank" rel="noopener">第三方许可</a></nav>
+    </div>
+    <p class="foot__legal">本项目认可 LINUX DO 社区倡导的「真诚、友善、团结、专业」。字体 Geist 按 OFL 授权；思源黑体 1.000 子集按 <a href="assets/fonts/LICENSE-SourceHanSans.txt">Apache-2.0</a> 授权使用（<a href="assets/fonts/NOTICE-SourceHanSans.txt">来源与修改说明</a>）。</p>
+    <p class="foot__word" aria-hidden="true">Codex Pocket</p>
+  </div>
+</footer>
+
+<dialog class="film" id="film" aria-label="Codex Pocket 宣传片">
+  <div class="film__box">
+    <video controls playsinline preload="none" poster="assets/media/promo.webp" data-src="assets/media/promo.mp4"></video>
+    <button class="film__close" type="button" aria-label="关闭宣传片"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-X"/></svg></button>
+  </div>
+</dialog>
+
+<script type="module" src="assets/site.js"></script>
+</body>
+</html>

@@ -154,6 +154,8 @@ pub fn allowed_method(m: &str) -> bool {
             | "thread/goal/clear"
             | "thread/compact/start"
             | "thread/settings/update"
+            | "thread/backgroundTerminals/list"
+            | "thread/backgroundTerminals/terminate"
             | "skills/list"
             | "plugin/list"
             | "model/list"
@@ -193,6 +195,8 @@ pub fn advanced(m: &str) -> bool {
             | "thread/goal/clear"
             | "thread/compact/start"
             | "thread/settings/update"
+            | "thread/backgroundTerminals/list"
+            | "thread/backgroundTerminals/terminate"
             | "skills/list"
             | "plugin/list"
     )
@@ -267,6 +271,20 @@ mod tests {
         assert!(!allowed_method("app/toggle"));
         assert!(!allowed_method("app/read"));
         assert!(!allowed_method("app/list"));
+    }
+    #[test]
+    fn background_terminals_are_known_from_the_exported_schema_only() {
+        let schema = json!({"oneOf":[
+            {"properties":{"method":{"enum":["thread/backgroundTerminals/list"]},"params":{"type":"object","properties":{"threadId":{"type":"string"},"cursor":{"type":["string","null"]},"limit":{"type":["integer","null"]}}}}},
+            {"properties":{"method":{"enum":["thread/backgroundTerminals/terminate"]},"params":{"type":"object","properties":{"threadId":{"type":"string"},"processId":{"type":"string"}}}}},
+            {"properties":{"method":{"enum":["thread/backgroundTerminals/clean"]},"params":{"type":"object","properties":{"threadId":{"type":"string"}}}}}
+        ]});
+        let c = Capabilities::from_schema(&schema);
+        assert!(c.supports("thread/backgroundTerminals/list", &json!({"threadId":"t"})));
+        assert!(c.supports("thread/backgroundTerminals/terminate", &json!({"threadId":"t","processId":"3"})));
+        assert!(!c.supports("thread/backgroundTerminals/clean", &json!({"threadId":"t"})));
+        assert!(advanced("thread/backgroundTerminals/list") && advanced("thread/backgroundTerminals/terminate"));
+        assert!(!Capabilities::default().supports("thread/backgroundTerminals/list", &json!({"threadId":"t"})));
     }
     #[test]
     fn v054_reload_uses_actual_null_native_schema() {

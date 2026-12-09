@@ -126,6 +126,7 @@ impl Router {
             | "config/read" | "configRequirements/read" | "thread/list" | "thread/read"
             | "thread/loaded/list" | "thread/turns/list" | "thread/items/list"
             | "thread/goal/get" | "thread/queue/list" | "project/list" | "project/read" | "skills/list"
+            | "thread/backgroundTerminals/list"
             | "mcpServerStatus/list" | "collaborationMode/list" | "app/installed"
             | "plugin/installed" | "plugin/list")
     }
@@ -346,6 +347,8 @@ impl Router {
                         | "thread/goal/clear"
                         | "thread/compact/start"
                         | "thread/settings/update"
+                        | "thread/backgroundTerminals/list"
+                        | "thread/backgroundTerminals/terminate"
                         | "skills/list"
                         | "plugin/list"
                         | "plugin/installed"
@@ -1009,6 +1012,8 @@ fn safe_advanced(method: &str, params: &Value) -> bool {
         "thread/queue/reorder" => &["threadId", "queuedSubmissionIds"],
         "thread/fork" => &["threadId", "attachToSource", "beforeTurnId", "excludeTurns"],
         "thread/goal/get" | "thread/compact/start" => &["threadId"],
+        "thread/backgroundTerminals/list" => &["threadId", "cursor", "limit"],
+        "thread/backgroundTerminals/terminate" => &["threadId", "processId"],
         "thread/goal/set" => &["threadId", "objective", "status", "tokenBudget", "origin"],
         "thread/goal/clear" => &["threadId", "origin"],
         "thread/settings/update" => &["threadId", "serviceTier"],
@@ -1152,6 +1157,37 @@ mod tests {
                 .iter()
                 .any(|v| matches!(v, Route::Runtime(_)))
         );
+    }
+    #[test]
+    fn background_terminals_need_native_evidence_a_loaded_thread_and_exact_fields() {
+        let mut r = Router::default();
+        let helper = Client::Remote("helper".into());
+        let list = json!({"id":1,"method":"thread/backgroundTerminals/list","params":{"threadId":"t"}});
+        let stop = json!({"id":2,"method":"thread/backgroundTerminals/terminate","params":{"threadId":"t","processId":"7"}});
+        let forwarded = |r: &mut Router, value: &Value| {
+            r.from_client(helper.clone(), value.clone()).iter().any(|v| matches!(v, Route::Runtime(_)))
+        };
+        // A native that does not export the methods is never asked.
+        r.loaded.insert("t".into());
+        assert!(!forwarded(&mut r, &list) && !forwarded(&mut r, &stop));
+        r.capabilities.0.insert("thread/backgroundTerminals/list".into(),
+            ["threadId", "cursor", "limit"].into_iter().map(str::to_owned).collect());
+        r.capabilities.0.insert("thread/backgroundTerminals/terminate".into(),
+            ["threadId", "processId"].into_iter().map(str::to_owned).collect());
+        assert!(forwarded(&mut r, &list) && forwarded(&mut r, &stop));
+        // Listing does not count as a write that maintenance must wait for; stopping one does.
+        assert!(!Router::effectful("thread/backgroundTerminals/list"));
+        assert!(Router::effectful("thread/backgroundTerminals/terminate"));
+        // Another conversation's terminals, or anything beside the listed process, stay out of reach.
+        for refused in [
+            json!({"id":3,"method":"thread/backgroundTerminals/list","params":{"threadId":"other"}}),
+            json!({"id":4,"method":"thread/backgroundTerminals/terminate","params":{"threadId":"other","processId":"7"}}),
+            json!({"id":5,"method":"thread/backgroundTerminals/terminate","params":{"threadId":"t","processId":"7","osPid":4}}),
+            json!({"id":6,"method":"thread/backgroundTerminals/clean","params":{"threadId":"t"}}),
+            json!({"id":7,"method":"process/kill","params":{"processHandle":"7"}}),
+        ] {
+            assert!(!forwarded(&mut r, &refused), "{refused}");
+        }
     }
     #[test]
     fn v054_revert_requires_this_clients_first_user_turn_proof() {

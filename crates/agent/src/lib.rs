@@ -15,6 +15,7 @@ pub mod extensions;
 pub mod local;
 pub mod installation;
 pub mod remote;
+mod mcp_consent;
 pub mod media;
 pub mod message_edit;
 pub mod native;
@@ -24,6 +25,7 @@ pub mod runtime_catalog;
 #[path = "../../bridge/src/permission_policy.rs"]
 pub mod permission_policy;
 pub mod permissions;
+pub mod preview;
 pub mod questions;
 pub mod push;
 pub mod p2p;

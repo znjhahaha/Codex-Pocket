@@ -77,7 +77,7 @@ internal fun PlanProposalCard(plan: ProposedPlan, messageKey: String, onReopenPl
     val renderer = checkNotNull(LocalMarkdownCache.current)
     // Retain the last formatted document while the next increment parses. The native
     // item owns reading state; changing content is not a new reader or cache entry.
-    val rendered by rememberPlanRendering(identity, plan.content, renderer) { key, source -> renderer.render(key, source) }
+    val rendered by rememberPlanRendering(identity, plan.content, renderer) { key, source -> renderer.render(key, source, reviewComments = true) }
     val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/markdown")) { uri ->
         val snapshot = pendingExport
         pendingExport = null
@@ -90,7 +90,7 @@ internal fun PlanProposalCard(plan: ProposedPlan, messageKey: String, onReopenPl
         }
     }
     val save: () -> Unit = { pendingExport = plan.markdownText; export.launch(plan.markdownFilename) }
-    val copy: () -> Unit = { clipboard.setText(AnnotatedString(plan.content)); copied = true }
+    val copy: () -> Unit = { clipboard.setText(AnnotatedString(dev.codexpocket.app.data.CodeComments.copy(plan.content))); copied = true }
     LaunchedEffect(copied) { if (copied) { kotlinx.coroutines.delay(1500); copied = false } }
     PSurface(Modifier.fillMaxWidth().testTag("proposed-plan"), shape = RoundedCornerShape(18.dp), color = c.surface,
         border = BorderStroke(1.dp, c.line.copy(alpha = .65f))) {
@@ -172,11 +172,12 @@ private fun PlanDocumentText(rendered: RenderedMarkdown?) {
         PText("正在排版计划…", color = c.inkMuted, style = Pocket.type.bodySmall)
     }
     else Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        rendered.parts.forEach { part ->
-            if (part.table != null) MarkdownTable(part.table)
+        rendered.parts.forEachIndexed { index, part -> key(index) {
+            if (part.comments != null) CodeCommentGroup(part.comments)
+            else if (part.table != null) MarkdownTable(part.table)
             else if (part.code != null) CodeBlock(part.code, part.language)
             else part.spans?.let { MarkdownSpans(it, renderer, c.ink.toArgb(), c.solid.toArgb(), tableColumns = part.tableColumns) }
-        }
+        } }
         rendered.images.forEach { RemoteTranscriptImage(it) }
     }
 }

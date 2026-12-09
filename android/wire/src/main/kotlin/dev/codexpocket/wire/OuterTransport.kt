@@ -9,10 +9,27 @@ internal interface BinaryTransport { fun send(bytes: ByteArray): Boolean; fun cl
 internal interface TransportListener { fun onOpen(); fun onBinary(bytes: ByteArray); fun onFailure(); fun onWritable() {}; fun onRelayVersion(value: RelayVersion?) {} }
 internal fun interface TransportConnector { fun open(config: ConnectionConfig, listener: TransportListener): BinaryTransport }
 
+/**
+ * Sockets that send what they are given at once. OkHttp leaves Nagle's algorithm on, and every frame here is a small
+ * write of its own: of several requests sent together (opening a conversation sends about ten) all but the first then
+ * wait for the relay to acknowledge the first, a round trip or a delayed ACK each time.
+ */
+internal object PromptSockets : javax.net.SocketFactory() {
+    private val system = getDefault()
+    private fun prompt(socket: java.net.Socket) = socket.apply { tcpNoDelay = true }
+    override fun createSocket(): java.net.Socket = prompt(system.createSocket())
+    override fun createSocket(host: String?, port: Int): java.net.Socket = prompt(system.createSocket(host, port))
+    override fun createSocket(host: String?, port: Int, localHost: java.net.InetAddress?, localPort: Int): java.net.Socket =
+        prompt(system.createSocket(host, port, localHost, localPort))
+    override fun createSocket(host: java.net.InetAddress?, port: Int): java.net.Socket = prompt(system.createSocket(host, port))
+    override fun createSocket(address: java.net.InetAddress?, port: Int, localAddress: java.net.InetAddress?, localPort: Int): java.net.Socket =
+        prompt(system.createSocket(address, port, localAddress, localPort))
+}
+
 /** Outer TLS uses platform trust and hostname verification, independently of the inner pin. */
 internal class WssConnector(private val endpoint: String? = null) : TransportConnector {
     override fun open(config: ConnectionConfig, listener: TransportListener): BinaryTransport {
-        val client = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
+        val client = OkHttpClient.Builder().socketFactory(PromptSockets).followRedirects(false).followSslRedirects(false)
             .retryOnConnectionFailure(false).connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(0, TimeUnit.MILLISECONDS).pingInterval(45, TimeUnit.SECONDS).build()
         val request = Request.Builder().url(endpoint ?: config.phoneUrl()).header("Authorization", "Bearer ${config.phoneToken}").build()

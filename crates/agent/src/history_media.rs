@@ -28,6 +28,7 @@ const MAX_SELECTED_BYTES: usize =
 #[derive(Clone)]
 struct Target {
     owner: MediaOwner,
+    user_message: bool,
     slot: usize,
     image_index: usize,
     image_count: usize,
@@ -123,6 +124,7 @@ impl NativeHistory {
                         targets.push(Target {
                             owner: MediaOwner { runtime_id: runtime.into(), connection_id: connection.into(),
                                 thread_id: id.into(), turn_id: turn_id.into(), item_id: item_id.into() },
+                            user_message: false,
                             slot: 0, image_index: 0, image_count: 1, local_path: Some(PathBuf::from(path)),
                         });
                     }
@@ -166,6 +168,7 @@ impl NativeHistory {
                                 turn_id: turn_id.into(),
                                 item_id: item_id.into(),
                             },
+                            user_message: true,
                             slot,
                             image_index,
                             image_count,
@@ -190,6 +193,24 @@ impl NativeHistory {
             #[cfg(test)]
             scan_builds: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
         })
+    }
+    /// Proof of one item the runtime has just announced, taken from its own event and never from the
+    /// phone. It names no rollout that exists, so it can bind only the pictures the item gives by path
+    /// (`local_image`, under the same roots and checks as a page of history); nothing is read back out
+    /// of a history with it.
+    pub fn from_live_item(
+        thread: &str,
+        turn: &str,
+        item: &Value,
+        runtime: &str,
+        connection: &str,
+    ) -> Result<Self> {
+        let nowhere = std::env::temp_dir().join("pocket-live-item").join(uuid::Uuid::new_v4().simple().to_string());
+        Self::from_native_thread(
+            &json!({"id":thread,"path":nowhere,"turns":[{"id":turn,"items":[item]}]}),
+            runtime,
+            connection,
+        )
     }
     pub fn can_recover(&self, owner: &MediaOwner, content_part: usize) -> bool {
         self.targets
@@ -376,6 +397,7 @@ impl NativeHistory {
         let mut previous_user: Option<(u64, u64, String)> = None;
         let mut record_bytes = Vec::new();
         let mut completed_mappings = HashSet::new();
+        let mut unnamed_mappings = HashSet::new();
         // A reusable bounded slice avoids a virtual Read call for every byte of a
         // large history. Oversized records retain the streaming parser and its limits.
         while reader.skip_whitespace()? {
@@ -425,7 +447,7 @@ impl NativeHistory {
                             && p["path"].as_str().is_some_and(|p| Path::new(p) == path))
                     })
                 });
-                let (start, end, turn) = preceding_user.ok_or_else(|| anyhow::anyhow!("Missing adjacent native user record"))?;
+                let (start, end, turn) = preceding_user.clone().ok_or_else(|| anyhow::anyhow!("Missing adjacent native user record"))?;
                 if found.get(id).is_some_and(|entry: &IndexedItem| entry.start != start || entry.end != end) || payload["thread_id"] != owner.thread_id
                     || payload["turn_id"] != target.owner.turn_id || active_turn != target.owner.turn_id
                     || turn != target.owner.turn_id || payload["item"]["type"] != "UserMessage" || !slots_match
@@ -434,6 +456,50 @@ impl NativeHistory {
                 }
                 found.insert(id.into(), IndexedItem { start, end, images: None });
                 completed_mappings.insert(id.to_owned());
+            }
+            // A runtime that records the user's message as a `user_message` event gives it no id of its
+            // own, and thread/read then numbers it by position (`item-7`). It is bound, as a completed item
+            // is above, to the user record just before it: by its turn, and by naming exactly the item's
+            // pictures, in order, by path. Two messages of one turn that name the same pictures, or two
+            // items the same event could be, are not told apart, and nothing is recovered for them.
+            if record["type"] == "event_msg" && payload["type"] == "user_message"
+                && payload["images"].as_u64().unwrap_or(0) == 0
+                && let Some(paths) = payload["local_images"].as_array().filter(|paths| !paths.is_empty())
+            {
+                let mut named: Vec<&str> = Vec::new();
+                // A tool can view the same path in this turn without being another user message.
+                for target in self.targets.iter().filter(|t| t.user_message && t.owner.turn_id == active_turn) {
+                    let id = target.owner.item_id.as_str();
+                    if named.contains(&id) {
+                        continue;
+                    }
+                    let same = self.targets.iter().filter(|t| t.owner.item_id == id).all(|t| {
+                        t.owner.turn_id == active_turn && t.image_count == paths.len()
+                            && t.local_path.as_ref().is_some_and(|path| {
+                                paths.get(t.image_index).and_then(Value::as_str).is_some_and(|named| Path::new(named) == path)
+                            })
+                    });
+                    if same {
+                        named.push(id);
+                    }
+                }
+                if named.len() > 1 {
+                    bail!("Ambiguous native user message");
+                }
+                if let Some(id) = named.first().copied() {
+                    if unnamed_mappings.contains(id) {
+                        bail!("Ambiguous native user message");
+                    }
+                    // An item already bound by its own id keeps that binding.
+                    if !found.contains_key(id) {
+                        let (start, end, turn) = preceding_user.clone().ok_or_else(|| anyhow::anyhow!("Missing adjacent native user record"))?;
+                        if turn != active_turn {
+                            bail!("Native user message turn mismatch");
+                        }
+                        found.insert(id.to_owned(), IndexedItem { start, end, images: None });
+                        unnamed_mappings.insert(id.to_owned());
+                    }
+                }
             }
             if let Some(target) = record["payload"]["id"]
                 .as_str()
@@ -582,6 +648,47 @@ pub(super) fn open_history(path: &Path) -> Result<File> {
     Ok(file)
 }
 
+/// What the last scans selected, by the bytes they read. Every page of a conversation asks for the
+/// evidence of its whole rollout, and the same bytes select the same records: a scan whose path, thread,
+/// length and digest are all as before is answered from here, at the cost of one digest instead of two
+/// digests and a parse. Nothing is trusted by name or date; a changed byte is a different digest.
+struct QuestionScan {
+    path: PathBuf,
+    thread: String,
+    end: u64,
+    digest: [u8; 32],
+    records: Arc<Vec<Value>>,
+}
+static QUESTION_SCANS: Mutex<Vec<QuestionScan>> = Mutex::new(Vec::new());
+const QUESTION_SCANS_KEPT: usize = 8;
+const QUESTION_SCAN_KEPT_BYTES: usize = 2 * 1024 * 1024;
+fn remembered_scan(path: &Path, thread: &str, end: u64, digest: &[u8; 32]) -> Option<Vec<Value>> {
+    let mut scans = QUESTION_SCANS.lock().ok()?;
+    let at = scans.iter().position(|scan| scan.end == end && &scan.digest == digest && scan.thread == thread && scan.path == path)?;
+    // Most recently used last, so the one dropped for room is the one longest unused.
+    let scan = scans.remove(at);
+    let records = scan.records.clone();
+    scans.push(scan);
+    drop(scans);
+    Some(records.as_ref().clone())
+}
+fn remember_scan(path: &Path, thread: &str, end: u64, digest: [u8; 32], bytes: usize, records: &[Value]) {
+    if bytes > QUESTION_SCAN_KEPT_BYTES {
+        return;
+    }
+    if let Ok(mut scans) = QUESTION_SCANS.lock() {
+        scans.retain(|scan| !(scan.thread == thread && scan.path == path));
+        while scans.len() >= QUESTION_SCANS_KEPT {
+            scans.remove(0);
+        }
+        scans.push(QuestionScan { path: path.into(), thread: thread.into(), end, digest, records: Arc::new(records.to_vec()) });
+    }
+}
+#[cfg(test)]
+pub(crate) fn remembered_scans(path: &Path) -> usize {
+    QUESTION_SCANS.lock().map(|scans| scans.iter().filter(|scan| scan.path == path).count()).unwrap_or(0)
+}
+
 /// Select only bounded question evidence; large message/image/command bodies are skipped.
 /// The caller has already proven this path through native thread/read and the config store.
 pub(crate) fn question_records(path: &Path, thread: &str) -> Result<Vec<Value>> {
@@ -593,6 +700,9 @@ pub(crate) fn question_records(path: &Path, thread: &str) -> Result<Vec<Value>> 
         }
         let end = complete_prefix_end(&file, length)?;
         let digest = prefix_digest(&file, end)?;
+        if let Some(records) = remembered_scan(path, thread, end, &digest) {
+            return Ok(records);
+        }
         let budget = Rc::new(Cell::new(usize::MAX));
         let mut reader = BoundedReader {
             inner: BufReader::new(file),
@@ -679,6 +789,8 @@ pub(crate) fn question_records(path: &Path, thread: &str) -> Result<Vec<Value>> 
         if prefix_digest(reader.inner.get_ref(), end)? != digest {
             bail!("History changed during projection");
         }
+        // Skeleton records (turn boundaries) are not in the evidence budget; they are a few fields each.
+        remember_scan(path, thread, end, digest, selected_bytes + selected.len() * 256, &selected);
         Ok(selected)
     })();
     // Parser errors can contain values; never forward them to logs or phone responses.
@@ -793,6 +905,65 @@ impl<'de> DeserializeSeed<'de> for Skeleton {
         } else {
             d.deserialize_map(self)
         }
+    }
+}
+/// The paths a `user_message` event gives its pictures by. Anything that is not a short list of short
+/// strings is kept as nothing at all: it then matches no item, and the rest of the history still indexes.
+struct PathList;
+impl<'de> DeserializeSeed<'de> for PathList {
+    type Value = Value;
+    fn deserialize<D: de::Deserializer<'de>>(self, d: D) -> std::result::Result<Value, D::Error> {
+        d.deserialize_any(self)
+    }
+}
+impl<'de> Visitor<'de> for PathList {
+    type Value = Value;
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("a list of local image paths")
+    }
+    fn visit_unit<E: de::Error>(self) -> std::result::Result<Value, E> {
+        Ok(Value::Null)
+    }
+    fn visit_none<E: de::Error>(self) -> std::result::Result<Value, E> {
+        Ok(Value::Null)
+    }
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> std::result::Result<Value, A::Error> {
+        let mut paths = Vec::new();
+        let mut usable = true;
+        while let Some(entry) = seq.next_element::<Value>()? {
+            match entry {
+                Value::String(path) if path.len() <= 4096 && paths.len() < MAX_TARGETS => paths.push(Value::String(path)),
+                _ => usable = false,
+            }
+        }
+        Ok(if usable { Value::Array(paths) } else { Value::Null })
+    }
+}
+/// How many entries a list has, without keeping any of them (remote pictures can be whole data URLs).
+struct Counted;
+impl<'de> DeserializeSeed<'de> for Counted {
+    type Value = Value;
+    fn deserialize<D: de::Deserializer<'de>>(self, d: D) -> std::result::Result<Value, D::Error> {
+        d.deserialize_any(self)
+    }
+}
+impl<'de> Visitor<'de> for Counted {
+    type Value = Value;
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("a list")
+    }
+    fn visit_unit<E: de::Error>(self) -> std::result::Result<Value, E> {
+        Ok(json!(0))
+    }
+    fn visit_none<E: de::Error>(self) -> std::result::Result<Value, E> {
+        Ok(json!(0))
+    }
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> std::result::Result<Value, A::Error> {
+        let mut count = 0u64;
+        while seq.next_element::<IgnoredAny>()?.is_some() {
+            count += 1;
+        }
+        Ok(json!(count))
     }
 }
 struct LimitedString(Rc<Cell<usize>>);
@@ -926,6 +1097,10 @@ impl<'de> Visitor<'de> for Skeleton {
                 let used = limit - self.budget.get();
                 self.budget.set(old - used);
                 result.insert(key, selected?);
+            } else if matches!(self.node, Node::Payload) && key == "local_images" {
+                result.insert(key, map.next_value_seed(PathList)?);
+            } else if matches!(self.node, Node::Payload) && key == "images" {
+                result.insert(key, map.next_value_seed(Counted)?);
             } else if short {
                 result.insert(
                     key,
@@ -1114,6 +1289,130 @@ mod tests {
             let proof = NativeHistory::from_native_thread(&native(&path), "runtime", "connection").unwrap();
             assert!(proof.recover(&owner(), 1).is_err(), "accepted unrelated completed item: {mode}");
         }
+    }
+    /// As Codex 0.174 and 0.175 write a conversation run by Pocket's own runtime: the message is a
+    /// `user_message` event with no id, and thread/read numbers the item by position.
+    fn unnamed(path: &Path) -> (Vec<Value>, Value, MediaOwner) {
+        let mut data = records();
+        data[3]["payload"]["id"] = json!("msg_distinct");
+        data[3]["payload"]["internal_chat_message_metadata_passthrough"] = json!({"turn_id":"turn"});
+        data.push(json!({"type":"event_msg","payload":{"type":"user_message","client_id":null,"message":"before between","images":[],
+            "local_images":["C:/missing/one.png","C:/missing/two.png"],"audio":[],"local_audio":[],"text_elements":[]}}));
+        let mut read = native(path);
+        read["turns"][0]["items"][0]["id"] = json!("item-7");
+        let mut numbered = owner();
+        numbered.item_id = "item-7".into();
+        (data, read, numbered)
+    }
+    fn single_user_picture(path: &Path, item_id: &str) -> (Vec<Value>, Value, MediaOwner) {
+        let data = vec![
+            json!({"type":"session_meta","payload":{"id":"thread"}}),
+            json!({"type":"turn_context","payload":{"turn_id":"turn"}}),
+            json!({"type":"response_item","payload":{"type":"message","role":"user","id":"user",
+                "internal_chat_message_metadata_passthrough":{"turn_id":"turn"},"content":[image()]}}),
+            json!({"type":"event_msg","payload":{"type":"user_message","images":[],"local_images":["C:/missing/one.png"]}}),
+        ];
+        let read = json!({"id":"thread","path":path,"turns":[{"id":"turn","items":[
+            {"id":item_id,"type":"userMessage","content":[{"type":"localImage","path":"C:/missing/one.png"}]}
+        ]}]});
+        let owner = MediaOwner { item_id: item_id.into(), ..owner() };
+        (data, read, owner)
+    }
+    fn assert_user_picture_survives_view(item_id: &str) {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("native.jsonl");
+        let (data, mut read, owner) = single_user_picture(&path, item_id);
+        write(&path, &data);
+        let proof = NativeHistory::from_native_thread(&read, "runtime", "connection").unwrap();
+        assert_eq!(proof.recover(&owner, 0).unwrap(), image());
+        // Viewing the user's one picture in the same turn is not another user message.
+        read["turns"][0]["items"].as_array_mut().unwrap().push(
+            json!({"id":"view","type":"imageView","path":"C:/missing/one.png"}));
+        let proof = NativeHistory::from_native_thread(&read, "runtime", "connection").unwrap();
+        assert_eq!(proof.recover(&owner, 0).unwrap(), image());
+    }
+    #[test]
+    fn user_picture_exact_id_survives_a_view_of_the_same_path() {
+        assert_user_picture_survives_view("user");
+    }
+    #[test]
+    fn user_picture_numbered_id_survives_a_view_of_the_same_path() {
+        assert_user_picture_survives_view("item-7");
+    }
+    #[test]
+    fn user_picture_two_messages_with_the_same_path_remain_ambiguous() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("native.jsonl");
+        let (mut data, read, first) = single_user_picture(&path, "item-7");
+        write(&path, &data);
+        let proof = NativeHistory::from_native_thread(&read, "runtime", "connection").unwrap();
+        assert_eq!(proof.recover(&first, 0).unwrap(), image());
+        // Two native user items could own the same event: neither may borrow its picture.
+        let mut two_items = read.clone();
+        let mut twin = read["turns"][0]["items"][0].clone();
+        twin["id"] = json!("item-8");
+        two_items["turns"][0]["items"].as_array_mut().unwrap().push(twin);
+        let proof = NativeHistory::from_native_thread(&two_items, "runtime", "connection").unwrap();
+        assert!(proof.recover(&first, 0).is_err());
+        let second = MediaOwner { item_id: "item-8".into(), ..first.clone() };
+        assert!(proof.recover(&second, 0).is_err());
+        // One native item could instead name either of two recorded messages with different bytes.
+        let mut other = data[2].clone();
+        other["payload"]["id"] = json!("other-user");
+        other["payload"]["content"] = json!([second_image()]);
+        data.push(other);
+        data.push(data[3].clone());
+        write(&path, &data);
+        let proof = NativeHistory::from_native_thread(&read, "runtime", "connection").unwrap();
+        assert!(proof.recover(&first, 0).is_err());
+    }
+    #[test]
+    fn a_message_recorded_without_an_id_recovers_its_pictures_by_turn_and_paths() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("native.jsonl");
+        let (data, read, numbered) = unnamed(&path);
+        write(&path, &data);
+        let proof = NativeHistory::from_native_thread(&read, "runtime", "connection").unwrap();
+        assert_eq!(proof.recover(&numbered, 1).unwrap(), image());
+        assert_eq!(proof.recover(&numbered, 3).unwrap(), second_image());
+        // Another turn's message, other pictures, a different order, a picture that came some other way,
+        // a record in between, a record that is not the user's, and the same message said twice.
+        for mode in 0..9 {
+            let mut invalid = data.clone();
+            match mode {
+                0 => invalid.insert(4, json!({"type":"turn_context","payload":{"turn_id":"later"}})),
+                1 => invalid[4]["payload"]["local_images"][1] = json!("C:/missing/other.png"),
+                2 => invalid[4]["payload"]["local_images"] = json!(["C:/missing/two.png","C:/missing/one.png"]),
+                3 => invalid[4]["payload"]["images"] = json!(["https://example.org/a.png"]),
+                4 => invalid.insert(4, json!({"type":"event_msg","payload":{"type":"other"}})),
+                5 => invalid[3]["payload"]["role"] = json!("developer"),
+                6 => invalid.push(invalid[4].clone()),
+                7 => invalid[4]["payload"]["local_images"] = json!(["C:/missing/one.png"]),
+                _ => invalid[3]["payload"]["internal_chat_message_metadata_passthrough"]["turn_id"] = json!("foreign"),
+            }
+            write(&path, &invalid);
+            let proof = NativeHistory::from_native_thread(&read, "runtime", "connection").unwrap();
+            assert!(proof.recover(&numbered, 1).is_err(), "accepted an unrelated message: {mode}");
+        }
+    }
+    #[test]
+    fn two_items_one_unnamed_message_could_be_recover_nothing_and_odd_path_lists_break_nothing() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("native.jsonl");
+        let (data, mut read, numbered) = unnamed(&path);
+        let mut twin = read["turns"][0]["items"][0].clone();
+        twin["id"] = json!("item-8");
+        read["turns"][0]["items"].as_array_mut().unwrap().push(twin);
+        write(&path, &data);
+        let proof = NativeHistory::from_native_thread(&read, "runtime", "connection").unwrap();
+        assert!(proof.recover(&numbered, 1).is_err());
+        // A list that is not paths names nothing; the message that carries its own id is still recovered.
+        let mut odd = records();
+        odd.insert(2, json!({"type":"event_msg","payload":{"type":"user_message","local_images":[7,{"path":"x"}],"images":null}}));
+        odd.push(json!({"type":"event_msg","payload":{"type":"user_message","local_images":null,"images":[]}}));
+        write(&path, &odd);
+        let proof = NativeHistory::from_native_thread(&native(&path), "runtime", "connection").unwrap();
+        assert_eq!(proof.recover(&owner(), 1).unwrap(), image());
     }
     #[test]
     fn exact_legacy_identity_does_not_require_completed_event_mapping() {

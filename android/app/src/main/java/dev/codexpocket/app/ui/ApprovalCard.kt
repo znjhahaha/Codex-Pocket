@@ -28,12 +28,22 @@ import dev.codexpocket.app.data.*
 import dev.codexpocket.app.R
 import kotlinx.serialization.json.*
 
+/**
+ * Whether the computer's helper takes a phone's answer to an MCP tool's request ([McpConsent.CAPABILITY]). An older
+ * helper only forwards the request: the card explains the available action after updating and offers nothing.
+ */
+internal val LocalMcpConsentAnswers = staticCompositionLocalOf { true }
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ApprovalCard(a: PendingApproval, online: Boolean, onRespond: (PendingApproval, JsonObject) -> Unit) {
     if (ConversationPresentation.hookType(a.method)) return
     if (a.method == "item/tool/requestUserInput") {
         BlockingQuestionApproval(a, online, onRespond)
+        return
+    }
+    McpConsent.of(a)?.let { consent ->
+        McpConsentCard(a, consent, online, onRespond)
         return
     }
     val context = LocalContext.current
@@ -58,9 +68,9 @@ internal fun ApprovalCard(a: PendingApproval, online: Boolean, onRespond: (Pendi
             PIcon(PocketIcons.ShieldCheck, null, Modifier.size(18.dp), tint = c.inkMuted)
             PText(if (a.method.contains("commandExecution")) "允许执行此命令？" else if (supported) "允许这些文件更改？" else context.getString(R.string.desktop_required),
                 Modifier.weight(1f), style = Pocket.type.label)
-            if (a.submitted || sent) PText("等待确认", style = Pocket.type.caption, color = c.inkMuted)
+            ApprovalWaiting(a.submitted || sent)
         }
-        if (!online) PText("待重新同步 · 确认请求仍有效后可审批", style = Pocket.type.caption, color = c.inkMuted)
+        PExpand(!online) { PText("待重新同步 · 确认请求仍有效后可审批", style = Pocket.type.caption, color = c.inkMuted) }
         if (supported) {
             if (command.isNotBlank()) PText(command.replace('\n', ' '), fontFamily = FontFamily.Monospace,
                 style = Pocket.type.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -99,10 +109,94 @@ internal fun ApprovalCard(a: PendingApproval, online: Boolean, onRespond: (Pendi
     }
 }
 
+/** The answer is on its way to the computer: said beside the question until Codex has taken it. */
 @Composable
-private fun ApprovalDecision(label: String, enabled: Boolean, primary: Boolean = false, destructive: Boolean = false, onClick: () -> Unit) {
+private fun ApprovalWaiting(waiting: Boolean) {
+    PSwap(waiting, contentAlignment = Alignment.CenterEnd, label = "approval-waiting") { shown ->
+        if (shown) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            PSpinner(Modifier.size(11.dp), stroke = 1.4.dp)
+            PText("等待确认", style = Pocket.type.caption, color = Pocket.colors.inkMuted)
+        }
+    }
+}
+
+/**
+ * An MCP server's tool, about to run: which one, what it says it does, what it is given, and the answer. A request
+ * that wants something filled in is only turned down here; see [McpConsent].
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun McpConsentCard(a: PendingApproval, consent: McpConsent, online: Boolean, onRespond: (PendingApproval, JsonObject) -> Unit) {
     val c = Pocket.colors
-    Box(Modifier.heightIn(min = 48.dp).clip(PocketCapsule)
+    val here = LocalMcpConsentAnswers.current
+    var sent by remember(a.key) { mutableStateOf(false) }
+    var details by rememberSaveable(a.key) { mutableStateOf(false) }
+    LaunchedEffect(a.submitted, online) { if (!a.submitted && online) sent = false }
+    val enabled = here && online && !a.submitted && !sent
+    val haptics = rememberPocketHaptics()
+    fun respond(response: JsonObject, allow: Boolean) {
+        if (!enabled) return
+        sent = true
+        haptics.perform(if (allow) PocketHaptic.Confirm else PocketHaptic.Reject)
+        onRespond(a, response)
+    }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp).testTag("approval-card"),
+        verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            PIcon(PocketIcons.Wrench, null, Modifier.size(18.dp), tint = c.inkMuted)
+            PText(when {
+                !consent.simple -> "这项请求无法在手机上完成"
+                !here -> "此版本不支持在手机上审批"
+                else -> "允许运行这个工具？"
+            },
+                Modifier.weight(1f).testTag("mcp-consent"), style = Pocket.type.label)
+            ApprovalWaiting(a.submitted || sent)
+        }
+        PExpand(!online && here) {
+            PText(if (consent.simple) "待重新同步 · 确认请求仍有效后可审批" else "待重新同步 · 确认请求仍有效后可拒绝",
+                style = Pocket.type.caption, color = c.inkMuted)
+        }
+        if (consent.target.isNotBlank()) PText(consent.target, Modifier.testTag("mcp-target"), fontFamily = FontFamily.Monospace,
+            style = Pocket.type.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        consent.description.ifBlank { consent.message }.takeIf(String::isNotBlank)?.let {
+            PText(it, style = Pocket.type.bodySmall, color = c.inkMuted, maxLines = if (details) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis)
+        }
+        if (consent.destructive) PText("这个工具说明自己可能修改或删除内容。", style = Pocket.type.caption, color = c.warning)
+        if (here && !consent.simple) PText("手机上只能拒绝这项请求。", style = Pocket.type.caption, color = c.inkMuted)
+        if (!here) PText(if (consent.simple) "更新电脑端 Pocket 后，可在手机上审批。" else "更新电脑端 Pocket 后，可在手机上拒绝这项请求。",
+            Modifier.testTag("mcp-update-helper"), style = Pocket.type.caption, color = c.inkMuted)
+        if (consent.arguments.isNotEmpty()) {
+            Row(Modifier.heightIn(min = 40.dp).clickable { details = !details }.testTag("mcp-arguments-toggle"),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                PText(if (details) "收起调用参数" else "查看调用参数", style = Pocket.type.caption, color = c.inkMuted)
+                ActivityExpansionIcon(details)
+            }
+            PExpand(details) { Column(Modifier.fillMaxWidth().heightIn(max = 220.dp).verticalScroll(rememberScrollState())
+                .background(c.sunken, RoundedCornerShape(8.dp)).padding(10.dp).testTag("mcp-arguments"), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                consent.arguments.forEach { (name, value) ->
+                    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                        PText(name, style = Pocket.type.caption, color = c.inkMuted)
+                        SelectionContainer { PText(value.ifBlank { "（空）" }, Modifier.fillMaxWidth(), fontFamily = FontFamily.Monospace,
+                            style = Pocket.type.bodySmall, softWrap = true) }
+                    }
+                }
+                PText("允许最多保留到这个对话结束；不会更改电脑上的工具设置。", style = Pocket.type.caption, color = c.inkMuted)
+            } }
+        }
+        if (here) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            if (consent.simple) {
+                ApprovalDecision("允许一次", enabled, Modifier.testTag("mcp-allow"), primary = true) { respond(McpConsent.allow(), true) }
+                if (consent.session) ApprovalDecision("本会话都允许", enabled, Modifier.testTag("mcp-allow-session")) { respond(McpConsent.allow(forConversation = true), true) }
+            }
+            ApprovalDecision("拒绝", enabled, Modifier.testTag("mcp-refuse")) { respond(McpConsent.refuse(), false) }
+        }
+    }
+}
+
+@Composable
+private fun ApprovalDecision(label: String, enabled: Boolean, modifier: Modifier = Modifier, primary: Boolean = false, destructive: Boolean = false, onClick: () -> Unit) {
+    val c = Pocket.colors
+    Box(modifier.heightIn(min = 48.dp).clip(PocketCapsule)
         .background(if (primary) c.ink.copy(alpha = if (enabled) 1f else .35f) else Color.Transparent)
         .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
         .padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {

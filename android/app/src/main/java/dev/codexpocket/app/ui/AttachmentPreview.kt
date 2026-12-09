@@ -59,8 +59,12 @@ internal fun ToolOutputContent(blocks: List<ToolOutputBlock>) {
         var index = 0
         while (index < blocks.size) {
             when (val block = blocks[index]) {
-                is ToolOutputBlock.Text -> { SelectionContainer { PText(block.text, style = Pocket.type.bodySmall,
-                    color = Pocket.colors.inkMuted) }; index++ }
+                is ToolOutputBlock.Text -> {
+                    CodeCommentPlainText(block.text) { prose ->
+                        SelectionContainer { PText(prose, style = Pocket.type.bodySmall, color = Pocket.colors.inkMuted) }
+                    }
+                    index++
+                }
                 is ToolOutputBlock.Image -> {
                     val media = mutableListOf<ToolMediaRef>()
                     while (index < blocks.size && blocks[index] is ToolOutputBlock.Image) { media.add((blocks[index] as ToolOutputBlock.Image).media); index++ }

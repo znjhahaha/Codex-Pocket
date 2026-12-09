@@ -230,3 +230,48 @@ async fn captured_native_reads_and_control_timing() {
         }
     }
 }
+
+/// One real page, as `codex app-server` answered it (`.local/v2/capture.py` writes the file), projected the way
+/// a phone's read is. The profile is only read; media goes to a temporary directory.
+#[test]
+#[ignore = "Set POCKET_CAPTURED_PAGE to a captured {thread,page} and POCKET_CAPTURED_HOME to its Codex home; prints timings only"]
+fn captured_page_projection_timing() {
+    let captured: Value = serde_json::from_slice(&fs::read(std::env::var_os("POCKET_CAPTURED_PAGE").expect("captured page required")).unwrap()).unwrap();
+    let home = PathBuf::from(std::env::var_os("POCKET_CAPTURED_HOME").expect("captured home required"));
+    let thread = captured["thread"]["id"].as_str().unwrap().to_owned();
+    let store = storage::config_store(&home).unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let media = crate::media::MediaStore::new(root.path().join("media")).unwrap();
+    let page = captured["page"].clone();
+    let mut roots = vec![home.join("generated_images")];
+    // The helper's own state directory, when the page has pictures a phone sent through it.
+    if let Some(state) = std::env::var_os("POCKET_CAPTURED_STATE") { roots.extend(image_roots(std::path::Path::new(&state))); }
+    if let Some(cwd) = captured["thread"]["cwd"].as_str() { roots.push(PathBuf::from(cwd)); }
+    println!("captured_timing pageBytes={} turns={}", serde_json::to_vec(&page).unwrap().len(), page["data"].as_array().unwrap().len());
+    let mut history = MediaHistoryCache::default();
+    for iteration in 0..4 {
+        let at = Instant::now();
+        history.project(&media, &json!({"thread":captured["thread"]}), "thread/read", "fixture", "connection", &thread, "", &home, &store, &roots, None).unwrap();
+        let metadata = at.elapsed();
+        let at = Instant::now();
+        let projected = history.project(&media, &page, "thread/turns/list", "fixture", "connection", &thread, "", &home, &store, &roots, None).unwrap();
+        let total = at.elapsed();
+        let stages = history.stages.iter().map(|(name, taken)| format!("{name}={}", taken.as_micros())).collect::<Vec<_>>().join(" ");
+        let mut states = BTreeMap::new();
+        fn count(value: &Value, states: &mut BTreeMap<String, usize>) {
+            match value {
+                Value::Object(fields) => {
+                    if fields.contains_key("mediaId") || fields.get("type").is_some_and(|kind| kind == "image") {
+                        *states.entry(fields.get("status").and_then(Value::as_str).unwrap_or("none").to_owned()).or_default() += 1;
+                    }
+                    fields.values().for_each(|value| count(value, states));
+                }
+                Value::Array(values) => values.iter().for_each(|value| count(value, states)),
+                _ => {}
+            }
+        }
+        count(&projected, &mut states);
+        println!("captured_timing iteration={iteration} metadataMicros={} projectionMicros={} {stages} projectedBytes={} images={states:?}",
+            metadata.as_micros(), total.as_micros(), serde_json::to_vec(&projected).unwrap().len());
+    }
+}

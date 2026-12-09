@@ -44,6 +44,7 @@ mod history;
 mod history_native;
 mod history_takeover;
 mod stash_ai;
+mod preview_evaluate;
 mod desktop_control;
 #[cfg(test)]
 mod resilience_tests;
@@ -625,6 +626,8 @@ pub struct Broker {
     quota: crate::quota::Quota,
     native_usage: crate::native_usage::service::NativeUsage,
     pub push: Arc<crate::push::PushDelivery>,
+    /// Pages on this computer that a paired phone is looking at.
+    preview: crate::preview::Previews,
     push_delivery: Arc<Mutex<()>>,
     pub connection: Arc<crate::connection::Connection>,
     pub config: Config,
@@ -649,7 +652,8 @@ impl RequestTimes {
             return;
         }
         let millis = taken.as_millis().min(u128::from(u64::MAX)) as u64;
-        if millis >= Self::SLOW_MILLIS {
+        // A read that waits for the page's socket to say something is long by design, not slow.
+        if millis >= Self::SLOW_MILLIS && method != "preview/ws/read" {
             if self.slow.len() == 48 {
                 self.slow.pop_front();
             }
@@ -702,6 +706,8 @@ struct MediaHistoryProof {
 struct MediaHistoryCache {
     metadata: BTreeMap<MediaHistoryKey, MediaHistoryMetadata>,
     proofs: BTreeMap<(MediaHistoryKey, String), MediaHistoryProof>,
+    /// Where the last projection's time went: names and durations only.
+    stages: Vec<(&'static str, Duration)>,
 }
 impl MediaHistoryCache {
     fn project(
@@ -719,6 +725,8 @@ impl MediaHistoryCache {
         request_cursor: Option<&str>,
     ) -> Result<Value> {
         let now = storage::now();
+        self.stages.clear();
+        let mut stage_started = std::time::Instant::now();
         self.metadata.retain(|(r, c, _), entry| {
             now.saturating_sub(entry.used) < 24 * 60 * 60 && (r != runtime || c == connection)
         });
@@ -834,6 +842,8 @@ impl MediaHistoryCache {
             );
             Some(proof)
         })();
+        self.stages.push(("proof", stage_started.elapsed()));
+        stage_started = std::time::Instant::now();
         let mut supplemented = native.clone();
         if matches!(method, "thread/read" | "thread/turns/list" | "thread/items/list") {
             if let Some(metadata) = self.metadata.get_mut(&key) {
@@ -867,11 +877,14 @@ impl MediaHistoryCache {
             }
         }
         history_questions::sanitize_history(&mut supplemented);
+        self.stages.push(("questions", stage_started.elapsed()));
+        stage_started = std::time::Instant::now();
         let mut projected = match proof {
             Some(proof) => media.project_with_history(&supplemented, runtime, connection, thread, &proof),
             None => media.project(&supplemented, runtime, connection, thread),
         };
         media_connection_refs(&mut projected, runtime, connection, 0);
+        self.stages.push(("media", stage_started.elapsed()));
         Ok(projected)
     }
 }
@@ -1228,11 +1241,11 @@ impl Broker {
             thread.to_owned(),
             turn.to_owned(),
         );
-        tokio::task::spawn_blocking(move || {
-            let mut projected = histories
-                .lock()
-                .map_err(|_| anyhow::anyhow!("Media metadata unavailable"))?
-                .project(
+        let timed = matches!(method.as_str(), "thread/turns/list" | "thread/items/list").then(|| method.clone());
+        let (projected, stages) = tokio::task::spawn_blocking(move || -> Result<(Value, Vec<(&'static str, Duration)>)> {
+            let (mut projected, mut stages) = {
+                let mut histories = histories.lock().map_err(|_| anyhow::anyhow!("Media metadata unavailable"))?;
+                let projected = histories.project(
                     &media,
                     &native,
                     &method,
@@ -1245,12 +1258,23 @@ impl Broker {
                     &extra_roots,
                     request_cursor.as_deref(),
                 )?;
+                (projected, std::mem::take(&mut histories.stages))
+            };
+            let context_started = std::time::Instant::now();
             let context_thread = if thread.is_empty() { projected["thread"]["id"].as_str().unwrap_or("").to_owned() } else { thread.clone() };
             crate::history_catalog::mark_internal_context(&home, &context_thread, &mut projected);
-            Ok(projected)
+            stages.push(("context", context_started.elapsed()));
+            Ok((projected, stages))
         })
         .await
-        .map_err(|_| classify(anyhow::anyhow!("Media worker unavailable"), Code::Unknown))?
+        .map_err(|_| classify(anyhow::anyhow!("Media worker unavailable"), Code::Unknown))??;
+        if let Some(method) = timed {
+            let mut times = self.request_times.lock().unwrap_or_else(|e| e.into_inner());
+            for (name, taken) in stages {
+                times.record(format!("codex:{method}.project.{name}"), taken, true);
+            }
+        }
+        Ok(projected)
     }
     async fn edit_owner(&self, runtime: &str, thread: &str, generation: &str) -> Result<()> {
         let s = self.state.lock().await;
@@ -1806,6 +1830,7 @@ fn push_event(event: &Value) -> bool {
                 | "item/commandExecution/requestApproval"
                 | "item/fileChange/requestApproval"
                 | "item/tool/requestUserInput"
+                | crate::mcp_consent::METHOD
         )
     ) || (event["method"] == "item/completed"
         && event["params"]["item"]["type"] == "agentMessage"
@@ -2007,6 +2032,7 @@ impl Broker {
                 scan_wake: tokio::sync::Notify::new(),
                 discovery_watch: Default::default(),
                 request_times: Default::default(),
+                preview: Default::default(),
                 inventory_read: Default::default(),
                 #[cfg(test)]
                 discovery_fault: Default::default(),
@@ -2349,6 +2375,9 @@ impl Broker {
                 "sync",
                 "transport.chunkedReplies.v1",
                 "transport.zlibReplies.v1",
+                crate::chunks::BINARY_CAPABILITY,
+                crate::preview::CAPABILITY,
+                crate::mcp_consent::CAPABILITY,
                 "approvals/respond",
                 "attachment/upload",
                 "devices/revoke",
@@ -2415,6 +2444,7 @@ impl Broker {
                 "assistant/v2/conversation/interrupt",
                 "assistant/project/read",
                 stash_ai::CAPABILITY,
+                preview_evaluate::CAPABILITY,
                 "push/status",
                 "push.apns.v1",
                 "push/register",
@@ -2621,6 +2651,7 @@ impl Broker {
                         "item/commandExecution/requestApproval"
                             | "item/fileChange/requestApproval"
                             | "item/tool/requestUserInput"
+                            | crate::mcp_consent::METHOD
                     )
                 )
                 || !event["params"].is_object()
@@ -3260,7 +3291,24 @@ impl Broker {
                     {
                         continue;
                     }
-                    let mut projected = self.media.project(&value, &runtime_id, &connection_id, "");
+                    let mut projected = if crate::media::live_user_pictures(&value) {
+                        // The pictures of a message just sent are read from disk: off the event loop,
+                        // under the roots this conversation's pages are read with.
+                        let thread = value["params"]["threadId"].as_str().unwrap_or("").to_owned();
+                        let known = self.media_histories.lock().ok().and_then(|cache| {
+                            cache.metadata.get(&(runtime_id.clone(), connection_id.clone(), thread))
+                                .map(|entry| entry.image_roots.clone())
+                        });
+                        let roots = known.filter(|roots| !roots.is_empty()).unwrap_or_else(|| {
+                            image_roots(&self.state_dir).into_iter()
+                                .filter_map(|root| crate::workspace::native_image_root(&root).ok()).collect()
+                        });
+                        let (media, runtime, connection) = (self.media.clone(), runtime_id.clone(), connection_id.clone());
+                        tokio::task::spawn_blocking(move || media.project_live(&value, &runtime, &connection, roots))
+                            .await.expect("live picture worker panicked")
+                    } else {
+                        self.media.project(&value, &runtime_id, &connection_id, "")
+                    };
                     if contexts.project(&runtime_id, &connection_id, &mut projected) {
                         let home = self.state.lock().await.runtimes.get(&runtime_id)
                             .filter(|r| r.connection_id == connection_id).map(|r| r.config_home.clone());
@@ -3529,6 +3577,7 @@ impl Broker {
                             "item/commandExecution/requestApproval"
                                 | "item/fileChange/requestApproval"
                                 | "item/tool/requestUserInput"
+                                | crate::mcp_consent::METHOD
                         )
                     {
                         let token = uuid::Uuid::new_v4().to_string();
@@ -3606,6 +3655,25 @@ impl Broker {
             }
         }
     }
+    /// Pocket's own listeners: the local control port, the gateway, and wherever the LAN route is bound.
+    fn preview_reserved(&self) -> Vec<u16> {
+        let mut ports = vec![43821, 17892];
+        if let Ok(bytes) = std::fs::read(self.state_dir.join("control.json"))
+            && let Ok(control) = serde_json::from_slice::<Value>(bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&bytes))
+            && let Some(port) = control["port"].as_u64()
+        {
+            ports.push(port as u16);
+        }
+        let snapshot = crate::config::routes::snapshot(&self.config, &self.state_dir);
+        for route in snapshot["routes"].as_array().into_iter().flatten() {
+            if let Some(port) = route["url"].as_str().and_then(|url| url::Url::parse(url).ok())
+                .filter(|url| matches!(url.scheme(), "tls" | "http")).and_then(|url| url.port())
+            {
+                ports.push(port);
+            }
+        }
+        ports
+    }
     pub async fn request(&self, device: &str, method: &str, p: Value) -> Result<Value> {
         let started = std::time::Instant::now();
         let name = match p["method"].as_str().filter(|_| method == "codex/request") {
@@ -3638,6 +3706,8 @@ impl Broker {
             }
             "assistant/project/read" => return self.assistant_project_read(device, &p).await,
             stash_ai::CAPABILITY => return self.stash_ai(device, &p).await,
+            preview_evaluate::METHOD => return self.preview_evaluate(device, &p).await,
+            preview if preview.starts_with("preview/") => return self.preview.request(device, preview, &p, &self.preview_reserved()).await,
             "routes/list" => return Ok(crate::config::routes::snapshot(&self.config,&self.state_dir)),
             "session/preferences/read" => {
                 session_access::validate(method, &p)?;
@@ -4668,7 +4738,17 @@ impl Broker {
             self.assistant_before_manual_write(runtime, method, &params, p["commandId"].as_str().unwrap_or("manual")).await?;
             self.check_generation(runtime, &connection_id).await?;
         }
+        // Where a read's time goes is kept beside its total (`status.requestTimes`): Codex itself, then what
+        // Pocket does to the answer before it leaves. Measure there before changing either.
+        let staged = matches!(method, "thread/read" | "thread/turns/list" | "thread/items/list");
+        let stage = |name: &str, started: std::time::Instant| {
+            if staged {
+                self.request_times.lock().unwrap_or_else(|e| e.into_inner()).record(format!("codex:{method}.{name}"), started.elapsed(), true);
+            }
+        };
+        let native_started = std::time::Instant::now();
         let result = crate::native_history_compat::call(&rpc, method, params, &history_cursor).await?;
+        stage("native", native_started);
         if matches!(method,"thread/read"|"thread/resume"|"thread/turns/list") {
             if let Some(thread)=watched_thread.as_deref() { self.watch_cli(runtime,thread).await; }
         }
@@ -4741,9 +4821,12 @@ impl Broker {
             } else { bound["data"].clone() };
             Some(json!({"thread":{"id":p["params"]["threadId"],"turns":turns}}))
         } else { None };
+        let project_started = std::time::Instant::now();
         let mut projected = self.project_native_media(bound, method, runtime, &connection_id,
             p["params"]["threadId"].as_str().unwrap_or(""),
             p["params"]["turnId"].as_str().unwrap_or(""), p["params"]["cursor"].as_str()).await?;
+        stage("project", project_started);
+        let evidence_started = std::time::Instant::now();
         self.check_generation(runtime, &connection_id).await?;
         if !self.device_exists(device).await {
             return Err(classify(anyhow::anyhow!("Device revoked"), Code::Revoked));
@@ -4758,6 +4841,7 @@ impl Broker {
             projected.as_object_mut().unwrap().remove("threadId");
             projected.as_object_mut().unwrap().remove("turnId");
         }
+        stage("evidence", evidence_started);
         Ok(projected)
     }
     async fn approve(&self, p: &Value, key: &CommandKey) -> Result<Value> {
@@ -4985,6 +5069,7 @@ fn validate_approval(event: &Value, response: &Value) -> Result<()> {
                 }
             }
         }
+        Some(crate::mcp_consent::METHOD) => crate::mcp_consent::validate(&event["params"], response)?,
         _ => bail!("Complete this interaction on desktop"),
     }
     Ok(())
@@ -7371,6 +7456,77 @@ mod media_recovery_tests {
         assert_eq!(b.request("phone", "thread/media/read", read_params(image,"native-i",0)).await.unwrap()["status"], "ready");
         assert!(b.request("phone", "thread/media/read", read_params(first,"native-i",0)).await.is_err());
         current.assert_idle().await;
+    }
+    #[tokio::test]
+    async fn an_mcp_tool_call_is_answered_from_the_phone_and_a_form_can_only_be_refused() {
+        let (_dir, b) = fixture().await;
+        let mut native = peer(&b, "a", "cli").await;
+        let mut events = b.subscribe();
+        let request = |id: u64, properties: Value| json!({"id":id,"method":"mcpServer/elicitation/request","params":{
+            "threadId":"t","turnId":"u","serverName":"playwright","mode":"form",
+            "_meta":{"codex_approval_kind":"mcp_tool_call","persist":["session","always"],"tool_name":"browser_navigate","tool_params":{"url":"about:blank"}},
+            "message":"Allow the playwright MCP server to run tool \"browser_navigate\"?",
+            "requestedSchema":{"type":"object","properties":properties}}});
+        native.send(request(7, json!({}))).await;
+        events.recv().await.unwrap();
+        let pending = b.sync(&json!({})).await.unwrap()["pendingRequests"].clone();
+        let token = pending[0]["event"]["id"].clone();
+        assert!(token.is_string() && token != 7, "{pending}");
+        assert_eq!(pending[0]["event"]["params"]["_meta"]["tool_name"], "browser_navigate");
+        // "Always" is the computer's to give, and the native id is no handle for a phone.
+        for (id, response) in [(token.clone(), json!({"action":"accept","content":{},"_meta":{"persist":"always"}})),
+            (json!("7"), json!({"action":"accept","content":{}}))] {
+            assert!(b.request("phone", "approvals/respond", json!({"commandId":format!("refused-{response}"),"runtimeId":"a","requestId":id,"response":response})).await.is_err());
+        }
+        let response = json!({"action":"accept","content":{},"_meta":{"persist":"session"}});
+        assert_eq!(b.request("phone", "approvals/respond", json!({"commandId":"allow","runtimeId":"a","requestId":token,"response":response})).await.unwrap()["status"], "submitted");
+        let answered = native.recv().await;
+        assert_eq!(answered["id"], 7);
+        assert_eq!(answered["result"], response);
+        native.send(json!({"method":"serverRequest/resolved","params":{"threadId":"t","requestId":7}})).await;
+        events.recv().await.unwrap();
+        assert!(b.state.lock().await.pending.is_empty());
+
+        native.send(request(8, json!({"password":{"type":"string"}}))).await;
+        events.recv().await.unwrap();
+        let token = b.sync(&json!({})).await.unwrap()["pendingRequests"][0]["event"]["id"].clone();
+        assert!(b.request("phone", "approvals/respond", json!({"commandId":"fill","runtimeId":"a","requestId":token,"response":{"action":"accept","content":{}}})).await.is_err());
+        assert_eq!(b.request("phone", "approvals/respond", json!({"commandId":"refuse","runtimeId":"a","requestId":token,"response":{"action":"decline"}})).await.unwrap()["status"], "submitted");
+        let answered = native.recv().await;
+        assert_eq!((answered["id"].clone(), answered["result"].clone()), (json!(8), json!({"action":"decline"})));
+    }
+    #[tokio::test]
+    async fn a_picture_in_a_message_just_sent_is_readable_from_its_live_event() {
+        let (dir, b) = fixture().await;
+        let mut native = peer(&b, "r", "cli").await;
+        let mut events = b.subscribe();
+        let image_path = dir.path().join("attachments/sent.png");
+        fs::create_dir_all(image_path.parent().unwrap()).unwrap();
+        fs::write(&image_path, b"\x89PNG\r\n\x1a\nx").unwrap();
+        let text_path = dir.path().join("attachments/notes.png");
+        fs::write(&text_path, b"not a picture").unwrap();
+        // The live item's id is the runtime's own; a page of history may name the same message otherwise.
+        for method in ["item/started", "item/completed"] {
+            native.send(json!({"method":method,"params":{"threadId":"t","turnId":"u","item":{"type":"userMessage","id":"live-item",
+                "content":[{"type":"text","text":"look"},{"type":"localImage","path":image_path},
+                    {"type":"localImage","path":dir.path().join("attachments/missing.png")},{"type":"localImage","path":text_path}]}}})).await;
+            let event = loop {
+                let event = events.recv().await.unwrap();
+                if event.to_string().contains("live-item") { break event; }
+            };
+            assert!(!event.to_string().contains("sent.png") && !event.to_string().contains("attachments"), "{event}");
+            let content = event["params"]["event"]["params"]["item"]["content"].as_array().unwrap().clone();
+            assert_eq!(content[1]["status"], "ready", "{event}");
+            assert_eq!(content[1]["contentPart"], 1);
+            assert_eq!(b.request("phone", "thread/media/read", read_params(&content[1], "live-item", 0)).await.unwrap()["status"], "ready");
+            // Another item of the same turn does not own it.
+            assert!(b.request("phone", "thread/media/read", read_params(&content[1], "item-7", 0)).await.is_err());
+            for slot in [2, 3] {
+                assert_ne!(content[slot]["status"], "ready", "{event}");
+                assert_eq!(content[slot]["mediaId"], "");
+            }
+        }
+        native.assert_idle().await;
     }
     #[tokio::test]
     async fn v06_media_metadata_and_pages_register_lazy_owner_bound_refs_without_history_fetch() {

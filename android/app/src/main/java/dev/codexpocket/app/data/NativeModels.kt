@@ -264,9 +264,12 @@ object NativeReducer {
                     nativeItem["startedAtMs"].let { it == null || it == JsonNull } &&
                     nativeItem["completedAtMs"].let { it == null || it == JsonNull } &&
                     nativeItem.string("status").isBlank()
+                val type = nativeItem.string("type")
+                // An exec that yielded can still be producing output after the turn ends.
+                val runningProcess = ConversationTerminals.runningProcess(type, nativeItem)
                 val complete = itemCompleted || legacyCompacted ||
-                    (nativeItem.string("type") == "reasoning" && nativeItem.string("status") in setOf("completed", "failed", "interrupted")) ||
-                    (nativeItem.string("type") != "contextCompaction" && turn.string("status") != "inProgress")
+                    (type == "reasoning" && nativeItem.string("status") in setOf("completed", "failed", "interrupted")) ||
+                    (type != "contextCompaction" && !runningProcess && turn.string("status") != "inProgress")
                 val value = TimelineItem.from(turn.string("id"), nativeItem, complete)
                 if (ConversationPresentation.visible(value)) items[value.key] = value
             }

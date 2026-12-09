@@ -45,6 +45,14 @@ pub struct MediaStore {
     locals: Arc<Mutex<BTreeMap<LocalKey, LocalSnapshot>>>,
     bindings_path: PathBuf,
 }
+/// Whether a runtime event announces a user message that carries a picture by path.
+pub fn live_user_pictures(native: &Value) -> bool {
+    matches!(native["method"].as_str(), Some("item/started" | "item/completed"))
+        && native["params"]["item"]["type"] == "userMessage"
+        && native["params"]["item"]["content"]
+            .as_array()
+            .is_some_and(|parts| parts.iter().any(|part| part["type"] == "localImage"))
+}
 impl MediaStore {
     pub(crate) fn storage_cache(&self,clean:bool,unloaded:&std::collections::BTreeSet<(String,String,String)>)->Result<Value> {
         use crate::assistant::conversation_storage::{self as files,Usage};
@@ -109,6 +117,58 @@ impl MediaStore {
         let mut projected = self.project(native, runtime_id, connection_id, fallback_thread_id);
         self.register_user_images(&mut projected, runtime_id, connection_id, history, 0);
         viewed_outputs::restore(self, &mut projected, runtime_id, connection_id, fallback_thread_id, history);
+        projected
+    }
+    /// A message that has just been sent names its pictures by path in the runtime's own event. They
+    /// are bound here, so the phone sees what it sent without reading the conversation again: it could
+    /// not find the message there anyway where Codex names a live item and the stored one differently
+    /// (a UUID live, `item-7` once read back from a rollout without item ids).
+    pub fn project_live(
+        &self,
+        native: &Value,
+        runtime_id: &str,
+        connection_id: &str,
+        image_roots: Vec<PathBuf>,
+    ) -> Value {
+        let mut projected = self.project(native, runtime_id, connection_id, "");
+        if !live_user_pictures(native) {
+            return projected;
+        }
+        let params = &native["params"];
+        let (Some(thread), Some(turn)) = (params["threadId"].as_str(), params["turnId"].as_str())
+        else {
+            return projected;
+        };
+        let Ok(proof) =
+            NativeHistory::from_live_item(thread, turn, &params["item"], runtime_id, connection_id)
+        else {
+            return projected;
+        };
+        let proof = proof.with_image_roots(image_roots);
+        let item = &mut projected["params"]["item"];
+        let id = item["id"].as_str().unwrap_or("").to_owned();
+        if let Some(parts) = item.get_mut("content").and_then(Value::as_array_mut) {
+            for (slot, part) in parts.iter_mut().enumerate() {
+                if part["type"] != "image"
+                    || part["status"] == "ready"
+                    || part["contentPart"].as_u64() != Some(slot as u64)
+                {
+                    continue;
+                }
+                let owner = MediaOwner {
+                    runtime_id: runtime_id.into(),
+                    connection_id: connection_id.into(),
+                    thread_id: thread.into(),
+                    turn_id: turn.into(),
+                    item_id: id.clone(),
+                };
+                // Only a picture given by path: one that would have to be read back out of history
+                // waits for a page of history, as before.
+                if let Some(local) = self.local_reference(&owner, slot, &proof) {
+                    *part = local;
+                }
+            }
+        }
         projected
     }
     fn register_user_images(
@@ -224,6 +284,17 @@ impl MediaStore {
             };
         if image["status"] != "ready" {
             return None;
+        }
+        // A page read again binds the same pictures to the same files. Writing the bindings out once for
+        // each picture of every read was most of what a page with screenshots cost; only a binding that is
+        // new, changed or a quarter of its life old is written.
+        if locals.get(&key).is_some_and(|kept| {
+            kept.canonical == canonical
+                && kept.owner == *owner
+                && image["mediaId"].as_str() == Some(kept.media_id.as_str())
+                && created.saturating_sub(kept.created) < RECOVERY_TTL / 4
+        }) {
+            return Some(image);
         }
         if !locals.contains_key(&key) {
             while locals.len() >= MAX_RECOVERY_REFS {
@@ -457,6 +528,40 @@ mod tests {
         assert_eq!(renewed["status"], "ready");
         assert_eq!(store.read(&owner("two"),renewed["mediaId"].as_str().unwrap(),0,1024).unwrap()["status"],"ready");
         assert_ne!(project("three",false)["thread"]["turns"][0]["items"][0]["toolOutputBlocks"][0]["status"],"ready");
+    }
+
+    #[test]
+    fn a_page_read_again_does_not_write_its_picture_bindings_again() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("viewed.png");
+        fs::write(&path, b"\x89PNG\r\n\x1a\nviewed-image").unwrap();
+        let native = json!({"thread":{"id":"thread","path":root.path().join("rollout.jsonl"),
+            "turns":[{"id":"turn","items":[{"type":"imageView","id":"view","path":path}]}]}});
+        let store = MediaStore::new(root.path()).unwrap();
+        let project = |connection: &str| {
+            let proof = NativeHistory::from_native_thread(&native["thread"], "runtime", connection).unwrap()
+                .with_image_roots(vec![dunce::canonicalize(root.path()).unwrap()]);
+            store.project_with_history(&native, "runtime", connection, "thread", &proof)["thread"]["turns"][0]["items"][0]["toolOutputBlocks"][0].clone()
+        };
+        let bindings = root.path().join("native-media-bindings.json");
+        let first = project("one");
+        assert_eq!(first["status"], "ready");
+        assert!(bindings.is_file());
+        // Taken away, the file shows whether anything writes it.
+        fs::remove_file(&bindings).unwrap();
+        let again = project("one");
+        assert_eq!(again, first);
+        assert!(!bindings.exists());
+        // Another connection owns its own reference to the picture: that is a change, and is written.
+        let other = project("two");
+        assert_eq!(other["status"], "ready");
+        assert!(bindings.is_file());
+        // What was written is what a restarted helper reads back: the picture outlives its source.
+        fs::remove_file(&path).unwrap();
+        let restarted = MediaStore::new(root.path()).unwrap();
+        let proof = NativeHistory::from_native_thread(&native["thread"], "runtime", "two").unwrap()
+            .with_image_roots(vec![dunce::canonicalize(root.path()).unwrap()]);
+        assert_eq!(restarted.project_with_history(&native, "runtime", "two", "thread", &proof)["thread"]["turns"][0]["items"][0]["toolOutputBlocks"][0]["status"], "ready");
     }
 
     #[test]

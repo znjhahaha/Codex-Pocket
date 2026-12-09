@@ -99,6 +99,7 @@ object NativeActivityPresentation {
     fun state(item: TimelineItem, completedTurn: Boolean = false): ActivityStatus {
         val raw = item.raw
         val exit = (raw["exitCode"] as? JsonPrimitive)?.intOrNull
+        if (ConversationTerminals.stoppedByReader(item) && (item.complete || exit != null)) return ActivityStatus.Interrupted
         if ((item.type == "commandExecution" && exit != null && exit != 0) ||
             (item.type == "dynamicToolCall" && (raw["success"] as? JsonPrimitive)?.booleanOrNull == false) ||
             raw.obj("result").flag("isError") || raw.obj("error").string("message").isNotBlank() ||

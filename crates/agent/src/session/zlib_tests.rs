@@ -119,16 +119,17 @@ fn compressed_queue_charges_original_bytes_and_releases_finished_replies() {
     let charge = first.accounted_bytes();
     assert!(first.bytes() < charge / 8);
     let mut queue = ReplyQueue::default();
-    queue.push(first).unwrap();
-    queue.push(make("b")).unwrap();
+    queue.push(first, false).unwrap();
+    queue.push(make("b"), false).unwrap();
     assert_eq!(queue.bytes, charge * 2);
-    assert_eq!(queue.push(make("c")).unwrap_err(), json!("c"));
-    assert_eq!(queue.next_frame().unwrap()["params"]["replyId"], "a");
-    assert_eq!(queue.next_frame().unwrap()["params"]["replyId"], "b");
+    assert_eq!(queue.push(make("c"), false).unwrap_err(), json!("c"));
+    let frame = |queue: &mut ReplyQueue| serde_json::from_slice::<Value>(&queue.next_frame().unwrap().unwrap()[4..]).unwrap();
+    assert_eq!(frame(&mut queue)["params"]["replyId"], "a");
+    assert_eq!(frame(&mut queue)["params"]["replyId"], "b");
     assert_eq!(queue.bytes, charge * 2);
     while queue.next_frame().is_some() {}
     assert_eq!(queue.bytes, 0);
-    queue.push(make("c")).unwrap();
+    queue.push(make("c"), true).unwrap();
     assert_eq!(queue.bytes, charge);
 }
 
@@ -184,4 +185,76 @@ async fn failed_preparation_returns_scoped_error_and_releases_permit() {
     assert_eq!(value["error"]["code"], "unknown");
     assert!(!value.to_string().contains("synthetic"));
     assert_eq!(permits.available_permits(), 1);
+}
+
+const BINARY: &str = "transport.binaryReplies.v1";
+/// One frame as it is on the wire: JSON, or a raw frame's body.
+enum Wire { Json(Value), Raw(Vec<u8>) }
+impl Client {
+    async fn next_wire(&mut self)->Wire {
+        use tokio::io::AsyncReadExt;
+        tokio::time::timeout(Duration::from_secs(5),async {
+            let prefix=self.read.read_u32().await.unwrap();
+            let mut body=vec![0;(prefix&!crate::chunks::BINARY_FRAME) as usize];self.read.read_exact(&mut body).await.unwrap();
+            if prefix&crate::chunks::BINARY_FRAME!=0 {Wire::Raw(body)} else {Wire::Json(serde_json::from_slice(&body).unwrap())}
+        }).await.unwrap()
+    }
+}
+/// (reply ID, zlib, sequence, stream length, reply length, block)
+fn raw(body:&[u8])->(String,bool,u32,usize,usize,&[u8]) {
+    assert_eq!(body[0],crate::chunks::BINARY_REPLY);let n=body[1] as usize;let rest=&body[2+n..];
+    let int=|at:usize|u32::from_be_bytes(rest[at..at+4].try_into().unwrap());
+    (String::from_utf8(body[2..2+n].to_vec()).unwrap(),rest[0]==1,int(1),int(5) as usize,int(9) as usize,&rest[13..])
+}
+#[tokio::test] async fn raw_frames_are_used_only_when_both_sides_ask_and_carry_the_same_reply(){
+    let text=synthetic_text();
+    let mut client=Client::open(&[CHUNKED,ZLIB,BINARY],text.clone()).await;
+    assert!(client.hello["result"]["capabilities"].as_array().unwrap().contains(&json!(BINARY)));
+    // A tiny reply and an event stay ordinary JSON frames.
+    client.send("small","ping",json!({})).await;
+    let Wire::Json(small)=client.next_wire().await else {panic!("small reply must stay JSON")};assert_eq!(small["id"],"small");
+    client.send("large","devices/list",json!({})).await;
+    let mut stream=Vec::new();let mut sequence=0;
+    let length=loop {
+        let Wire::Raw(body)=client.next_wire().await else {panic!("large reply must leave as raw frames")};
+        let (id,zlib,at,total,decoded,block)=raw(&body);
+        assert_eq!(id,"large");assert!(zlib);assert_eq!(at,sequence);assert!(block.len()<=crate::chunks::BINARY_BLOCK);
+        stream.extend_from_slice(block);sequence+=1;
+        if stream.len()==total {break decoded}
+    };
+    let mut bytes=Vec::new();flate2::read::ZlibDecoder::new(stream.as_slice()).read_to_end(&mut bytes).unwrap();
+    assert_eq!(bytes.len(),length);
+    let reply:Value=serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(reply["id"],"large");assert_eq!(reply["result"]["data"][0]["name"],text);
+    // Without the capability from the phone nothing changes.
+    let mut old=Client::open(&[CHUNKED,ZLIB],text).await;
+    old.send("large","devices/list",json!({})).await;
+    let Wire::Json(first)=old.next_wire().await else {panic!("an older phone must keep JSON chunks")};
+    assert_eq!(first["method"],"pocket/replyChunk");
+}
+#[tokio::test] async fn a_reply_of_a_few_kib_is_compressed_into_one_raw_frame(){
+    let mut client=Client::open(&[CHUNKED,ZLIB,BINARY],"对话 conversation ".repeat(400)).await;
+    client.send("list","devices/list",json!({})).await;
+    let Wire::Raw(body)=client.next_wire().await else {panic!("a compressible reply must leave compressed")};
+    let (id,zlib,sequence,total,decoded,block)=raw(&body);
+    assert_eq!((id.as_str(),zlib,sequence),("list",true,0));assert_eq!(block.len(),total);
+    assert!(total*4<decoded,"{total} of {decoded}");
+}
+#[tokio::test] async fn events_already_waiting_leave_together_and_in_order(){
+    use tokio::io::AsyncReadExt;
+    let mut client=Client::open(&[CHUNKED,ZLIB,BINARY],"phone".into()).await;
+    // Nothing reads while these are published: the first write fills the small pipe, and the
+    // rest wait in the session's queue.
+    for sequence in 0..200 {client.broker.notify_for_test(json!({"method":"codex/event","params":{"sequence":sequence,"delta":"x".repeat(120)}}));}
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    for sequence in 0..200 {
+        let event=client.next().await;
+        assert_eq!(event["params"]["sequence"],sequence);
+    }
+    // And a single event is not held back for company.
+    client.broker.notify_for_test(json!({"method":"codex/event","params":{"sequence":"alone"}}));
+    let started=tokio::time::Instant::now();
+    assert_eq!(client.next().await["params"]["sequence"],"alone");
+    assert!(started.elapsed()<Duration::from_millis(200));
+    let _=client.read.read(&mut [0;0]).await;
 }

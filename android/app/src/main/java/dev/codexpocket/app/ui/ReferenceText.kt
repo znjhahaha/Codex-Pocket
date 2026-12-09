@@ -271,7 +271,10 @@ internal fun ReferenceText(text: String, spans: List<ReferenceSpan>, modifier: M
 @Composable
 internal fun SentReferenceText(text: String, raw: kotlinx.serialization.json.JsonObject, modifier: Modifier = Modifier) {
     val display = remember(text, raw) { sentReferenceDraft(text, raw) }
-    ReferenceText(display.text, display.spans, modifier)
+    // A hand-over from a preview is shown as a link to the page and the reader's own words, not as what Codex was given.
+    val handOver = remember(display.text) { PreviewSent.of(display.text) }
+    if (handOver != null) PreviewSentText(handOver, display.spans, modifier)
+    else ReferenceText(display.text, display.spans, modifier)
 }
 
 /** A note's token, opened: the words it stands for (the phone's note if it is still here, else what the message took along) and the way to the note. */

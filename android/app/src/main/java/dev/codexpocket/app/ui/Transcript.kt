@@ -108,7 +108,7 @@ internal fun TranscriptRowView(row: TranscriptRow, messageScope: String, expande
         }
         TranscriptKind.Answer, TranscriptKind.Commentary -> Column(Modifier.fillMaxWidth()) {
             val answer = remember(item.text) { AnswerDirectives.parse(item.text) }
-            MarkdownText(answer.text, messageScope + item.key)
+            MarkdownText(item.text, messageScope + item.key, answer = answer)
             val (citedImages, citedFiles) = remember(answer.files) { answer.files.partition(::looksLikeImage) }
             if (citedImages.isNotEmpty()) ImageGrid(citedImages, alignEnd = false, modifier = Modifier.padding(top = 8.dp))
             if (citedFiles.isNotEmpty()) Box(Modifier.padding(top = 6.dp)) { AttachmentChips(item.key + "/cited", citedFiles, alignEnd = false) }

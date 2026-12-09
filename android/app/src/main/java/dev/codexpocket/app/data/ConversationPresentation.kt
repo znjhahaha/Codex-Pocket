@@ -250,7 +250,8 @@ object ConversationPresentation {
                         val elapsed = info.elapsedMs
                         if (total == null || elapsed == null || elapsed > Long.MAX_VALUE - total) null else total + elapsed
                     }
-                    val failures = process.count { NativeActivityPresentation.state(it) in setOf(ActivityStatus.Failed, ActivityStatus.Interrupted) || it.type in setOf("error", "turn/error", "thread/error") }
+                    val failures = process.count { !ConversationTerminals.stoppedByReader(it) &&
+                        (NativeActivityPresentation.state(it) in setOf(ActivityStatus.Failed, ActivityStatus.Interrupted) || it.type in setOf("error", "turn/error", "thread/error")) }
                     val agentFailures = taskAgents.count { it.workPhase == AgentWorkPhase.Error }
                     val detail = listOfNotNull(duration?.let { (if (meta.any { it.observed }) "观察用时 " else "用时 ") + processDurationLabel(it) },
                         "$failures 条失败记录".takeIf { failures > 0 }, "$agentFailures 个子代理失败".takeIf { agentFailures > 0 })

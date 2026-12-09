@@ -13,14 +13,15 @@ use tokio::{
 mod zlib_tests;
 
 #[derive(Clone, Copy, Default)]
-struct ReplyOptions { chunking: bool, zlib: bool }
+struct ReplyOptions { chunking: bool, zlib: bool, binary: bool }
 impl ReplyOptions {
     fn negotiate(client: &Value, server: &Value) -> Self {
         let supports = |hello: &Value, capability: &str| hello["capabilities"].as_array()
             .is_some_and(|caps| caps.iter().any(|cap| cap == capability));
         let both = |cap| supports(client, cap) && supports(server, cap);
         let chunking = both(crate::chunks::CAPABILITY);
-        Self { chunking, zlib: chunking && both(crate::chunks::ZLIB_CAPABILITY) }
+        let zlib = chunking && both(crate::chunks::ZLIB_CAPABILITY);
+        Self { chunking, zlib, binary: zlib && both(crate::chunks::BINARY_CAPABILITY) }
     }
 }
 
@@ -28,10 +29,16 @@ impl ReplyOptions {
 enum PreparedReply {
     Complete(Vec<u8>),
     Chunked(crate::chunks::ReplyChunks),
+    /// The same queue, leaving as raw frames.
+    Binary(crate::chunks::ReplyChunks),
 }
 impl PreparedReply {
     fn new(value: Value, options: ReplyOptions) -> Self {
-        match crate::chunks::ReplyChunks::with_zlib(&value, options.chunking && options.zlib) {
+        let prepared = if options.binary { crate::chunks::ReplyChunks::compressed(&value, true, crate::chunks::BINARY_ZLIB_FROM) }
+            else { crate::chunks::ReplyChunks::with_zlib(&value, options.chunking && options.zlib) };
+        match prepared {
+            // A compressed reply is no longer JSON, however small: it can only leave as raw frames.
+            Ok(item) if options.binary && (item.zlib() || item.accounted_bytes() > crate::chunks::CHUNK_BYTES) => Self::Binary(item),
             Ok(item) if options.chunking && item.accounted_bytes() > crate::chunks::CHUNK_BYTES => Self::Chunked(item),
             Ok(item) => Self::Complete(item.into_plain_frame()),
             Err(_) => {
@@ -56,24 +63,33 @@ where F: FnOnce() -> PreparedReply + Send + 'static {
 }
 
 #[derive(Default)]
-struct ReplyQueue { pending: std::collections::VecDeque<crate::chunks::ReplyChunks>, bytes: usize }
+struct ReplyQueue { pending: std::collections::VecDeque<(crate::chunks::ReplyChunks, bool)>, bytes: usize }
 impl ReplyQueue {
-    fn push(&mut self, item: crate::chunks::ReplyChunks) -> std::result::Result<(), Value> {
+    fn push(&mut self, item: crate::chunks::ReplyChunks, binary: bool) -> std::result::Result<(), Value> {
         let charge = item.accounted_bytes();
         if charge > crate::chunks::QUEUE_BYTES - self.bytes { return Err(item.id().clone()); }
         self.bytes += charge;
-        self.pending.push_back(item);
+        self.pending.push_back((item, binary));
         Ok(())
     }
     fn is_empty(&self) -> bool { self.pending.is_empty() }
-    fn next_frame(&mut self) -> Option<Value> {
-        let mut item = self.pending.pop_front()?;
-        let frame = item.next_frame();
+    /// One block of the reply at the head, as the bytes of a complete frame; replies take turns.
+    fn next_frame(&mut self) -> Option<Result<Vec<u8>>> {
+        let (mut item, binary) = self.pending.pop_front()?;
+        let frame = if binary { item.next_binary_frame().map(Ok) } else {
+            item.next_frame().map(|value| { let mut bytes = Vec::new(); pocket_tunnel::encode_json(&mut bytes, &value)?; Ok(bytes) })
+        };
         if item.finished() { self.bytes -= item.accounted_bytes(); }
-        else { self.pending.push_back(item); }
+        else { self.pending.push_back((item, binary)); }
         frame
     }
 }
+
+/// Events that are already waiting leave in one write: each write is its own TLS record, and on
+/// the relay path its own WebSocket message. Nothing is held back for this; a single event still
+/// leaves at once.
+const EVENT_BATCH_BYTES: usize = 48 * 1024;
+const EVENT_BATCH_FRAMES: usize = 64;
 
 async fn write_complete<W: AsyncWrite + Unpin>(writer: &mut W, frame: &[u8]) -> Result<()> {
     writer.write_all(frame).await?;
@@ -159,16 +175,28 @@ where S:AsyncRead+AsyncWrite+Unpin+Send+'static {
    Some(prepared)=replies.recv()=>{
     match prepared {
      PreparedReply::Complete(frame)=>{tokio::time::timeout(Duration::from_secs(if reply_options.chunking{10}else{120}),write_complete(&mut writer,&frame)).await??;}
-     PreparedReply::Chunked(item)=>{if let Err(id)=chunks.push(item){tokio::time::timeout(Duration::from_secs(10),write_json(&mut writer,&json!({"id":id,"error":{"code":"payload_too_large","message":"Reply capacity exceeded"}}))).await??;}}
+     PreparedReply::Chunked(item)=>{if let Err(id)=chunks.push(item,false){tokio::time::timeout(Duration::from_secs(10),write_json(&mut writer,&json!({"id":id,"error":{"code":"payload_too_large","message":"Reply capacity exceeded"}}))).await??;}}
+     PreparedReply::Binary(item)=>{if let Err(id)=chunks.push(item,true){tokio::time::timeout(Duration::from_secs(10),write_json(&mut writer,&json!({"id":id,"error":{"code":"payload_too_large","message":"Reply capacity exceeded"}}))).await??;}}
     }
    }
    _=tokio::task::yield_now(),if !chunks.is_empty()=>{
-    if let Some(frame)=chunks.next_frame(){tokio::time::timeout(Duration::from_secs(10),write_json(&mut writer,&frame)).await??;}
+    if let Some(frame)=chunks.next_frame(){tokio::time::timeout(Duration::from_secs(10),write_complete(&mut writer,&frame?)).await??;}
    }
    event=events.recv()=>{match event{
     // Revocation is rechecked at most every 250ms here (and each second on the tick):
     // a per-event check takes the broker state lock for every streamed delta.
-    Ok(value)=>{if let Some(d)=&device{if device_checked.elapsed()>=Duration::from_millis(250){if !broker.device_exists(d).await{bail!("Device revoked")};device_checked=tokio::time::Instant::now();}tokio::time::timeout(Duration::from_secs(10),write_json(&mut writer,&value)).await??;}},
+    Ok(value)=>{if let Some(d)=&device{if device_checked.elapsed()>=Duration::from_millis(250){if !broker.device_exists(d).await{bail!("Device revoked")};device_checked=tokio::time::Instant::now();}
+      let mut batch=Vec::new();pocket_tunnel::encode_json(&mut batch,&value)?;
+      let mut frames=1;let mut lagged=false;
+      while frames<EVENT_BATCH_FRAMES&&batch.len()<EVENT_BATCH_BYTES {
+       match events.try_recv() {
+        Ok(next)=>{pocket_tunnel::encode_json(&mut batch,&next)?;frames+=1;}
+        Err(tokio::sync::broadcast::error::TryRecvError::Lagged(_))=>{lagged=true;break}
+        Err(_)=>break,
+       }
+      }
+      if lagged {pocket_tunnel::encode_json(&mut batch,&json!({"method":"pocket/resync","params":{"reason":"event_backlog"}}))?;}
+      tokio::time::timeout(Duration::from_secs(10),write_complete(&mut writer,&batch)).await??;}},
     // Busy desktop threads can outrun a phone that is receiving a large reply. Skipped
     // journal events are recoverable with `sync`; closing here made every heavy
     // stream look like "connected, then disconnected when entering a chat".

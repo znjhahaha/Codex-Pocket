@@ -12,7 +12,7 @@ import kotlinx.serialization.json.*
 
 /** Owned by PocketClient's gate. Partial replies never escape as application events. */
 internal class ReplyChunks {
-    private class Assembly(val total: Int, val decoded: Int, val encoding: String?) {
+    private class Assembly(val total: Int, val decoded: Int, val encoding: String?, val block: Int = BLOCK) {
         val reserved = maxOf(total, decoded)
         val blocks = ArrayDeque<ByteArray>()
         var offset = 0
@@ -22,7 +22,7 @@ internal class ReplyChunks {
         private val inflated = if (inflater != null) ByteArray(BLOCK) else null
         private val decoder = Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
             .onUnmappableCharacter(CodingErrorAction.REPORT)
-        private val input = ByteBuffer.allocate(BLOCK + 4)
+        private val input = ByteBuffer.allocate(maxOf(BLOCK, block) + 4)
         private val chars = CharBuffer.allocate(1024)
 
         // kotlinx.serialization's stream reader replaces malformed UTF-8, so
@@ -108,12 +108,42 @@ internal class ReplyChunks {
         val encoded = (p["data"] as? JsonPrimitive)?.takeIf { it.isString }?.content ?: invalid()
         if (encoded.length > ((BLOCK + 2) / 3) * 4) invalid()
         val block = try { Base64.getDecoder().decode(encoded) } catch (_: IllegalArgumentException) { invalid() }
+        return append(id, sequence, total, decoded, encoding, block, BLOCK)
+    }
+
+    /**
+     * One raw frame of a reply (`transport.binaryReplies.v1`): kind 1, the reply's ID behind one length byte, flags
+     * (1 = zlib), then sequence, the stream's length and the reply's own length as big-endian u32, then the block.
+     * The same checks as the JSON chunks apply; only the base64 and the JSON around each block are gone.
+     */
+    fun acceptBinary(body: ByteArray, expected: Set<String>): JsonObject? {
+        fun invalid(): Nothing = throw WireException("invalid_reply", "Invalid reply frame")
+        if (body.size < 2 || body[0].toInt() != BINARY_REPLY) invalid()
+        val idSize = body[1].toInt() and 0xff
+        if (idSize !in 1..128 || body.size < 2 + idSize + 13) invalid()
+        val id = try {
+            Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT).onUnmappableCharacter(CodingErrorAction.REPORT)
+                .decode(ByteBuffer.wrap(body, 2, idSize)).toString()
+        } catch (_: Exception) { invalid() }
+        if (id.isBlank()) invalid()
+        val header = ByteBuffer.wrap(body, 2 + idSize, 13)
+        val flags = header.get().toInt()
+        val sequence = header.int; val total = header.int; val decoded = header.int
+        if (flags !in 0..1 || total !in 1..MAX_REPLY || decoded !in 1..MAX_REPLY || sequence !in 0..(MAX_REPLY / BINARY_BLOCK)) invalid()
+        if (flags == 0 && decoded != total) invalid()
+        if (id !in expected) { discard(id); return null }
+        return append(id, sequence, total, decoded, if (flags == 1) "zlib" else null, body.copyOfRange(2 + idSize + 13, body.size), BINARY_BLOCK)
+    }
+
+    @OptIn(ExperimentalSerializationApi::class)
+    private fun append(id: String, sequence: Int, total: Int, decoded: Int, encoding: String?, block: ByteArray, size: Int): JsonObject? {
+        fun invalid(): Nothing = throw WireException("invalid_reply", "Invalid reply chunk")
         var entry = partial[id]
         if (entry == null) {
             if (sequence != 0 || allocated.toLong() + maxOf(total, decoded) > MAX_BUFFERED || partial.size >= 16) invalid()
-            entry = Assembly(total, decoded, encoding); partial[id] = entry; allocated += entry.reserved
+            entry = Assembly(total, decoded, encoding, size); partial[id] = entry; allocated += entry.reserved
         }
-        if (entry.total != total || entry.decoded != decoded || entry.encoding != encoding || entry.sequence != sequence || block.size != minOf(BLOCK, total - entry.offset)) {
+        if (entry.total != total || entry.decoded != decoded || entry.encoding != encoding || entry.block != size || entry.sequence != sequence || block.size != minOf(size, total - entry.offset)) {
             discard(id); invalid()
         }
         try { entry.append(block, entry.offset + block.size == total) }
@@ -131,6 +161,9 @@ internal class ReplyChunks {
     companion object {
         const val CAPABILITY = "transport.chunkedReplies.v1"
         const val ZLIB_CAPABILITY = "transport.zlibReplies.v1"
+        const val BINARY_CAPABILITY = "transport.binaryReplies.v1"
+        const val BINARY_REPLY = 1
+        const val BINARY_BLOCK = 32 * 1024
         const val METHOD = "pocket/replyChunk"
         const val BLOCK = 16 * 1024
         const val MAX_REPLY = 16 * 1024 * 1024

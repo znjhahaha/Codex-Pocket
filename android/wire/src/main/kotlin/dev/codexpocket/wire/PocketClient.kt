@@ -37,6 +37,7 @@ class PocketClient internal constructor(private val connector: TransportConnecto
     private val replyChunks = ReplyChunks()
     private var chunking = false
     private var zlibReplies = false
+    private var binaryReplies = false
     private var queuedBytes = 0L
     /** Any relay bytes, including another reply's fragments, prove the tunnel is still moving. */
     @Volatile private var lastInboundNanos = System.nanoTime()
@@ -77,7 +78,7 @@ class PocketClient internal constructor(private val connector: TransportConnecto
                                     else throw BackpressureFailure("transport_send")
                             }
                             result
-                        }, { bytes -> frames.feed(bytes).forEach(::receiveMessage) }, {
+                        }, { bytes -> frames.feed(bytes, ::receiveMessage, ::receiveBinary) }, {
                             synchronized(gate) {
                                 if (!terminated && !closing) { mutableState.value = LinkState.ONLINE; ready.complete(Unit) }
                             }
@@ -153,6 +154,7 @@ class PocketClient internal constructor(private val connector: TransportConnecto
         val wireParams = if (item.hello) JsonObject(params + ("capabilities" to buildJsonArray {
             add(ReplyChunks.CAPABILITY)
             add(ReplyChunks.ZLIB_CAPABILITY)
+            add(ReplyChunks.BINARY_CAPABILITY)
             if (DataChannelTransport.available()) add(P2pCandidate.CAPABILITY)
         })) else params
         val bytes = FrameCodec.encode(buildJsonObject {
@@ -207,6 +209,15 @@ class PocketClient internal constructor(private val connector: TransportConnecto
         return failure
     }
 
+    private fun receiveBinary(body: ByteArray) {
+        lastApplicationActivityMillis = System.nanoTime() / 1_000_000
+        val reply = synchronized(gate) {
+            if (!binaryReplies) throw WireException("invalid_reply", "Unnegotiated reply frame")
+            replyChunks.acceptBinary(body, pending.keys)
+        }
+        if (reply != null) receiveMessage(reply)
+    }
+
     private fun receiveMessage(message: JsonObject) {
         lastApplicationActivityMillis = System.nanoTime() / 1_000_000
         if ((message["method"] as? JsonPrimitive)?.content == ReplyChunks.METHOD) {
@@ -237,6 +248,7 @@ class PocketClient internal constructor(private val connector: TransportConnecto
                 if (item.hello) synchronized(gate) {
                     chunking = ((message["result"] as? JsonObject)?.get("capabilities") as? JsonArray)?.any { (it as? JsonPrimitive)?.content == ReplyChunks.CAPABILITY } == true
                     zlibReplies = chunking && ((message["result"] as? JsonObject)?.get("capabilities") as? JsonArray)?.any { (it as? JsonPrimitive)?.content == ReplyChunks.ZLIB_CAPABILITY } == true
+                    binaryReplies = zlibReplies && ((message["result"] as? JsonObject)?.get("capabilities") as? JsonArray)?.any { (it as? JsonPrimitive)?.content == ReplyChunks.BINARY_CAPABILITY } == true
                 }
                 item.result.complete(message.getValue("result"))
             }
@@ -275,7 +287,7 @@ class PocketClient internal constructor(private val connector: TransportConnecto
             ready.completeExceptionally(WireException(code, "Tunnel unavailable"))
             pending.values.toList().forEach { it.result.completeExceptionally(failed(it, code)) }
             pending.clear()
-            replyChunks.clear(); chunking = false
+            replyChunks.clear(); chunking = false; zlibReplies = false; binaryReplies = false
             events.cancel(); notices.close(if (code == "closed") null else WireException(code, "Tunnel closed"))
             socket.also { socket = null }
         }
@@ -297,7 +309,7 @@ class PocketClient internal constructor(private val connector: TransportConnecto
         val ASSISTANT_READS = setOf("assistant/read", "assistant/project/read", "assistant/artifact/read", "assistant/v2/conversation/list")
         val MUTATIONS = setOf("approvals/respond", "attachment/upload", "devices/revoke", "push/register", "push/unregister", "extensions/update", "thread/edit/revert",
               "session/preferences/update", "runtime/ensure", "thread/access/update", "thread/access/cancel", "thread/permissions/update", "threads/takeover")
-        val NATIVE_READS = setOf("thread/read", "thread/list", "thread/loaded/list", "thread/turns/list", "thread/queue/list", "thread/items/list", "thread/goal/get", "project/list", "project/read", "model/list", "collaborationMode/list", "skills/list", "plugin/list")
+        val NATIVE_READS = setOf("thread/read", "thread/list", "thread/loaded/list", "thread/turns/list", "thread/queue/list", "thread/items/list", "thread/goal/get", "thread/backgroundTerminals/list", "project/list", "project/read", "model/list", "collaborationMode/list", "skills/list", "plugin/list")
         val DEFINITE_REJECTIONS = setOf("rejected", "unauthorized", "forbidden", "invalid_request", "invalid_params", "unsupported",
             "revoked", "expired", "conflict", "busy", "offline", "protocol_mismatch", "already_paired", "device_revoked", "authentication_failed", "unsupported_method", "method_not_found", "-32601",
             "runtime_offline", "runtime_unavailable", "thread_owned_elsewhere", "version_conflict", "operation_in_progress")

@@ -885,6 +885,18 @@ fn decoded_size(text: &str) -> Option<u64> {
     };
     Some((text.len() / 4 * 3 - padding) as u64)
 }
+/// The alphabet turned round: a byte's value, or 255 for a byte that is not in it (padding included).
+/// Every page of history with pictures is decoded through this, a few megabytes at a time; looking each
+/// byte up in the alphabet itself made that a third of a second per page.
+const VALUES: [u8; 256] = {
+    let mut values = [255u8; 256];
+    let mut index = 0;
+    while index < 64 {
+        values[ALPHABET[index] as usize] = index as u8;
+        index += 1;
+    }
+    values
+};
 // Pieces align on base64 quanta; allocations never exceed 6 KiB per decode operation.
 fn decode_piece(text: &[u8]) -> Result<Vec<u8>> {
     if text.len() % 4 != 0 {
@@ -892,12 +904,9 @@ fn decode_piece(text: &[u8]) -> Result<Vec<u8>> {
     }
     let mut bytes = Vec::with_capacity(text.len() / 4 * 3);
     for (index, q) in text.chunks_exact(4).enumerate() {
-        let value = |b: u8| {
-            ALPHABET
-                .iter()
-                .position(|v| *v == b)
-                .map(|n| n as u8)
-                .context("Invalid base64 data")
+        let value = |b: u8| match VALUES[b as usize] {
+            255 => Err(anyhow::anyhow!("Invalid base64 data")),
+            n => Ok(n),
         };
         let a = value(q[0])?;
         let b = value(q[1])?;
@@ -1123,6 +1132,15 @@ mod tests {
         }
         assert!(decode_piece(b"AA=A").is_err());
         assert!(decode_piece(b"AB==").is_err());
+        // Every byte has the value its place in the alphabet gives it, and no other byte has one.
+        for byte in 0..=255u8 {
+            let expected = ALPHABET.iter().position(|v| *v == byte);
+            let quantum = [byte, b'A', b'A', b'A'];
+            match expected {
+                Some(place) => assert_eq!(decode_piece(&quantum).unwrap(), [(place as u8) << 2, 0, 0], "byte {byte}"),
+                None => assert!(decode_piece(&quantum).is_err(), "byte {byte}"),
+            }
+        }
     }
     #[test]
     fn item_count_bound_limits_metadata_and_blob_files() {

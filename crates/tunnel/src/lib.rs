@@ -99,22 +99,43 @@ where
     // The length prefix is reserved in place so the frame leaves in one write:
     // over TLS a separate prefix write becomes its own record (and its own
     // WebSocket message on the relay path).
+    let mut bytes = Vec::new();
+    encode_json(&mut bytes, value)?;
+    writer.write_all(&bytes).await?;
+    writer.flush().await?;
+    Ok(())
+}
+
+/// Append one complete frame (prefix and body) to `bytes`, so that several frames can leave in
+/// one write. On an error `bytes` is as it was.
+pub fn encode_json<T>(bytes: &mut Vec<u8>, value: &T) -> Result<()>
+where
+    T: Serialize + ?Sized,
+{
+    let start = bytes.len();
     let mut buffer = BoundedJson {
-        bytes: vec![0; PREFIX],
+        bytes: std::mem::take(bytes),
+        start,
         over_limit: false,
     };
-    if serde_json::to_writer(&mut buffer, value).is_err() {
-        return Err(if buffer.over_limit {
+    buffer.bytes.extend_from_slice(&[0; PREFIX]);
+    let written = serde_json::to_writer(&mut buffer, value).is_ok();
+    let over_limit = buffer.over_limit;
+    *bytes = buffer.bytes;
+    if !written {
+        bytes.truncate(start);
+        return Err(if over_limit {
             Error::FrameLength
         } else {
             Error::InvalidJson
         });
     }
-    let body = buffer.bytes.len() - PREFIX;
-    validate_object(&buffer.bytes[PREFIX..])?;
-    buffer.bytes[..PREFIX].copy_from_slice(&(body as u32).to_be_bytes());
-    writer.write_all(&buffer.bytes).await?;
-    writer.flush().await?;
+    let body = bytes.len() - start - PREFIX;
+    if let Err(error) = validate_object(&bytes[start + PREFIX..]) {
+        bytes.truncate(start);
+        return Err(error);
+    }
+    bytes[start..start + PREFIX].copy_from_slice(&(body as u32).to_be_bytes());
     Ok(())
 }
 
@@ -122,11 +143,12 @@ const PREFIX: usize = 4;
 
 struct BoundedJson {
     bytes: Vec<u8>,
+    start: usize,
     over_limit: bool,
 }
 impl Write for BoundedJson {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        if bytes.len() > MAX_JSON_FRAME + PREFIX - self.bytes.len() {
+        if bytes.len() > MAX_JSON_FRAME + PREFIX - (self.bytes.len() - self.start) {
             self.over_limit = true;
             return Err(io::Error::other("JSON frame limit exceeded"));
         }

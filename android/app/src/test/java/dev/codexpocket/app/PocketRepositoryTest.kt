@@ -8,15 +8,21 @@ import dev.codexpocket.app.data.*
 import dev.codexpocket.app.ui.stateLabel
 import dev.codexpocket.wire.*
 import java.io.File
+import java.net.InetAddress
+import java.net.Proxy
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.serialization.json.*
+import okhttp3.Dns
+import okhttp3.OkHttpClient
+import okhttp3.Request
 import org.junit.*
 import org.junit.Assert.*
 import org.junit.runner.RunWith
@@ -1926,6 +1932,80 @@ class PocketRepositoryTest {
         finally { unblock.complete(Unit) }
     }
 
+    @Test fun existingPreviewUsesSameComputerReconnectButNeverSendsRequestsToAnotherComputer() = runBlocking<Unit> {
+        val secondComputer = "second-computer"
+        val secondDevice = "second-phone"
+        val cookie = "fixture_session=original"
+        server.intercept = { method, params, _ ->
+            when (method) {
+                "pair" -> buildJsonObject {
+                    put("computerId", secondComputer)
+                    put("deviceId", secondDevice)
+                    put("deviceSecret", "fixture-second-secret")
+                }
+                "hello" -> if (params.string("deviceId") != secondDevice) null else buildJsonObject {
+                    put("protocol", 1)
+                    put("computerId", secondComputer)
+                    put("runtimes", server.runtimes())
+                    putJsonArray("capabilities") { add("preview.v1") }
+                }
+                "preview/open" -> buildJsonObject { put("previewId", "fixture-preview") }
+                "preview/http" -> buildJsonObject { put("status", 200); put("text", "fixture page") }
+                else -> null
+            }
+        }
+        // Reach the actual loopback proxy, using its Host rather than asking JVM DNS to resolve .localhost.
+        val http = OkHttpClient.Builder().proxy(Proxy.NO_PROXY)
+            .dns(object : Dns { override fun lookup(hostname: String) = listOf(InetAddress.getByName("127.0.0.1")) })
+            .callTimeout(5, TimeUnit.SECONDS).build()
+        repo.openPreview(5173).use { preview ->
+            suspend fun page(path: String) = withContext(Dispatchers.IO) {
+                http.newCall(Request.Builder().url(preview.origin + path)
+                    .header("User-Agent", "PocketRepositoryTest" + preview.agentSuffix)
+                    .header("Cookie", cookie).build()).execute().use { response ->
+                    response.code to response.body!!.string()
+                }
+            }
+            val original = server.links.last()
+            val originalEpoch = repo.state.value.mediaConnectionEpoch
+            assertEquals(200 to "fixture page", page("/before"))
+
+            repo.setForeground(false, retainConnection = false)
+            repo.setForeground(true)
+            val reconnected = await { it.online && it.computerId == key.computerId && it.mediaConnectionEpoch > originalEpoch }
+            val sameComputer = server.links.last()
+            assertNotSame(original, sameComputer)
+            assertEquals(200 to "fixture page", page("/after-reconnect"))
+            val forwarded = sameComputer.requests.single { it.method == "preview/http" }.params
+            assertEquals("/after-reconnect", forwarded.string("path"))
+            val headers = forwarded.array("headers").map { it.jsonArray }
+            assertEquals(cookie, headers.single { it[0].jsonPrimitive.content.equals("Cookie", ignoreCase = true) }[1].jsonPrimitive.content)
+
+            val invitation = buildJsonObject {
+                put("v", 1)
+                put("relayUrl", "wss://fixture.invalid")
+                put("room", "second-room")
+                put("phoneToken", "fixture-second-token")
+                put("certificateSha256", "ab".repeat(32))
+                put("pairingToken", "fixture-second-pair")
+                put("expiresAt", System.currentTimeMillis() / 1000 + 600)
+                put("computerName", "Second fixture")
+            }
+            repo.pair(invitation.toString(), "Fixture phone").join()
+            await { it.online && it.computerId == secondComputer && it.mediaConnectionEpoch > reconnected.mediaConnectionEpoch }
+            val otherComputer = server.links.last()
+            assertNotSame(sameComputer, otherComputer)
+            assertEquals(secondDevice, otherComputer.requests.single { it.method == "hello" }.params.string("deviceId"))
+            assertEquals(502 to PreviewProxy.OFFLINE, page("/after-switch"))
+            assertTrue("The old preview must send no RPC at all to the new computer",
+                otherComputer.requests.none { it.method.startsWith("preview/") })
+            // The foreign link is usable for previews it actually owns.
+            repo.openPreview(5173).use {
+                assertEquals(listOf("preview/open"), otherComputer.requests.map { call -> call.method }.filter { method -> method.startsWith("preview/") })
+            }
+        }
+    }
+
     private fun providerModel(id: String) = NativeModel(id, id, id, "", emptyList(), "", false, false)
 
     @Test fun phoneConfiguredModelsLoadWithoutLiveConversationRuntime() = runBlocking<Unit> {
@@ -2879,6 +2959,53 @@ class PocketRepositoryTest {
         assertEquals("other", repo.state.value.nativeQueue.first().array("input").first().asObject().string("text"))
     }
 
+    @Test fun backgroundTerminalStopRecoversAnAcceptedReceiptWithoutSendingTheStopAgain() = runBlocking<Unit> {
+        server.terminalSupport = true
+        server.notify("runtimes/changed", buildJsonObject { put("data", server.runtimes()) })
+        val listed = java.util.concurrent.atomic.AtomicBoolean(true)
+        server.intercept = { method, params, id ->
+            if (method != "codex/request") null else when (params.string("method")) {
+                ConversationTerminals.LIST -> buildJsonObject {
+                    putJsonArray("data") { if (listed.get()) addJsonObject {
+                        put("processId", "server-process"); put("itemId", "terminal-row"); put("command", "server")
+                    } }
+                }
+                ConversationTerminals.STOP -> {
+                    assertEquals("t", params.obj("params").string("threadId"))
+                    assertEquals("server-process", params.obj("params").string("processId"))
+                    listed.set(false)
+                    server.statuses[id!!] = "unknown"
+                    throw UnknownOutcomeException(id)
+                }
+                else -> null
+            }
+        }
+        repo.watchTerminals(true)
+        await { it.terminals.chat == key && it.terminals.listed.singleOrNull()?.processId == "server-process" }
+        repo.stopTerminal("server-process").join()
+        val id = server.calls.single { it.nativeMethod == ConversationTerminals.STOP }.commandId!!
+        assertEquals("unknown", db.dao().command(id)?.status)
+        server.emit("item/completed", buildJsonObject {
+            put("threadId", "t"); put("turnId", "terminal-turn")
+            putJsonObject("item") {
+                put("id", "terminal-row"); put("type", "commandExecution"); put("command", "server")
+                put("status", "failed"); put("processId", "server-process"); put("exitCode", -1)
+            }
+        })
+        fun stopItem(state: PocketState) = state.timeline.items.values.find { it.itemId == "terminal-row" }
+        val before = stopItem(await { stopItem(it) != null })!!
+        assertFalse(ConversationTerminals.stoppedByReader(before))
+        assertEquals(ActivityStatus.Failed, NativeActivityPresentation.state(before))
+
+        server.statuses[id] = "accepted"
+        repo.checkCommands().join()
+        assertEquals("accepted", db.dao().command(id)?.status)
+        val after = stopItem(repo.state.value)!!
+        assertTrue(ConversationTerminals.stoppedByReader(after))
+        assertEquals(ActivityStatus.Interrupted, NativeActivityPresentation.state(after))
+        assertEquals(listOf(id), server.calls.filter { it.nativeMethod == ConversationTerminals.STOP }.map { it.commandId })
+    }
+
     @Test fun createRenameAndFirstSendKeepNativeIdentity() = runBlocking<Unit> {
         repo.create(repo.state.value.runtimes.first(), "D:/fixture").join()
         assertNull(repo.state.value.error)
@@ -3650,6 +3777,7 @@ class PocketRepositoryTest {
         @Volatile var failConnections = false
         @Volatile var queuePrefix = "q"
         @Volatile var pagedHistory = false
+        @Volatile var terminalSupport = false
         @Volatile var pageTurns: List<JsonObject> = emptyList()
         private val sequence = AtomicInteger()
         @Volatile private var epoch = "epoch"
@@ -3678,7 +3806,10 @@ class PocketRepositoryTest {
                 if (pagedHistory) put("pocketCursor", cursor())
             }
         }
-        fun runtimes() = buildJsonArray { add(buildJsonObject { put("id", owner); put("source", "desktop"); put("version", "fixture"); put("configStoreId", "store"); put("online", true); put("loadedThreadIds", JsonArray((rows.map { it.string("id") } + "new").map(::JsonPrimitive))); put("capabilities", JsonArray(capabilities.map(::JsonPrimitive))) }) }
+        fun runtimes() = buildJsonArray { add(buildJsonObject { put("id", owner); put("source", "desktop"); put("version", "fixture"); put("configStoreId", "store"); put("online", true); put("loadedThreadIds", JsonArray((rows.map { it.string("id") } + "new").map(::JsonPrimitive)));
+            val advertised = if (terminalSupport) capabilities + listOf(ConversationTerminals.LIST, ConversationTerminals.STOP) else capabilities
+            put("capabilities", JsonArray(advertised.map(::JsonPrimitive)))
+        }) }
         fun approval(requestId: JsonElement = JsonPrimitive("approval-1")) = buildJsonObject { put("id", requestId); put("method", "item/commandExecution/requestApproval"); put("params", buildJsonObject { put("threadId", "other"); put("command", "fixture"); put("availableDecisions", buildJsonArray { add("accept"); add("decline") }) }) }
         fun syncSnapshot() = buildJsonObject { put("events", JsonArray(emptyList())); put("snapshotRequired", JsonArray(emptyList())); put("cursors", buildJsonObject { put(owner, buildJsonObject { put("epoch", epoch); put("sequence", sequence.get()) }) }); put("pendingRequests", JsonArray(pending.map { buildJsonObject { put("runtimeId", owner); put("event", it) } })) }
         fun connection() = Link().also { links += it }

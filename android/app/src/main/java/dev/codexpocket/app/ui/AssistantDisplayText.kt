@@ -1,5 +1,7 @@
 package dev.codexpocket.app.ui
 
+import dev.codexpocket.app.data.CodeComments
+
 /**
  * A reply that is still being written may end inside an emphasis that has not been closed yet. Until it is, the
  * opening mark is left out rather than shown as two asterisks; the words themselves are untouched.
@@ -7,6 +9,8 @@ package dev.codexpocket.app.ui
 internal fun assistantStreamingText(text: String): String {
     if (text.lineSequence().count { it.trimStart().startsWith("```") } % 2 == 1) return text
     val start = text.lastIndexOf('\n') + 1
+    // An odd emphasis mark can belong to a review attribute or an inline example, not the reply.
+    if (text.indexOf(CodeComments.PREFIX, start) >= 0) return text
     val marks = Regex("""\*\*""").findAll(text, start).toList()
     if (marks.size % 2 == 0) return text
     val open = marks.last().range

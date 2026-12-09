@@ -105,7 +105,9 @@ class PocketClientTest {
     internal class Relay(val respond: Boolean = true, val disconnect: Boolean = false, val errorCode: String? = null, val replyText: String = "ok",
         val chunk: Int = 23, val pacingMillis: Long = 0,
         val notificationsBeforeReply: List<JsonObject> = emptyList(), val chunkReplies: Boolean = false,
-        val zlibReplies: Boolean = false, val advertiseZlib: Boolean = zlibReplies) : TransportConnector, AutoCloseable {
+        val zlibReplies: Boolean = false, val advertiseZlib: Boolean = zlibReplies,
+        /** Replies leave as raw frames; [advertiseBinary] false sends them to a client that was never told. */
+        val binaryReplies: Boolean = false, val advertiseBinary: Boolean = binaryReplies) : TransportConnector, AutoCloseable {
         val cert = certificate()
         val config = ConnectionConfig("wss://relay.example/prefix", "room", "secret", fingerprint(cert))
         val requests = CopyOnWriteArrayList<JsonObject>()
@@ -136,25 +138,35 @@ class PocketClientTest {
                                     put("code", errorCode ?: "not_found"); put("message", "SECRET_PAYLOAD")
                                 }) else if (chunkReplies && request["method"]?.jsonPrimitive?.content == "hello") put("result", buildJsonObject { put("capabilities", buildJsonArray {
                                     add(ReplyChunks.CAPABILITY); if (advertiseZlib) add(ReplyChunks.ZLIB_CAPABILITY)
+                                    if (advertiseBinary) add(ReplyChunks.BINARY_CAPABILITY)
                                 }) })
                                 else put("result", JsonPrimitive(replyText))
                             }
                             scope.launch { input.send(byteArrayOf()) } // response is sent below on owner
-                            replies.addAll(notificationsBeforeReply)
-                            if (chunkReplies && request["method"]?.jsonPrimitive?.content != "hello") {
+                            replies.addAll(notificationsBeforeReply.map(FrameCodec::encode))
+                            if (binaryReplies && request["method"]?.jsonPrimitive?.content != "hello") {
+                                val raw = reply.toString().toByteArray()
+                                val body = java.io.ByteArrayOutputStream().also { output ->
+                                    java.util.zip.DeflaterOutputStream(output).use { it.write(raw) }
+                                }.toByteArray()
+                                rawFrames(request.getValue("id").jsonPrimitive.content, body, raw.size, zlib = true).forEachIndexed { index, frame ->
+                                    replies.add(frame)
+                                    if (index == 0) replies.add(FrameCodec.encode(buildJsonObject { put("method", "fixture/event"); put("params", buildJsonObject {}) }))
+                                }
+                            } else if (chunkReplies && request["method"]?.jsonPrimitive?.content != "hello") {
                                 val raw = reply.toString().toByteArray()
                                 val body = if (zlibReplies) java.io.ByteArrayOutputStream().also { output ->
                                     java.util.zip.DeflaterOutputStream(output).use { it.write(raw) }
                                 }.toByteArray() else raw
                                 body.asList().chunked(ReplyChunks.BLOCK).forEachIndexed { index, block ->
-                                    replies.add(buildJsonObject { put("method", ReplyChunks.METHOD); put("params", buildJsonObject {
+                                    replies.add(FrameCodec.encode(buildJsonObject { put("method", ReplyChunks.METHOD); put("params", buildJsonObject {
                                         put("replyId", request.getValue("id")); put("sequence", index); put("totalBytes", body.size)
                                         if (zlibReplies) { put("encoding", "zlib"); put("decodedBytes", raw.size) }
                                         put("data", java.util.Base64.getEncoder().encodeToString(block.toByteArray()))
-                                    }) })
-                                    if (index == 0) replies.add(buildJsonObject { put("method", "fixture/event"); put("params", buildJsonObject {}) })
+                                    }) }))
+                                    if (index == 0) replies.add(FrameCodec.encode(buildJsonObject { put("method", "fixture/event"); put("params", buildJsonObject {}) }))
                                 }
-                            } else replies.add(reply)
+                            } else replies.add(FrameCodec.encode(reply))
                         }
                     }
                 }, {}, {})
@@ -162,7 +174,7 @@ class PocketClientTest {
                 listener.onOpen()
                 for (bytes in input) {
                     if (bytes.isNotEmpty()) server.receive(bytes)
-                    while (replies.isNotEmpty()) server.write(FrameCodec.encode(replies.removeAt(0)))
+                    while (replies.isNotEmpty()) server.write(replies.removeAt(0))
                 }
             }
             return object : BinaryTransport {
@@ -170,8 +182,9 @@ class PocketClientTest {
                 override fun close(graceful: Boolean) { cancelled.set(true); scope.cancel() }
             }
         }
-        private val replies = CopyOnWriteArrayList<JsonObject>()
-        suspend fun enqueueNotification(message: JsonObject) { replies.add(message); input.send(byteArrayOf()) }
+        /** Complete frames, in the order they leave. */
+        private val replies = CopyOnWriteArrayList<ByteArray>()
+        suspend fun enqueueNotification(message: JsonObject) { replies.add(FrameCodec.encode(message)); input.send(byteArrayOf()) }
         suspend fun enqueueManyNotifications(count: Int) {
             repeat(count) {
                 enqueueNotification(buildJsonObject { put("method", "event"); put("params", buildJsonObject { put("n", it) }) })
@@ -333,5 +346,17 @@ class PocketClientTest {
             val reconnect = try { client.connect(relay.config); null } catch (e: Exception) { e }
             assertTrue(reconnect is WireException)
         }
+    }
+
+    companion object {
+        /** A reply as the helper's raw frames (docs/WIRE.md, "Raw reply frames"). */
+        internal fun rawFrames(id: String, stream: ByteArray, decoded: Int, zlib: Boolean): List<ByteArray> =
+            stream.asList().chunked(ReplyChunks.BINARY_BLOCK).mapIndexed { sequence, block ->
+                val name = id.toByteArray()
+                val body = java.nio.ByteBuffer.allocate(2 + name.size + 13 + block.size)
+                    .put(ReplyChunks.BINARY_REPLY.toByte()).put(name.size.toByte()).put(name).put(if (zlib) 1 else 0)
+                    .putInt(sequence).putInt(stream.size).putInt(decoded).put(block.toByteArray()).array()
+                java.nio.ByteBuffer.allocate(4 + body.size).putInt(body.size or Int.MIN_VALUE).put(body).array()
+            }
     }
 }

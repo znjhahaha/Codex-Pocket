@@ -45,13 +45,16 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 
-private data class ReviewContent(val files: List<DiffFile>, val fallback: String, val copyAll: String)
+private data class ReviewContent(val files: List<DiffFile>, val fallback: String, val copyAll: String, val comments: List<CodeCommentPart>?)
 
 @Composable
 internal fun DetailScreen(item: TimelineItem, onBack: () -> Unit, onSource: (String) -> Unit = {}, onComment: (String, Int, String) -> Unit = { _, _, _ -> }, onDraftComment: ((FileCommentDraft) -> Unit)? = null, canRead: Boolean = true,
     availableAgentIds: Set<String> = emptySet(), onAgent: (String) -> Unit = {}) {
     if (item.type == "collabAgentToolCall" || item.type == "subAgentActivity") {
-        AgentDetailsScreen(item, onBack, availableAgentIds, onAgent)
+        // The child has not been opened and verified here; never read its files as the parent chat.
+        CompositionLocalProvider(LocalCodeCommentFileOpen provides null) {
+            AgentDetailsScreen(item, onBack, availableAgentIds, onAgent)
+        }
         return
     }
     val context = LocalContext.current
@@ -60,7 +63,9 @@ internal fun DetailScreen(item: TimelineItem, onBack: () -> Unit, onSource: (Str
         value = withContext(Dispatchers.Default) {
             val files = if (ConversationPresentation.visible(item)) reviewActivityFiles(item) else emptyList()
             val fallback = ConversationPresentation.detail(item)
-            ReviewContent(files, fallback, if (files.isEmpty()) fallback else files.joinToString("\n\n") { it.path + "\n" + it.diff })
+            val comments = if (files.isEmpty()) CodeComments.split(fallback) else null
+            val copy = if (files.isEmpty()) comments?.let(CodeComments::copy) ?: fallback else files.joinToString("\n\n") { it.path + "\n" + it.diff }
+            ReviewContent(files, fallback, copy, comments)
         }
     }
     var selectedId by rememberSaveable(item.key) { mutableStateOf<String?>(null) }
@@ -99,6 +104,11 @@ internal fun DetailScreen(item: TimelineItem, onBack: () -> Unit, onSource: (Str
                 items(files, key = { it.id }, contentType = { "file" }) { file ->
                     ChangedFileRow(file, file.kind.takeIf(String::isNotBlank)?.let(context::changeLabel),
                         file.path.ifBlank { context.getString(R.string.delivery_unnamed_file) }) { selectedId = file.id }
+                }
+            }
+            data.comments != null -> Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp)) {
+                CodeCommentPlainText(data.comments) { prose ->
+                    SelectionContainer { PText(prose, style = Pocket.type.mono) }
                 }
             }
             else -> readingPages.SaveableStateProvider(selected?.id ?: item.key) {

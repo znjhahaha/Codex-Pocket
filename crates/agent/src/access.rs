@@ -59,6 +59,10 @@ pub fn validate(method: &str, params: &Value) -> Result<bool, AccessError> {
             true,
         ),
         "thread/goal/get" => (&["threadId"], false),
+        // What a conversation left running. Stopping one is the only thing a phone may do to a
+        // process: it names a terminal native itself listed for this thread, never a PID.
+        "thread/backgroundTerminals/list" => (&["threadId", "cursor", "limit"], false),
+        "thread/backgroundTerminals/terminate" => (&["threadId", "processId"], true),
         "thread/goal/set" => (
             &["threadId", "objective", "status", "tokenBudget", "origin"],
             true,
@@ -119,9 +123,16 @@ pub fn validate(method: &str, params: &Value) -> Result<bool, AccessError> {
                 | "thread/goal/clear"
                 | "thread/compact/start"
                 | "thread/settings/update"
+                | "thread/backgroundTerminals/list"
+                | "thread/backgroundTerminals/terminate"
         )
     {
         required_string(params, "threadId")?;
+    }
+    if method == "thread/backgroundTerminals/terminate"
+        && params["processId"].as_str().is_none_or(|id| id.is_empty() || id.len() > 64)
+    {
+        return Err("Missing background terminal".into());
     }
     match method {
         "project/create" => {
@@ -348,6 +359,26 @@ mod tests {
             let mut p = json!({"threadId":"t","input":[]});
             p[key] = json!("anything");
             assert!(validate("turn/start", &p).is_err(), "{key}");
+        }
+    }
+    #[test]
+    fn background_terminals_can_be_listed_and_one_stopped_by_its_native_id() {
+        assert_eq!(validate("thread/backgroundTerminals/list", &json!({"threadId":"t","cursor":null,"limit":50})), Ok(false));
+        assert_eq!(validate("thread/backgroundTerminals/terminate", &json!({"threadId":"t","processId":"12"})), Ok(true));
+        for (method, params) in [
+            ("thread/backgroundTerminals/list", json!({})),
+            ("thread/backgroundTerminals/list", json!({"threadId":"t","osPid":1})),
+            ("thread/backgroundTerminals/terminate", json!({"threadId":"t"})),
+            ("thread/backgroundTerminals/terminate", json!({"threadId":"t","processId":""})),
+            ("thread/backgroundTerminals/terminate", json!({"threadId":"t","processId":12})),
+            ("thread/backgroundTerminals/terminate", json!({"threadId":"t","processId":"12","osPid":3})),
+            // Everything at once, a process by handle, a command of the phone's own: not offered.
+            ("thread/backgroundTerminals/clean", json!({"threadId":"t"})),
+            ("process/kill", json!({"processHandle":"12"})),
+            ("command/exec/terminate", json!({"processId":"12"})),
+            ("thread/shellCommand", json!({"threadId":"t","command":"dir"})),
+        ] {
+            assert!(validate(method, &params).is_err(), "{method} {params}");
         }
     }
     #[test]

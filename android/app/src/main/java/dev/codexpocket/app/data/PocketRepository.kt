@@ -61,6 +61,7 @@ data class PocketState(
     val unknownHistoryInspected: Boolean = false, val stopping: Boolean = false,
     val sendBusy: Boolean = false, val submittingApprovalKeys: Set<String> = emptySet(),
     val nativeQueue: List<JsonObject> = emptyList(), val queueSupported: Boolean? = null,
+    val terminals: TerminalsState = TerminalsState(),
     val connectionPhase: String = "offline", val connectionDetail: String = "",
     val connectionLoading: Boolean = false, val connectionGraceExpired: Boolean = false,
     val connectionForegroundEpoch: Long = 0,
@@ -144,6 +145,10 @@ class PocketRepository(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val dao = db.dao()
     private val preferences = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+    /** Rows of the commands the reader stopped from the terminals panel (Codex's item ids): kept so they never read as failures. */
+    private val stoppedTerminalGate = Any()
+    @Volatile private var stoppedTerminals: Set<StoppedTerminalRow> = preferences.getStringSet("stoppedTerminalItems", emptySet())
+        .orEmpty().mapTo(linkedSetOf(), StoppedTerminalRow::fromPreference)
     private val metadataCache = ConversationMetadataCache(context.getSharedPreferences("conversation-metadata", Context.MODE_PRIVATE))
     private val internalDirectory = InternalThreadDirectory(preferences)
     private val _state = MutableStateFlow(PocketState(theme = preferences.getString("theme", "system") ?: "system", glassEffects = preferences.getBoolean("glassEffects", true)))
@@ -154,6 +159,8 @@ class PocketRepository(
     val threadLinkOpened = MutableSharedFlow<ThreadKey>(extraBufferCapacity = 1)
     private var pair: PairedComputer? = null
     @Volatile private var client: PocketConnection? = null
+    private data class PreviewConnection(val computer: String, val transport: PocketConnection)
+    @Volatile private var previewConnection: PreviewConnection? = null
     private val connectionGate = Any()
     private val runtimeSnapshotGate = Any()
     private val runtimeReadGeneration = AtomicLong()
@@ -1090,6 +1097,9 @@ class PocketRepository(
     private val directoryStamps = mutableMapOf<DirectoryQuery, DirectoryStamp>()
     private val queueRefresh = Channel<Unit>(Channel.CONFLATED)
     private val queueLock = Mutex()
+    private val terminalsLock = Mutex()
+    /** A command began or ended, or a turn did: the list of running terminals is read again on the next beat. */
+    @Volatile private var terminalsDirty = true
     private val stoppingTurns = ConcurrentHashMap.newKeySet<String>()
     private val responding = ConcurrentHashMap.newKeySet<String>()
     private val approvalGate = Any()
@@ -1125,6 +1135,14 @@ class PocketRepository(
                     _state.update { it.copy(directoryError = "会话列表更新超时，已保留缓存，可重试") }
                 } catch (cancelled: CancellationException) { throw cancelled }
                 catch (e: Exception) { _state.update { it.copy(directoryError = safeError(e)) } }
+            }
+        }
+        scope.launch {
+            // The open conversation's running terminals: asked after anything that could change them, and now and
+            // then besides, only while the app is in front. A failure here is never said; the next beat asks again.
+            while (isActive) {
+                delay(1_000)
+                if (foreground && _state.value.online) runCatching { terminalsBeat() }
             }
         }
         scope.launch {
@@ -1334,6 +1352,7 @@ class PocketRepository(
                         invalidateAssistantProject()
                         invalidateAssistantStream()
                         client = transport
+                        previewConnection = null
                     }
                     fun requireCurrent() {
                         ownerContext.ensureActive()
@@ -1350,6 +1369,10 @@ class PocketRepository(
                     val hello = authenticated ?: transport.request("hello", credentials).asObject()
                     requireCurrent()
                     require(hello.number("protocol") == 1L && hello.string("computerId") == currentPair.computerId) { "Protocol or computer identity mismatch" }
+                    synchronized(connectionGate) {
+                        requireCurrent()
+                        previewConnection = PreviewConnection(currentPair.computerId, transport)
+                    }
                     persistRouteDirectory(hello, currentPair)
                     val runtimeList = hello.array("runtimes").map { RuntimeInfo.from(it.asObject()) }
                     hello.array("runtimes").forEach {acceptInternalThreads(it.asObject(),currentPair.computerId,runtimeList)}
@@ -1492,6 +1515,7 @@ class PocketRepository(
                     transport.close()
                     synchronized(connectionGate) { if (client === transport) {
                         client = null
+                        previewConnection = null
                         invalidateAssistantStream()
                         _state.update { it.copy(online = false, settingsFresh = false, conversationLoadState = ConversationLoadState.Idle, connection = "Offline", modelCatalogState = ModelCatalogState.Offline, approvalsFresh = false, unknownHistoryInspected = false, nativeQueue = emptyList(), queueSupported = null) }
                     } }
@@ -1505,7 +1529,7 @@ class PocketRepository(
         job.start()
     }
 
-    private fun disconnect() = synchronized(connectionGate) { invalidateAssistantProject(); invalidateAssistantStream(); connectionJob?.cancel(); connectionJob = null; client?.close(); client = null; _state.update { it.copy(online = false, settingsFresh = false, conversationLoadState = ConversationLoadState.Idle, connection = "Offline", connectionPhase = "offline", activeRouteKind = null, relayVersion = null, modelCatalogState = ModelCatalogState.Offline, approvalsFresh = false, unknownHistoryInspected = false, nativeQueue = emptyList(), queueSupported = null) } }
+    private fun disconnect() = synchronized(connectionGate) { invalidateAssistantProject(); invalidateAssistantStream(); connectionJob?.cancel(); connectionJob = null; previewConnection = null; client?.close(); client = null; _state.update { it.copy(online = false, settingsFresh = false, conversationLoadState = ConversationLoadState.Idle, connection = "Offline", connectionPhase = "offline", activeRouteKind = null, relayVersion = null, modelCatalogState = ModelCatalogState.Offline, approvalsFresh = false, unknownHistoryInspected = false, nativeQueue = emptyList(), queueSupported = null) } }
 
     fun reloadConversation(): Job = _state.value.selected?.let { select(it, forceRefresh = true) } ?: scope.launch {}
 
@@ -1795,14 +1819,17 @@ class PocketRepository(
             }
             questionReceipt = questionReceipt?.let { retainQuestionReceipt(questionStore, it, p.computerId) }
             if (chat != null && planRevision != null && status !in setOf("unknown", "submitted")) acknowledgePlanSettings(chat, draft)
-            dao.commandStatus(id, questionReceipt?.commandStatus(status) ?: if (status in setOf("unknown", "submitted")) status else "accepted")
+            val disposition = questionReceipt?.commandStatus(status) ?: if (status in setOf("unknown", "submitted")) status else "accepted"
+            if (disposition == "accepted") confirmTerminalStop(command)
+            dao.commandStatus(id, disposition)
             if (status == "unknown" || (status == "submitted" && nativeMethod != "approvals/respond")) throw UnknownOutcomeException(id)
             return result
         } catch (e: QuestionRetentionCapacityException) {
             dao.commandStatus(id, "rejected")
             throw WireException("question_capacity", "Local question answer retention is full")
         } catch (e: WireException) {
-            if ((outgoing != null || questionReceipt != null) && e.code in setOf("timeout", "request_timeout", "unknown", "not_found", "disconnected", "network_changed", "internal_error")) {
+            val terminalReceipt = nativeMethod == ConversationTerminals.STOP && e.code != "not_found"
+            if ((outgoing != null || questionReceipt != null || terminalReceipt) && e.code in setOf("timeout", "request_timeout", "unknown", "not_found", "disconnected", "network_changed", "internal_error")) {
                 dao.commandStatus(id, "unknown")
                 questionReceipt?.awaitingConfirmation()?.let { retainQuestionReceipt(questionStore, it, p.computerId) }
                 throw UnknownOutcomeException(id)
@@ -4514,6 +4541,7 @@ class PocketRepository(
                 resolvePlan(command.chatKey, planRevision, status == "accepted", command.id)
                 if (status == "accepted") acknowledgePlanSettings(command.chatKey, command.draftText)
             }
+            if (status == "accepted") confirmTerminalStop(command)
             dao.commandStatus(command.id, status)
             val asyncQuestions = asyncQuestionIds(command)
             if (asyncQuestions.isNotEmpty() && current() && dao.command(command.id)?.status == status) {
@@ -4776,6 +4804,7 @@ class PocketRepository(
             if (notifications[index].string("method") != "codex/event") { receive(notifications[index++]); continue }
             val events = mutableListOf<JsonObject>()
             while (index < notifications.size && notifications[index].string("method") == "codex/event") events += notifications[index++].obj("params")
+            if (events.any { ConversationTerminals.touches(it.obj("event")) }) terminalsDirty = true
             eventLock.withLock {
                 requireCurrent()
                 val runtimes = _state.value.runtimes
@@ -4951,7 +4980,26 @@ class PocketRepository(
     }
 
     private fun withOutgoing(key: ThreadKey, timeline: NativeTimeline): NativeTimeline =
-        timeline.copy(outgoingMessages = outgoingMessages[key].orEmpty())
+        ConversationTerminals.markStopped(timeline, stoppedTerminals.asSequence()
+            .filter { it.chat == key || it.chat == null }.map { it.itemId }.toSet()).copy(outgoingMessages = outgoingMessages[key].orEmpty())
+
+    /** Applied before closing the local receipt, whether the write or the later ledger read confirmed it. */
+    private fun confirmTerminalStop(command: CommandEntity) {
+        if (command.method != ConversationTerminals.STOP) return
+        val chat = command.chatKey?.takeIf { it.computerId == command.computerId } ?: return
+        val itemId = runCatching { pocketJson.parseToJsonElement(command.draftText).asObject().string(ConversationTerminals.STOP_ITEM) }
+            .getOrNull()?.takeIf(String::isNotBlank) ?: return
+        val row = StoppedTerminalRow(chat, itemId)
+        synchronized(stoppedTerminalGate) {
+            if (row !in stoppedTerminals) {
+                val kept = (stoppedTerminals + row).toList().takeLast(ConversationTerminals.STOPPED_KEPT).toSet()
+                check(preferences.edit().putStringSet("stoppedTerminalItems", kept.mapTo(linkedSetOf(), StoppedTerminalRow::preference)).commit())
+                stoppedTerminals = kept
+            }
+        }
+        terminalsDirty = true
+        _state.update { if (it.selected?.key == chat) it.copy(timeline = withOutgoing(chat, it.timeline)) else it }
+    }
 
     /** Caller holds eventLock. Publishing is separate so matching an event never hides the row for a frame. */
     private suspend fun storeOutgoingLocked(key: ThreadKey, clientId: String,
@@ -5082,9 +5130,9 @@ class PocketRepository(
     }
     private fun selected() = _state.value.selected ?: throw IllegalStateException("Choose a chat first")
 
-    private suspend fun checkedMutation(chat: ChatEntity, method: String, params: JsonObject): JsonElement {
+    private suspend fun checkedMutation(chat: ChatEntity, method: String, params: JsonObject, draft: String = ""): JsonElement {
         validateMutation(chat, method)
-        return native(chat.runtimeId, method, JsonObject(params + ("threadId" to JsonPrimitive(chat.key.nativeId))), true, chat.key)
+        return native(chat.runtimeId, method, JsonObject(params + ("threadId" to JsonPrimitive(chat.key.nativeId))), true, chat.key, draft = draft)
     }
     private suspend fun validateMutation(chat: ChatEntity, method: String) {
         val state = _state.value
@@ -5105,6 +5153,146 @@ class PocketRepository(
             loadQueue(chat, generation)
         }
     }
+    /** The computer's helper says it can show a page of its own to this phone. */
+    val previewSupported: Boolean get() = _state.value.online && "preview.v1" in _state.value.capabilities
+    /**
+     * A page served on the computer's own port, brought to this phone. The proxy asks over whichever connection is
+     * current when a request is made, so a preview outlives a reconnection. Throws the computer's refusal.
+     */
+    internal suspend fun openPreview(port: Int): PreviewProxy {
+        val computer = previewConnection?.computer ?: throw WireException("offline", "Offline")
+        val proxy = PreviewProxy(port, { method, params, timeout ->
+            // Identity and transport are published together after hello. A replacement cannot pair an old owner
+            // check with the next computer's client, while a reconnect to the same computer remains usable.
+            val connection = previewConnection?.takeIf { it.computer == computer } ?: throw WireException("offline", "Preview computer unavailable")
+            connection.transport.request(method, params, timeoutMillis = timeout).asObject()
+        }, scope)
+        try { proxy.open() } catch (failure: Exception) { proxy.close(); throw failure }
+        return proxy
+    }
+    /** What a preview found goes into the open conversation's draft for the reader to send: words, and at most one picture. */
+    fun previewToDraft(text: String, picture: ByteArray?): Job {
+        val key = _state.value.selected?.key
+        return action(lock = null, globalBusy = false) {
+            requireNotNull(key)
+            val existing = (drafts[key] ?: dao.draft(key))?.text.orEmpty()
+            editDraft(listOf(existing.trimEnd(), text.trim()).filter(String::isNotBlank).joinToString(BLANK_LINE).take(120_000))
+            if (picture != null && picture.size <= 8 * 1024 * 1024) {
+                val id = UUID.randomUUID().toString()
+                File(files, id).writeBytes(picture)
+                val jpeg = picture.size >= 3 && picture[0] == 0xff.toByte() && picture[1] == 0xd8.toByte()
+                saveDraft(attachments = (parseAttachments(drafts[key]?.attachments ?: "[]") + LocalAttachment(id, if (jpeg) "预览批注.jpg" else "预览批注.png",
+                    if (jpeg) "image/jpeg" else "image/png")).takeLast(4), expectedKey = key)
+            }
+        }
+    }
+
+    /**
+     * What a preview holds, sent as a message of its own while the preview stays open. It goes through the draft and
+     * the ordinary send, so it is recorded, retried and shown like any other message. When it cannot be sent as it
+     * is (Codex is at work, the draft already holds something), it stays in the draft for the reader.
+     */
+    fun previewSend(text: String, picture: ByteArray?): Job = scope.launch {
+        val s = _state.value
+        val chat = s.selected ?: return@launch
+        val asking = s.approvals.count { it.runtimeId == chat.runtimeId && it.threadId == chat.key.nativeId && !ConversationPresentation.hookType(it.method) }
+        val blocked = PreviewWorks.blocked(s.online, PreviewWorks.of(s.timeline, s.sendBusy, asking),
+            s.draft?.takeIf { it.chatKey == chat.key }?.text.orEmpty(), s.attachments.size, s.uncertainSend)
+        previewToDraft(text, picture).join()
+        if (blocked == null && _state.value.selected?.key == chat.key) send().join()
+    }
+
+    fun previewEvaluable(s: PocketState) = s.online && PreviewReview.CAPABILITY in s.capabilities
+
+    /**
+     * Has a Codex of its own, read-only and knowing nothing of this conversation, look a previewed page over. The
+     * picture goes up through the ordinary attachment upload. Throws the computer's refusal.
+     */
+    suspend fun previewEvaluate(page: String, picture: ByteArray?): PreviewEvaluation {
+        val s = _state.value
+        val transport = client ?: throw WireException("offline", "Offline")
+        if (!previewEvaluable(s)) throw WireException(if (s.online) "unsupported" else "offline", "Page evaluation unavailable")
+        return awaitPreviewRead(scope) {
+            val image = picture?.takeIf { it.size in 4..(8 * 1024 * 1024) }?.let { bytes ->
+                val jpeg = bytes[0] == 0xff.toByte() && bytes[1] == 0xd8.toByte()
+                mutate("attachment/upload", buildJsonObject {
+                    put("name", if (jpeg) "preview.jpg" else "preview.png"); put("mime", if (jpeg) "image/jpeg" else "image/png")
+                    put("base64", Base64.encodeToString(bytes, Base64.NO_WRAP))
+                }).asObject().string("attachmentId").takeIf(String::isNotBlank)
+            }
+            val runtime = s.selected?.runtimeId?.takeIf { id -> s.runtimes.any { it.id == id && it.online } }
+            val reply = transport.request(PreviewReview.METHOD, buildJsonObject {
+                put("page", page)
+                PreviewReview.goal(s.timeline).takeIf(String::isNotBlank)?.let { put("goal", it) }
+                image?.let { put("images", JsonArray(listOf(JsonPrimitive(it)))) }
+                runtime?.let { put("runtimeId", it) }
+            }, timeoutMillis = 180_000).asObject()
+            PreviewReview.parse(reply)
+        }
+    }
+
+    private val BLANK_LINE = String(charArrayOf(10.toChar(), 10.toChar()))
+    private suspend fun terminalsBeat() {
+        val chat = _state.value.selected ?: return
+        val now = System.currentTimeMillis()
+        if (!ConversationTerminals.due(_state.value.terminals, chat.key, terminalsDirty, now)) return
+        readTerminals(chat, selectionGeneration.get())
+    }
+    private suspend fun readTerminals(chat: ChatEntity, generation: Long) = terminalsLock.withLock {
+        if (!isSelected(chat, generation)) return@withLock
+        terminalsDirty = false
+        val now = System.currentTimeMillis()
+        val runtime = _state.value.runtimes.firstOrNull { it.id == chat.runtimeId }
+        fun settle(listed: List<RunningTerminal>, supported: Boolean?) = _state.update { state ->
+            if (!isSelected(chat, generation)) return@update state
+            val previous = state.terminals.takeIf { it.chat == chat.key }
+            val seen = listed.associate { it.processId to (previous?.seenAt?.get(it.processId) ?: now) }
+            state.copy(terminals = TerminalsState(chat.key, listed, supported, previous?.stopping.orEmpty().intersect(seen.keys), now, seen,
+                previous?.watched == true))
+        }
+        if (runtime == null || !runtime.online || chat.conflict || !_state.value.supports(ConversationTerminals.LIST, runtime)) {
+            settle(emptyList(), false); return@withLock
+        }
+        val listed = linkedMapOf<String, RunningTerminal>()
+        var cursor: JsonElement? = null
+        val cursors = mutableSetOf<JsonElement>()
+        try {
+            do {
+                val response = native(chat.runtimeId, ConversationTerminals.LIST, buildJsonObject {
+                    put("threadId", chat.key.nativeId); put("limit", 50); cursor?.let { put("cursor", it) }
+                }).asObject()
+                response.array("data").forEach { row -> ConversationTerminals.parse(row.asObject())?.let { listed[it.processId] = it } }
+                cursor = response["nextCursor"]?.takeUnless { it is JsonNull }
+            } while (cursor != null && cursors.add(cursor!!) && listed.size < 200)
+            settle(listed.values.toList(), true)
+        } catch (e: WireException) {
+            // A thread that is not loaded has no terminals to list; a computer that cannot say is left to the rows.
+            if (e.code in setOf("unsupported", "method_not_found", "unsupported_method", "-32601")) settle(emptyList(), false)
+            else _state.update { state -> if (isSelected(chat, generation) && state.terminals.chat == chat.key) state.copy(terminals = state.terminals.copy(readAt = now)) else state }
+        }
+    }
+    /** The panel of terminals is open or shut: while it is open the list is read every other second. */
+    fun watchTerminals(open: Boolean) {
+        _state.update { it.copy(terminals = it.terminals.copy(watched = open)) }
+        if (open) terminalsDirty = true
+    }
+    /** Stop one terminal Codex listed for this conversation. Asked for by the reader, and only ever by its native ID. */
+    fun stopTerminal(processId: String): Job {
+        val chat = selected(); val generation = selectionGeneration.get()
+        return action(lock = null, statusKey = "terminal:$processId", globalBusy = false) {
+            val terminal = _state.value.terminals.takeIf { it.chat == chat.key }?.listed?.firstOrNull { it.processId == processId }
+            require(terminal != null)
+            _state.update { it.copy(terminals = it.terminals.copy(stopping = it.terminals.stopping + processId)) }
+            val receipt = buildJsonObject { put(ConversationTerminals.STOP_ITEM, terminal.itemId) }.toString()
+            try { checkedMutation(chat, ConversationTerminals.STOP, buildJsonObject { put("processId", processId) }, draft = receipt) }
+            catch (failure: Exception) {
+                _state.update { it.copy(terminals = it.terminals.copy(stopping = it.terminals.stopping - processId)) }
+                throw failure
+            }
+            readTerminals(chat, generation)
+        }
+    }
+
     fun queueDelete(id: String): Job {
         val chat = selected(); val generation = selectionGeneration.get()
         return action(lock = null) {

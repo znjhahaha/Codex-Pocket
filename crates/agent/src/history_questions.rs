@@ -449,6 +449,44 @@ mod tests {
         view
     }
     #[test]
+    fn an_unchanged_rollout_is_scanned_once_and_any_changed_byte_is_scanned_again() {
+        use crate::media::history_media::remembered_scans;
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("rollout.jsonl");
+        let data = records(false);
+        write(&path, &data);
+        assert_eq!(remembered_scans(&path), 0);
+        let first = question_records(&path, "thread").unwrap();
+        assert_eq!(first, vec![data[1].clone(), data[2].clone(), data[3].clone()]);
+        assert_eq!(remembered_scans(&path), 1);
+        // The same bytes: the same records, without a second entry.
+        assert_eq!(question_records(&path, "thread").unwrap(), first);
+        assert_eq!(remembered_scans(&path), 1);
+        // Another reader's claim on the same file is still checked against the file, never answered from memory.
+        assert!(question_records(&path, "foreign").is_err());
+        // The same length with one byte different is a different history.
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains("SECRET-SENTINEL"));
+        let padded = text.replace("SECRET-SENTINEL", "SECRET-SENTINEM");
+        fs::write(&path, &padded).unwrap();
+        assert_eq!(padded.len(), text.len());
+        let changed = question_records(&path, "thread").unwrap();
+        assert_ne!(changed, first);
+        assert!(changed[2].to_string().contains("SECRET-SENTINEM"));
+        // A rollout that grew is read to its new end; the earlier answer is replaced, not kept beside it.
+        let mut grown = data.clone();
+        grown.push(json!({"type":"event_msg","payload":{"type":"task_complete","turn_id":"turn"}}));
+        write(&path, &grown);
+        assert_eq!(question_records(&path, "thread").unwrap().len(), 4);
+        assert_eq!(remembered_scans(&path), 1);
+        // An invalid history is an error every time and leaves nothing behind.
+        fs::write(&path, "{\"type\":\"session_meta\",\"payload\":{\"id\":\"thread\"}}
+{\"type\":\"session_meta\",\"payload\":{\"id\":\"thread\"}}
+").unwrap();
+        assert!(question_records(&path, "thread").is_err());
+        assert!(question_records(&path, "thread").is_err());
+    }
+    #[test]
     fn question_scan_preserves_record_layouts_and_unrelated_large_payloads() {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("rollout.jsonl");

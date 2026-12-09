@@ -4,6 +4,14 @@ use serde_json::{Value, json};
 use std::io::Write;
 pub const CAPABILITY: &str = "transport.chunkedReplies.v1";
 pub const ZLIB_CAPABILITY: &str = "transport.zlibReplies.v1";
+/// Replies leave as raw frames: no base64, no JSON around each block. A frame whose length prefix
+/// has its top bit set is one of these; see docs/WIRE.md.
+pub const BINARY_CAPABILITY: &str = "transport.binaryReplies.v1";
+pub const BINARY_FRAME: u32 = 0x8000_0000;
+pub const BINARY_REPLY: u8 = 1;
+pub const BINARY_BLOCK: usize = 32 * 1024;
+/// With raw frames a reply is worth compressing long before it is worth cutting up.
+pub const BINARY_ZLIB_FROM: usize = 1024;
 pub const CHUNK_BYTES: usize = 16 * 1024;
 pub const MAX_REPLY_BYTES: usize = 16 * 1024 * 1024;
 pub const QUEUE_BYTES: usize = 32 * 1024 * 1024;
@@ -12,8 +20,12 @@ pub const QUEUE_BYTES: usize = 32 * 1024 * 1024;
 pub struct ReplyChunks { id: Value, bytes: Vec<u8>, decoded_bytes: usize, zlib: bool, offset: usize }
 impl ReplyChunks {
     pub fn with_zlib(reply: &Value, zlib: bool) -> anyhow::Result<Self> {
+        Self::compressed(reply, zlib, 64 * 1024)
+    }
+    /// Compress a reply longer than `from` bytes when that saves an eighth of it.
+    pub fn compressed(reply: &Value, zlib: bool, from: usize) -> anyhow::Result<Self> {
         let mut item = Self::new(reply)?;
-        if zlib && item.bytes.len() > 64 * 1024 {
+        if zlib && item.bytes.len() > from {
             let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
             encoder.write_all(&item.bytes)?;
             let compressed = encoder.finish()?;
@@ -57,6 +69,25 @@ impl ReplyChunks {
         self.offset=end;Some(frame)
     }
     pub fn finished(&self)->bool{self.offset==self.bytes.len()}
+    pub fn zlib(&self)->bool{self.zlib}
+    /// The next block as a complete raw frame: prefix with the top bit set, then kind, the reply's
+    /// ID (one length byte), flags (1 = zlib), sequence, the stream's length, the reply's own
+    /// length, and the block. Integers are big-endian u32.
+    pub fn next_binary_frame(&mut self)->Option<Vec<u8>>{
+        if self.offset==self.bytes.len(){return None}
+        let id=self.id.as_str()?.as_bytes();
+        let end=(self.offset+BINARY_BLOCK).min(self.bytes.len());
+        let body=1+1+id.len()+1+12+(end-self.offset);
+        let mut frame=Vec::with_capacity(4+body);
+        frame.extend_from_slice(&(BINARY_FRAME|body as u32).to_be_bytes());
+        frame.push(BINARY_REPLY);frame.push(id.len() as u8);frame.extend_from_slice(id);
+        frame.push(u8::from(self.zlib));
+        frame.extend_from_slice(&((self.offset/BINARY_BLOCK) as u32).to_be_bytes());
+        frame.extend_from_slice(&(self.bytes.len() as u32).to_be_bytes());
+        frame.extend_from_slice(&(self.decoded_bytes as u32).to_be_bytes());
+        frame.extend_from_slice(&self.bytes[self.offset..end]);
+        self.offset=end;Some(frame)
+    }
 }
 
 struct BoundedReply(Vec<u8>);
@@ -151,6 +182,47 @@ impl Write for BoundedReply {
         let mut chunks=ReplyChunks::new(&reply).unwrap();let mut bytes=vec![];let mut sequence=0;
         while let Some(frame)=chunks.next_frame(){let p=&frame["params"];assert_eq!(p["replyId"],"r");assert_eq!(p["sequence"],sequence);let decoded=STANDARD.decode(p["data"].as_str().unwrap()).unwrap();assert!(decoded.len()<=CHUNK_BYTES);bytes.extend(decoded);sequence+=1;}
         assert!(sequence>1);assert!(chunks.finished());assert_eq!(serde_json::from_slice::<Value>(&bytes).unwrap(),reply);
+    }
+    fn decode_binary(chunks:&mut ReplyChunks,expected:&Value)->usize {
+        let raw=serde_json::to_vec(expected).unwrap();let id=expected["id"].as_str().unwrap().as_bytes();
+        let total=chunks.bytes();let zlib=chunks.zlib();let mut joined=Vec::new();let mut sequence=0u32;let mut wire=0;
+        while let Some(frame)=chunks.next_binary_frame() {
+            wire+=frame.len();
+            let prefix=u32::from_be_bytes(frame[..4].try_into().unwrap());
+            assert_eq!(prefix&BINARY_FRAME,BINARY_FRAME);assert_eq!((prefix&!BINARY_FRAME) as usize,frame.len()-4);
+            let body=&frame[4..];assert_eq!(body[0],BINARY_REPLY);assert_eq!(body[1] as usize,id.len());
+            assert_eq!(&body[2..2+id.len()],id);let rest=&body[2+id.len()..];
+            assert_eq!(rest[0],u8::from(zlib));
+            assert_eq!(u32::from_be_bytes(rest[1..5].try_into().unwrap()),sequence);
+            assert_eq!(u32::from_be_bytes(rest[5..9].try_into().unwrap()) as usize,total);
+            assert_eq!(u32::from_be_bytes(rest[9..13].try_into().unwrap()) as usize,raw.len());
+            assert!(rest.len()-13<=BINARY_BLOCK);joined.extend_from_slice(&rest[13..]);sequence+=1;
+        }
+        assert_eq!(joined.len(),total);
+        if zlib {let mut bytes=Vec::new();flate2::read::ZlibDecoder::new(joined.as_slice()).read_to_end(&mut bytes).unwrap();joined=bytes;}
+        assert_eq!(joined,raw);assert!(chunks.finished());wire
+    }
+    #[test] fn binary_frames_carry_the_reply_without_base64_and_compress_small_replies() {
+        let large=synthetic_reply();
+        let mut encoded=ReplyChunks::with_zlib(&large,true).unwrap();
+        let mut json_wire=0;while let Some(frame)=encoded.next_frame(){json_wire+=serde_json::to_vec(&frame).unwrap().len()+4;}
+        let binary_wire=decode_binary(&mut ReplyChunks::compressed(&large,true,BINARY_ZLIB_FROM).unwrap(),&large);
+        assert!(binary_wire*4<json_wire*3+4096,"raw frames must drop the base64 third: {binary_wire} vs {json_wire}");
+        // A reply of a few KiB is never compressed for the JSON chunks; it is for raw frames.
+        let small=json!({"id":"small","result":{"rows":(0..200).map(|i|json!({"id":format!("thread-{i}"),"name":"对话","status":"idle"})).collect::<Vec<_>>()}});
+        let mut item=ReplyChunks::compressed(&small,true,BINARY_ZLIB_FROM).unwrap();
+        assert!(item.zlib()&&item.bytes()*2<item.accounted_bytes());
+        decode_binary(&mut item,&small);
+        let mut plain=ReplyChunks::compressed(&small,false,BINARY_ZLIB_FROM).unwrap();
+        assert!(!plain.zlib());decode_binary(&mut plain,&small);
+    }
+    #[test] fn export_binary_interop_fixture() {
+        // Synthetic frames for the Android decoder's test; written only when asked.
+        let Some(path)=std::env::var_os("POCKET_BINARY_FIXTURE_OUT") else {return};
+        let reply=synthetic_reply();
+        let mut item=ReplyChunks::compressed(&reply,true,BINARY_ZLIB_FROM).unwrap();
+        let mut frames=Vec::new();while let Some(frame)=item.next_binary_frame(){frames.push(STANDARD.encode(frame));}
+        std::fs::write(path,serde_json::to_vec(&json!({"description":"Synthetic reply as raw frames, generated by pocket-agent","reply":reply,"frames":frames})).unwrap()).unwrap();
     }
     #[test]fn oversized_or_unbound_reply_never_enters_queue(){
         assert!(ReplyChunks::new(&json!({"result":{}})).is_err());

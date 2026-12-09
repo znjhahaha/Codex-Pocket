@@ -24,6 +24,11 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.viewinterop.AndroidView
 import dev.codexpocket.app.R
+import dev.codexpocket.app.data.AnswerContent
+import dev.codexpocket.app.data.AnswerDirectives
+import dev.codexpocket.app.data.CodeComment
+import dev.codexpocket.app.data.CodeCommentPart
+import dev.codexpocket.app.data.CodeComments
 import io.noties.markwon.AbstractMarkwonPlugin
 import io.noties.markwon.Markwon
 import io.noties.markwon.MarkwonConfiguration
@@ -34,6 +39,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.commonmark.node.AbstractVisitor
+import org.commonmark.node.CustomBlock
 import org.commonmark.node.FencedCodeBlock
 import org.commonmark.node.IndentedCodeBlock
 import org.commonmark.node.Document
@@ -43,10 +49,12 @@ import org.commonmark.node.Heading
 import org.commonmark.node.OrderedList
 
 internal data class MarkdownPart(val spans: Spanned? = null, val code: String? = null, val language: String = "", val tableColumns: Int = 0,
-    val table: MarkdownTableData? = null, val math: Boolean = false)
+    val table: MarkdownTableData? = null, val math: Boolean = false, val comments: List<CodeComment>? = null)
 internal data class MarkdownHeading(val title: String, val level: Int, val partIndex: Int, val anchor: String)
 internal data class RenderedMarkdown(val source: String, val spans: Spanned, val code: List<String>, val parts: List<MarkdownPart> = emptyList(), val images: List<String> = emptyList(), val headings: List<MarkdownHeading> = emptyList(),
     val references: List<AssistantConversationLink> = emptyList())
+
+private class MarkdownReviewBlock(val comments: List<CodeComment>) : CustomBlock()
 
 /** All parser, visitor, highlighter and cache access is confined to this dispatcher. */
 internal class MarkdownRenderCache(context: Context, foreground: Int, keyword: Int, literal: Int) {
@@ -96,11 +104,22 @@ internal class MarkdownRenderCache(context: Context, foreground: Int, keyword: I
             }
         }).build()
 
-    suspend fun render(messageKey: String, source: String, assistantReferences: Boolean = false): RenderedMarkdown = withContext(dispatcher) {
-        val cacheKey = "$assistantReferences:$messageKey"
+    suspend fun render(messageKey: String, source: String, assistantReferences: Boolean = false, reviewComments: Boolean = false,
+        answer: AnswerContent? = null): RenderedMarkdown = withContext(dispatcher) {
+        val cacheKey = "$assistantReferences:$reviewComments:${answer != null}:$messageKey"
         cache[cacheKey]?.takeIf { it.source == source }?.let { return@withContext it }
         ensureActive()
-        val document = markwon.parse(source)
+        val commentParts = answer?.commentParts ?: if (reviewComments && answer == null) CodeComments.split(source) else null
+        val document = if (commentParts == null) markwon.parse(answer?.text ?: source) else Document().apply {
+            for (part in commentParts) when (part) {
+                is CodeCommentPart.Group -> appendChild(MarkdownReviewBlock(part.comments))
+                is CodeCommentPart.Prose -> {
+                    // Move just the parsed Markdown nodes; code, tables, and links keep their own rendering.
+                    val prose = markwon.parse(part.text)
+                    while (prose.firstChild != null) appendChild(prose.firstChild)
+                }
+            }
+        }
         decorateThreadLinks(document)
         val references = if (assistantReferences) extractAssistantReferences(document) else emptyList()
         val blocks = mutableListOf<String>()
@@ -130,6 +149,7 @@ internal class MarkdownRenderCache(context: Context, foreground: Int, keyword: I
         while (node != null) {
             val next = node.next
             when (val current = node) {
+                is MarkdownReviewBlock -> { flush(); parts += MarkdownPart(comments = current.comments) }
                 is MathBlock -> {
                     flush()
                     val formula = Document().apply { appendChild(current) }
@@ -239,16 +259,16 @@ private class MarkdownView(context: Context) : TextView(context) {
 }
 
 @Composable
-internal fun MarkdownText(text: String, messageKey: String, assistantReferences: Boolean = false) {
+internal fun MarkdownText(text: String, messageKey: String, assistantReferences: Boolean = false, answer: AnswerContent? = null) {
     val context = LocalContext.current
     val renderer = checkNotNull(LocalMarkdownCache.current)
     val color = Pocket.colors.ink.toArgb()
     val link = Pocket.colors.solid.toArgb()
     val clipboard = LocalClipboardManager.current
     var rendered by remember(renderer, messageKey, assistantReferences) { mutableStateOf<RenderedMarkdown?>(null) }
-    LaunchedEffect(renderer, messageKey, text, assistantReferences) {
+    LaunchedEffect(renderer, messageKey, text, assistantReferences, answer) {
         // Cancellation at withContext's return prevents old stream revisions reaching the view.
-        rendered = renderer.render(messageKey, text, assistantReferences)
+        rendered = renderer.render(messageKey, text, assistantReferences, reviewComments = true, answer = answer)
     }
     val current = rendered
     val parts = current?.parts.orEmpty()
@@ -256,10 +276,14 @@ internal fun MarkdownText(text: String, messageKey: String, assistantReferences:
     // so emitting sibling AndroidViews here would paint every heading at the same origin.
     val body: @Composable () -> Unit = { Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
     // Until the off-thread render lands, show the prose without Markdown punctuation instead of flashing `**`.
-    if (current == null) PText(remember(text) { markdownPreview(text) }, style = Pocket.type.body)
+    if (current == null) {
+        val preview = remember(text, answer) { markdownPreview(text, answer) }
+        if (preview.isNotBlank()) PText(preview, style = Pocket.type.body)
+    }
     parts.forEachIndexed { index, part ->
         key(messageKey, index) {
-            if (part.table != null) MarkdownTable(part.table)
+            if (part.comments != null) CodeCommentGroup(part.comments)
+            else if (part.table != null) MarkdownTable(part.table)
             else if (part.code != null) CodeBlock(part.code, part.language)
             else if (part.math && part.spans != null && part.spans.mathSpans().isNotEmpty()) {
                 val density = LocalDensity.current
@@ -375,8 +399,11 @@ private val previewLinePrefix = Regex("""(?m)^\s{0,3}(?:#{1,6}\s+|>\s?)""")
 private val previewBullet = Regex("""(?m)^(\s*)[-*+]\s+(?=\S)""")
 
 /** Plain-text stand-in shown for the few frames before the parsed Markdown arrives. Bounded work on the UI thread. */
-internal fun markdownPreview(text: String): String {
+internal fun markdownPreview(text: String, answer: AnswerContent? = null): String {
     val head = if (text.length > 4_000) text.substring(0, 4_000) else text
-    return dev.codexpocket.app.data.AnswerDirectives.parse(head).text.replace(previewLink, "$1").replace(previewEmphasis, "$2").replace(previewLinePrefix, "")
+    val parsed = answer?.takeIf { head.length == text.length } ?: AnswerDirectives.parse(head)
+    // Don't flash raw directive syntax or open comment bodies before the card is measured.
+    val prose = parsed.commentParts?.filterIsInstance<CodeCommentPart.Prose>()?.joinToString("\n") { it.text } ?: parsed.text
+    return prose.replace(previewLink, "$1").replace(previewEmphasis, "$2").replace(previewLinePrefix, "")
         .replace(previewBullet, "$1• ").replace("`", "") + if (head.length < text.length) "…" else ""
 }

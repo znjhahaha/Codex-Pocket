@@ -61,6 +61,7 @@ private fun PocketRootContent(s: PocketState, repo: PocketRepository) { Composit
         }
     },
     LocalImageConnection provides (s.mediaConnectionEpoch to s.online),
+    LocalMcpConsentAnswers provides (McpConsent.CAPABILITY in s.capabilities),
     LocalDesktopImages provides remember(repo, s.selected?.key, s.selected?.runtimeId) { s.selected?.let { owner -> object : DesktopImageSource {
         override val ownerKey = "${owner.key.encoded}:${owner.runtimeId}"
         override suspend fun file(path: String) = repo.desktopImage(path, owner)
@@ -175,6 +176,13 @@ private fun PocketContent(s: PocketState, repo: PocketRepository) {
         if (sourcePreview != null && !sourceOwnerVisible) repo.clearSourcePreview()
     }
     val openSource: (String) -> Unit = { if (canReadFiles) repo.readSource(it) }
+    fun canOpenReviewFile(chat: ChatEntity): Boolean {
+        val runtime = s.runtimes.firstOrNull { it.id == chat.runtimeId }
+        return s.paired && s.online && !chat.conflict && chat.key.computerId == s.computerId &&
+            runtime?.configStoreId == chat.key.configStoreId && s.supports("workspace/read", runtime)
+    }
+    val openReviewFile: ((String) -> Unit)? = s.selected?.takeIf { !it.isSubagent && canOpenReviewFile(it) }
+        ?.let { chat -> { path -> repo.readSource(path, owner = chat.key) } }
     val navigateFiles: (String) -> Unit = { if (canListFiles) repo.browseProjectFiles(it) }
     val draftComment: (FileCommentDraft) -> Unit = { if (s.paired && s.selected != null) repo.commentOnFile(it) }
     LaunchedEffect(repairPairing, s.online, s.pairingPhase) {
@@ -257,10 +265,12 @@ private fun PocketContent(s: PocketState, repo: PocketRepository) {
                 onNavigate = navigateFiles, onOpen = openSource, onBack = { repo.clearSourcePreview(); projectFiles = false },
                 canList = canListFiles, canRead = canReadFiles) }
             PocketPage.Detail -> Box(Modifier.fillMaxSize()) { val item = detail ?: shownDetail.value
-                if (item != null) DetailScreen(item, { repo.clearSourcePreview(); detail = null }, onSource = openSource,
-                onComment = repo::commentOnFile, onDraftComment = draftComment, canRead = canReadFiles,
-                availableAgentIds = if (s.online) NativeActivityPresentation.describe(item).agents.map { it.threadId }.toSet() else emptySet(),
-                onAgent = openAgent) }
+                if (item != null) CompositionLocalProvider(LocalCodeCommentFileOpen provides openReviewFile) {
+                    DetailScreen(item, { repo.clearSourcePreview(); detail = null }, onSource = openSource,
+                        onComment = repo::commentOnFile, onDraftComment = draftComment, canRead = canReadFiles,
+                        availableAgentIds = if (s.online) NativeActivityPresentation.describe(item).agents.map { it.threadId }.toSet() else emptySet(),
+                        onAgent = openAgent)
+                } }
             PocketPage.Home -> Box(Modifier.fillMaxSize()) { PocketHomeFrame(s, tab,
                 questionAttentionCount(s),
                 homeScrolled && tab == HomeTab.Chats, hostSheet, { hostSheet = true }, { newChat = true },
@@ -317,7 +327,8 @@ private fun PocketContent(s: PocketState, repo: PocketRepository) {
                                 CompositionLocalProvider(LocalComposerMenuBinding provides ComposerMenuBinding(
                                     expanded = modelSheet, onAnchor = { if (!modelSheet) modelAnchor = it },
                                 ), LocalNativeAgentNames provides s.agentChats.associate { it.key.nativeId to it.title }, LocalNativeAgentReader provides openAgent,
-                                    LocalInlineDiffComment provides draftComment, LocalAttachmentFilePreview provides openSource) {
+                                    LocalInlineDiffComment provides draftComment, LocalAttachmentFilePreview provides openSource,
+                                    LocalCodeCommentFileOpen provides openReviewFile) {
                                     ChatScreen(s, repo, { modelSheet = true }, { detail = it }, { referenceSheet = true }, onReadingHistory = { readingHistory = it }, onAgent = openAgent,
                                         onComposerAction = { action -> when(action) {
                                             ComposerAction.Goal, ComposerAction.Rename -> {
@@ -344,7 +355,14 @@ private fun PocketContent(s: PocketState, repo: PocketRepository) {
     }
     }
     s.agentReader?.takeIf { conversation && it.parent == s.selected?.key }?.let { reader ->
+        val childReviewFile: ((String) -> Unit)? = reader.child?.takeIf { child ->
+            val parent = s.selected
+            parent != null && !parent.conflict && !reader.loading && reader.error == null && reader.updatedAt > 0 &&
+                child.isSubagent && child.parentThreadId == parent.key.nativeId && child.runtimeId == parent.runtimeId &&
+                child.key.configStoreId == parent.key.configStoreId && canOpenReviewFile(child)
+        }?.let { child -> { path -> repo.readSource(path, owner = child.key) } }
         CompositionLocalProvider(LocalNativeAgentNames provides s.agentChats.associate { it.key.nativeId to it.title },
+            LocalCodeCommentFileOpen provides childReviewFile,
             LocalDesktopImages provides remember(repo, reader.child?.key, reader.child?.runtimeId) { reader.child?.let { child -> object : DesktopImageSource {
                 override val ownerKey = "${child.key.encoded}:${child.runtimeId}"
                 override suspend fun file(path: String) = repo.desktopImage(path, child)

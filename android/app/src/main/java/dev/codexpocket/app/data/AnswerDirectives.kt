@@ -1,13 +1,13 @@
 package dev.codexpocket.app.data
 
-/** An answer with Codex desktop directives (`::codex-file-citation{...}` and the like) taken out of the prose. */
-data class AnswerContent(val text: String, val files: List<MentionedFile>)
+/** [text] is the copyable answer. Only a reply with review cards needs a separate display structure. */
+internal data class AnswerContent(val text: String, val files: List<MentionedFile>, val commentParts: List<CodeCommentPart>? = null)
 
 /**
  * The desktop renders `:codex-*{key="value"}` directives as chips or hides them. Markdown would
  * show them as raw text, so strip them outside code fences and keep cited files for chips.
  */
-object AnswerDirectives {
+internal object AnswerDirectives {
     // `::browser-complete{title="..."}` is what Codex ends a turn in the browser with; the desktop hides it too.
     private val directive = Regex(""":{1,3}codex-([a-z0-9-]+)\{([^}\n]*)\}|::browser-complete\{title="(?:\\.|[^"\\\n])*"\}""")
     private const val BROWSER = "::browser-complete{"
@@ -15,9 +15,19 @@ object AnswerDirectives {
     private val imageExtensions = setOf("png", "jpg", "jpeg", "gif", "webp", "bmp", "svg", "heic")
 
     fun parse(text: String): AnswerContent {
-        if (!text.contains("codex-") && !text.contains(BROWSER)) return AnswerContent(text, emptyList())
+        val comments = CodeComments.split(text)
         val files = mutableListOf<MentionedFile>()
         val seen = mutableSetOf<String>()
+        fun strip(source: String): String = stripLegacy(source, files, seen)
+        if (comments == null) return AnswerContent(strip(text), files)
+        val parts = comments.mapNotNull { part ->
+            if (part is CodeCommentPart.Prose) strip(part.text).takeIf(String::isNotBlank)?.let(CodeCommentPart::Prose) else part
+        }
+        return AnswerContent(CodeComments.copy(parts), files, parts)
+    }
+
+    private fun stripLegacy(text: String, files: MutableList<MentionedFile>, seen: MutableSet<String>): String {
+        if (!text.contains("codex-") && !text.contains(BROWSER)) return text
         var fence: String? = null
         val lines = text.split('\n').mapNotNull { line ->
             val trimmed = line.trimStart()
@@ -26,7 +36,8 @@ object AnswerDirectives {
                 if (fence == null) fence = marker else if (marker.startsWith(fence!!)) fence = null
                 return@mapNotNull line
             }
-            if (fence != null || (!line.contains("codex-") && !line.contains(BROWSER))) return@mapNotNull line
+            // A broken or still streaming review is text, including apparent directives inside its attributes.
+            if (fence != null || trimmed.startsWith(CodeComments.PREFIX) || (!line.contains("codex-") && !line.contains(BROWSER))) return@mapNotNull line
             var found = false
             val stripped = directive.replace(line) { match ->
                 found = true
@@ -44,6 +55,6 @@ object AnswerDirectives {
             if (found && stripped.isBlank()) null else stripped
         }
         // Extra blank lines left behind are harmless: Markdown folds them into one paragraph break.
-        return AnswerContent(lines.joinToString("\n").trim('\n'), files)
+        return lines.joinToString("\n").trim('\n')
     }
 }

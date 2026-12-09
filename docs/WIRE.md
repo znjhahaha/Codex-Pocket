@@ -83,6 +83,8 @@ Inactive resume and rename/archive/unarchive require an exact-ID native `thread/
 
 Desktop bridge arbitration records the original request ID, thread ID, winning connection and exact response. A local `pocket/approvalSubmitted` receipt only proves submission. The broker retains the submitted command after closing its card; transport loss or helper restart before confirmed completion leaves it Unknown. The later native `serverRequest/resolved` can also mean cancellation, so it supplies UI-closure evidence only. Current native versions have no positive acknowledgement that an approval response was applied; desktop and CLI outcomes remain Unknown until independently inspected. Winning arbitration prevents a second effective decision but does not itself prove native application. Internal winner, response, process identity and completion fields are not exposed to phones. Generic CLI resolution lacks winner evidence and therefore does not terminally accept a phone decision.
 
+Helpers advertising `approvals.mcpConsent.v1` also hand over `mcpServer/elicitation/request`, the request Codex makes before it runs an MCP server's tool, from runtimes that have no window of their own to ask in (a runtime Pocket manages). It is tokenised and answered through `approvals/respond` like the others. The response is `{"action":"accept","content":{}}`, optionally with `"_meta":{"persist":"session"}` where the request's `_meta.persist` offers `"session"`, or `{"action":"decline"}` / `{"action":"cancel"}`. `accept` is taken only for a confirmation with nothing to fill in (`mode:"form"`, an empty `requestedSchema.properties`, not a sign-in); a request with fields, a page to open or a sign-in can only be declined from a phone. `"persist":"always"` is refused: it changes the computer's configuration. A helper without the capability forwards the request with its native id and cannot take an answer; the phone then says the request must be answered on the computer.
+
 On helper reconnect, authenticated `pocket/approvals/list` recovers still-open shareable requests. The broker assigns fresh opaque mobile tokens; old tokens and stale connection events cannot act on new approvals. Desktop-only tool callbacks remain on the desktop.
 
 ## Error and command reconciliation
@@ -121,3 +123,93 @@ Desktop follower snapshots publish `thread/settings/updated` only when the canon
 ## Native answer rendering
 
 Native agent messages may contain `:codex-<name>{key="value" ...}` or `::codex-<name>{...}` directives. The phone strips them outside fenced code. `codex-file-citation` entries become file chips (deduplicated by path); other directive names are dropped from display. Directives inside code fences are shown verbatim.
+
+## Raw reply frames (2026-12-08)
+
+Peers that both advertise `transport.binaryReplies.v1` (beside the chunk and zlib capabilities, which it requires) may
+exchange a second kind of frame on the inner stream. A length prefix with its top bit set announces a raw frame; the
+remaining 31 bits are its length, at most 32 KiB of payload plus the header. Its body is not JSON:
+
+| Bytes | Meaning |
+|---|---|
+| 1 | kind; `1` is a block of a reply |
+| 1 + n | the reply's request ID, behind one length byte (1–128 bytes of UTF-8) |
+| 1 | flags; bit 0: the stream is one zlib stream |
+| 4 | sequence, from zero (big-endian u32, as are the next two) |
+| 4 | length of the stream these blocks make up |
+| 4 | length of the reply's JSON (equal to the stream's length when not compressed) |
+| rest | the block: 32 KiB, or what remains |
+
+The receiver applies the checks of `pocket/replyChunk` unchanged (order, constant metadata, exact lengths,
+incremental inflation, UTF-8, the reply's own `id`, a reply nobody is waiting for is dropped) and hands the
+application the same reply. Only the helper sends raw frames, and only replies: requests, events and errors raised
+before a reply exists stay JSON. With this capability a reply longer than 1 KiB is compressed when that saves an
+eighth of it, so directory pages and settings travel compressed too, and nothing is base64. A raw frame that was not
+negotiated is `invalid_reply` and ends the connection.
+
+Events that are already waiting when the session comes to write one leave in a single write (at most 64 frames or
+48 KiB): on the relay path each write is a TLS record and a WebSocket message of its own. Nothing is delayed for
+this; framing and order are unchanged, so it needs no capability.
+
+## Running terminals (2026-12-08)
+
+`codex/request` additionally carries two native methods, each only for a runtime whose exported schema has it
+(they are experimental in Codex) and only for a thread that runtime has loaded:
+
+- `thread/backgroundTerminals/list {threadId, cursor?, limit?}` is a read. Rows are native's:
+  `{itemId, processId, command, cwd, osPid?, cpuPercent?, rssKb?}`. `itemId` is the `commandExecution` item whose
+  `item/commandExecution/outputDelta` events carry the terminal's output; `processId` is Codex's name for the
+  process, not an OS PID.
+- `thread/backgroundTerminals/terminate {threadId, processId, commandId}` is a mutation under the usual command
+  ledger. It is the only thing a phone may do to a process, and it can only name a terminal native listed for that
+  thread. `thread/backgroundTerminals/clean`, `process/*`, `command/exec*` and `thread/shellCommand` stay closed.
+
+A desktop runtime answers through the bridge it was started with; a bridge older than this change does not list the
+methods, and the phone then falls back to the conversation's own rows (a command with a `processId` that never
+completed), which it labels as uncertain and cannot stop.
+
+## Page preview (2026-12-08)
+
+Helpers advertising `preview.v1` let a paired phone look at a page served on the computer's own loopback address.
+None of these are ledger commands; all are scoped to the device that opened the preview.
+
+- `preview/open {port}` -> `{previewId, port, title, path}`. Nothing but the port is accepted. The helper refuses
+  (`rejected`) its own listeners and a fixed list of ports that belong to shells, remote desktops, mail, file sharing,
+  databases, caches, cluster control and debuggers; answers `not_found` when neither `127.0.0.1` nor `::1` accepts a
+  connection; and `rejected` again unless `GET /` (following at most three redirects that stay on the port) answers
+  with an HTML content type. At most four previews per device; one idle for thirty minutes is dropped.
+- `preview/http {previewId, method, path, headers?: [[name, value]], body?: base64}` ->
+  `{status, headers, totalBytes, text? | base64?, bodyId?}`. `path` must begin with `/`; the URL built from it is
+  parsed again and must still name the preview's loopback address and port. The server is addressed as
+  `localhost:<port>` (`Host`, and `Origin`/`Referer` rewritten to match); hop-by-hop, `Accept-Encoding`, `Forwarded`
+  and `X-Forwarded-*` headers are not passed. Redirects are returned, never followed; a `Location` on the server's
+  own address is made relative. A body that is valid UTF-8 and at most 3 MiB is `text`; otherwise the first 3 MiB
+  are `base64` and the rest is read with `preview/body {bodyId, offset}` -> `{base64, offset, eof}` within 90
+  seconds. Request bodies are at most 8 MiB, responses 64 MiB. An upstream failure is a `502`/`504` reply, not an
+  error; `text/event-stream` is answered `502` (`x-pocket-preview: stream-unsupported`).
+- `preview/ws/open {previewId, path, protocols?, headers?}` -> `{socketId, protocol}`;
+  `preview/ws/send {socketId, text | base64}`; `preview/ws/read {socketId, waitMillis}` ->
+  `{messages: [{text} | {base64}], closed: {code, reason}? }` returns at once when anything has arrived and otherwise
+  waits up to 25 seconds; `preview/ws/close {socketId}`. Closing a socket or its preview makes a waiting read return
+  closed immediately. At most eight sockets per preview; a reader that falls 4 MiB behind is closed (1009).
+- `preview/close {previewId}`.
+
+Helpers advertising `preview.evaluate.v1` also answer `preview/evaluate {page, goal?, images?, model?, runtimeId?}` ->
+`{summary, issues: [{id, category, severity, title, detail, selector}]}`. `page` (at most 48 KiB) is the phone's
+description of the page in words: address, viewport, a list of elements with selectors and positions, what measuring
+found, and what the console reported. `goal` (at most 4 KiB) is what the reader last asked the conversation for.
+`images` are at most two attachment ids from `attachment/upload`, owned by the calling device. No other field is
+accepted: in particular no directory, sandbox or approval setting. The helper runs one `codex exec --ephemeral
+--sandbox read-only` in an empty temporary directory with the profile of `runtimeId` (or the first configured Codex
+home), shares the two places of `stash/ai` (`operation_in_progress` when both are taken), and gives up after 150
+seconds. The prompt and the reading of the reply belong to the helper: the page's and the goal's words are quoted as
+data, the reply must contain one JSON object, `category` is one of `error`, `layout`, `interaction`, `visual` and
+`severity` one of `high`, `medium`, `low` (anything else becomes `visual` / `medium`), at most twelve issues are kept
+and every string is cut to a fixed length. It is not a ledger command and writes nothing to any conversation.
+
+On the phone a proxy bound only to `127.0.0.1` and `::1` on an ephemeral port serves the WebView through its own
+`preview-<UUID>.localhost` hostname. Separate hosts keep cookies separate while preserving HTTP and JavaScript login
+within a preview; reopening creates a fresh login session. It turns HTTP and WebSocket traffic into these requests.
+It checks both the exact Host and the `User-Agent` secret given to that WebView
+alone, and strips it before anything is forwarded. Other origins the page asks for (an API on another port, a CDN)
+are the WebView's own business: only the previewed port is tunnelled.

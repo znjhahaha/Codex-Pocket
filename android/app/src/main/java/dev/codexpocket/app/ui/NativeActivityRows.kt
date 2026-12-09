@@ -281,7 +281,9 @@ private fun NativeToolRow(item: TimelineItem, scope: String, completedTurn: Bool
             // A task's expanded process retains the native paragraph boundaries without a thought card.
             Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 item.summaryParts.filter(String::isNotBlank).forEachIndexed { index, paragraph ->
-                    NativeSummaryProse(paragraph, "$scope/${item.key}/reasoning:$index")
+                    CodeCommentPlainText(paragraph) { prose ->
+                        NativeSummaryProse(prose, "$scope/${item.key}/reasoning:$index")
+                    }
                 }
             }
             return@Column
@@ -339,7 +341,7 @@ private fun NativeToolRow(item: TimelineItem, scope: String, completedTurn: Bool
             }
             if (appAction == null && state == ActivityStatus.Failed && value?.kind != ActivityKind.Agents) PText(value?.command?.exitCode?.let { stringResource(R.string.v03_exit_code, it) } ?: status,
                 maxLines = 1, softWrap = false, fontSize = 14.sp, style = Pocket.type.caption, color = c.danger)
-            else if (appAction == null && state == ActivityStatus.Interrupted) PText(status, maxLines = 1, softWrap = false, fontSize = 14.sp, style = Pocket.type.caption, color = toneText())
+            else if (appAction == null && state == ActivityStatus.Interrupted && !ConversationTerminals.stoppedByReader(item)) PText(status, maxLines = 1, softWrap = false, fontSize = 14.sp, style = Pocket.type.caption, color = toneText())
             if (!empty && (value?.kind != ActivityKind.Agents || expanded)) ActivityExpansionIcon(expanded)
         }
         // Image activities have one disclosure owner; a collapsed preview would keep
@@ -445,7 +447,7 @@ private fun traceSentence(item: TimelineItem, value: PresentedActivity?, state: 
     val running = state == ActivityStatus.Running || state == ActivityStatus.Waiting
     return when (value.kind) {
         ActivityKind.Command -> {
-            commandActionLabel(state) to compactCommandLabel(value.command?.display ?: value.title)
+            commandActionLabel(state, ConversationTerminals.stoppedByReader(item)) to compactCommandLabel(value.command?.display ?: value.title)
         }
         ActivityKind.Files -> stringResource(if (running) R.string.v04_trace_editing else R.string.v04_trace_edited) to ""
         ActivityKind.Web -> stringResource(when (value.webAction) {
@@ -464,7 +466,7 @@ private fun traceSentence(item: TimelineItem, value: PresentedActivity?, state: 
     }
 }
 
-internal fun commandActionLabel(state: ActivityStatus): String = when (state) {
+internal fun commandActionLabel(state: ActivityStatus, stopped: Boolean = false): String = if (stopped && state == ActivityStatus.Interrupted) "已停止" else when (state) {
     ActivityStatus.Running -> "正在运行"
     ActivityStatus.Completed -> "已运行"
     ActivityStatus.Waiting -> "等待运行"
@@ -580,9 +582,14 @@ private fun ActivityDetail(item: TimelineItem, value: PresentedActivity, scope: 
                     PText(activityStatusLabel(agent.status), style = Pocket.type.caption, color = if (agent.status == ActivityStatus.Failed) c.danger else c.inkMuted)
                     PIcon(PocketIcons.ChevronRight, "查看智能体详情", Modifier.size(14.dp), tint = c.inkMuted)
                 }
-                if (agent.message.text.isNotBlank()) SelectionContainer {
-                    PText(agent.message.text, Modifier.padding(start = 23.dp), style = Pocket.type.bodySmall,
-                        color = if (agent.status == ActivityStatus.Failed) c.danger else c.inkMuted)
+                if (agent.message.text.isNotBlank()) Box(Modifier.padding(start = 23.dp)) {
+                    // A summary can carry text from the child before the child reader has verified its workspace.
+                    CompositionLocalProvider(LocalCodeCommentFileOpen provides null) {
+                        CodeCommentPlainText(agent.message.text) { prose ->
+                            SelectionContainer { PText(prose, style = Pocket.type.bodySmall,
+                                color = if (agent.status == ActivityStatus.Failed) c.danger else c.inkMuted) }
+                        }
+                    }
                 }
             }
         } }
@@ -595,8 +602,9 @@ private fun ActivityDetail(item: TimelineItem, value: PresentedActivity, scope: 
         val commandError = if (command != null) item.raw.obj("error").agentString("message") else ""
         if (showCommand || (command?.cwd?.isNotBlank() == true) || hasOutput || hasBlocks || commandError.isNotBlank() || value.computer?.code?.isNotBlank() == true) {
             var wrap by androidx.compose.runtime.saveable.rememberSaveable(scope, item.key) { mutableStateOf(true) }
+            val copyText = remember(item) { CodeComments.copy(nativeActivityDetailText(item)) }
             ToolResultFrame(if (command != null) "Shell" else if (value.computer != null) "电脑操控" else value.title.ifBlank { "工具输出" },
-                nativeActivityDetailText(item), wrap, { wrap = !wrap }) {
+                copyText, wrap, { wrap = !wrap }) {
                     if (showCommand) SelectionContainer {
                         PText(buildAnnotatedString {
                             withStyle(SpanStyle(color = c.inkMuted)) { append("$ ") }
@@ -626,10 +634,12 @@ private fun ActivityDetail(item: TimelineItem, value: PresentedActivity, scope: 
                             style = Pocket.type.caption, color = c.inkMuted)
                         if (showCommand || command?.cwd?.isNotBlank() == true) PDivider(color = c.line.copy(alpha = .5f))
                         Box(Modifier.fillMaxWidth()) {
-                            SelectionContainer {
-                                PText(value.output.text, Modifier.fillMaxWidth().then(if (wrap) Modifier else Modifier.horizontalScroll(rememberScrollState())), softWrap = wrap,
-                                    style = Pocket.type.bodySmall, color = c.inkMuted,
-                                    fontFamily = if (value.kind == ActivityKind.Command) FontFamily.Monospace else FontFamily.Default)
+                            CodeCommentPlainText(value.output.text) { prose ->
+                                SelectionContainer {
+                                    PText(prose, Modifier.fillMaxWidth().then(if (wrap) Modifier else Modifier.horizontalScroll(rememberScrollState())), softWrap = wrap,
+                                        style = Pocket.type.bodySmall, color = c.inkMuted,
+                                        fontFamily = if (value.kind == ActivityKind.Command) FontFamily.Monospace else FontFamily.Default)
+                                }
                             }
                         }
                     }

@@ -1,0 +1,23 @@
+Source Han Sans CN 1.000 (Regular and Bold)
+
+Copyright 2014 Adobe Systems Incorporated. All Rights Reserved.
+Source is a trademark of Adobe Systems Incorporated in the United States
+and/or other countries.
+
+Source release:
+https://github.com/adobe-fonts/source-han-sans/tree/1.000
+Original license:
+https://raw.githubusercontent.com/adobe-fonts/source-han-sans/1.000/LICENSE.txt
+
+This release is licensed under Apache License 2.0, included in
+LICENSE-SourceHanSans.txt. Later Source Han Sans releases use a different
+license; that later license is not used for these files.
+
+Modifications by Codex Pocket, 2026-12-09:
+SourceHanSansCN-Regular.otf and SourceHanSansCN-Bold.otf were subset to
+characters used on this site and converted to WOFF2 by site/tools/build-fonts.py.
+The outputs are shs-400.woff2 and shs-700.woff2. Font outlines are unchanged.
+The build preserves copyright, version and license name records.
+
+Geist and Geist Mono are separate fonts licensed under the SIL Open Font
+License; their licenses are OFL-Geist.txt and OFL-GeistMono.txt.
