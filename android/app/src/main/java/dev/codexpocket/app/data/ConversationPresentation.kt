@@ -95,8 +95,20 @@ object ConversationPresentation {
         return rows.firstOrNull { row -> row.items.any { it.key == nativeKey } }?.key ?: oldKey
     }
 
+    /**
+     * A reply that says nothing. Some services open every step with an assistant message of a single space
+     * (`msg_subfirst_...`); Codex keeps it, and drawn it is a row of nothing but its copy button that also cuts the
+     * commands on either side of it into separate groups. One that asks or shows something is a reply however short.
+     */
+    fun silent(item: TimelineItem): Boolean = item.type == "agentMessage" && item.text.isBlank() &&
+        item.raw.array("questions").isEmpty() && item.raw.array("content").none { part ->
+            (part as? JsonObject)?.string("type")?.let { it.isNotEmpty() && !it.contains("text", ignoreCase = true) } == true
+        }
+
     fun rows(timeline: NativeTimeline, blockedTurns: Set<String> = emptySet(), foldTasks: Boolean = true, includeReasoning: Boolean = false,
         resolvedRequestIds: Set<String> = emptySet(), agentLiveStatuses: Map<String, AgentLiveStatus> = emptyMap()): List<TranscriptRow> {
+        if (timeline.items.values.any(::silent)) return rows(timeline.copy(items = timeline.items.filterValues { !silent(it) }), blockedTurns,
+            foldTasks, includeReasoning, resolvedRequestIds, agentLiveStatuses)
         if (timeline.outgoingMessages.isNotEmpty()) return rows(timeline.withOutgoingPresentation(), blockedTurns,
             foldTasks, includeReasoning, resolvedRequestIds, agentLiveStatuses)
         if (foldTasks) return taskRows(timeline, blockedTurns, resolvedRequestIds, agentLiveStatuses)

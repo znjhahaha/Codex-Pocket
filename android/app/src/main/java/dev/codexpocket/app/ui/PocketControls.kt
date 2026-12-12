@@ -44,7 +44,8 @@ internal fun pocketMotionMillis(value: Int) = if (ValueAnimator.areAnimatorsEnab
 internal fun pocketPressSpring(): FiniteAnimationSpec<Float> {
     val preferences = rememberPocketGlassPreferences()
     return if (preferences.animatorsEnabled && !preferences.batterySaver && !preferences.highContrast)
-        spring(dampingRatio = .82f, stiffness = 900f) else snap()
+        // Pressed in and let go on one spring: quick enough to answer the finger, loose enough to be seen to settle.
+        spring(dampingRatio = .6f, stiffness = 700f) else snap()
 }
 
 internal val LocalPocketSheetAsScreen = staticCompositionLocalOf { false }

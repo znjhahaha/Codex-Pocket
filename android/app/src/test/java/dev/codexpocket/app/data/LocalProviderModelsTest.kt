@@ -52,7 +52,9 @@ class LocalProviderModelsTest {
 
     @Test fun standardAndCcsCatalogsRetainExactIdsAndDeduplicate() {
         assertEquals(models("gpt-6.1-sol", "vendor/model:latest"), LocalProviderModelDiscovery.parse("""{"data":[{"id":"gpt-6.1-sol"},{"id":"vendor/model:latest"},{"id":"gpt-6.1-sol"},{"id":7},{"id":" invalid "},{"id":""}]}"""))
-        assertEquals(models("ccs-aggit/gpt-6.1-sol", "ccs-other/model"), LocalProviderModelDiscovery.parse("""{"models":[{"slug":"ccs-aggit/gpt-6.1-sol","display_name":"Aggit"},{"slug":"ccs-other/model"}]}"""))
+        // A name the catalogue gives a model is kept for showing; the id stays what is asked for.
+        assertEquals(LocalProviderModelResult.Models(listOf("ccs-aggit/gpt-6.1-sol", "ccs-other/model"),
+            mapOf("ccs-aggit/gpt-6.1-sol" to LocalProviderModel("ccs-aggit/gpt-6.1-sol", displayName = "Aggit"))), LocalProviderModelDiscovery.parse("""{"models":[{"slug":"ccs-aggit/gpt-6.1-sol","display_name":"Aggit"},{"slug":"ccs-other/model"}]}"""))
     }
 
     @Test fun emptyCatalogsAreDifferentFromInvalidResponses() {

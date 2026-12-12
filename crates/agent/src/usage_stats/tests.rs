@@ -537,3 +537,34 @@ fn caller_dst_buckets_allow_25_hours_with_fixed_upper_bounds() {
     query.bucket_edges.push(query.end_at);
     assert_eq!(f.query(&query).availability, Availability::Rejected);
 }
+
+#[test]
+fn a_request_named_by_a_long_response_id_is_read_and_paged_like_any_other() {
+    // CC Switch names a proxied request "session:<app>:<session>:<response id>", and some
+    // providers' response ids are over two hundred bytes by themselves.
+    let f = Fixture::new();
+    let long = |n: u8| {
+        format!(
+            "session:codex:5645e8a2-4a03-467a-bb03-2766fd38e932:resp_{}{n}",
+            "x".repeat(215)
+        )
+    };
+    assert!(long(1).len() > 256);
+    f.row(&long(1), 1, "codex", Some("proxy"), 2, Some("0"));
+    f.row(&long(2), 2, "codex", Some("proxy"), 2, Some("0"));
+    f.row("short", 3, "codex", Some("proxy"), 2, Some("0"));
+    let mut query = q();
+    query.request_page.limit = 2;
+    let first = ready(f.query(&query));
+    assert_eq!(first.totals.requests, 3);
+    assert_eq!(first.recent_requests.items[1].request_id, long(2));
+    let cursor = first.recent_requests.next_cursor.clone().unwrap();
+    assert_eq!(cursor.request_id, long(2));
+    query.request_page.cursor = Some(cursor);
+    let second = ready(f.query(&query));
+    assert_eq!(second.recent_requests.items.len(), 1);
+    assert_eq!(second.recent_requests.items[0].request_id, long(1));
+    // Still bounded: an id past the limit is not a request this reader can name.
+    f.row(&"y".repeat(1025), 4, "codex", Some("proxy"), 2, Some("0"));
+    assert_eq!(f.query(&q()).errors[0].code, "invalid_row");
+}

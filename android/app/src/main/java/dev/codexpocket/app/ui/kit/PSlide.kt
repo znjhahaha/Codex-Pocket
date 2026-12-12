@@ -139,8 +139,8 @@ internal class PSlideState internal constructor(initial: Int) {
     }
 
     private companion object {
-        val Leading = spring<Float>(dampingRatio = .85f, stiffness = 640f)
-        val Trailing = spring<Float>(dampingRatio = .85f, stiffness = 300f)
+        val Leading = spring<Float>(dampingRatio = .7f, stiffness = 640f)
+        val Trailing = spring<Float>(dampingRatio = .7f, stiffness = 300f)
         /** Under a finger both edges keep up closely; the trailing one gives just enough to read as soft. */
         val HeldLeading = spring<Float>(dampingRatio = 1f, stiffness = 3200f)
         val HeldTrailing = spring<Float>(dampingRatio = 1f, stiffness = 1100f)

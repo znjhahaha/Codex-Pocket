@@ -547,6 +547,37 @@ class PocketRepositoryTest {
         } finally { follow.cancelAndJoin() }
     }
 
+    @Test fun aConversationCodexWillNotReadIsShownFromWhatTheComputerSaved() = runBlocking<Unit> {
+        // Codex not running, refusing or timing out is no reason for an empty page: the helper reads the rollout itself.
+        for (code in listOf("remote_error", "timeout", "rejected", "payload_too_large")) {
+            update { it.copy(capabilities = it.capabilities + "threads/history/read") }
+            server.intercept = { method, params, _ -> when {
+                method == "codex/request" && params.string("method") == "thread/read" -> throw WireException(code, "fixture")
+                method == "threads/history/read" -> buildJsonObject {
+                    put("thread", buildJsonObject { put("id", "t") })
+                    put("data", buildJsonArray { add(buildJsonObject {
+                        put("id", "saved-turn"); put("status", "completed")
+                        put("items", buildJsonArray { add(buildJsonObject { put("id", "answer"); put("type", "agentMessage"); put("text", "Saved after $code") }) })
+                    }) }); put("nextCursor", JsonNull)
+                }
+                else -> null
+            } }
+            repo.reloadConversation().join()
+            await { it.timeline.items.values.any { item -> item.text == "Saved after $code" } }
+            assertEquals(code, ConversationLoadState.Ready, repo.state.value.conversationLoadState)
+            assertNull(code, repo.state.value.conversationLoadError)
+            assertEquals("persisted", repo.state.value.conversationReadSource)
+        }
+        // A conversation that changed under the read is read again, not replaced by what was saved a moment ago.
+        server.intercept = { method, params, _ -> when {
+            method == "codex/request" && params.string("method") == "thread/read" -> throw WireException("stale", "fixture")
+            method == "threads/history/read" -> throw AssertionError("a moved conversation is not read from disk")
+            else -> null
+        } }
+        repo.reloadConversation().join()
+        assertEquals(ConversationLoadState.Failed, repo.state.value.conversationLoadState)
+    }
+
     @Test fun persistedRefreshKeepsOlderPagesAndDraftWhileReplacingTheLiveTurn() = runBlocking<Unit> {
         val chat = ChatEntity(ThreadKey("computer", "store", "external"), "history:store", "desktop", "Project conversation", "", "D:/project", 1, "", false)
         val revision = AtomicInteger(0)

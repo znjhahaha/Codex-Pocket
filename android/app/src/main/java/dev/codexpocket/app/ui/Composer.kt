@@ -297,9 +297,19 @@ internal fun PocketComposer(text: String, model: String, detail: String, running
         val showSuggestions = activeTrigger != null && suggestions != null && suggestionLimit >= 96.dp
         val editorLimit = (maxHeight - 172.dp - if (showSuggestions) suggestionLimit else 0.dp).coerceIn(48.dp, 176.dp)
         val showSteerLabel = maxWidth >= 320.dp
-        val composerWidth by animateDpAsState(composerWidthDp(maxWidth.value, compact).dp,
-            if (motion && !stableLayout) tween(220) else snap(), label = "composer-width")
-        Column(Modifier.width(composerWidth)) {
+        // Folded to its small form while history is read, and opened out again: one spring carries the width, and
+        // where it passes either end the bar stretches or tucks in a little instead of being cut off at its limit.
+        val fold = animateFloatAsState(if (compact) 1f else 0f,
+            if (motion && !stableLayout) PocketMotion.fold() else snap(), label = "composer-fold")
+        val openWidth = composerWidthDp(maxWidth.value, false)
+        val foldedWidth = composerWidthDp(maxWidth.value, true)
+        val composerWidth = (openWidth + (foldedWidth - openWidth) * fold.value.coerceIn(0f, 1f)).dp
+        Column(Modifier.width(composerWidth).graphicsLayer {
+            val past = fold.value
+            val stretch = if (past < 0f) -past * .45f else if (past > 1f) -(past - 1f) * .45f else 0f
+            scaleX = 1f + stretch; scaleY = 1f - stretch * .35f
+            transformOrigin = androidx.compose.ui.graphics.TransformOrigin(.5f, 1f)
+        }) {
             if (showSuggestions) ComposerSuggestions(activeTrigger!!, suggestions!!, suggestionLimit,
                 onSelect = selectSuggestion, onDismiss = { dismissedTrigger = activeTrigger },
                 modifier = Modifier.padding(bottom = 6.dp))
@@ -308,11 +318,11 @@ internal fun PocketComposer(text: String, model: String, detail: String, running
             val showModel = !compact
             AnimatedVisibility(showModel, modifier = Modifier.align(Alignment.End),
                 enter = fadeIn(tween(pocketMotionMillis(110))) + androidx.compose.animation.slideInVertically(
-                    if (motion) tween(220) else snap()) { it / 2 } +
-                    expandVertically(if (motion) tween(220) else snap(), expandFrom = Alignment.Bottom),
+                    if (motion) PocketMotion.fold() else snap()) { it / 2 } +
+                    expandVertically(if (motion) PocketMotion.resize() else snap(), expandFrom = Alignment.Bottom),
                 exit = fadeOut(tween(pocketMotionMillis(90))) + androidx.compose.animation.slideOutVertically(
-                    if (motion) tween(220) else snap()) { it / 2 } +
-                    shrinkVertically(if (motion) tween(220) else snap(), shrinkTowards = Alignment.Bottom)) {
+                    if (motion) PocketMotion.page() else snap()) { it / 2 } +
+                    shrinkVertically(if (motion) PocketMotion.page() else snap(), shrinkTowards = Alignment.Bottom)) {
                 Box(Modifier.padding(end = 4.dp, bottom = 6.dp).onGloballyPositioned { reportAnchor(it.boundsInRoot()) }) {
                     ComposerModelChip(model, detail, menuExpanded, modelChevron, modelDescription, onClick = onModels)
                 }
@@ -322,7 +332,7 @@ internal fun PocketComposer(text: String, model: String, detail: String, running
                 .onGloballyPositioned { if (!showModel) reportAnchor(it.boundsInRoot()) }, shape = RoundedCornerShape(28.dp), dense = true) {
                 // Fixed composition slots retain the editor's focus, cursor and IME composition as the layout changes.
                 Layout(modifier = Modifier.fillMaxWidth().then(if(stableLayout) Modifier else Modifier.animateContentSize(
-                    if (motion) tween(220) else snap())), content = {
+                    if (motion) PocketMotion.fold() else snap())), content = {
                     Box(Modifier.size(48.dp).onGloballyPositioned { addAnchor = it.boundsInRoot() }, contentAlignment = Alignment.Center) {
                         PIconButton(PocketIcons.Add, stringResource(R.string.v02_references), { addMenu = true },
                             glyph = { PToggleGlyph(MotionGlyphs.PlusClose, addMenu) })
@@ -412,8 +422,8 @@ internal fun PocketComposer(text: String, model: String, detail: String, running
                 }
             }
             AnimatedVisibility(!compact, modifier = Modifier.align(Alignment.CenterHorizontally),
-                enter = fadeIn(tween(pocketMotionMillis(110))) + expandVertically(if (motion) tween(220) else snap()),
-                exit = fadeOut(tween(pocketMotionMillis(90))) + shrinkVertically(if (motion) tween(220) else snap())) {
+                enter = fadeIn(tween(pocketMotionMillis(110))) + expandVertically(if (motion) PocketMotion.resize() else snap()),
+                exit = fadeOut(tween(pocketMotionMillis(90))) + shrinkVertically(if (motion) PocketMotion.page() else snap())) {
                 Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     PIcon(PocketIcons.Lock, null, Modifier.size(12.dp), tint = Pocket.colors.inkMuted)
                     PText(permissionLabel, style = Pocket.type.caption, color = Pocket.colors.inkMuted)

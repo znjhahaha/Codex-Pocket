@@ -1533,8 +1533,23 @@ class PocketRepository(
 
     fun reloadConversation(): Job = _state.value.selected?.let { select(it, forceRefresh = true) } ?: scope.launch {}
 
+    /**
+     * The conversation whose page is open. The computer is told (`push/presence`), and it keeps a conversation loaded
+     * for this phone only while that is so: one merely chosen last, with the list in front, is given back so that
+     * Codex on the computer can open it.
+     */
+    @Volatile private var visibleConversation: ThreadKey? = null
+    private fun conversationShown(key: ThreadKey, shown: Boolean) {
+        if (shown) visibleConversation = key else if (visibleConversation == key) visibleConversation = null else return
+        if (_state.value.online) scope.launch { runCatching { sendPresence() } }
+    }
+
     /** Owned by the visible conversation, cancelled when its screen leaves composition. */
-    fun observeConversation(key: ThreadKey): Job = scope.launch {
+    fun observeConversation(key: ThreadKey): Job = observingConversation(key).also { job ->
+        conversationShown(key, true)
+        job.invokeOnCompletion { conversationShown(key, false) }
+    }
+    private fun observingConversation(key: ThreadKey): Job = scope.launch {
         var nextPermissionCheck = 0L
         var nextControlCheck=0L
         var checkedLink=-1L
@@ -2221,7 +2236,12 @@ class PocketRepository(
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (failure: Exception) {
             val code = (failure as? WireException)?.code ?: "unknown"
-            if ("threads/history/read" in _state.value.capabilities && code in setOf("native_history_unavailable", "runtime_offline", "runtime_unavailable", "unsupported", "-32601")) {
+            // Whatever kept Codex from answering (it is not running, it refused, it took too long, its reply was more
+            // than fits), the conversation is still on the computer's disk and the helper can read it there: the
+            // reader gets what was saved, and control is taken up when a runtime can be reached. Only a lost link, a
+            // revoked phone, or a conversation that moved while it was being read is left to be read again.
+            if ("threads/history/read" in _state.value.capabilities && code !in setOf("offline", "disconnected", "revoked", "history_overflow", "stale")) {
+                connectionDiagnostics.record(linkGeneration, "history", "persisted:$code")
                 return hydratePersisted(chat, generation)
             }
             connectionDiagnostics.record(linkGeneration, "history", code)
@@ -6114,7 +6134,10 @@ class PocketRepository(
     }
     private suspend fun sendPresence() {
         if ("push/presence" !in _state.value.capabilities) return
-        request("push/presence", buildJsonObject { put("foreground", foreground); if (foreground) _state.value.selected?.key?.nativeId?.let { put("threadId", it) } })
+        request("push/presence", buildJsonObject {
+            put("foreground", foreground)
+            if (foreground) _state.value.selected?.key?.takeIf { it == visibleConversation }?.nativeId?.let { put("threadId", it) }
+        })
     }
     fun openNotification(eventId: String) {
         if (runCatching { UUID.fromString(eventId) }.isFailure) return

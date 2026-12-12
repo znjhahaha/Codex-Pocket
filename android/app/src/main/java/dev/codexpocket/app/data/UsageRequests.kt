@@ -7,8 +7,9 @@ data class UsageSessionGroup(val sessionId: String, val title: String?, val tota
 }
 fun usageShortId(id: String): String = if (id.length <= 12) id else id.take(8) + "…" + id.takeLast(4)
 
+/** A request's id is CC Switch's own name for it and carries the provider's response id: 256 bytes was too few for some. */
 data class UsageRequestCursor(val createdAt: Long, val requestId: String) {
-    init { require(createdAt >= 0 && requestId.toByteArray().size in 1..256 && '\u0000' !in requestId) }
+    init { require(createdAt >= 0 && requestId.toByteArray().size in 1..1024 && '\u0000' !in requestId) }
     fun toJson() = buildJsonObject { put("created_at", createdAt); put("request_id", requestId) }
 }
 data class UsageRequestPage(val limit: Int = 50, val cursor: UsageRequestCursor? = null) {

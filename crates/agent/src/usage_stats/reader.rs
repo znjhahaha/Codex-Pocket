@@ -394,8 +394,11 @@ fn schema(conn: &Connection, version: &mut Option<i64>) -> Result<Schema, Failur
     })
 }
 fn identity(row: &Row<'_>, at: usize) -> Result<String, Failure> {
+    bounded_identity(row, at, 256)
+}
+fn bounded_identity(row: &Row<'_>, at: usize, max: usize) -> Result<String, Failure> {
     match row.get_ref(at)? {
-        ValueRef::Text(v) if !v.is_empty() && v.len() <= 256 => std::str::from_utf8(v)
+        ValueRef::Text(v) if !v.is_empty() && v.len() <= max => std::str::from_utf8(v)
             .map(str::to_owned)
             .map_err(|_| Failure::InvalidRow),
         _ => Err(Failure::InvalidRow),
@@ -521,7 +524,7 @@ fn request_details(
             _ => None,
         };
         items.push(RequestDetail {
-            request_id: identity(row, 19)?,
+            request_id: bounded_identity(row, 19, super::MAX_REQUEST_ID_BYTES)?,
             created_at: r.at,
             provider_name: names.get(&r.provider_id).cloned().flatten(),
             provider_id: r.provider_id,

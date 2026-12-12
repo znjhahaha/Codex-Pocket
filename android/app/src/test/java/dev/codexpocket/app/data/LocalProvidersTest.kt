@@ -152,4 +152,113 @@ class LocalProvidersTest {
         assertFalse(custom.contains("stale"))
         assertTrue(custom.contains("[tui]\ntheme = \"dark\""))
     }
+
+    @Test fun aModelsPicturesAreThePersonsToSayWhereTheServiceSaysNothingAndStayAsSaid() {
+        // Issue #2: a relay whose list names only ids left the model unable to take pictures for good.
+        val silent = LocalProviderModel("relay/vision").refreshed(LocalProviderModel("relay/vision"))
+        assertNull(silent.images)
+        val chosen = silent.withImages(true)
+        assertTrue(chosen.native("relay/vision").images)
+        // What the service declares later fills what nobody set, and never undoes what the person set.
+        assertTrue(chosen.refreshed(LocalProviderModel("relay/vision", images = false)).images!!)
+        assertFalse(LocalProviderModel("m").refreshed(LocalProviderModel("m", images = false)).images!!)
+        val blob = Memory()
+        val id = LocalProviderStore(blob).save(LocalProviderDraft(null, "中转站", "https://relay.example/v1", "sk-relay-0123456789abcdef", "relay/vision",
+            listOf(chosen.copy(displayName = "看图模型", contextWindow = 400_000))))!!
+        val read = LocalProviderStore(blob).find(id)!!.enabledModels.single()
+        assertEquals(chosen.copy(displayName = "看图模型", contextWindow = 400_000), read)
+        assertEquals("看图模型", read.native("relay/vision").name)
+    }
+
+    @Test fun aModelSaysItsNameSizeAndPicturesTheWayServicesAndCcSwitchWriteThem() {
+        fun declared(json: String) = LocalProviderModel.declared("m", kotlinx.serialization.json.Json.parseToJsonElement(json) as kotlinx.serialization.json.JsonObject)
+        assertEquals(LocalProviderModel("m", listOf("low", "high"), "high", true, displayName = "Model M", contextWindow = 400_000),
+            declared("""{"model":"m","displayName":"Model M","contextWindow":400000,"inputModalities":["text","image"],"reasoningLevels":["low","high"],"defaultReasoningLevel":"high"}"""))
+        assertEquals(LocalProviderModel("m", images = false, displayName = "M", contextWindow = 128_000),
+            declared("""{"id":"m","name":"M","context_length":128000,"architecture":{"input_modalities":["text"]}}"""))
+        assertEquals(LocalProviderModel("m"), declared("""{"id":"m","name":"m","context_window":12}"""))
+        assertEquals(400_000L, LocalProviderModel.contextWindow("400k"))
+        assertEquals(1_050_000L, LocalProviderModel.contextWindow(" 1.05M "))
+        assertEquals(200_000L, LocalProviderModel.contextWindow("200,000"))
+        assertNull(LocalProviderModel.contextWindow("lots"))
+        assertNull(LocalProviderModel.contextWindow("12"))
+        assertEquals("400K", LocalProviderModel.contextLabel(400_000))
+        assertEquals("1.05M", LocalProviderModel.contextLabel(1_050_000))
+    }
+
+    @Test fun notesWebsiteAndHeadersAreKeptWithTheServiceAndOnlySaneOnesAreTaken() {
+        val blob = Memory()
+        val store = LocalProviderStore(blob)
+        val headers = listOf(LocalProviderHeader("X-Actor", "local image"))
+        val id = store.save(LocalProviderDraft(null, "中转站", "https://relay.example/v1", "sk-relay-0123456789abcdef", "gpt-5.5",
+            website = "https://relay.example", notes = "每月 1 号续费", headers = headers))!!
+        val read = LocalProviderStore(blob).access.value.providers.single()
+        assertEquals(listOf("https://relay.example", "每月 1 号续费", headers), listOf(read.website, read.notes, read.headers))
+        assertEquals("relay.example", read.host)
+        // Editing without saying them again keeps them.
+        store.save(LocalProviderDraft(id, "改名", "https://relay.example/v1", "", "gpt-5.5"))
+        assertEquals(headers, store.find(id)!!.headers)
+        assertFalse("a header's value is not for logs", headers.single().toString().contains("local image"))
+        for (refused in listOf("Authorization" to "Bearer x", "Content-Type" to "text/plain", "bad name" to "x", "X-A" to "", "X-A" to "quo\"te", "X-A" to "换行"))
+            assertNull(refused.first, LocalProviderRules.header(refused.first, refused.second))
+        assertNull(store.save(LocalProviderDraft(id, "改名", "https://relay.example/v1", "", "gpt-5.5", website = "relay.example")))
+        assertNull(store.save(LocalProviderDraft(id, "改名", "https://relay.example/v1", "", "gpt-5.5",
+            headers = listOf(LocalProviderHeader("X-A", "1"), LocalProviderHeader("x-a", "2")))))
+        assertEquals("", LocalProviderRules.website("  "))
+    }
+
+    @Test fun headersAndTheChosenModelsSizeReachCodexAndAreTakenBackWithTheService() {
+        val service = LocalProvider("p", "relay", "https://relay.example/v1", "sk-secret-0123456789", "big",
+            listOf(LocalProviderModel("big", contextWindow = 400_000), LocalProviderModel("small", contextWindow = 32_000)),
+            headers = listOf(LocalProviderHeader("X-Actor", "local image")))
+        val config = LocalCodexConfig.apply("", service)
+        assertTrue(config, config.contains("model_context_window = 400000 # pocket-provider\n"))
+        assertTrue(config, config.contains("env_key = \"POCKET_PROVIDER_API_KEY\"\nhttp_headers = { \"X-Actor\" = \"local image\" }\n"))
+        val again = LocalCodexConfig.apply(config, service)
+        assertEquals(again, LocalCodexConfig.apply(again, service))
+        assertEquals(1, Regex("http_headers").findAll(again).count())
+        val back = LocalCodexConfig.apply(config, null)
+        assertFalse(back, back.contains("model_context_window") || back.contains("http_headers"))
+        // A size the person wrote into the file themselves is theirs.
+        val own = LocalCodexConfig.apply("model_context_window = 9000\n", service)
+        assertEquals(1, Regex("model_context_window").findAll(own).count())
+        assertTrue(own.contains("model_context_window = 9000"))
+    }
+
+    @Test fun aServiceCanBeCopiedAndMovedWithoutChangingWhichOneIsInUse() {
+        val store = LocalProviderStore(Memory())
+        val first = store.save(draft(name = "甲"))!!
+        val second = store.save(draft(name = "乙"))!!
+        val copy = store.duplicate(first)!!
+        assertEquals(listOf("甲", "甲 副本", "乙"), store.access.value.providers.map { it.name })
+        assertEquals(second, store.access.value.activeId)
+        assertEquals(store.find(first)!!.apiKey, store.find(copy)!!.apiKey)
+        assertEquals("甲 副本 2", store.find(store.duplicate(first)!!)!!.name)
+        assertTrue(store.move(second, -3 + 1))
+        assertEquals("乙", store.access.value.providers[1].name)
+        assertFalse(store.move(first, -1))
+        assertFalse(store.move("nobody", 1))
+        assertNull(store.duplicate("nobody"))
+    }
+
+    @Test fun aServiceIsReadOutOfACcSwitchLinkItsJsonOrTheLinesOfAConfig() {
+        val link = LocalProviderImport.parse("ccswitch://v1/import?resource=provider&app=codex&name=My%20Relay&homepage=https%3A%2F%2Frelay.example&endpoint=https%3A%2F%2Frelay.example%2Fv1&apiKey=sk-relay-0123456789&model=gpt-5.5&notes=hello")!!
+        assertEquals(listOf("My Relay", "https://relay.example/v1", "sk-relay-0123456789", "gpt-5.5", "https://relay.example", "hello"),
+            listOf(link.name, link.baseUrl, link.apiKey, link.model, link.website, link.notes))
+        assertNull("another tool's link is not a Codex service", LocalProviderImport.parse("ccswitch://v1/import?resource=provider&app=claude&name=x&endpoint=https%3A%2F%2Fa.example&apiKey=sk-relay-0123456789"))
+        val json = LocalProviderImport.parse("""{"name":"ChatflowsAI","website_url":"https://ai.example","settings_config":{"auth":{"OPENAI_API_KEY":"sk-relay-0123456789"},
+            "config":"model = \"gpt-6\"\nmodel_provider = \"custom\"\n\n[model_providers.custom]\nname = \"Inner\"\nbase_url = \"https://ai.example/v1\"\nwire_api = \"responses\"\n",
+            "modelCatalog":{"models":[{"model":"gpt-6","displayName":"GPT 6","contextWindow":450000,"inputModalities":["text","image"],"reasoningLevels":["low","high"]}]}}}""")!!
+        assertEquals(listOf("ChatflowsAI", "https://ai.example/v1", "sk-relay-0123456789", "gpt-6", "https://ai.example"),
+            listOf(json.name, json.baseUrl, json.apiKey, json.model, json.website))
+        assertEquals(listOf(LocalProviderModel("gpt-6", listOf("low", "high"), null, true, displayName = "GPT 6", contextWindow = 450_000)), json.models)
+        val toml = LocalProviderImport.parse("model = \"gpt-5.5\"\n[model_providers.relay]\nname = \"Relay\"\nbase_url = \"https://relay.example/v1\" # mine\nOPENAI_API_KEY=sk-relay-0123456789\n")!!
+        assertEquals(listOf("Relay", "https://relay.example/v1", "sk-relay-0123456789", "gpt-5.5"), listOf(toml.name, toml.baseUrl, toml.apiKey, toml.model))
+        // No address is no service; a key that cannot be one is left for the person to type.
+        assertNull(LocalProviderImport.parse("just some words"))
+        assertNull(LocalProviderImport.parse("""{"name":"x","apiKey":"sk-relay-0123456789"}"""))
+        assertEquals("", LocalProviderImport.parse("""{"base_url":"https://relay.example/v1","apiKey":"short"}""")!!.apiKey)
+        assertEquals("relay.example", LocalProviderImport.parse("""{"base_url":"https://relay.example/v1"}""")!!.name)
+        assertFalse(json.toString().contains("sk-relay"))
+    }
 }

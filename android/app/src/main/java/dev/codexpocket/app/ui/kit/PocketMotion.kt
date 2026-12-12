@@ -15,6 +15,13 @@ import dev.codexpocket.app.ui.rememberPocketGlassPreferences
 /**
  * One motion vocabulary. Springs wherever a gesture can interrupt; short ease-out for things that
  * enter, faster for things that leave. Typing, scrolling and keyboard actions are never animated.
+ *
+ * The springs are Apple's, in Apple's terms (WWDC23 "Animate with springs"): a duration and a bounce, where
+ * bounce is one minus the damping ratio. SwiftUI's `.smooth` is bounce 0, `.snappy` .15, `.bouncy` .3, all at
+ * half a second. Until 2026-12-12 nearly everything here sat between .12 and .18 of bounce, which reads as smooth
+ * but stiff: nothing was ever seen to arrive. What a finger lets go of, what grows out of something and what
+ * changes size now carry .28 to .45, so they pass their place a little and come back; pages and anything that
+ * would show its edge by overshooting stay at 0.
  */
 internal object PocketMotion {
     /** Starts fast and settles: the response is visible in the first frames. */
@@ -28,23 +35,25 @@ internal object PocketMotion {
 
     fun <T> press(): FiniteAnimationSpec<T> = spring(dampingRatio = .82f, stiffness = 900f)
     /** Letting go is slower and looser than pressing in, so the control is seen to come back. */
-    fun <T> release(): FiniteAnimationSpec<T> = PocketSprings.of(response = .34f, damping = .68f)
+    fun <T> release(): FiniteAnimationSpec<T> = PocketSprings.of(response = .38f, damping = .55f)
     /** A page arriving or leaving: no overshoot, and it carries on from wherever a gesture left it. */
     fun <T> page(): SpringSpec<T> = PocketSprings.of(response = .44f, damping = 1f)
     /** A sheet or menu growing out of its source: a trace of overshoot in position and size. */
-    fun <T> morph(): SpringSpec<T> = PocketSprings.of(response = .36f, damping = .84f)
+    fun <T> morph(): SpringSpec<T> = PocketSprings.of(response = .42f, damping = .7f)
     /** A page opening out of a row or folding back into it: it reaches its place with a little speed left and stops there. */
     fun <T> unfold(): SpringSpec<T> = PocketSprings.of(response = .46f, damping = .86f)
     /** Something trailing a finger: quick enough to feel attached, damped enough not to wobble. */
     fun <T> follow(): SpringSpec<T> = PocketSprings.of(response = .24f, damping = .86f)
     /** Returning after being pulled past a limit. */
-    fun <T> rebound(): SpringSpec<T> = PocketSprings.of(response = .42f, damping = .78f)
+    fun <T> rebound(): SpringSpec<T> = PocketSprings.of(response = .46f, damping = .66f)
     /** Containers changing size: cards expanding, sheets settling. */
-    fun <T> resize(): FiniteAnimationSpec<T> = spring(dampingRatio = .88f, stiffness = 380f)
+    fun <T> resize(): FiniteAnimationSpec<T> = spring(dampingRatio = .72f, stiffness = 320f)
     /** A control changing state in place: capsules, titles, sliding selections. */
-    fun <T> state(): FiniteAnimationSpec<T> = spring(dampingRatio = .85f, stiffness = 420f)
+    fun <T> state(): FiniteAnimationSpec<T> = spring(dampingRatio = .68f, stiffness = 400f)
     /** A small overshoot for glyphs confirming an action. */
-    fun <T> glyph(): FiniteAnimationSpec<T> = spring(dampingRatio = .62f, stiffness = 520f)
+    fun <T> glyph(): FiniteAnimationSpec<T> = spring(dampingRatio = .5f, stiffness = 480f)
+    /** A bar or capsule folding to its small form and opening out again: Apple's `.bouncy`, a touch quicker. */
+    fun <T> fold(): SpringSpec<T> = PocketSprings.of(response = .44f, damping = .66f)
     /** Constant-speed progress along a glyph's own trajectory. */
     fun glyphPulse(millis: Int): FiniteAnimationSpec<Float> = tween(millis, easing = LinearEasing)
     fun <T> enter(): FiniteAnimationSpec<T> = tween(EnterMillis, easing = EaseOut)
@@ -66,9 +75,9 @@ internal object PocketSprings {
     /** Settles without a bounce. Sheets, pages, size changes. */
     fun <T> smooth(response: Float = .35f): SpringSpec<T> = of(response, 1f)
     /** A barely visible overshoot. Selections, toggles, menus. */
-    fun <T> snappy(response: Float = .3f): SpringSpec<T> = of(response, .85f)
+    fun <T> snappy(response: Float = .3f): SpringSpec<T> = of(response, .78f)
     /** A clear bounce. Confirmations and glyphs, never containers of text. */
-    fun <T> bouncy(response: Float = .4f): SpringSpec<T> = of(response, .68f)
+    fun <T> bouncy(response: Float = .4f): SpringSpec<T> = of(response, .58f)
 }
 
 /**

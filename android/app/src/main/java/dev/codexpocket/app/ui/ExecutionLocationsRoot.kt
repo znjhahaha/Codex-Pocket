@@ -78,6 +78,8 @@ internal fun ExecutionLocationsRoot(locations: ExecutionLocations) {
                 access = access, applying = applying, environment = environment, onUseProvider = locations.thisPhone::useProvider,
                 onSaveProvider = locations.thisPhone::saveProvider, onRemoveProvider = locations.thisPhone::removeProvider,
                 onFetchModels = locations.thisPhone::discoverProviderModels,
+                providerActions = remember(locations) { ThisPhoneProviderActions(locations.thisPhone::duplicateProvider, locations.thisPhone::moveProvider,
+                    locations.thisPhone::checkProviderModel) },
                 onSignOut = locations.thisPhone::signOut,
                 projects = projects, onImport = locations.thisPhone::importProject, onExport = locations.thisPhone::exportProject)
         }

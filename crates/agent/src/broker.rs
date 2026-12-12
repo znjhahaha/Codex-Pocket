@@ -46,6 +46,7 @@ mod history_takeover;
 mod stash_ai;
 mod preview_evaluate;
 mod desktop_control;
+mod idle_yield;
 #[cfg(test)]
 mod resilience_tests;
 mod history_settings;
@@ -620,6 +621,8 @@ pub struct Broker {
     #[cfg(test)]
     discovery_fault: std::sync::atomic::AtomicBool,
     desktop_attach: Mutex<()>,
+    /// Conversations held on the CLI that no phone has in front, and since when.
+    unseen: std::sync::Mutex<idle_yield::Unseen>,
     inventory_refresh: Mutex<()>,
     media: Arc<crate::media::MediaStore>,
     media_histories: Arc<std::sync::Mutex<MediaHistoryCache>>,
@@ -2037,6 +2040,7 @@ impl Broker {
                 #[cfg(test)]
                 discovery_fault: Default::default(),
                 desktop_attach: Mutex::new(()),
+                unseen: Default::default(),
                 inventory_refresh: Mutex::new(()),
                 media: Arc::new(crate::media::MediaStore::new(&state_dir)?),
                 media_histories: Arc::new(std::sync::Mutex::new(MediaHistoryCache::default())),
@@ -2886,6 +2890,8 @@ impl Broker {
             self.drive_access_operations().await;
             self.at(DRIVE, "recovery");
             self.drive_history_migrations().await;
+            self.at(DRIVE, "yield");
+            self.yield_unseen_threads().await;
             self.finished(DRIVE);
             tokio::select! {
                 _ = tokio::time::sleep(Duration::from_secs(2)) => {}
@@ -4739,6 +4745,9 @@ impl Broker {
         if mutation {
             self.assistant_before_manual_write(runtime, method, &params, p["commandId"].as_str().unwrap_or("manual")).await?;
             self.check_generation(runtime, &connection_id).await?;
+            if let Some(thread) = watched_thread.as_deref().filter(|_| !matches!(method, "thread/resume" | "thread/start" | "thread/fork")) {
+                self.subscribe_before_write(runtime, &connection_id, &rpc, thread).await?;
+            }
         }
         // Where a read's time goes is kept beside its total (`status.requestTimes`): Codex itself, then what
         // Pocket does to the answer before it leaves. Measure there before changing either.

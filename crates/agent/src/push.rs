@@ -77,6 +77,11 @@ impl PushDelivery {
         self.presence.lock().await.insert(device.to_owned(), Presence { thread, foreground, until: storage::now() + 45 });
         json!({"ok":true})
     }
+    /// The conversations some phone has in front of it right now.
+    pub async fn viewed(&self) -> std::collections::BTreeSet<String> {
+        let now = storage::now();
+        self.presence.lock().await.values().filter(|p| p.foreground && p.until > now).filter_map(|p| p.thread.clone()).collect()
+    }
     pub async fn resolve(&self, device: &str, event: &str) -> Result<Value> {
         if uuid::Uuid::parse_str(event).is_err() { bail!("Invalid notification") }
         let saved = self.saved.lock().await;

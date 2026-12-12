@@ -38,7 +38,7 @@ internal fun ThisPhoneSheet(added: Boolean, account: LocalAccount, progress: Str
     onSaveProvider: (LocalProviderDraft) -> Boolean = { false }, onRemoveProvider: (String) -> Unit = {}, onSignOut: () -> Unit = {},
     projects: LocalProjects = LocalProjects(), onImport: (Uri) -> Unit = {}, onExport: (String, Uri) -> Unit = { _, _ -> },
     onFetchModels: LocalProviderModelLoader = { LocalProviderModelResult.Failed(LocalProviderModelProblem.Network) },
-    environment: PhoneLinuxProgress? = null) {
+    environment: PhoneLinuxProgress? = null, providerActions: ThisPhoneProviderActions = ThisPhoneProviderActions()) {
     val context = LocalContext.current
     var exporting by remember { mutableStateOf<String?>(null) }
     val pickArchive = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) onImport(uri) }
@@ -67,7 +67,7 @@ internal fun ThisPhoneSheet(added: Boolean, account: LocalAccount, progress: Str
             }
             // With nothing to run yet there is no account to read and no service to choose: the download is the page.
             if (environment?.active == true || environment?.required == true) return@Column
-            ThisPhoneProviders(access, applying, onUseProvider, onSaveProvider, onRemoveProvider, onFetchModels) {
+            ThisPhoneProviders(access, applying, onUseProvider, onSaveProvider, onRemoveProvider, onFetchModels, providerActions) {
                 when (account) {
                     LocalAccount.Unknown, LocalAccount.Checking -> PocketProgressStatus("正在读取登录状态", Modifier.testTag("this-phone-checking"))
                     is LocalAccount.SignedIn -> {

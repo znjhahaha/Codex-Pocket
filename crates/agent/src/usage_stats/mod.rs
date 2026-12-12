@@ -21,6 +21,9 @@ pub const MAX_DAILY_BUCKETS: usize = 31;
 pub const MAX_BUCKETS: usize = 744;
 pub const MAX_ROWS: usize = 1_000_000;
 pub const MAX_GROUPS: usize = 10_000;
+/// CC Switch names a proxied request `session:<app>:<session>:<response id>`, and a provider's
+/// response id can be over two hundred bytes by itself: 256 turned one such row into a failed read.
+pub const MAX_REQUEST_ID_BYTES: usize = 1024;
 fn valid(q: &UsageQuery) -> bool {
     let page = |p: Page| (1..=200).contains(&p.limit) && p.offset <= 10000;
     let filter = |v: &Option<String>| {
@@ -61,7 +64,7 @@ fn valid(q: &UsageQuery) -> bool {
             c.created_at >= q.start_at
                 && c.created_at < q.end_at
                 && !c.request_id.is_empty()
-                && c.request_id.len() <= 256
+                && c.request_id.len() <= MAX_REQUEST_ID_BYTES
                 && !c.request_id.contains('\0')
         })
 }

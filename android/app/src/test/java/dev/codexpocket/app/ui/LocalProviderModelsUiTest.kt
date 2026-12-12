@@ -27,14 +27,15 @@ class LocalProviderModelsUiTest {
     private var saved: LocalProviderDraft? = null
     private val provider = LocalProviderSummary("saved", "我的服务", "https://relay.example/v1", "old-model", "sk-…test")
 
-    private fun content(access: LocalAccess = LocalAccess(), loader: LocalProviderModelLoader = { LocalProviderModelResult.Models(emptyList()) }) {
+    private fun content(access: LocalAccess = LocalAccess(), actions: ThisPhoneProviderActions = ThisPhoneProviderActions(),
+        loader: LocalProviderModelLoader = { LocalProviderModelResult.Models(emptyList()) }) {
         compose.mainClock.autoAdvance = false
         compose.activity.runOnUiThread { compose.activity.setContent { PocketTheme("light") {
             view = LocalView.current
             CompositionLocalProvider(LocalPocketGlass provides false,
                 LocalPocketGlassPreferences provides PocketGlassPreferences(false, false, false)) { PocketOverlayHost {
                 ThisPhoneSheet(true, LocalAccount.SignedOut, null, {}, {}, {}, {}, {}, access = access,
-                    onSaveProvider = { saved = it; true }, onFetchModels = loader)
+                    onSaveProvider = { saved = it; true }, onFetchModels = loader, providerActions = actions)
             } }
         } } }
         settle()
@@ -165,5 +166,85 @@ class LocalProviderModelsUiTest {
         scroll("this-phone-provider-model").performTextReplacement("manual/model"); settle()
         scroll("this-phone-provider-save").performClick()
         assertEquals("manual/model", saved?.model)
+    }
+
+    @Test fun aModelTheServiceSaysNothingAboutCanBeToldToTakePicturesAndIsSavedThatWay() {
+        // Issue #2: the relay's list has ids only, so pictures stayed off with no way to turn them on.
+        content(loader = { LocalProviderModelResult.Models(listOf("relay/vision")) })
+        add(); fill(); fetch()
+        select("relay/vision")
+        scroll("this-phone-enabled:relay/vision").assertTextContains("默认")
+        scroll("this-phone-model-images:relay/vision").performClick(); settle()
+        scroll("this-phone-enabled:relay/vision").assertTextContains("可发图片", substring = true)
+        scroll("this-phone-model-effort:relay/vision:high").performClick(); settle()
+        scroll("this-phone-model-effort:relay/vision:low").performClick(); settle()
+        scroll("this-phone-model-default-effort:relay/vision:high").performClick(); settle()
+        scroll("this-phone-model-name:relay/vision").performTextReplacement("看图模型"); settle()
+        scroll("this-phone-model-context:relay/vision").performTextReplacement("400k"); settle()
+        scroll("this-phone-model-editor:relay/vision")
+        screenshot("model-editor")
+        scroll("this-phone-provider-save").performClick()
+        assertEquals(listOf(LocalProviderModel("relay/vision", listOf("low", "high"), "high", true, imagesChosen = true, displayName = "看图模型", contextWindow = 400_000)),
+            saved?.enabledModels)
+        assertEquals("relay/vision", saved?.model)
+    }
+
+    @Test fun aModelCanBeAskedForAWordBeforeItIsReliedOn() {
+        var asked: Pair<LocalProviderModelRequest, String>? = null
+        var answer: LocalProviderCheck = LocalProviderCheck.Answered(321)
+        content(actions = ThisPhoneProviderActions(check = { request, model -> asked = request to model; answer }))
+        add(); fill()
+        scroll("this-phone-provider-model").performTextReplacement("manual/model"); settle()
+        scroll("this-phone-provider-add-model").performClick(); settle()
+        scroll("this-phone-model-check:manual/model").performClick(); settle()
+        scroll("this-phone-model-check-result:manual/model").assertTextContains("321 毫秒", substring = true)
+        assertEquals("manual/model", asked?.second)
+        assertEquals("https://relay.example/v1", asked?.first?.baseUrl)
+        answer = LocalProviderCheck.Failed("这个地址没有 Responses 接口（/responses），Codex 无法使用它。")
+        scroll("this-phone-model-check:manual/model").performClick(); settle()
+        scroll("this-phone-model-check-result:manual/model").assertTextContains("Responses", substring = true)
+        screenshot("model-check")
+    }
+
+    @Test fun aServiceCopiedFromCcSwitchIsReadOutOfTheClipboardForThePersonToCheck() {
+        content()
+        val clipboard = compose.activity.getSystemService(android.content.ClipboardManager::class.java)
+        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("x", "nothing to read here"))
+        scroll("this-phone-import-provider").performClick(); settle(); settle()
+        scroll("this-phone-import-problem").assertTextContains("CC Switch", substring = true)
+        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("x",
+            "ccswitch://v1/import?resource=provider&app=codex&name=My%20Relay&endpoint=https%3A%2F%2Frelay.example%2Fv1&apiKey=sk-relay-0123456789&model=gpt-5.5&notes=hello"))
+        scroll("this-phone-import-provider").performClick(); settle()
+        scroll("this-phone-imported").assertExists()
+        scroll("this-phone-provider-name").assertTextContains("My Relay")
+        scroll("this-phone-provider-url").assertTextContains("https://relay.example/v1")
+        scroll("this-phone-provider-save").performClick()
+        assertEquals(listOf("My Relay", "https://relay.example/v1", "sk-relay-0123456789", "gpt-5.5", "hello"),
+            listOf(saved?.name, saved?.baseUrl, saved?.apiKey, saved?.model, saved?.notes))
+    }
+
+    @Test fun aSavedServiceCanBeCopiedMovedAndGivenNotesAndAHeader() {
+        val other = provider.copy(id = "other", name = "另一个")
+        val calls = mutableListOf<String>()
+        content(LocalAccess(listOf(provider, other), provider.id), ThisPhoneProviderActions(
+            duplicate = { calls += "duplicate:$it"; null }, move = { id, by -> calls += "move:$id:$by" }))
+        scroll("this-phone-official")
+        screenshot("service-list")
+        scroll("this-phone-provider-edit:saved", unmerged = true).performClick(); settle()
+        scroll("this-phone-provider-name")
+        screenshot("service-form")
+        scroll("this-phone-provider-up").assertIsNotEnabled()
+        scroll("this-phone-provider-down").performClick(); settle()
+        scroll("this-phone-provider-duplicate").performClick(); settle()
+        assertEquals(listOf("move:saved:1", "duplicate:saved"), calls)
+        scroll("this-phone-provider-more").performClick(); settle()
+        scroll("this-phone-provider-notes").performTextReplacement("每月续费"); settle()
+        scroll("this-phone-provider-header-name").performTextReplacement("X-Actor"); settle()
+        scroll("this-phone-provider-header-value").performTextReplacement("local image"); settle()
+        scroll("this-phone-provider-header-add").performClick(); settle()
+        scroll("this-phone-provider-header:X-Actor").assertExists()
+        scroll("this-phone-provider-save").performClick()
+        assertEquals("每月续费", saved?.notes)
+        assertEquals(listOf(LocalProviderHeader("X-Actor", "local image")), saved?.headers)
     }
 }

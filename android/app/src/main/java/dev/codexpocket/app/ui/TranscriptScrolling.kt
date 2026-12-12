@@ -168,6 +168,7 @@ internal fun FollowTranscriptEnd(list: LazyListState, following: Boolean, blocke
 internal fun FollowTranscriptEnd(list: LazyListState, following: () -> Boolean, blocked: () -> Boolean = { false }) {
     val follow by rememberUpdatedState(following)
     val block by rememberUpdatedState(blocked)
+    val glide by rememberUpdatedState(dev.codexpocket.app.ui.kit.rememberPocketMotion())
     LaunchedEffect(list) {
         snapshotFlow {
             val info = list.layoutInfo
@@ -182,8 +183,23 @@ internal fun FollowTranscriptEnd(list: LazyListState, following: () -> Boolean, 
             // Read intent synchronously again before entering the scroll mutator. A nested
             // tool drag can leave the outer list idle; contact blocks it before touch slop.
             if (follow() && !block() && list.canScrollForward && !list.isScrollInProgress && list.layoutInfo.totalItemsCount > 1) {
-                list.scrollToItem(list.layoutInfo.totalItemsCount - 1)
+                val info = list.layoutInfo
+                val last = info.visibleItemsInfo.lastOrNull()?.takeIf { it.index == info.totalItemsCount - 1 }
+                val distance = last?.let { it.offset + it.size + info.afterContentPadding - info.viewportEndOffset } ?: Int.MAX_VALUE
+                val step = transcriptFollowStep(distance, info.viewportEndOffset - info.viewportStartOffset, glide)
+                // A line more of a reply being written slides up into place: each frame covers part of what is left,
+                // and the layout that follows brings this back for the rest. Anything further away is gone to at once.
+                if (step != null) list.dispatchRawDelta(step) else list.scrollToItem(info.totalItemsCount - 1)
             }
         }
     }
+}
+
+/**
+ * How far to move this frame towards an end [distance] pixels away, or null to go there at once: with motion off, when
+ * the end is not even laid out, or when it is further than a third of the screen (a page of history, a long paste).
+ */
+internal fun transcriptFollowStep(distance: Int, viewport: Int, motion: Boolean): Float? {
+    if (!motion || distance <= 0 || viewport <= 0 || distance > viewport / 3) return null
+    return maxOf(distance * .34f, minOf(distance.toFloat(), 3f))
 }

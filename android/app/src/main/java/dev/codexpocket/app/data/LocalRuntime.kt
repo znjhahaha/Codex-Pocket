@@ -135,12 +135,15 @@ internal class LocalRuntime(private val context: Context,
     val access = providers.access
     private val modelDiscovery by lazy { LocalProviderModelDiscovery(providers) }
     suspend fun discoverProviderModels(request: LocalProviderModelRequest): LocalProviderModelResult = modelDiscovery.fetch(request)
+    private val modelCheck by lazy { LocalProviderModelCheck(providers) }
+    /** Asks one model of a service for a word, the way Codex will. Spends a few tokens of the person's key. */
+    suspend fun checkProviderModel(request: LocalProviderModelRequest, model: String): LocalProviderCheck = modelCheck.check(request, model)
     internal fun modelCatalog(): ModelCatalogRequest? {
         val captured = providers.active() ?: return null
         var current = captured
         return ModelCatalogRequest(isCurrent = { providers.active()?.configuration === captured.configuration },
             saved = captured.enabledModels.map { it.native(captured.model) }, load = {
-            when (val result = modelDiscovery.fetch(LocalProviderModelRequest(captured.id, captured.baseUrl, captured.apiKey))) {
+            when (val result = modelDiscovery.fetch(LocalProviderModelRequest(captured.id, captured.baseUrl, captured.apiKey, captured.headers))) {
                 is LocalProviderModelResult.Models -> {
                     current = providers.refreshCapabilities(captured, result.capabilities) ?: captured
                     current.enabledModels.map { it.native(current.model) }
@@ -312,6 +315,10 @@ internal class LocalRuntime(private val context: Context,
     }
     /** Null goes back to OpenAI's own sign-in. */
     fun useProvider(id: String?) { if (access.value.activeId != id && runCatching { providers.use(id) }.getOrDefault(false)) restart() }
+    /** A copy of a saved service to change; it is not put in use, so nothing restarts. */
+    fun duplicateProvider(id: String): String? = runCatching { providers.duplicate(id) }.getOrNull()
+    /** Order in the list is the person's own and changes nothing Codex reads. */
+    fun moveProvider(id: String, by: Int) { runCatching { providers.move(id, by) } }
     fun removeProvider(id: String) {
         val inUse = access.value.activeId == id
         if (runCatching { providers.remove(id) }.isSuccess && inUse) restart()

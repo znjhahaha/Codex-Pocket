@@ -38,6 +38,12 @@ class UsageV070Test {
         assertNull(row.costUsd); assertNull(row.ttftMs); assertNull(row.latencyMs); assertNull(row.tokensPerSecond)
         assertEquals(s.label, row.sessionLabel)
     }
+    @Test fun aRequestNamedByALongResponseIdCanStillBeTheLastOfAPage() {
+        val long = "session:codex:5645e8a2-4a03-467a-bb03-2766fd38e932:resp_" + "x".repeat(216)
+        assertTrue(long.toByteArray().size > 256)
+        assertEquals(long, UsageRequestCursor(1, long).toJson()["request_id"]!!.jsonPrimitive.content)
+        assertThrows(IllegalArgumentException::class.java) { UsageRequestCursor(1, "y".repeat(1025)) }
+    }
     @Test fun requestMergingDeduplicatesAndBoundsVisibleRows() {
         val page = UsageResponse.fromJson(usageV070Fixture()).data!!.recentRequests!!
         assertEquals(1, appendUsageRequests(page, page).items.size)

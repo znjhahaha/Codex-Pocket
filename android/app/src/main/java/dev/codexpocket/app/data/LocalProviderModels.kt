@@ -11,7 +11,8 @@ import okhttp3.*
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /** A form request, deliberately without a generated toString that could reveal its key. */
-internal class LocalProviderModelRequest(val providerId: String?, val baseUrl: String, val apiKey: String)
+internal class LocalProviderModelRequest(val providerId: String?, val baseUrl: String, val apiKey: String,
+    val headers: List<LocalProviderHeader> = emptyList())
 
 internal enum class LocalProviderModelProblem(val message: String) {
     Address("请填写有效的接口地址；HTTP 地址只能使用数字 IP。"),
@@ -47,7 +48,7 @@ internal class LocalProviderModelDiscovery(private val providers: LocalProviderS
         val endpoint = "$base/models".toHttpUrlOrNull()
             ?: return LocalProviderModelResult.Failed(LocalProviderModelProblem.Address)
         val request = Request.Builder().url(endpoint).header("Authorization", "Bearer $key")
-            .header("Accept", "application/json").get().build()
+            .header("Accept", "application/json").apply { input.headers.forEach { header(it.name, it.value) } }.get().build()
         return suspendCancellableCoroutine { continuation ->
             val call = http.newCall(request)
             continuation.invokeOnCancellation { call.cancel() }
@@ -94,13 +95,14 @@ internal class LocalProviderModelDiscovery(private val providers: LocalProviderS
                     val o = entry as? JsonObject ?: return@mapNotNull null
                     val id = o.string(field).takeIf { it in ids } ?: return@mapNotNull null
                     val declared = LocalProviderModel.declared(id, o)
-                    if (declared.efforts == null && declared.images == null) null else id to declared
+                    if (declared == LocalProviderModel(id)) null else id to declared
                 }.toMap())
         }
     }
 }
 
-internal data class LocalProviderModelSearchState(val loading: Boolean = false, val result: LocalProviderModelResult? = null)
+/** [millis] is how long the service took to answer the last request. */
+internal data class LocalProviderModelSearchState(val loading: Boolean = false, val result: LocalProviderModelResult? = null, val millis: Long? = null)
 
 /** Owned by one form. Input edits and disposal revoke every outstanding result, even from a non-cancellable loader. */
 internal class LocalProviderModelSearch(private val scope: CoroutineScope, private val load: LocalProviderModelLoader) {
@@ -122,10 +124,11 @@ internal class LocalProviderModelSearch(private val scope: CoroutineScope, priva
         val current = generation
         changes.value = LocalProviderModelSearchState(loading = true)
         job = scope.launch {
+            val started = System.nanoTime()
             val result = try { load(request) }
                 catch (cancelled: CancellationException) { throw cancelled }
                 catch (_: Exception) { LocalProviderModelResult.Failed(LocalProviderModelProblem.Network) }
-            if (!closed && generation == current) changes.value = LocalProviderModelSearchState(result = result)
+            if (!closed && generation == current) changes.value = LocalProviderModelSearchState(result = result, millis = (System.nanoTime() - started) / 1_000_000)
         }
     }
 

@@ -107,14 +107,17 @@ internal fun TranscriptRowView(row: TranscriptRow, messageScope: String, expande
             }
         }
         TranscriptKind.Answer, TranscriptKind.Commentary -> Column(Modifier.fillMaxWidth()) {
-            val answer = remember(item.text) { AnswerDirectives.parse(item.text) }
-            MarkdownText(item.text, messageScope + item.key, answer = answer)
+            // What arrives while this reply is on screen is let out evenly, however unevenly it reached the phone.
+            val text = rememberStreamedText(messageScope + item.key, item.text, streaming = !item.complete)
+            val answer = remember(text) { AnswerDirectives.parse(text) }
+            MarkdownText(text, messageScope + item.key, answer = answer)
             val (citedImages, citedFiles) = remember(answer.files) { answer.files.partition(::looksLikeImage) }
             if (citedImages.isNotEmpty()) ImageGrid(citedImages, alignEnd = false, modifier = Modifier.padding(top = 8.dp))
             if (citedFiles.isNotEmpty()) Box(Modifier.padding(top = 6.dp)) { AttachmentChips(item.key + "/cited", citedFiles, alignEnd = false) }
             TranscriptImages(item)
             if (row.kind == TranscriptKind.Answer && item.complete) Row(Modifier.padding(top = 2.dp).offset(x = (-8).dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                CopyAction(answer.text) { clipboard.setText(AnnotatedString(answer.text)) }
+                // The whole reply, whatever part of its last line is still on its way onto the screen.
+                CopyAction(item.text) { clipboard.setText(AnnotatedString(AnswerDirectives.parse(item.text).text)) }
                 if (canFork) QuietAction(PocketIcons.CallSplit, stringResource(R.string.v02_sidechat)) { onSideChat(item) }
             }
         }

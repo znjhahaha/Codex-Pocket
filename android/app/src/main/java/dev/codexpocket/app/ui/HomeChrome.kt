@@ -109,7 +109,7 @@ internal fun PocketHomeFrame(s: PocketState, tab: HomeTab, attention: Int, compa
 @Composable
 internal fun HomeHeader(s: PocketState, tab: HomeTab, compact: Boolean, hostExpanded: Boolean, onHost: () -> Unit, onNew: () -> Unit, onSettings: () -> Unit,
     onNewNote: () -> Unit = {}) {
-    val padding by animateDpAsState(if (compact) 4.dp else 8.dp, tween(pocketMotionMillis(220)), label = "home-header-density")
+    val padding by animateDpAsState(if (compact) 4.dp else 8.dp, PocketMotion.fold<androidx.compose.ui.unit.Dp>().orSnap(rememberPocketMotion()), label = "home-header-density")
     val motion = rememberPocketMotion()
     val arrow by animateFloatAsState(if (hostExpanded) 180f else 0f, PocketMotion.glyph<Float>().orSnap(motion), label = "host-chevron")
     val search = LocalHomeSearchCoordinator.current
@@ -185,7 +185,7 @@ internal fun PocketHomeNavigation(tab: HomeTab, attention: Int, onNew: (() -> Un
                     val pressed by interaction.collectIsPressedAsState()
                     val scale by animateFloatAsState(if (pressed) .96f else if (shown) 1.04f else 1f,
                         pocketPressSpring(), label = "nav-icon-size")
-                    val offset by animateDpAsState(if (shown) (-1).dp else 0.dp, tween(pocketMotionMillis(220)), label = "nav-icon-lift")
+                    val offset by animateDpAsState(if (shown) (-1).dp else 0.dp, PocketMotion.state<androidx.compose.ui.unit.Dp>().orSnap(rememberPocketMotion()), label = "nav-icon-lift")
                     val tint by animateColorAsState(if (shown) Pocket.colors.onAccentSoft else Pocket.colors.inkMuted,
                         tween(pocketMotionMillis(180)), label = "nav-icon-tint")
                     val label = when(item) { HomeTab.Chats -> "会话"; HomeTab.Stash -> "灵感"; HomeTab.Devices -> "管理" }

@@ -139,6 +139,13 @@ impl AccessStore {
             &serde_json::to_vec(self)?,
         )
     }
+    /// A conversation given back while nobody looks at it: reading it again watches it again.
+    pub(super) fn unwatch(&mut self, runtime: &str, thread: &str) {
+        self.watched.remove(&(runtime.into(), thread.into()));
+    }
+    pub(super) fn operation_pending(&self, key: &str) -> bool {
+        self.operations.get(key).is_some_and(AccessOperation::pending)
+    }
     pub fn wants_subscription(&self, runtime: &str, thread: &str) -> bool {
         self.watched.contains(&(runtime.into(), thread.into()))
             && !self.released.contains(&(runtime.into(), thread.into()))

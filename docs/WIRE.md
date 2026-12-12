@@ -120,6 +120,12 @@ Desktop follower snapshots publish `thread/settings/updated` only when the canon
 
 `assistant/artifact/read` is a read operation on an existing assistant actor. Parameters are `artifactId` and optional byte `offset`. Replies bind `artifactId`, immutable `version`, `sha256`, `mimeType`, `name`, `sizeBytes`, `offset`, base64 `data`, and `eof`; a chunk is at most 192 KiB. Clients validate identity, version, ordered offsets, total size and final SHA256 and discard a download after computer/connection changes. The route does not grant filesystem paths or execution authority.
 
+## Presence and giving a conversation back (2026-12-12)
+
+`push/presence {foreground, threadId?}` says which conversation's page is open on the phone; `threadId` is absent while the list or any other page is in front. It still decides whether a finished turn is worth a notification, and now also whether the helper keeps a conversation subscribed on the shared CLI daemon: one no phone has reported for 12 seconds, that is idle and has nothing pending and no terminal left running, is unsubscribed so that Codex can unload it and another application on the computer can open it. Nothing is announced to the phone: the next read or write of the conversation subscribes again, or recovers it if Codex has unloaded it meanwhile. Presence lasts 45 seconds and is sent every 15, at once when a conversation's page opens or closes, and when the application changes between foreground and background.
+
+A usage request id (`request_id` in a page of requests and in its cursor) may be up to 1024 bytes; it was 256, which the names CC Switch gives proxied requests can exceed.
+
 ## Native answer rendering
 
 Native agent messages may contain `:codex-<name>{key="value" ...}` or `::codex-<name>{...}` directives. The phone strips them outside fenced code. `codex-file-citation` entries become file chips (deduplicated by path); other directive names are dropped from display. Directives inside code fences are shown verbatim.

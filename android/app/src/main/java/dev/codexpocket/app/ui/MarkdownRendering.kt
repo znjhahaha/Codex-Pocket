@@ -36,6 +36,7 @@ import io.noties.markwon.LinkResolverDef
 import io.noties.markwon.core.MarkwonTheme
 import io.noties.markwon.ext.tables.TablePlugin
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.commonmark.node.AbstractVisitor
@@ -50,6 +51,30 @@ import org.commonmark.node.OrderedList
 
 internal data class MarkdownPart(val spans: Spanned? = null, val code: String? = null, val language: String = "", val tableColumns: Int = 0,
     val table: MarkdownTableData? = null, val math: Boolean = false, val comments: List<CodeComment>? = null)
+/** Whether two prose parts would draw alike: the same characters under the same spans. Tables, formulas and comments are never taken to. */
+internal fun sameMarkdownPart(old: MarkdownPart, new: MarkdownPart): Boolean {
+    val a = old.spans ?: return false
+    val b = new.spans ?: return false
+    if (old.math || new.math || old.table != null || new.table != null || old.comments != null || new.comments != null ||
+        old.tableColumns != new.tableColumns || a.length != b.length || a.toString() != b.toString()) return false
+    val x = a.getSpans(0, a.length, Any::class.java)
+    val y = b.getSpans(0, b.length, Any::class.java)
+    if (x.size != y.size) return false
+    for (index in x.indices) {
+        val p = x[index]; val q = y[index]
+        if (p.javaClass != q.javaClass || a.getSpanStart(p) != b.getSpanStart(q) || a.getSpanEnd(p) != b.getSpanEnd(q) ||
+            a.getSpanFlags(p) != b.getSpanFlags(q)) return false
+        if (p is io.noties.markwon.core.spans.LinkSpan && p.link != (q as io.noties.markwon.core.spans.LinkSpan).link) return false
+        if (p is MarkdownLinkMetadata && p.destination != (q as MarkdownLinkMetadata).destination) return false
+        // What a span draws is not always in the text under it: a formula and a picture stand on a placeholder.
+        when (p) {
+            is InlineCodeEdgeSpan -> if (p.leading != (q as InlineCodeEdgeSpan).leading || p.trailing != q.trailing) return false
+            is MarkdownLinkBadgeSpan -> if (p.badge != (q as MarkdownLinkBadgeSpan).badge) return false
+            is android.text.style.ReplacementSpan, is android.text.style.DynamicDrawableSpan -> return false
+        }
+    }
+    return true
+}
 internal data class MarkdownHeading(val title: String, val level: Int, val partIndex: Int, val anchor: String)
 internal data class RenderedMarkdown(val source: String, val spans: Spanned, val code: List<String>, val parts: List<MarkdownPart> = emptyList(), val images: List<String> = emptyList(), val headings: List<MarkdownHeading> = emptyList(),
     val references: List<AssistantConversationLink> = emptyList())
@@ -195,6 +220,12 @@ internal class MarkdownRenderCache(context: Context, foreground: Int, keyword: I
             node = next
         }
         flush()
+        // A reply being written only grows at its end. The parts before that are given the objects they already
+        // had, so the views showing them are not handed the same text again and laid out again for every character.
+        cache[cacheKey]?.takeIf { source.length > it.source.length && source.startsWith(it.source) }?.parts?.let { before ->
+            // Never the last one: that is the part being written, and it is rendered afresh every time.
+            for (index in 0 until parts.lastIndex) before.getOrNull(index)?.takeIf { sameMarkdownPart(it, parts[index]) }?.let { parts[index] = it }
+        }
         val rendered = RenderedMarkdown(source, full, blocks, parts, images.distinct(), headings, references)
         ensureActive()
         cache.remove(cacheKey)?.let { cachedCharacters -= it.source.length + it.spans.length }
@@ -266,9 +297,13 @@ internal fun MarkdownText(text: String, messageKey: String, assistantReferences:
     val link = Pocket.colors.solid.toArgb()
     val clipboard = LocalClipboardManager.current
     var rendered by remember(renderer, messageKey, assistantReferences) { mutableStateOf<RenderedMarkdown?>(null) }
-    LaunchedEffect(renderer, messageKey, text, assistantReferences, answer) {
-        // Cancellation at withContext's return prevents old stream revisions reaching the view.
-        rendered = renderer.render(messageKey, text, assistantReferences, reviewComments = true, answer = answer)
+    val wanted by rememberUpdatedState(text to answer)
+    LaunchedEffect(renderer, messageKey, assistantReferences) {
+        // The newest text is rendered as soon as the render in hand is done, and that one is shown rather than
+        // dropped: a reply written faster than it renders used to show nothing new until the writing paused.
+        snapshotFlow { wanted }.conflate().collect { (source, directives) ->
+            rendered = renderer.render(messageKey, source, assistantReferences, reviewComments = true, answer = directives)
+        }
     }
     val current = rendered
     val parts = current?.parts.orEmpty()
