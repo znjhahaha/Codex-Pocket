@@ -52,8 +52,8 @@ android {
         }
         minSdk = 28
         targetSdk = 36
-        versionCode = 98
-        versionName = "1.0.8"
+        versionCode = 99
+        versionName = "1.0.9"
         buildConfigField("String", "POCKET_BUILD_ID", "\"${providers.environmentVariable("POCKET_BUILD_ID").orElse("development").get().also { require(it.matches(Regex("[A-Za-z0-9._-]{1,96}"))) }}\"")
         buildConfigField("String", "HUAWEI_APP_ID", "\"$huaweiAppId\"")
         manifestPlaceholders["pocketHuaweiAppId"] = huaweiAppId
