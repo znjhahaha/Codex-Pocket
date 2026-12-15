@@ -1310,6 +1310,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 更新电脑端 helper 后重新连接。	Update the helper on the computer, then reconnect.
 更新结果待核对	Update result to be checked
 更新结果待核对，请刷新；不会自动重试	The update result is to be checked. Refresh; it will not be retried automatically
+更新下一步	Update next step
 更新聊天归档状态	Update the chat's archive state
 更新聊天置顶状态	Update the chat's pinned state
 更新聊天阅读状态	Update the chat's read state

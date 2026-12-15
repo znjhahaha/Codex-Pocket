@@ -51,7 +51,7 @@ fun PocketTheme(theme: String, content: @Composable () -> Unit) {
     val base = LocalContext.current
     // The system's own language is asked of the system: this activity's configuration is in the language the app
     // was last given, so read from it "follow the system" would follow the app's own earlier choice.
-    androidx.compose.runtime.remember(configuration) { dev.codexpocket.app.PocketLanguage.follow(android.content.res.Resources.getSystem().configuration) }
+    SideEffect { dev.codexpocket.app.PocketLanguage.follow(android.content.res.Resources.getSystem().configuration) }
     val language = dev.codexpocket.app.PocketLanguage.tag
     val localized = androidx.compose.runtime.remember(base, configuration, language) { dev.codexpocket.app.PocketLanguage.localized(base) }
     ProvidePocketTokens(colors) {

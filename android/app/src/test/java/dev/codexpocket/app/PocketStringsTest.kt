@@ -134,7 +134,6 @@ class PocketStringsTest {
         assertEquals("Token breakdown: Cache read 322.4M, Input 49.7M, Cache write 4.6M, Output 1.3M", en("令牌构成：缓存读 322.4M，输入 49.7M，缓存写 4.6M，输出 1.3M"))
         assertEquals("CLI connection: Unknown · cli-96a466c3", en("CLI 连接：未知 · cli-96a466c3"))
         assertEquals("Sent at: Dec 9, 2026 4:02 PM", en("发送时间：Dec 9, 2026 4:02 PM"))
-        assertEquals("Show more, 28 more conversations in AI", en("显示更多，AI还有 28 个会话"))
         assertEquals("40.1M token · 268 calls", en("40.1M token · 268 次"))
         assertEquals("Personal preferences · saved by hand", en("个人偏好 · 手动保存"))
         assertEquals("Refreshing · last updated · 11-10 00:00", en("正在刷新 · 上次更新 · 11-10 00:00"))

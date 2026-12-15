@@ -45,8 +45,8 @@ data class ActivitySummary(val commands: Int = 0, val files: Int = 0, val tools:
     val onlyComputer: Boolean get() = computer > 0 && commands + files + tools + agents + web + images + reads + searches + lists + skills == 0
 }
 
-internal enum class CodexAppActivityIcon { Chat, Folder, Attachment, Terminal, Edit, Archive, Pin, Delete, Refresh, Settings, Wait }
-internal data class CodexAppActivityLabel(val text: String, val icon: CodexAppActivityIcon)
+internal enum class CodexAppActivityIcon { Chat, Folder, Attachment, Terminal, Edit, Archive, Pin, Delete, Refresh, Settings, Wait, UpNext }
+internal data class CodexAppActivityLabel(val text: String, val icon: CodexAppActivityIcon, val verbatim: Boolean = false)
 
 /** Presentation only: native identities are retained; arbitrary arguments and JSON are never UI text. */
 object NativeActivityPresentation {
@@ -253,11 +253,7 @@ object NativeActivityPresentation {
         val server = raw.string("server").ifBlank { raw.string("namespace") }.removePrefix("mcp__")
         val plugin = raw.string("pluginId")
         if (server != "cua_repl" && !plugin.startsWith("unified-computer-use@") && !plugin.startsWith("computer-use@")) return null
-        val arguments = when (val given = raw["arguments"]) {
-            is JsonObject -> given
-            is JsonPrimitive -> if (given.isString) runCatching { Json.parseToJsonElement(given.content) as? JsonObject }.getOrNull() else null
-            else -> null
-        } ?: JsonObject(emptyMap())
+        val arguments = toolArguments(raw)
         val code = arguments.string("code")
         val title = arguments.string("title").lineSequence().map(String::trim).firstOrNull(String::isNotEmpty).orEmpty().take(80)
         // The surface a step ran on is said by its result (`codex/browserUse`, `codex/toolSurface.kind`), never guessed from its code.
@@ -278,6 +274,12 @@ object NativeActivityPresentation {
         }
     }
 
+    private fun toolArguments(raw: JsonObject): JsonObject = when (val given = raw["arguments"]) {
+        is JsonObject -> given
+        is JsonPrimitive -> if (given.isString) runCatching { Json.parseToJsonElement(given.content) as? JsonObject }.getOrNull() else null
+        else -> null
+    } ?: JsonObject(emptyMap())
+
     /** Only an identified native Codex app call gets an action label; app display metadata is not identity. */
     internal fun codexAppLabel(item: TimelineItem, state: ActivityStatus): CodexAppActivityLabel? {
         if (item.type !in setOf("mcpToolCall", "dynamicToolCall", "functionCallOutput")) return null
@@ -293,9 +295,18 @@ object NativeActivityPresentation {
             }
             else -> return null
         }
+        // Only the reader-facing status is a label. Never substitute history_summary for a cleared status.
+        if (name == "update_up_next") {
+            val status = toolArguments(raw)["status"]
+            val message = (status as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim().orEmpty()
+            if (message.isNotEmpty() && state in setOf(ActivityStatus.Running, ActivityStatus.Completed)) {
+                return CodexAppActivityLabel(message, CodexAppActivityIcon.UpNext, verbatim = true)
+            }
+        }
         // Read only the direction of known toggles. Paths, prompts, IDs and other arguments never become labels.
         fun option(key: String): Boolean? = (raw.obj("arguments")[key] as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull
         val (action, icon) = when (name) {
+            "update_up_next" -> "更新下一步" to CodexAppActivityIcon.UpNext
             "list_threads" -> "列出聊天" to CodexAppActivityIcon.Chat
             "list_archived_threads" -> "列出已归档聊天" to CodexAppActivityIcon.Archive
             "read_thread" -> "读取聊天" to CodexAppActivityIcon.Chat

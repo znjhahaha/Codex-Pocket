@@ -10,6 +10,7 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import dev.codexpocket.app.MainActivity
+import dev.codexpocket.app.PocketLanguage
 import dev.codexpocket.app.data.*
 import org.junit.Assert.*
 import org.junit.Rule
@@ -83,6 +84,21 @@ class HomeInteractionTest {
         assertEquals(3, groups.flatMap { it.chats }.map { it.key }.distinct().size)
         assertEquals(listOf("search"), homeChatGroups(rows, statuses, "会话", false).map { it.id })
         assertEquals(listOf("archive"), homeChatGroups(rows, statuses, "", true).map { it.id })
+    }
+
+    @Test fun showMoreAnnouncesTheRemainingCountWithoutTranslatingTheProjectName() {
+        val rows = (1..31).map { chat("more-$it", "会话 $it").copy(cwd = "D:/AI") }
+        var chats by mutableStateOf(rows)
+        val before = PocketLanguage.choice
+        try {
+            compose.runOnIdle { PocketLanguage.choose(PocketLanguage.English) }
+            content { ChatsHome(PocketPreviewStates.home.copy(chats = chats), {}, {}, { _, _, _ -> }, {}, {}) }
+            compose.onNodeWithContentDescription("Show more, 28 more conversations in AI").assertExists()
+            compose.runOnIdle { chats = rows.take(4).map { it.copy(cwd = "D:/帮助") } }
+            compose.onNodeWithContentDescription("Show more, 1 more conversation in 帮助").assertExists()
+        } finally {
+            compose.runOnIdle { PocketLanguage.choose(before) }
+        }
     }
 
     @Test fun aProjectShowsItsNewestFewAndIsMadeLongerAndShortAgainByHand() {

@@ -119,6 +119,54 @@ class CodexAppActivityUiTest {
         compose.runOnIdle { assertSame("Details retain the native item and its identity", item, opened) }
     }
 
+    @Test fun upNextShowsOnlyTheStatusAndKeepsTheResultAndFullDetails() {
+        val status = "我会查看本地修复后的语言测试和 lint，再核对 Windows 的安装测试。"
+        val item = call("update_up_next") {
+            put("arguments", buildJsonObject { put("status", status); put("history_summary", "HIDDEN_SUMMARY") })
+            put("result", buildJsonObject { put("content", buildJsonArray {
+                add(buildJsonObject { put("type", "text"); put("text", """{"updated":true}""") })
+            }) })
+        }
+        var opened: TimelineItem? = null
+        content { rows(listOf(item), onDetail = { opened = it }) }
+        assertLabel(item, status)
+        val label = NativeActivityPresentation.codexAppLabel(item, ActivityStatus.Completed)!!
+        assertSame(PocketIcons.UpNext, codexAppIcon(label.icon))
+        assertTrue(label.verbatim)
+        compose.onNodeWithText("HIDDEN_SUMMARY", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("update_up_next", substring = true).assertDoesNotExist()
+        screenshot("up-next")
+        compose.onNodeWithTag("activity-toggle:${item.key}").performClick()
+        repeat(20) { advance() }
+        compose.onNodeWithText("updated", substring = true).assertIsDisplayed()
+        screenshot("up-next-expanded")
+        compose.onNodeWithText(compose.activity.getString(R.string.full_details)).performClick()
+        compose.runOnIdle { assertSame(item, opened) }
+    }
+
+    @Test fun upNextRequiresTheNativeToolAndNeverAnnouncesAFailedOrClearedStatus() {
+        val dynamic = call("mcp__codex_app__update_up_next", type = "dynamicToolCall", namespace = "functions") {
+            put("arguments", """{"status":"继续"}""")
+        }
+        val clear = call("update_up_next") {
+            put("arguments", buildJsonObject { put("status", JsonNull); put("history_summary", "HIDDEN_SUMMARY") })
+        }
+        val failed = call("update_up_next", status = "failed") {
+            put("arguments", buildJsonObject { put("status", "UNSENT") })
+        }
+        val other = call("update_up_next", namespace = "other_app") {
+            put("arguments", buildJsonObject { put("status", "NOT_CODEX") })
+        }
+        content { rows(listOf(dynamic, clear, failed, other)) }
+        assertLabel(dynamic, "继续")
+        assertLabel(clear, "已更新下一步")
+        assertLabel(failed, "更新下一步失败")
+        assertLabel(other, "other_app · update_up_next")
+        for (hidden in listOf("HIDDEN_SUMMARY", "UNSENT", "NOT_CODEX")) {
+            compose.onNodeWithText(hidden, substring = true).assertDoesNotExist()
+        }
+    }
+
     @Test fun lifecycleLabelsDoNotTurnFailureCancellationOrUnknownIntoSuccess() {
         val cases = listOf(
             "inProgress" to "正在列出聊天", "completed" to "已列出聊天", "failed" to "列出聊天失败",

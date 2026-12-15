@@ -13,6 +13,7 @@ internal object PocketIcons {
     val CliOrigin: ImageVector by lazy { icon("CliOrigin", "M5 7l5 5-5 5M13 17h6") }
     val Lightbulb: ImageVector by lazy { icon("Lightbulb", "M9 18h6M10 21h4M8 14a6 6 0 1 1 8 0c-1 .8-1 2-1 2H9s0-1.2-1-2z") }
     val ArrowForward: ImageVector by lazy { icon("ArrowForward", "M4 12h16M13.5 5.5L20 12l-6.5 6.5") }
+    val UpNext: ImageVector by lazy { icon("UpNext", "M14 20H9a6 6 0 0 1 0-12h12M17 4l4 4-4 4") }
     val Lightning: ImageVector by lazy { icon("Lightning", "M13 2L4 14h7l-1 8 10-12h-7z") }
     val LightningFilled: ImageVector by lazy {
         ImageVector.Builder("LightningFilled", 24.dp, 24.dp, 24f, 24f).addPath(

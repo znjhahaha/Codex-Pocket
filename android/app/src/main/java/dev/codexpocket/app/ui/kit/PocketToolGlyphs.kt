@@ -78,9 +78,13 @@ internal object ToolGlyphs {
         if (pressed > 0f) circle(7.8f, 7.8f, 1.2f + 1.6f * pressed, pressed * .7f)
     }
 
+    val UpNext = MotionGlyph { t ->
+        move(1.6f * pulse(t), 0f) { path("M14 20H9a6 6 0 0 1 0-12h12M17 4l4 4-4 4") }
+    }
+
     /** The loop for each icon name that has one of its own. */
     val byName: Map<String, MotionGlyph> = linkedMapOf("Sparkle" to Thinking, "BookOpen" to Read, "Edit" to Write, "Search" to Search,
-        "Folder" to Listing, "Wrench" to Turning, "PointerFrame" to Pointing)
+        "Folder" to Listing, "Wrench" to Turning, "PointerFrame" to Pointing, "UpNext" to UpNext)
 
     /** What [icon] does while its tool runs, or null when it can only be moved as a whole. */
     fun working(icon: ImageVector): MotionGlyph? = byName[icon.name] ?: IconGlyphs.byName[icon.name]

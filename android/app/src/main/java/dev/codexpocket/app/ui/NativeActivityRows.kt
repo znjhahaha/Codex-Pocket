@@ -336,7 +336,8 @@ private fun NativeToolRow(item: TimelineItem, scope: String, completedTurn: Bool
             ActivityTextFlow(running,item.liveStarted,Modifier.weight(1f,fill=false)) {
             PText(verb, Modifier.then(if (subject.isBlank()) Modifier.weight(1f, fill = false) else Modifier),
                 style = Pocket.type.body, fontSize = 14.sp, color = if (appAction != null && state == ActivityStatus.Failed) c.danger else toneText(),
-                maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                translate = appAction?.verbatim != true, maxLines = if (appAction?.verbatim == true) 4 else 1,
+                softWrap = appAction?.verbatim == true, overflow = TextOverflow.Ellipsis)
             if (subject.isNotBlank()) PText(subject, Modifier.weight(1f, fill = false), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis,
                 style = Pocket.type.body.copy(fontSize = 14.sp),
                 color = toneSubject())
@@ -416,6 +417,7 @@ internal fun codexAppIcon(icon: CodexAppActivityIcon) = when (icon) {
     CodexAppActivityIcon.Refresh -> PocketIcons.Refresh
     CodexAppActivityIcon.Settings -> PocketIcons.Settings
     CodexAppActivityIcon.Wait -> PocketIcons.PendingActions
+    CodexAppActivityIcon.UpNext -> PocketIcons.UpNext
 }
 
 /** Codex names a skill by its folder; short ones read as acronyms ("pdf" → "PDF"). */
