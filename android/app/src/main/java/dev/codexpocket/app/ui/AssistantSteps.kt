@@ -1,5 +1,6 @@
 package dev.codexpocket.app.ui
 
+import dev.codexpocket.app.tr
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.runtime.*
@@ -27,7 +28,7 @@ import dev.codexpocket.app.ui.kit.*
             .distinctBy {it.id}.sortedBy {it.sequence}.takeLast(5)
     }
     AssistantCard(Modifier.testTag("assistant-task:${task.id}")) {
-        Row(Modifier.fillMaxWidth().heightIn(min=PocketSpace.touch).pocketPressable(role=Role.Button,pressedScale=.99f,onClickLabel=if(expanded) "收起任务步骤" else "展开任务步骤") {expanded=!expanded}
+        Row(Modifier.fillMaxWidth().heightIn(min=PocketSpace.touch).pocketPressable(role=Role.Button,pressedScale=.99f,onClickLabel=tr(if(expanded) "收起任务步骤" else "展开任务步骤")) {expanded=!expanded}
             .testTag("assistant-task-expand:${task.id}"),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
             PText(task.prompt,Modifier.weight(1f),style=Pocket.type.titleSmall,maxLines=2,overflow=TextOverflow.Ellipsis)
             PText(if(task.reconciliationRequired) "核对中" else taskLabel(task.status),style=Pocket.type.labelSmall,color=c.inkMuted,maxLines=1)

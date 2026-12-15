@@ -59,7 +59,7 @@ test('four management pages use native commands and preserve pending readiness',
  await expect(page.getByText('原生运行时',{exact:true})).not.toBeVisible();
  await expect(page.getByRole('button',{name:'导出诊断',exact:true})).toHaveCount(1);
  await expect(page.getByText('assistant_runtime_start_failed',{exact:true})).toHaveCount(0);
- expect(await page.locator('.app-header').evaluate(e=>getComputedStyle(e).position)).toBe('relative');
+ expect(await page.locator('.app-sidebar').evaluate(e=>getComputedStyle(e).position)).toBe('relative');
  await page.getByRole('button',{name:'检查并下载更新',exact:true}).click();
  await expect(page.getByRole('heading',{name:'等待任务空闲',exact:true})).toBeVisible();
  await page.getByRole('switch',{name:'自动下载与更新'}).click();

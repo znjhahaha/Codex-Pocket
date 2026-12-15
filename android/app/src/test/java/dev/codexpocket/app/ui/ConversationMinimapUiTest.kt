@@ -36,7 +36,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], qualifiers = "w412dp-h915dp-xxhdpi")
+@Config(sdk = [35], qualifiers = "zh-rCN-w412dp-h915dp-xxhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class ConversationMinimapUiTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
@@ -131,6 +131,68 @@ class ConversationMinimapUiTest {
             up()
         }
         compose.runOnIdle { assertTrue(list.firstVisibleItemIndex < 30) }
+    }
+
+    @Test fun theThumbIsOneSizeAndIsUnderTheFingerBeforeTheTranscriptHasMoved() {
+        content()
+        open()
+        val thumb = compose.onNodeWithTag("conversation-minimap-thumb", useUnmergedTree = true)
+        fun bounds() = thumb.fetchSemanticsNode().boundsInRoot
+        val rest = bounds()
+        assertEquals(MinimapThumbHeight.value * density, rest.height, 1f)
+        val railTop = rail().fetchSemanticsNode().boundsInRoot.top
+        // Hold it a third of the way down and carry it 120 px: it is there in that frame, the transcript is not yet.
+        val grab = rest.top - railTop + rest.height / 3f
+        compose.mainClock.autoAdvance = false
+        rail().performTouchInput { down(Offset(centerX, grab)) }
+        val first = list.firstVisibleItemIndex
+        rail().performTouchInput { moveTo(Offset(centerX, grab + 120f), delayMillis = 0) }
+        compose.mainClock.advanceTimeByFrame(); compose.waitForIdle()
+        val carried = bounds()
+        assertEquals(rest.top + 120f, carried.top, 1.5f)
+        assertEquals("Held and carried, it is as long as it was", rest.height, carried.height, .5f)
+        compose.runOnIdle { assertTrue(minimapState.held); assertFalse(minimapState.dragTop.isNaN()) }
+        // Carried on to the very end of the rail it stops at the track's end, still whole.
+        rail().performTouchInput { moveTo(Offset(centerX, height + 400f), delayMillis = 0) }
+        compose.mainClock.advanceTimeByFrame(); compose.waitForIdle()
+        val rails = rail().fetchSemanticsNode().boundsInRoot
+        assertEquals(rails.bottom - 8f * density, bounds().bottom, 1.5f)
+        assertEquals(rest.height, bounds().height, .5f)
+        // Let go, the transcript is where the thumb was taken and the thumb rests on it.
+        rail().performTouchInput { up() }
+        compose.mainClock.autoAdvance = true
+        compose.waitForIdle()
+        compose.runOnIdle {
+            assertTrue(minimapState.dragTop.isNaN())
+            assertTrue("the transcript followed: $first -> ${list.firstVisibleItemIndex}", list.firstVisibleItemIndex > first + 40)
+        }
+        assertEquals(rails.bottom - 8f * density, bounds().bottom, 2f)
+        assertEquals(rest.height, bounds().height, .5f)
+    }
+
+    @Test fun aRestingFingerBringsTheTranscriptToTheThumbWithoutBeingLifted() {
+        content()
+        open()
+        val start = list.firstVisibleItemIndex
+        rail().performTouchInput {
+            // Below the thumb, so the track itself is what is followed.
+            down(Offset(centerX, fraction(.3f, height.toFloat())))
+            // Two moves at one instant: the second is owed a seek, since the first has just had one.
+            moveTo(Offset(centerX, fraction(.4f, height.toFloat())), delayMillis = 0)
+            moveTo(Offset(centerX, fraction(.8f, height.toFloat())), delayMillis = 0)
+        }
+        compose.waitForIdle()
+        compose.runOnIdle { assertTrue("only the first move has been followed: ${list.firstVisibleItemIndex}", list.firstVisibleItemIndex in (start + 20)..60) }
+        // The finger stays down and still. After the rest the transcript is at the last place, not the one before.
+        // (The seek cadence reads the system's clock, which stands still here unless it is moved by hand.)
+        org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofMillis(MinimapSettleMillis + MinimapSeekIntervalMillis))
+        compose.mainClock.advanceTimeBy(MinimapSettleMillis + MinimapSeekIntervalMillis + 60)
+        compose.waitForIdle()
+        compose.runOnIdle {
+            assertTrue(minimapState.held)
+            assertTrue("rested at ${list.firstVisibleItemIndex}", hasVisibleKey("row-80"))
+        }
+        rail().performTouchInput { up() }
     }
 
     @Test fun prependingDuringADragKeepsTheOriginalGestureRows() {
@@ -409,9 +471,9 @@ class ConversationMinimapUiTest {
         compose.runOnIdle { assertFalse(minimapState.isInteracting); assertEquals(0, seeks) }
         open()
         rail().performTouchInput {
-            // The 44dp accessible thumb covers the first quarter of this short track.
+            // The thumb covers nearly the first half of this short track.
             // Start outside it: this test checks track coordinates, not thumb-grab offset.
-            down(Offset(centerX, fraction(.4f, height.toFloat())))
+            down(Offset(centerX, fraction(.6f, height.toFloat())))
             moveTo(Offset(centerX, fraction(.95f, height.toFloat())), delayMillis = 80)
             up()
         }

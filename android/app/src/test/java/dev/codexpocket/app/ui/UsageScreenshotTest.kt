@@ -23,7 +23,7 @@ import java.time.ZoneId
 
 /** Renders the usage page in each of its states to build/reports/usage for review. Tall windows show a whole page at once. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], qualifiers = "w360dp-h800dp-xxhdpi")
+@Config(sdk = [35], qualifiers = "zh-rCN-w360dp-h800dp-xxhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class UsageScreenshotTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
@@ -57,26 +57,26 @@ class UsageScreenshotTest {
         }
     }
 
-    @Test @Config(qualifiers = "w360dp-h1900dp-xxhdpi")
+    @Test @Config(qualifiers = "zh-rCN-w360dp-h1900dp-xxhdpi")
     fun nativeSource() {
         val native = week.withSource(UsageSourceKind.NativeCodex)
         render("native-light") { UsageScreen(UsageUiFixtures.native(native), {}, {}, contentPadding = padding) }
         render("native-dark", "dark") { UsageScreen(UsageUiFixtures.native(native), {}, {}, contentPadding = padding) }
     }
 
-    @Test @Config(qualifiers = "w360dp-h2500dp-xxhdpi")
+    @Test @Config(qualifiers = "zh-rCN-w360dp-h2500dp-xxhdpi")
     fun dataLight() {
         render("data-light") { UsageScreen(UsageUiFixtures.rich(week, sampled), {}, {}, contentPadding = padding, onRequests = {}) }
         compose.onNodeWithTag("usage-metrics").assertIsDisplayed()
     }
 
-    @Test @Config(qualifiers = "w360dp-h2500dp-xxhdpi")
+    @Test @Config(qualifiers = "zh-rCN-w360dp-h2500dp-xxhdpi")
     fun dataDark() {
         render("data-dark", "dark") { UsageScreen(UsageUiFixtures.rich(week, sampled), {}, {}, contentPadding = padding, onRequests = {}) }
         compose.onNodeWithTag("usage-metrics").assertIsDisplayed()
     }
 
-    @Test @Config(qualifiers = "w320dp-h4200dp-xxhdpi")
+    @Test @Config(qualifiers = "zh-rCN-w320dp-h4200dp-xxhdpi")
     fun dataNarrowLargeFont() {
         render("data-320dp-large-font", font = 1.4f) {
             UsageScreen(UsageUiFixtures.rich(week.withStatus(UsageStatusFilter.Success).withModel("gpt-5.2-codex"), sampled), {}, {}, contentPadding = padding, onRequests = {})
@@ -84,7 +84,7 @@ class UsageScreenshotTest {
         compose.onNodeWithTag("usage-metrics").assertIsDisplayed()
     }
 
-    @Test @Config(qualifiers = "w320dp-h6000dp-xxhdpi")
+    @Test @Config(qualifiers = "zh-rCN-w320dp-h6000dp-xxhdpi")
     fun dataNarrowLargestFont() {
         render("data-320dp-largest-font", "dark", 2f) {
             UsageScreen(UsageUiFixtures.rich(week.withStatus(UsageStatusFilter.Success).withModel("gpt-5.2-codex"), sampled), {}, {}, contentPadding = padding, onRequests = {})

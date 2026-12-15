@@ -1,5 +1,6 @@
 package dev.codexpocket.app.ui
 
+import dev.codexpocket.app.tr
 import dev.codexpocket.app.ui.kit.*
 import android.graphics.ImageDecoder
 import android.util.LruCache
@@ -128,7 +129,8 @@ internal fun toolMediaLabel(status: ToolMediaStatus): String = when (status) {
 @Composable
 internal fun ToolMediaGrid(media: List<ToolMediaRef>, modifier: Modifier = Modifier, alignEnd: Boolean = false, viewedStrip: Boolean = false) {
     if (media.isEmpty()) return
-    val files = remember(media) { media.mapIndexed { index, ref -> MentionedFile("图片 ${index + 1}", "tool-media:${ref.cacheKey}:$index", image = true) } }
+    // The name is the app's own, for a picture that came without one: said in the language shown.
+    val files = remember(media, dev.codexpocket.app.PocketLanguage.tag) { media.mapIndexed { index, ref -> MentionedFile(tr("图片 ${index + 1}"), "tool-media:${ref.cacheKey}:$index", image = true) } }
     val refs = remember(media, files) { files.zip(media).associate { (file, ref) -> file.path to ref } }
     CompositionLocalProvider(LocalGalleryToolRefs provides refs) {
         if (viewedStrip) ViewedImageStrip(files, modifier)
@@ -405,7 +407,7 @@ private fun ImageDeck(images: List<MentionedFile>, geometry: MultiImageGeometry,
                     .clickable(enabled = open || index < 3, interactionSource = interaction, indication = null,
                         role = Role.Image, onClick = { onOpen(index) })
                     .then(if (!open && index >= 3) Modifier.clearAndSetSemantics { }
-                        else Modifier.semantics { contentDescription = file.name })) {
+                        else Modifier.semantics { contentDescription = tr(file.name) })) {
                     ImageFill(load, file)
                     if (index == 8 && images.size > 9) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .45f)), contentAlignment = Alignment.Center) {
                         PText("+${images.size - 9}", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
@@ -424,7 +426,7 @@ private fun DeckPill(open: Boolean, count: Int, onClick: () -> Unit) {
     PText(if (open) "收起" else "展开 $count", Modifier.width(88.dp).testTag("image-deck-toggle").graphicsLayer { scaleX = scale; scaleY = scale }
         .clip(PocketCapsule).background(c.fillStrong)
         .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick)
-        .semantics { stateDescription = if (open) "图片已展开" else "图片已收起" }
+        .semantics { stateDescription = tr(if (open) "图片已展开" else "图片已收起") }
         .padding(horizontal = 14.dp, vertical = 7.dp), style = Pocket.type.label, color = c.inkMuted,
         maxLines = 1, overflow = TextOverflow.Ellipsis)
 }
@@ -459,7 +461,7 @@ private fun SingleImage(file: MentionedFile, onOpen: () -> Unit) {
     Column(Modifier.width(width)) {
         Box(Modifier.fillMaxWidth().aspectRatio(ratio).graphicsLayer { scaleX = scale; scaleY = scale }.clip(RoundedCornerShape(16.dp))
             .clickable(interactionSource = interaction, indication = null, role = Role.Image, onClick = onOpen)
-            .semantics { contentDescription = file.name }) { ImageFill(load, file) }
+            .semantics { contentDescription = tr(file.name) }) { ImageFill(load, file) }
         if(load is ImageLoad.MediaUnavailable && load.status !in setOf(ToolMediaStatus.Unsupported,ToolMediaStatus.OwnerChanged)) GalleryRetry(file)
     }
 }
@@ -471,7 +473,7 @@ private fun GridCell(file: MentionedFile, size: Dp, shape: RoundedCornerShape, m
     val scale = pressScale(interaction)
     Box(Modifier.size(size).graphicsLayer { scaleX = scale; scaleY = scale }.clip(shape)
         .clickable(interactionSource = interaction, indication = null, role = Role.Image, onClick = onOpen)
-        .semantics { contentDescription = file.name }) {
+        .semantics { contentDescription = tr(file.name) }) {
         ImageFill(load, file)
         if (more > 0) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .45f)), contentAlignment = Alignment.Center) {
             PText("+$more", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
@@ -526,7 +528,7 @@ internal fun ImageViewer(images: List<MentionedFile>, start: Int, onDismiss: () 
             Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 8.dp, vertical = 4.dp).graphicsLayer { alpha = fade },
                 verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(44.dp).clip(PocketCapsule).background(Color.White.copy(alpha = .14f)).clickable(role = Role.Button, onClick = onDismiss)
-                    .semantics { contentDescription = "关闭" }, contentAlignment = Alignment.Center) {
+                    .semantics { contentDescription = tr("关闭") }, contentAlignment = Alignment.Center) {
                     PIcon(PocketIcons.Close, null, Modifier.size(20.dp), tint = Color.White)
                 }
                 PText(images[pager.currentPage].name, Modifier.weight(1f).padding(horizontal = 12.dp), color = Color.White.copy(alpha = .9f),

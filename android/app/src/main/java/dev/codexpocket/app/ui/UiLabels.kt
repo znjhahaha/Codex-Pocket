@@ -97,6 +97,7 @@ internal fun Context.effortLabel(value: String): String {
     "high" -> R.string.effort_high
     "xhigh" -> R.string.effort_xhigh
     "max" -> R.string.effort_max
+    dev.codexpocket.app.data.PersistentEffort -> R.string.effort_persistent
     "ultra" -> R.string.effort_ultra
     else -> return value
     }

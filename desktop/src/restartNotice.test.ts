@@ -27,7 +27,8 @@ beforeEach(async()=>{
  await page.route('**/notice-test',route=>route.fulfill({contentType:'text/html',body:'<div id="root"></div><script type="module" src="/src/restartNoticeTestHarness.tsx"></script>'}));
  await page.goto(`${server.resolvedUrls!.local[0]}notice-test`);
  await page.waitForFunction(()=>!!window.noticeFixture);
-});
+// The first page of a run waits for Vite to transform the harness and all it imports, which a busy machine takes its time over.
+},30_000);
 afterEach(async()=>{await page?.close();});
 const render=(s=snapshot(),view:'updates'|'recovery'|'both'|'none'='updates',hidden=false)=>page.evaluate(({s,view,hidden})=>window.noticeFixture.render(s,view,hidden),{s,view,hidden});
 const frame=()=>page.evaluate(()=>window.noticeFixture.frame());
@@ -63,7 +64,7 @@ describe('painted restart notice receipt',()=>{
   await render(snapshot(),'both');await painted();expect(await calls()).toHaveLength(1);
   await page.evaluate(()=>{window.noticeFixture.resolveAck!();});
   await render(snapshot(),'none');await render(snapshot(),'recovery');await painted();expect(await calls()).toHaveLength(1);
- });
+ },30_000);
  it('retries a failed receipt on the next snapshot',async()=>{
   await page.evaluate(()=>{window.noticeFixture.fail=true;});
   await render();await painted();expect(await calls()).toHaveLength(1);

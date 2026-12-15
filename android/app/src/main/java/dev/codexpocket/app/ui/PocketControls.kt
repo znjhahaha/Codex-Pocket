@@ -158,8 +158,8 @@ internal fun PocketTextButton(onClick: () -> Unit, modifier: Modifier = Modifier
 @Composable
 internal fun PocketActionRow(title: String, icon: ImageVector, onClick: () -> Unit, subtitle: String? = null,
     enabled: Boolean = true, selected: Boolean = false, destructive: Boolean = false, glyph: (@Composable () -> Unit)? = null,
-    trailing: (@Composable () -> Unit)? = null) {
-    PRow(title, onClick, Modifier.heightIn(min = 50.dp), icon, subtitle, enabled, selected, destructive, accentSelection = true, glyph = glyph, trailing = trailing)
+    translate: Boolean = true, trailing: (@Composable () -> Unit)? = null) {
+    PRow(title, onClick, Modifier.heightIn(min = 50.dp), icon, subtitle, enabled, selected, destructive, accentSelection = true, glyph = glyph, translate = translate, trailing = trailing)
 }
 
 @Composable

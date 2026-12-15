@@ -1,5 +1,6 @@
 package dev.codexpocket.app.ui
 
+import dev.codexpocket.app.tr
 import dev.codexpocket.app.ui.kit.*
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -121,7 +122,8 @@ private fun PocketContent(s: PocketState, repo: PocketRepository) {
     var detail by remember { mutableStateOf<TimelineItem?>(null) }
     var previousSelection by remember { mutableStateOf(s.selected?.key) }
     LaunchedEffect(repo) {
-        repo.threadLinkOpened.collect {
+        repo.threadLinkOpened.collect { key ->
+            if (repo.state.value.selected?.key != key) return@collect
             assistantReturn = assistantOpen || assistantReturn
             assistantOpen = false
             home = false
@@ -486,7 +488,9 @@ internal fun ConversationHeader(s: PocketState, onBack: () -> Unit, onHost: () -
         PocketGlassSurface(onClick = onHost, shape = PocketOval, modifier = Modifier.weight(1f), dense = true) {
             Column(Modifier.heightIn(min = 48.dp).padding(horizontal = 13.dp, vertical = 7.dp), verticalArrangement = Arrangement.Center) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    PText(s.selected?.title?.ifBlank { "未命名对话" } ?: "Codex", modifier = Modifier.weight(1f).testTag("conversation-title"), style = Pocket.type.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    // A title is the conversation's own and is shown as it was given, the way the list shows it; only the
+                    // name of a conversation that has none is the app's word.
+                    PText(s.selected?.title?.ifBlank { tr("未命名对话") } ?: "Codex", modifier = Modifier.weight(1f).testTag("conversation-title"), style = Pocket.type.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, translate = false)
                     if (compact && syncLabel != null) ConversationSyncStatus(syncLabel, compact = true)
                 }
                 AnimatedVisibility(!compact) {
@@ -516,7 +520,7 @@ internal fun ConversationHeader(s: PocketState, onBack: () -> Unit, onHost: () -
 internal fun CircleAction(icon: ImageVector, label: String, onClick: () -> Unit) {
     var taps by remember { mutableIntStateOf(0) }
     PocketGlassSurface(modifier = Modifier.size(48.dp), shape = CircleShape, onClick = { taps++; onClick() }) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { PTapIcon(icon, taps, Modifier.size(21.dp), contentDescription = label) }
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { PTapIcon(icon, taps, Modifier.size(21.dp), contentDescription = tr(label)) }
     }
 }
 

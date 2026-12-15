@@ -16,7 +16,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], qualifiers = "w360dp-h800dp-xxhdpi")
+@Config(sdk = [35], qualifiers = "zh-rCN-w360dp-h800dp-xxhdpi")
 class ResumedInteractionTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
 

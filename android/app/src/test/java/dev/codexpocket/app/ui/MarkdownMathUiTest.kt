@@ -21,7 +21,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], qualifiers = "w360dp-h1000dp-xxhdpi")
+@Config(sdk = [35], qualifiers = "zh-rCN-w360dp-h1000dp-xxhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class MarkdownMathUiTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
@@ -80,7 +80,7 @@ F(4,5)&=\max\{F(3,5),F(3,3)+16\}\\
     }
     @Test fun formulaeRemainVisibleInDarkTheme() { show("dark"); capture("dark-360") }
 
-    @Test @Config(qualifiers = "w320dp-h1000dp-xxhdpi")
+    @Test @Config(qualifiers = "zh-rCN-w320dp-h1000dp-xxhdpi")
     fun largeTextAllowsWideFormulaToScrollAndKeepsTableCopy() {
         org.robolectric.RuntimeEnvironment.setFontScale(1.4f)
         show("light")

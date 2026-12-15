@@ -107,7 +107,7 @@ class AssistantChatDeviceTest {
                 assumeTrue("Opt in with assistantChatDevice=true",
                     InstrumentationRegistry.getArguments().getString("assistantChatDevice") == "true")
                 val app = instrumentation.targetContext.applicationContext as PocketApplication
-                val field = PocketApplication::class.java.getDeclaredField("repository\$delegate")
+                val field = PocketApplication::class.java.getDeclaredField("locations\$delegate")
                     .apply { isAccessible = true }
                 val original = field.get(app) as Lazy<*>
                 check(!original.isInitialized()) { "Run this class alone in a fresh instrumentation process" }

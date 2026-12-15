@@ -1,7 +1,10 @@
 package dev.codexpocket.app.ui
 
+import dev.codexpocket.app.tr
 import dev.codexpocket.app.ui.kit.*
 import android.os.SystemClock
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.withInfiniteAnimationFrameNanos
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -12,6 +15,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
@@ -19,17 +23,18 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
-import androidx.compose.ui.window.Popup
-import androidx.compose.ui.window.PopupPositionProvider
-import androidx.compose.ui.window.PopupProperties
 import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
@@ -40,11 +45,11 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.roundToInt
 
 private val MinimapInset = 8.dp
-private val MinimapMinimumThumb = 44.dp
 private data class MinimapSeekRequest(val target: MinimapTarget?, val flush: Boolean, val serial: Long, val intent: Long,
     val commitHidden: Boolean = false)
 
@@ -54,8 +59,9 @@ private data class MinimapSeekRequest(val target: MinimapTarget?, val flush: Boo
  * [keys] is the complete ordered LazyColumn key snapshot including chrome. Keep this rail below the
  * header and above the composer/IME. Its width and the host's reservation use the same 240ms motion.
  *
- * Capture only the transcript LazyColumn into [backdrop]. The rail and its transient press preview
- * must be siblings outside that capture. Samples include loaded hidden process children; the
+ * Capture only the transcript LazyColumn into [backdrop]. The rail and the place it names beside itself
+ * ([MinimapPlaceName], drawn past the rail's own edge, over the transcript) must be siblings outside that capture,
+ * and nothing between the rail and the page may clip. Samples include loaded hidden process children; the
  * overview itself never expands the transcript. [scope] identifies the native conversation and
  * [navigationEpoch] changes on pagination/reset. [onExpandProcess] must add, never toggle, an owner.
  * [onSeek] fires before an expansion/scroll and never restores the host's following intent.
@@ -156,7 +162,11 @@ internal fun ConversationMinimap(
                 var initialOffset = if (known != null && resolvedTarget.withinRow > 0f)
                     (known.size * resolvedTarget.withinRow).toInt().coerceIn(0, (known.size - 1).coerceAtLeast(0))
                 else 0
+                val began = SystemClock.uptimeMillis()
                 listState.scrollToItem(index, initialOffset)
+                // Laying out rows never shown before is what a seek costs; the gesture reads this to decide
+                // whether the transcript can keep up with a moving finger.
+                state.seekCostMillis = SystemClock.uptimeMillis() - began
                 // A shrinking row can put the old offset beyond its new end. Recover the same
                 // key's height before correcting its fraction, as for an unmeasured target.
                 if (initialOffset > 0 && listState.layoutInfo.visibleItemsInfo.none { it.key == plan.scrollKey }) {
@@ -181,18 +191,35 @@ internal fun ConversationMinimap(
             }
         }
     }
+    // While the rail is held, and for a moment after, the frames are watched: one that comes late was held up by the
+    // seek before it. The gesture reads the sum to decide whether the transcript can follow a moving finger.
+    // (An open-ended frame loop: under test the framework ends it, as it does any endless animation.)
+    LaunchedEffect(state, state.held) {
+        var last = withInfiniteAnimationFrameNanos { it }
+        val until = if (state.held) Long.MAX_VALUE else last + MinimapWatchAfterMillis * 1_000_000
+        while (last < until) {
+            val frame = withInfiniteAnimationFrameNanos { it }
+            state.strainMillis = (state.strainMillis + minimapFrameStrain((frame - last) / 1_000_000)).coerceAtMost(10_000L)
+            last = frame
+        }
+    }
     if (map.entries.isEmpty()) return
-    val viewport by remember(map, listState) {
+    // The viewport is read while drawing and placing, never while composing: scrolling redraws the rail, it does
+    // not rebuild it.
+    val viewportState = remember(map, listState) {
         derivedStateOf {
             val info = listState.layoutInfo
             map.viewport(info.visibleItemsInfo.map { MinimapVisibleRow(it.key, it.offset, it.size) },
                 maxOf(0, info.viewportStartOffset), info.viewportEndOffset - info.afterContentPadding, info.reverseLayout)
         }
     }
-    val latestViewport by rememberUpdatedState(viewport)
+    val latestViewportState by rememberUpdatedState(viewportState)
+    val hasViewport by remember(viewportState) { derivedStateOf { viewportState.value != null } }
     val density = LocalDensity.current
     val insetPx = with(density) { MinimapInset.toPx() }
-    val minimumThumbPx = with(density) { MinimapMinimumThumb.toPx() }
+    val thumbHeightPx = with(density) { MinimapThumbHeight.toPx() }
+    val motion = rememberPocketMotion()
+    val settleScope = rememberCoroutineScope()
     val colors = Pocket.colors
     val railBackground = colors.bg
     val inkBackdrop = rememberLayerBackdrop { drawRect(railBackground); drawContent() }
@@ -202,13 +229,15 @@ internal fun ConversationMinimap(
     }
     val latestExpandedMarks by rememberUpdatedState(expandedMarks)
 
-    BoxWithConstraints(modifier.width(state.reservedWidth).fillMaxHeight().clipToBounds()
+    // The rail is clipped to its gutter. The place it names is its sibling, outside that clip.
+    Box(modifier.width(state.reservedWidth).fillMaxHeight()) {
+    BoxWithConstraints(Modifier.fillMaxSize().clipToBounds()
         .onSizeChanged { railHeight = it.height }
         .testTag("conversation-minimap")
         .semantics(mergeDescendants = true) {
-            contentDescription = "对话缩略图"
-            stateDescription = if (state.expanded) "已展开" else "已收起"
-            progressBarRangeInfo = ProgressBarRangeInfo(viewport?.start ?: 0f, 0f..1f)
+            contentDescription = tr("对话缩略图")
+            stateDescription = tr(if (state.expanded) "已展开" else "已收起")
+            progressBarRangeInfo = ProgressBarRangeInfo(latestViewportState.value?.start ?: 0f, 0f..1f)
             onClick(if (state.expanded) "收起对话缩略图" else "展开对话缩略图") {
                 if (state.expanded) state.collapse() else state.expand()
                 true
@@ -229,7 +258,7 @@ internal fun ConversationMinimap(
                 Key.Escape -> { state.collapse(); true }
                 Key.DirectionUp, Key.DirectionDown, Key.MoveHome, Key.MoveEnd -> {
                     intentSerial++
-                    val current = latestViewport?.start ?: 0f
+                    val current = latestViewportState.value?.start ?: 0f
                     val step = 1f / latestMap.entries.size
                     val fraction = when (event.key) {
                         Key.MoveHome -> 0f
@@ -251,11 +280,11 @@ internal fun ConversationMinimap(
                 val down = awaitFirstDown()
                 val gestureMap = latestMap
                 val wasExpanded = state.expanded
-                val initialViewport = latestViewport
+                val initialViewport = latestViewportState.value
                 val trackInset = insetPx.coerceAtMost(size.height / 4f)
                 val trackHeight = (size.height - 2f * trackInset).coerceAtLeast(1f)
                 fun fraction(y: Float) = ((y - trackInset) / trackHeight).coerceIn(0f, 1f)
-                val thumb = minimapThumb(initialViewport, size.height.toFloat(), trackInset, minimumThumbPx)
+                val thumb = minimapThumb(initialViewport, size.height.toFloat(), trackInset, thumbHeightPx, fixed = true)
                 val grabbedThumb = wasExpanded && thumb != null && down.position.y in thumb.top..(thumb.top + thumb.height)
                 val grabOffset = if (grabbedThumb) down.position.y - thumb!!.top else 0f
                 val tick = if (wasExpanded) minimapTickAt(latestExpandedMarks, density.density, down.position.y)
@@ -264,6 +293,11 @@ internal fun ConversationMinimap(
                 var previewShown = false
                 var completed = false
                 var lastTarget: MinimapTarget? = null
+                // A seek is owed: the finger moved on before the next one was due.
+                var waiting = false
+                var lastSeekAt = Long.MIN_VALUE / 2
+                // The transcript has been seen to lag under this finger; the place stays named until it is let go.
+                var behind = false
                 val pressedAt = SystemClock.uptimeMillis()
                 state.held = true
                 intentSerial++
@@ -283,7 +317,16 @@ internal fun ConversationMinimap(
                         val elapsed = (SystemClock.uptimeMillis() - pressedAt).coerceAtLeast(0)
                         val event = if (wasExpanded && tick != null && !dragged && !previewShown) {
                             withTimeoutOrNull((viewConfiguration.longPressTimeoutMillis - elapsed).coerceAtLeast(1)) { awaitPointerEvent() }
-                        } else awaitPointerEvent()
+                        } else if (waiting) withTimeoutOrNull(MinimapSettleMillis) { awaitPointerEvent() }
+                        else awaitPointerEvent()
+                        if (event == null && waiting) {
+                            // The finger has come to rest: the transcript is taken to where the thumb is.
+                            waiting = false
+                            lastSeekAt = SystemClock.uptimeMillis()
+                            state.strainMillis = 0L
+                            request(lastTarget)
+                            continue
+                        }
                         if (event == null) {
                             if (latestMap.slot(tick!!.key) != null) {
                                 state.previewKey = tick.key
@@ -304,9 +347,20 @@ internal fun ConversationMinimap(
                             val targetFraction = if (grabbedThumb) minimapDragFraction(initialViewport!!, thumb!!,
                                 size.height.toFloat(), trackInset, grabOffset, change.position.y) else fraction(change.position.y)
                             lastTarget = gestureMap.targetAt(targetFraction)
-                            state.previewKey = lastTarget?.key?.takeIf { latestMap.listIndex(it) == null && latestMap.slot(it) != null }
+                            // The thumb is under the finger in this very frame, whatever the transcript costs to follow.
+                            val carried = thumb?.height ?: thumbHeightPx.coerceAtMost(trackHeight)
+                            state.dragTop = (if (grabbedThumb) change.position.y - grabOffset else change.position.y - carried / 2f)
+                                .coerceIn(trackInset, (size.height - trackInset - carried).coerceAtLeast(trackInset))
+                            // The transcript follows as often as its seeks can be afforded (see MinimapSeekShare),
+                            // and at once when the finger rests or lets go.
+                            val now = SystemClock.uptimeMillis()
+                            val spacing = minimapSeekSpacing(maxOf(state.seekCostMillis, state.strainMillis))
+                            if (spacing == null) behind = true
+                            val due = !change.pressed || (spacing != null && now - lastSeekAt >= spacing)
+                            waiting = !due
+                            state.previewKey = lastTarget?.key?.takeIf { (behind || latestMap.listIndex(it) == null) && latestMap.slot(it) != null }
                             state.previewFraction = targetFraction
-                            request(lastTarget, flush = !change.pressed)
+                            if (due) { lastSeekAt = now; state.strainMillis = 0L; request(lastTarget, flush = !change.pressed) }
                         }
                         change.consume()
                         if (!change.pressed) {
@@ -338,6 +392,14 @@ internal fun ConversationMinimap(
                         state.held = false
                         state.touch()
                     }
+                    // Let go, the thumb travels from under the finger to the place the transcript came to rest at.
+                    val left = state.dragTop
+                    if (!left.isNaN()) settleScope.launch {
+                        state.settleFrom = left
+                        state.settle.snapTo(if (motion) 1f else 0f)
+                        state.dragTop = Float.NaN
+                        state.settle.animateTo(0f, PocketMotion.rebound())
+                    }
                 }
             }
         }) {
@@ -347,93 +409,138 @@ internal fun ConversationMinimap(
         val dark = colors.bg.luminance() < .3f
         val accent = if (dark) Color(0xFFD5AF76) else Color(0xFFA57E44)
         val activeThumb = state.held && state.expanded
-        val thumb = minimapThumb(viewport, heightPx, insetPx, minimumThumbPx)
+        // Worked out where it is used (drawing, placing), from the viewport as it is then.
+        fun thumbNow() = minimapThumb(viewportState.value, heightPx, insetPx, thumbHeightPx, fixed = true)
         val collapsedWidth = minOf(widthPx, with(density) { 24.dp.toPx() })
         val collapsedMarks = remember(map, heightPx, collapsedWidth, density) {
             minimapMarks(map, null, collapsedWidth, heightPx, density.density, expanded = false)
         }
-        // Cache normalized expanded geometry: the width animation scales it without recreating
-        // every mark on each frame, and scrolling only redraws the current tint/thumb.
-        Canvas(Modifier.fillMaxSize().layerBackdrop(inkBackdrop)) {
-            fun paint(marks: List<MinimapMark>, opacity: Float, expanded: Boolean) {
-                if (opacity <= 0f) return
-                val currentRow = viewport?.let { map.targetAt(it.start)?.key }
-                val currentKey = if (expanded) currentRow else map.currentQuestion(currentRow)
-                val widthScale = if (expanded) size.width / with(density) { 48.dp.toPx() } else 1f
-                for (mark in marks) {
-                    val inspected = mark.key == state.previewKey
-                    val current = mark.key == currentKey
-                    val inWindow = thumb != null && mark.top in thumb.top..(thumb.top + thumb.height)
-                    val alpha = if (preferences.highContrast) {
-                        if (current) 1f else .72f
-                    } else when {
-                        inspected || current -> .90f
-                        !expanded -> if (mark.kind == TranscriptKind.User) .38f else .16f
-                        mark.ink == MinimapInk.Question -> .82f
-                        mark.ink == MinimapInk.Added || mark.ink == MinimapInk.Removed -> .72f
-                        mark.ink == MinimapInk.Strong -> .56f
-                        mark.ink == MinimapInk.Faint -> .24f
-                        else -> .36f
-                    }
-                    val ink = if (!expanded || preferences.highContrast) colors.ink else when (mark.ink) {
-                        MinimapInk.Question -> accent
-                        MinimapInk.Added -> if (dark) Color(0xFF75C791) else Color(0xFF34834E)
-                        MinimapInk.Removed -> if (dark) Color(0xFFE58E8E) else Color(0xFFBB5757)
-                        else -> colors.ink
-                    }
-                    val emphasis = if (expanded && inWindow && mark.ink != MinimapInk.Question) 1.04f else 1f
-                    val left = mark.left * widthScale
-                    val length = if (!expanded && (current || inspected)) with(density) { 15.dp.toPx() } else mark.width * widthScale * emphasis
-                    // Question marks travel from equal Codex spacing to the length-weighted map;
-                    // replies fade in in place. No parsing/allocation is needed for the transition.
-                    val inset = insetPx.coerceAtMost(size.height / 4f)
-                    val track = size.height - 2f * inset
-                    val questionFraction = map.questionFraction(mark.key, 10f * density.density / track)
-                    val y = if (questionFraction != null) {
-                        val collapsedY = inset + questionFraction * track - mark.height / 2f
-                        val expandedY = if (expanded) mark.top else map.slot(mark.key)?.let { inset + map.tick(it).fraction * track - mark.height / 2f } ?: mark.top
-                        collapsedY + (expandedY - collapsedY) * expansion
-                    } else mark.top
-                    drawRoundRect(ink.copy(alpha = (alpha * opacity).coerceAtMost(1f)), Offset(left, y),
-                        Size(length.coerceAtMost(size.width - left), mark.height), CornerRadius(mark.height / 2f))
-                }
+        val collapsedByKey = remember(collapsedMarks) { collapsedMarks.groupBy { it.key } }
+        val expandedByKey = remember(expandedMarks) { expandedMarks.groupBy { it.key } }
+        // One mark, in its place and its ink. [stressed] is the row the transcript is at or the one under the finger.
+        fun DrawScope.ink(mark: MinimapMark, opacity: Float, expanded: Boolean, stressed: Boolean, current: Boolean) {
+            val inset = insetPx.coerceAtMost(size.height / 4f)
+            val track = size.height - 2f * inset
+            val alpha = if (preferences.highContrast) {
+                if (current) 1f else .72f
+            } else when {
+                stressed -> .90f
+                !expanded -> if (mark.kind == TranscriptKind.User) .38f else .16f
+                mark.ink == MinimapInk.Question -> .82f
+                mark.ink == MinimapInk.Added || mark.ink == MinimapInk.Removed -> .72f
+                mark.ink == MinimapInk.Strong -> .56f
+                mark.ink == MinimapInk.Faint -> .24f
+                else -> .36f
             }
-            paint(collapsedMarks, 1f - expansion, false)
-            paint(expandedMarks, expansion, true)
+            val colour = if (!expanded || preferences.highContrast) colors.ink else when (mark.ink) {
+                MinimapInk.Question -> accent
+                MinimapInk.Added -> if (dark) Color(0xFF75C791) else Color(0xFF34834E)
+                MinimapInk.Removed -> if (dark) Color(0xFFE58E8E) else Color(0xFFBB5757)
+                else -> colors.ink
+            }
+            // The expanded geometry is worked out once at full width; the width animation only scales it.
+            val widthScale = if (expanded) size.width / with(density) { 48.dp.toPx() } else 1f
+            val left = mark.left * widthScale
+            val length = if (!expanded && stressed) with(density) { 15.dp.toPx() } else mark.width * widthScale
+            // Wholly open or wholly shut, every mark is where it was worked out to be; only between the two do the
+            // question marks travel from equal Codex spacing to the length-weighted map, and only then is each
+            // one's other place looked up. Replies fade in in place.
+            val steady = expansion <= 0f || expansion >= 1f
+            val questionFraction = if (steady) null else map.questionFraction(mark.key, 10f * density.density / track)
+            val y = if (questionFraction != null) {
+                val collapsedY = inset + questionFraction * track - mark.height / 2f
+                val expandedY = if (expanded) mark.top else map.slot(mark.key)?.let { inset + map.tick(it).fraction * track - mark.height / 2f } ?: mark.top
+                collapsedY + (expandedY - collapsedY) * expansion
+            } else mark.top
+            drawRoundRect(colour.copy(alpha = (alpha * opacity).coerceAtMost(1f)), Offset(left, y),
+                Size(length.coerceAtMost(size.width - left), mark.height), CornerRadius(mark.height / 2f))
         }
-        if (thumb != null && expansion > 0f) {
+        // The ink is drawn in two passes. Every mark as it always is goes into a layer of its own, recorded again
+        // only when the conversation, the rail's size or its opening changes. The one or two that stand out (where
+        // the transcript is, what the finger is on) are drawn over it, and they alone are drawn again as the thumb
+        // moves. Measured 2026-12-13 on MuMu with 271 rows: recording every mark in every frame of a drag took 3 to
+        // 4 ms of the 16 there are. Both passes are captured for the thumb's glass.
+        Box(Modifier.fillMaxSize().layerBackdrop(inkBackdrop)) {
+            Canvas(Modifier.fillMaxSize().graphicsLayer()) {
+                if (expansion < 1f) for (mark in collapsedMarks) ink(mark, 1f - expansion, expanded = false, stressed = false, current = false)
+                if (expansion > 0f) for (mark in expandedMarks) ink(mark, expansion, expanded = true, stressed = false, current = false)
+            }
+            Canvas(Modifier.fillMaxSize()) {
+                val currentRow = viewportState.value?.let { map.targetAt(it.start)?.key }
+                val inspected = state.previewKey
+                fun stress(marks: Map<String, List<MinimapMark>>, opacity: Float, expanded: Boolean) {
+                    if (opacity <= 0f) return
+                    val current = if (expanded) currentRow else map.currentQuestion(currentRow)
+                    current?.let(marks::get)?.forEach { ink(it, opacity, expanded, stressed = true, current = true) }
+                    if (inspected != null && inspected != current)
+                        marks[inspected]?.forEach { ink(it, opacity, expanded, stressed = true, current = false) }
+                }
+                stress(collapsedByKey, 1f - expansion, false)
+                stress(expandedByKey, expansion, true)
+            }
+        }
+        if (hasViewport && expansion > 0f) {
             val thumbInset = minOf(5.dp, maxWidth / 4)
+            val thumbLength = with(density) { thumbHeightPx.coerceAtMost((heightPx - 2f * insetPx.coerceAtMost(heightPx / 4f)).coerceAtLeast(0f)).toDp() }
             MinimapGlassThumb(inkBackdrop, activeThumb, expansion,
-                Modifier.offset { IntOffset(with(density) { thumbInset.roundToPx() }, thumb.top.roundToInt()) }
+                // Placed, not composed: carried, it is where the finger is; let go, it springs the rest of the way home.
+                Modifier.offset {
+                    val carried = state.dragTop
+                    val home = thumbNow()?.top ?: 0f
+                    val way = state.settle.value
+                    val top = when {
+                        !carried.isNaN() -> carried
+                        way != 0f && !state.settleFrom.isNaN() -> home + (state.settleFrom - home) * way
+                        else -> home
+                    }
+                    val trackInset = insetPx.coerceAtMost(heightPx / 4f)
+                    IntOffset(thumbInset.roundToPx(), top.coerceIn(trackInset,
+                        (heightPx - trackInset - thumbLength.toPx()).coerceAtLeast(trackInset)).roundToInt())
+                }
                     .width(minOf(30.dp, (maxWidth - thumbInset * 2).coerceAtLeast(0.dp)))
-                    .height(with(density) { thumb.height.toDp() }).testTag("conversation-minimap-thumb"))
+                    .height(thumbLength).testTag("conversation-minimap-thumb"))
         }
-        val preview = state.previewKey?.let(map::preview)
-        if (preview != null) MinimapPressPreview(preview, state.previewFraction, backdrop)
+    }
+    MinimapPlaceName(state, map, backdrop)
     }
 }
 
-/** The transient preview is outside transcript capture and does not reserve permanent text width. */
+/**
+ * The place under the finger, named beside the rail: the question it belongs to, what is next to it and how far
+ * through the conversation it is.
+ *
+ * It is part of the page, not a window of its own. A popup is moved by the window manager, once for every frame the
+ * finger moves, and each move held that frame up: measured 2026-12-13 on MuMu, the rail was redrawn 28 to 39 times
+ * a second while its thumb was carried and no seek was made in between. Here it takes no room, is placed past the
+ * rail's edge while placing (never while composing), and is composed again only when the place it names changes.
+ * It lies outside the transcript's capture, so its glass samples the transcript and never itself.
+ */
 @Composable
-private fun MinimapPressPreview(preview: MinimapPreview, fraction: Float, backdrop: Backdrop?) {
-    val density = LocalDensity.current
-    val gap = with(density) { 8.dp.roundToPx() }
-    val position = remember(fraction, gap) {
-        object : PopupPositionProvider {
-            override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize,
-                layoutDirection: LayoutDirection, popupContentSize: IntSize): IntOffset {
-                val x = if (layoutDirection == LayoutDirection.Ltr) anchorBounds.right + gap else anchorBounds.left - gap - popupContentSize.width
-                val y = anchorBounds.top + (fraction * anchorBounds.height).roundToInt() - popupContentSize.height / 2
-                val lower = maxOf(gap, anchorBounds.top)
-                val upper = minOf(windowSize.height - gap, anchorBounds.bottom) - popupContentSize.height
-                return IntOffset(x.coerceIn(0, (windowSize.width - popupContentSize.width).coerceAtLeast(0)),
-                    y.coerceIn(lower.coerceAtMost(upper.coerceAtLeast(0)), upper.coerceAtLeast(0)))
-            }
+private fun MinimapPlaceName(state: ConversationMinimapState, map: ConversationMinimapMap, backdrop: Backdrop?) {
+    val named = state.previewKey?.let(map::preview)
+    // What was named last stays drawn while it leaves.
+    val kept = remember { arrayOfNulls<MinimapPreview>(1) }
+    if (named != null) kept[0] = named
+    val shown by animateFloatAsState(if (named != null) 1f else 0f,
+        (if (named != null) PocketMotion.state<Float>() else PocketMotion.exit()).orSnap(rememberPocketMotion()), label = "minimap-place")
+    val preview = named ?: kept[0]?.takeIf { shown > .01f } ?: return
+    val gap = with(LocalDensity.current) { 8.dp.roundToPx() }
+    val widest = (LocalConfiguration.current.screenWidthDp.dp - 48.dp - 24.dp).coerceAtLeast(96.dp)
+    val origin = if (LocalLayoutDirection.current == LayoutDirection.Ltr) 0f else 1f
+    Box(Modifier.layout { measurable, constraints ->
+        val placeable = measurable.measure(Constraints(maxHeight = constraints.maxHeight))
+        layout(constraints.maxWidth, constraints.maxHeight) {
+            val y = (state.previewFraction * constraints.maxHeight).roundToInt() - placeable.height / 2
+            placeable.placeRelative(constraints.maxWidth + gap, y.coerceIn(0, (constraints.maxHeight - placeable.height).coerceAtLeast(0)))
         }
-    }
-    Popup(popupPositionProvider = position,
-        properties = PopupProperties(focusable = false, dismissOnBackPress = false, dismissOnClickOutside = false)) {
-        PocketGlassSurface(Modifier.width(240.dp).testTag("conversation-minimap-preview"),
+    }.graphicsLayer {
+        // It comes out of the rail's side and goes back into it.
+        val way = shown.coerceIn(0f, 1.1f)
+        alpha = way.coerceAtMost(1f)
+        scaleX = .9f + .1f * way; scaleY = .9f + .1f * way
+        transformOrigin = TransformOrigin(origin, .5f)
+    }) {
+        PocketGlassSurface(Modifier.width(minOf(240.dp, widest)).testTag("conversation-minimap-preview"),
             shape = RoundedCornerShape(12.dp), backdrop = backdrop, dense = true) {
             Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
                 PText("提问：${preview.question}", style = Pocket.type.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)

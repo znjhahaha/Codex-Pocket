@@ -1,5 +1,6 @@
 package dev.codexpocket.app.ui
 
+import dev.codexpocket.app.tr
 import dev.codexpocket.app.ui.kit.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -171,6 +172,6 @@ internal fun DiffFallbackNotice(fallback: InlineDiffFallback, modifier: Modifier
 private fun InlineDiffAction(icon: ImageVector, label: String, onClick: () -> Unit) {
     val taps = rememberPTaps()
     Box(Modifier.size(32.dp).clickable(role = Role.Button, onClick = taps.then(onClick)), contentAlignment = Alignment.Center) {
-        PTapIcon(icon, taps.count, Modifier.size(16.dp), tint = Pocket.colors.inkMuted, contentDescription = label)
+        PTapIcon(icon, taps.count, Modifier.size(16.dp), tint = Pocket.colors.inkMuted, contentDescription = tr(label))
     }
 }

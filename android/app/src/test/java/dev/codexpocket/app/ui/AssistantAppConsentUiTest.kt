@@ -21,7 +21,7 @@ import org.robolectric.annotation.GraphicsMode
 import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], qualifiers = "w360dp-h800dp-xxhdpi")
+@Config(sdk = [35], qualifiers = "zh-rCN-w360dp-h800dp-xxhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class AssistantAppConsentUiTest {
     @get:Rule val compose = createComposeRule()

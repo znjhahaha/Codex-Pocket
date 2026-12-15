@@ -27,7 +27,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], qualifiers = "w360dp-h720dp-xxhdpi")
+@Config(sdk = [35], qualifiers = "zh-rCN-w360dp-h720dp-xxhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class PocketLightPointsTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()

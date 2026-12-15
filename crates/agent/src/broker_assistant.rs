@@ -2157,7 +2157,11 @@ mod tests {
             .request("phone", "assistant/prepare", json!({"commandId":"prepare"}))
             .await
             .unwrap();
-        assert_eq!(duplicate, reply);
+        // Replaying an accepted command reads the current snapshot, not the old clock and cycle metrics.
+        for field in ["assistantId", "runtimeId", "conversationId", "preparation", "accountReady", "ready", "acceptingMessages"] {
+            assert_eq!(duplicate[field], reply[field], "{field}");
+        }
+        assert_eq!(duplicate["preparation"]["status"], "needs_login");
         assert_eq!(discovered.load(std::sync::atomic::Ordering::SeqCst), 1);
         // Login status is native read evidence; never write credentials or refresh.
         std::fs::write(
@@ -2191,6 +2195,14 @@ mod tests {
         assert!(logged_in["preparation"]["recoveryAction"].is_null());
         assert_eq!(logged_in["assistantId"], first["assistantId"]);
         assert_eq!(logged_in["runtimeId"], first["runtimeId"]);
+        let replay = broker
+            .request("phone", "assistant/prepare", json!({"commandId":"prepare"}))
+            .await
+            .unwrap();
+        assert_eq!(replay["assistantId"], first["assistantId"]);
+        assert_eq!(replay["runtimeId"], first["runtimeId"]);
+        assert_eq!(replay["preparation"]["status"], "ready");
+        assert_eq!(replay["accountReady"], true);
         let runtime = f.controller.ensure(&f.profile).await.unwrap();
         let info = runtime
             .request(json!("inspect"), "fixture/info", json!({}))

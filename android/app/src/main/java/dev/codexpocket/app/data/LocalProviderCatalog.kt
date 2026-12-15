@@ -40,11 +40,13 @@ internal data class LocalProviderModel(
     fun withImages(value: Boolean) = copy(images = value, imagesChosen = true)
     /** Whether everything about it could be saved as it is. */
     val valid: Boolean get() = id.isNotBlank() && LocalProviderRules.model(id) == id &&
-        efforts?.any { it !in EFFORTS } != true && (defaultEffort == null || defaultEffort in efforts.orEmpty()) &&
+        efforts?.any { it !in effortOptions(id) } != true && (defaultEffort == null || defaultEffort in efforts.orEmpty()) &&
         (displayName == null || displayName(displayName) == displayName) && (contextWindow == null || contextWindow in CONTEXT)
 
     companion object {
         val EFFORTS = listOf("none", "minimal", "low", "medium", "high", "xhigh", "max")
+        private val gpt63Efforts = EFFORTS + PersistentEffort
+        fun effortOptions(id: String) = if (isGpt63(id)) gpt63Efforts else EFFORTS
         /** Tokens. Below a thousand is a typing mistake, above ten million is not a model. */
         val CONTEXT = 1_000L..10_000_000L
         fun displayName(value: String): String? = value.trim().takeIf { it.length in 1..60 && it.none(Char::isISOControl) }
@@ -67,7 +69,7 @@ internal data class LocalProviderModel(
         fun from(o: JsonObject): LocalProviderModel? {
             val id = o.string("id").takeIf { it.isNotEmpty() && LocalProviderRules.model(it) == it } ?: return null
             val efforts = (o["efforts"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
-                ?.filter { it in EFFORTS }?.distinct()
+                ?.filter { it in effortOptions(id) }?.distinct()
             val images = (o["images"] as? JsonPrimitive)?.booleanOrNull
             return LocalProviderModel(id, efforts, o.string("defaultEffort").takeIf { it in efforts.orEmpty() }, images,
                 images != null && (o["imagesChosen"] as? JsonPrimitive)?.booleanOrNull == true,
@@ -85,7 +87,7 @@ internal data class LocalProviderModel(
                 (entry as? JsonPrimitive)?.contentOrNull ?: (entry as? JsonObject)?.let {
                     it.string("reasoningEffort", it.string("reasoning_effort", it.string("effort"))).takeIf(String::isNotBlank)
                 }
-            }?.filter { it in EFFORTS }?.distinct()
+            }?.filter { it in effortOptions(id) }?.distinct()
             val default = o.string("defaultReasoningEffort", o.string("default_reasoning_effort", o.string("default_reasoning_level", o.string("defaultReasoningLevel"))))
             val modalities = (o["inputModalities"] ?: o["input_modalities"] ?: (o["architecture"] as? JsonObject)?.get("input_modalities")) as? JsonArray
             val name = sequenceOf("display_name", "displayName", "name").map { o.string(it) }.firstOrNull { it.isNotBlank() && it != id }?.let(::displayName)

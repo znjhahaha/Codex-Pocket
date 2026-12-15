@@ -153,6 +153,29 @@ class ConversationMinimapMappingTest {
         assertEquals(MinimapTarget("long", .7f), map.targetAt(.7f))
     }
 
+    @Test fun aFixedThumbIsOneLengthWhereverTheTranscriptIsAndStillReachesBothEnds() {
+        // Rows of different weight make the viewport's share of the map change as they pass; the thumb does not follow it.
+        val narrow = minimapThumb(MinimapViewport(.40f, .42f), 500f, 8f, 72f, fixed = true)!!
+        val wide = minimapThumb(MinimapViewport(.40f, .75f), 500f, 8f, 72f, fixed = true)!!
+        assertEquals(72f, narrow.height, .0001f)
+        assertEquals(72f, wide.height, .0001f)
+        // Without it the same two viewports give two lengths.
+        assertEquals(72f, minimapThumb(MinimapViewport(.40f, .42f), 500f, 8f, 72f)!!.height, .0001f)
+        assertEquals(.35f * 484f, minimapThumb(MinimapViewport(.40f, .75f), 500f, 8f, 72f)!!.height, .001f)
+        assertEquals(8f, minimapThumb(MinimapViewport(0f, .1f), 500f, 8f, 72f, fixed = true)!!.top, .0001f)
+        val end = minimapThumb(MinimapViewport(.9f, 1f), 500f, 8f, 72f, fixed = true)!!
+        assertEquals(500f - 8f, end.top + end.height, .0001f)
+        // A rail shorter than the thumb is all thumb, never more than the track.
+        val short = minimapThumb(MinimapViewport(0f, 1f), 60f, 8f, 72f, fixed = true)!!
+        assertEquals(44f, short.height, .0001f)
+        // Carried from where it was held, it maps the finger back onto the place it shows.
+        val viewport = MinimapViewport(.45f, .55f)
+        val thumb = minimapThumb(viewport, 500f, 8f, 72f, fixed = true)!!
+        assertEquals(viewport.start, minimapDragFraction(viewport, thumb, 500f, 8f, 20f, thumb.top + 20f), .0001f)
+        assertEquals(0f, minimapDragFraction(viewport, thumb, 500f, 8f, 20f, 0f), .0001f)
+        assertEquals(.9f, minimapDragFraction(viewport, thumb, 500f, 8f, 20f, 500f), .0001f)
+    }
+
     @Test fun thumbStaysInsideTheTrackEvenForTinyViewports() {
         val thumb = minimapThumb(MinimapViewport(.999f, 1f), 300f, 8f, 16f)!!
         assertEquals(276f, thumb.top, .0001f)

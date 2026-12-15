@@ -27,7 +27,7 @@ import kotlin.math.abs
 
 /** A page reached from a row opens out of that row and folds back into it, wherever the row now is. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], qualifiers = "w360dp-h800dp-xxhdpi")
+@Config(sdk = [35], qualifiers = "zh-rCN-w360dp-h800dp-xxhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class KitMorphUiTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()

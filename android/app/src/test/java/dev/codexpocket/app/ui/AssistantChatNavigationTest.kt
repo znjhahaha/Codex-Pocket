@@ -20,7 +20,7 @@ import org.robolectric.annotation.GraphicsMode
 
 /** Deterministic UI actions only; no repository, transport, or model execution. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], qualifiers = "w360dp-h800dp-xxhdpi")
+@Config(sdk = [35], qualifiers = "zh-rCN-w360dp-h800dp-xxhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class AssistantChatNavigationTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()

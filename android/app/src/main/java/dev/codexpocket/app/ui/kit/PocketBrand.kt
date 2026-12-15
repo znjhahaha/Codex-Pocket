@@ -1,5 +1,6 @@
 package dev.codexpocket.app.ui.kit
 
+import dev.codexpocket.app.tr
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
@@ -57,7 +58,7 @@ internal fun PBrandMark(modifier: Modifier = Modifier.size(72.dp), progress: () 
     tile: Boolean = true, contentDescription: String? = null) {
     val measure = remember { PathMeasure() }
     val part = remember { Path() }
-    val described = if (contentDescription != null) Modifier.semantics { this.contentDescription = contentDescription } else Modifier
+    val described = if (contentDescription != null) Modifier.semantics { this.contentDescription = tr(contentDescription) } else Modifier
     Canvas(modifier.then(described)) {
         val t = progress().coerceIn(0f, 1f)
         // The middle 72 units are what a launcher shows of an adaptive icon; the mark fills its box the same way.

@@ -27,7 +27,7 @@ import org.robolectric.annotation.Config
 
 /** Real chat/row gestures with an unpaired, in-memory repository: no transport or model calls. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], qualifiers = "w412dp-h915dp-xxhdpi")
+@Config(sdk = [35], qualifiers = "zh-rCN-w412dp-h915dp-xxhdpi")
 class TranscriptScrollingUiTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
     private lateinit var repo: PocketRepository

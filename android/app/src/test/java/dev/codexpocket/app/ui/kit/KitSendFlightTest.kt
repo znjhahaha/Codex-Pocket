@@ -27,7 +27,7 @@ import org.robolectric.annotation.GraphicsMode
 
 /** A sent message leaves the field it was typed in and lands in its place; nothing else flies. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], qualifiers = "w360dp-h800dp-xxhdpi")
+@Config(sdk = [35], qualifiers = "zh-rCN-w360dp-h800dp-xxhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class KitSendFlightTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()

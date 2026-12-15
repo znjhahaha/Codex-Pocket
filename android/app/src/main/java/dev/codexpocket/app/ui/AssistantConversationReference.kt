@@ -1,5 +1,6 @@
 package dev.codexpocket.app.ui
 
+import dev.codexpocket.app.tr
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
@@ -88,7 +89,7 @@ internal fun AssistantConversationReference(link: AssistantConversationLink) {
     val handler = rememberMarkdownLinkHandler(null)
     val taps = rememberPTaps()
     PSurface(Modifier.fillMaxWidth().testTag("assistant-reference:${link.nativeId}")
-        .pocketPressable(role = Role.Button, onClickLabel = "打开会话") { taps.then { handler?.invoke(link.url) }() },
+        .pocketPressable(role = Role.Button, onClickLabel = tr("打开会话")) { taps.then { handler?.invoke(link.url) }() },
         PocketRadii.control, Pocket.colors.surface, border = BorderStroke(1.dp, Pocket.colors.line)) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {

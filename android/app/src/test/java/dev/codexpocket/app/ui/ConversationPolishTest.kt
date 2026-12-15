@@ -29,7 +29,7 @@ import org.robolectric.annotation.GraphicsMode
 
 /** The conversation's glyph morphs and haptics: one per deliberate tap, the old boxes at rest, still when motion is off. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], qualifiers = "w412dp-h915dp-xxhdpi")
+@Config(sdk = [35], qualifiers = "zh-rCN-w412dp-h915dp-xxhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class ConversationPolishTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()

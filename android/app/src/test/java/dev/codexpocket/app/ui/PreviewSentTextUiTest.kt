@@ -28,7 +28,7 @@ import org.robolectric.annotation.GraphicsMode
 
 /** A hand-over from a preview in its bubble: a link to the page and the reader's words, with the rest behind the link. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], qualifiers = "w412dp-h915dp-xxhdpi")
+@Config(sdk = [35], qualifiers = "zh-rCN-w412dp-h915dp-xxhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class PreviewSentTextUiTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()

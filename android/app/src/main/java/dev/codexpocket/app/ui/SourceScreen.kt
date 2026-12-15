@@ -1,5 +1,6 @@
 package dev.codexpocket.app.ui
 
+import dev.codexpocket.app.tr
 import dev.codexpocket.app.ui.kit.*
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.*
@@ -142,7 +143,7 @@ private fun SourceCodeLines(source: SourcePreview, modifier: Modifier, initialLi
                             // Quiet gutter with a hairline divider, as in VS Code / GitHub blob view.
                             PText((number + 1).toString(), Modifier.width(56.dp).heightIn(min = 32.dp)
                                 .then(if (source.readOnly) Modifier else Modifier.clickable { commentLine = number + 1 })
-                                .semantics { contentDescription = if (source.readOnly) "第 ${number + 1} 行" else "第 ${number + 1} 行，添加草稿评论" }
+                                .semantics { contentDescription = tr(if (source.readOnly) "第 ${number + 1} 行" else "第 ${number + 1} 行，添加草稿评论") }
                                 .drawBehind { drawLine(gutter, androidx.compose.ui.geometry.Offset(size.width - 1f, 0f), androidx.compose.ui.geometry.Offset(size.width - 1f, size.height), 1f) }
                                 .padding(start = 6.dp, end = 10.dp, top = 5.dp, bottom = 5.dp), textAlign = TextAlign.End, fontFamily = FontFamily.Monospace, fontSize = 12.sp,
                                 color = Pocket.colors.inkMuted.copy(alpha = .7f))

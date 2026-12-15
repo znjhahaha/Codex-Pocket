@@ -1,0 +1,57 @@
+# Chinese the computer's helper sends to be shown (crates/agent: permission presets, the assistant's activity, its
+# errors), a tab, and how it reads in English. Read together with en.tsv; kept by hand.
+核对这次执行的结果	Check the result of this run
+未命名对话	Untitled conversation
+口袋助理	Pocket Assistant
+新对话	New conversation
+执行结果	Result of the run
+部分结果与问题	Partial results and problems
+待完成清理的会话	Conversations waiting to be cleaned up
+修改文件	Edit files
+处理子任务	Work on subtasks
+工具执行失败	The tool failed
+应用授权等待超时；下次操作时可在手机处理授权。	Waiting for app authorization timed out. It can be handled on the phone at the next action.
+执行命令	Run commands
+搜索网页	Search the web
+操作已拒绝	Action declined
+操作浏览器或应用	Use the browser or an app
+本轮已结束，工具结果未确认	This turn has ended; the tool's result is not confirmed
+查找项目	Find projects
+查看任务进度	Check task progress
+查看对话列表	View the conversation list
+查看项目文件	View project files
+正在访问应用；需要授权时会在手机上显示。	Accessing an app. If authorization is needed it will show on the phone.
+电脑控制通道已断开；下次操作前会刷新连接配置。	The computer control channel dropped. The connection settings are refreshed before the next action.
+读取项目文件	Read project files
+调用工具	Call tools
+阅读对话	Read conversations
+原文件缺失、已变化或不在任务授权范围；未获取文件内容	The original file is missing, has changed or is outside what the task is authorized for; its content was not fetched
+模型没有按约定的格式回答	The model did not answer in the agreed format
+电脑上没有找到可用的 Codex CLI	No usable Codex CLI was found on the computer
+电脑正在处理其他请求，请稍后再试	The computer is busy with another request. Try again later
+所选 Codex 运行时不可用，请重新选择	The chosen Codex runtime is unavailable. Choose again
+所选运行时不能用于便签	The chosen runtime cannot be used for ideas
+电脑上没有配置 Codex	Codex is not set up on the computer
+电脑正在处理其他便签，请稍后再试	The computer is working on another idea. Try again later
+不受工作区或网络沙箱限制	Not limited by the workspace or the network sandbox
+保留原生命令审批；共享应用内文件，不提供项目间隔离	Keeps native command approval; files inside the app are shared, with no isolation between projects
+原生暂不支持权限更新	Native does not support updating permissions yet
+完全访问权限	Full access
+尚未确认当前原生权限	The current native permissions are not confirmed yet
+帮我批准	Approve for me
+当前原生协议不支持权限更新	The current native protocol does not support updating permissions
+当前原生协议未提供自动审批	The current native protocol offers no automatic approval
+当前权限尚未确认	The current permissions are not confirmed yet
+按命令请求批准	Ask for approval per command
+无法验证自定义权限	Custom permissions cannot be verified
+权限状态读取失败	Could not read the permission state
+正在确认权限能力	Confirming what permissions are available
+此设备未通过工作区文件隔离验证；可明确选择按命令审批，或改用电脑运行	This device did not pass workspace file isolation verification. You can choose per-command approval explicitly, or run on a computer instead
+由原生自动审查，仅必要时请求批准	Reviewed automatically by native; asks for approval only when needed
+电脑现有的原生命名权限配置	The computer's existing named native permission profile
+编辑工作区外文件及访问网络时请求批准	Asks for approval to edit files outside the workspace and to use the network
+自定义 · {0}	Custom · {0}
+自定义权限	Custom permissions
+请更新电脑桥接服务	Update the bridge service on the computer
+请求批准	Ask for approval
+敏感回答已隐藏	Sensitive answer hidden

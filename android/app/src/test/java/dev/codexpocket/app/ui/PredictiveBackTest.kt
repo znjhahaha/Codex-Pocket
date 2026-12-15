@@ -18,7 +18,7 @@ import org.robolectric.annotation.GraphicsMode
 
 /** A back gesture previews a layer's way out; committing, cancelling and a plain Back behave as they always did. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], qualifiers = "w360dp-h800dp-xxhdpi")
+@Config(sdk = [35], qualifiers = "zh-rCN-w360dp-h800dp-xxhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class PredictiveBackTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()

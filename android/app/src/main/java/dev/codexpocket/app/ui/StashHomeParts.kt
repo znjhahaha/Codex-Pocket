@@ -1,5 +1,6 @@
 package dev.codexpocket.app.ui
 
+import dev.codexpocket.app.tr
 import dev.codexpocket.app.ui.kit.*
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
@@ -111,13 +112,13 @@ internal fun StashHeader() {
         // What is still to be done, across every note: there while there is something, or while it is what is shown.
         if (search != null && (todo > 0 || todoOnly)) PocketGlassSurface(onClick = taps.then { search.stashTodoOnly = !search.stashTodoOnly }, shape = CircleShape,
             modifier = Modifier.size(48.dp).testTag("stash-todo-toggle").semantics {
-                contentDescription = if (todoOnly) "显示全部灵感" else "只看待办"; stateDescription = if (todoOnly) "已开启" else "未开启" }) {
+                contentDescription = tr(if (todoOnly) "显示全部灵感" else "只看待办"); stateDescription = tr(if (todoOnly) "已开启" else "未开启") }) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 PTapIcon(PocketIcons.Checklist, taps.count, Modifier.size(21.dp), tint = if (todoOnly) Pocket.colors.accent else Pocket.ink)
             }
         }
         if (search != null) PocketGlassSurface(onClick = { search.stashExpanded = !search.stashExpanded }, shape = CircleShape,
-            modifier = Modifier.size(48.dp).testTag("stash-search-toggle").semantics { contentDescription = if (search.stashExpanded) "收起搜索" else "搜索灵感" }) {
+            modifier = Modifier.size(48.dp).testTag("stash-search-toggle").semantics { contentDescription = tr(if (search.stashExpanded) "收起搜索" else "搜索灵感") }) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { PToggleGlyph(HomeGlyphs.SearchClose, search.stashExpanded, Modifier.size(21.dp), tint = Pocket.ink) }
         }
     }
@@ -148,7 +149,7 @@ internal fun StashQuickBar(text: String, onText: (String) -> Unit, onSave: () ->
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.Bottom) {
             Box(Modifier.size(PocketSpace.touch).testTag("stash-quick-todo")
                 .pocketToggleable(todo, role = Role.Switch, pressedScale = .9f) { on -> taps.then { onTodo(on) }() }
-                .semantics { contentDescription = "记成待办" }, contentAlignment = Alignment.Center) {
+                .semantics { contentDescription = tr("记成待办") }, contentAlignment = Alignment.Center) {
                 Box(Modifier.size(36.dp).clip(CircleShape).background(todoFill), contentAlignment = Alignment.Center) {
                     PTapIcon(PocketIcons.Checklist, taps.count, Modifier.size(20.dp), tint = if (todo) c.accent else c.inkMuted)
                 }
@@ -159,7 +160,7 @@ internal fun StashQuickBar(text: String, onText: (String) -> Unit, onSave: () ->
             PSwap(ready, Modifier.size(PocketSpace.touch), label = "quick-action") { written ->
                 if (written) Box(Modifier.size(PocketSpace.touch).testTag("stash-quick-save")
                     .pocketPressable(true, Role.Button, pressedScale = .9f, highlight = false, haptic = PocketHaptic.Confirm, onClick = onSave)
-                    .semantics { contentDescription = "记下" }, contentAlignment = Alignment.Center) {
+                    .semantics { contentDescription = tr("记下") }, contentAlignment = Alignment.Center) {
                     Box(Modifier.size(38.dp).clip(CircleShape).background(c.solid), contentAlignment = Alignment.Center) {
                         PIcon(PocketIcons.ArrowUpward, null, Modifier.size(18.dp), c.onSolid)
                     }
@@ -208,7 +209,7 @@ private fun StashTaskRow(note: Int, task: StashTask, now: Long, selecting: Boole
                 layout(placeable.width - reach, placeable.height) { placeable.place(-reach, 0) }
             }
             .width(18.dp + StashTaskReach * 2).clip(RoundedCornerShape(10.dp))
-            .combinedClickable(role = Role.Checkbox, onLongClick = onLongClick, onLongClickLabel = "选择", onClick = {
+            .combinedClickable(role = Role.Checkbox, onLongClick = onLongClick, onLongClickLabel = tr("选择"), onClick = {
                 if (selecting) onCard() else { haptics.perform(if (task.done) PocketHaptic.ToggleOff else PocketHaptic.ToggleOn); onToggle() }
             })
             .semantics { toggleableState = if (task.done) ToggleableState.On else ToggleableState.Off; contentDescription = task.text }
@@ -216,7 +217,7 @@ private fun StashTaskRow(note: Int, task: StashTask, now: Long, selecting: Boole
             PCheck(task.done, null, box = 18.dp, touch = 20.dp)
         }
         PText(task.text, Modifier.weight(1f).padding(start = 1.dp), style = Pocket.type.body.copy(textDecoration = if (task.done) TextDecoration.LineThrough else null),
-            color = ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            color = ink, maxLines = 2, overflow = TextOverflow.Ellipsis, translate = false)
         task.due?.takeIf { !task.done }?.let { due -> StashDue(due, now, Modifier.padding(start = 9.dp).testTag("stash-task-due-$note-${task.line}")) }
     }
 }
@@ -250,7 +251,7 @@ private fun StashKept(note: Int, kept: List<StashAttachment>) {
             Row(Modifier.weight(1f, fill = false).clip(RoundedCornerShape(8.dp)).background(c.sunken).padding(horizontal = 8.dp, vertical = 5.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 PIcon(if (kept.kind == StashAttachmentKind.Audio) PocketIcons.Mic else PocketIcons.Link, null, Modifier.size(13.dp), tint = c.inkMuted)
-                PText(kept.label.ifBlank { if (kept.kind == StashAttachmentKind.Audio) "录音" else "附件" }, style = Pocket.type.caption, color = c.inkMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                PText(kept.label.ifBlank { if (kept.kind == StashAttachmentKind.Audio) "录音" else "附件" }, style = Pocket.type.caption, color = c.inkMuted, maxLines = 1, overflow = TextOverflow.Ellipsis, translate = kept.label.isBlank())
             }
         }
         if (others.size > 2) PText("+${others.size - 2}", style = Pocket.type.caption, color = c.inkMuted)
@@ -274,7 +275,7 @@ internal fun StashCard(note: StashNote, s: PocketState, chats: Map<String, ChatE
     val prose = remember(note.body, tasks) { if (tasks.isEmpty()) note.body else StashText.prose(note.body) }
     val kept = remember(note.body) { StashText.attachments(note.body) }
     // The pictures are shown themselves, so the words do not name them.
-    val words = remember(prose, note.title, tasks, kept) { note.title.ifBlank { StashText.preview(prose, skipFirst = false, pictures = false) }.ifBlank { if (tasks.isEmpty() && kept.isEmpty()) "无标题" else "" } }
+    val words = remember(prose, note.title) { note.title.ifBlank { StashText.preview(prose, skipFirst = false, pictures = false) } }
     val more = remember(prose, note.title) { if (note.title.isBlank()) "" else StashText.preview(prose, skipFirst = false, pictures = false) }
     // Where only what is left to do is shown, what has been done stays out of the way.
     val listed = remember(tasks, openOnly) { if (openOnly) tasks.filter { !it.done } else tasks }
@@ -284,13 +285,14 @@ internal fun StashCard(note: StashNote, s: PocketState, chats: Map<String, ChatE
     val live = note.links.lastOrNull()?.let { link -> chats[link.chat]?.let { chat -> link to homeChatStatus(s, chat) } }
     Row(modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp).clip(PocketRadii.card)
         .background(if (selected) c.accentSoft.copy(alpha = .5f) else c.surface)
-        .combinedClickable(onClick = onClick, onLongClick = onLongClick, onLongClickLabel = "选择", role = Role.Button)
-        .semantics { stateDescription = listOfNotNull(note.status.label, "已选中".takeIf { selected }).joinToString("，") }
+        .combinedClickable(onClick = onClick, onLongClick = onLongClick, onLongClickLabel = tr("选择"), role = Role.Button)
+        .semantics { stateDescription = tr(listOfNotNull(note.status.label, "已选中".takeIf { selected }).joinToString("，")) }
         .testTag("stash-row-${note.id}").padding(start = 14.dp, end = 4.dp, top = 12.dp, bottom = 12.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         Column(Modifier.weight(1f).graphicsLayer { alpha = if (done) .55f else 1f }, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            if (words.isNotBlank()) PText(words, style = Pocket.type.body, maxLines = 3, overflow = TextOverflow.Ellipsis)
-            if (more.isNotBlank()) PText(more, style = Pocket.type.bodySmall, color = c.inkMuted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (words.isNotBlank()) PText(words, style = Pocket.type.body, maxLines = 3, overflow = TextOverflow.Ellipsis, translate = false)
+            else if (tasks.isEmpty() && kept.isEmpty()) PText("无标题", style = Pocket.type.body)
+            if (more.isNotBlank()) PText(more, style = Pocket.type.bodySmall, color = c.inkMuted, maxLines = 2, overflow = TextOverflow.Ellipsis, translate = false)
             if (listed.isNotEmpty()) Column(Modifier.fillMaxWidth().testTag("stash-tasks-${note.id}")) {
                 listed.take(limit).forEach { task -> StashTaskRow(note.id, task, now, selecting, { onTask(task.line) }, onClick, onLongClick) }
                 if (listed.size > limit) PText("还有 ${listed.size - limit} 项", Modifier.padding(start = 29.dp, top = 2.dp), style = Pocket.type.caption, color = c.inkFaint)
@@ -311,14 +313,14 @@ internal fun StashCard(note: StashNote, s: PocketState, chats: Map<String, ChatE
                     val (link, status) = live
                     Box(Modifier.size(6.dp).background(if (status == "inProgress") c.accent else c.inkFaint, CircleShape))
                     PText("${context.stateLabel(status)} · ${chats[link.chat]?.title?.ifBlank { null } ?: link.title}", style = Pocket.type.caption,
-                        color = c.inkMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        color = c.inkMuted, maxLines = 1, overflow = TextOverflow.Ellipsis, translate = false)
                 }
             }
         }
         // A list whose to-dos are all ticked but which was left open (it was ticked before it was only a list) can still be finished.
         if (selecting || !single || (!done && tasks.none { !it.done })) Box(Modifier.size(PocketSpace.touch), contentAlignment = Alignment.Center) {
             if (selecting) PCheck(selected, null)
-            else PCheck(done, onDone, Modifier.testTag("stash-done-${note.id}").semantics { contentDescription = if (done) "标为未完成" else "标为已完成" })
+            else PCheck(done, onDone, Modifier.testTag("stash-done-${note.id}").semantics { contentDescription = tr(if (done) "标为未完成" else "标为已完成") })
         } else Spacer(Modifier.width(10.dp))
     }
 }

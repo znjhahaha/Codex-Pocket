@@ -27,7 +27,7 @@ import org.robolectric.annotation.GraphicsMode
 
 /** Real location stores and repositories; only a preference read is paused during activation. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], qualifiers = "w400dp-h800dp-xxhdpi")
+@Config(sdk = [35], qualifiers = "zh-rCN-w400dp-h800dp-xxhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class ExecutionLocationIsolationUiTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()

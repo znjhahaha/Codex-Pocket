@@ -1,5 +1,6 @@
 package dev.codexpocket.app.ui
 
+import dev.codexpocket.app.tr
 import dev.codexpocket.app.ui.kit.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
@@ -26,7 +27,7 @@ internal fun NativeActivityCard(item: TimelineItem, messageKey: String, expanded
     val c = Pocket.colors
     Column(Modifier.fillMaxWidth().testTag("execution-plan")) {
         Row(Modifier.fillMaxWidth().heightIn(min = 32.dp)
-            .semantics { stateDescription = if (open) "已展开" else "已收起" }
+            .semantics { stateDescription = tr(if (open) "已展开" else "已收起") }
             .then(planPress(onExpand))
             .padding(horizontal = 4.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)) {

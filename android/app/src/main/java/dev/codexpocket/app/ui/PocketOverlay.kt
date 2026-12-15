@@ -1,6 +1,7 @@
 @file:OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 package dev.codexpocket.app.ui
 
+import dev.codexpocket.app.tr
 import androidx.compose.animation.core.FastOutLinearInEasing
 
 import androidx.compose.animation.core.snap
@@ -331,7 +332,7 @@ internal fun PocketModal(
                 val body: @Composable () -> Unit = {
                     Column((if (screen) Modifier.fillMaxSize() else Modifier.fillMaxWidth()).testTag("pocket-modal")
                         .semantics {
-                            paneTitle = title; isTraversalGroup = true
+                            paneTitle = tr(title); isTraversalGroup = true
                             if (!screen) dialog()
                             dismiss { if (inputActive()) { currentDismiss(); true } else false }
                         }

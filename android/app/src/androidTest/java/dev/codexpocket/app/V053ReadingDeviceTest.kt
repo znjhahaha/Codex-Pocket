@@ -34,7 +34,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -75,7 +74,8 @@ import java.util.concurrent.atomic.AtomicInteger
  */
 @RunWith(AndroidJUnit4::class)
 class V053ReadingDeviceTest {
-    private val compose = createAndroidComposeRule<MainActivity>()
+    private lateinit var fixtureRepo: PocketRepository
+    private val compose = isolatedComposeRule()
     private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
     private val connections = AtomicInteger()
     private val pairingWrites = AtomicInteger()
@@ -88,15 +88,15 @@ class V053ReadingDeviceTest {
                 assumeTrue("Opt in with v053Reading=true",
                     InstrumentationRegistry.getArguments().getString("v053Reading") == "true")
                 val application = instrumentation.targetContext.applicationContext as PocketApplication
-                val field = PocketApplication::class.java.getDeclaredField("repository\$delegate").apply { isAccessible = true }
+                val field = PocketApplication::class.java.getDeclaredField("locations\$delegate").apply { isAccessible = true }
                 val original = field.get(application) as Lazy<*>
                 check(!original.isInitialized()) { "Run V053 alone in a fresh instrumentation process" }
                 val database = Room.inMemoryDatabaseBuilder(application, PocketDatabase::class.java).build()
                 var isolated: PocketRepository? = null
                 instrumentation.runOnMainSync {
                     ProcessLifecycleOwner.get().lifecycle.removeObserver(application)
-                    field.set(application, lazy {
-                        PocketRepository(application,
+                    field.set(application, lazy { error("Unexpected live execution location") })
+                    fixtureRepo = PocketRepository(application,
                             connectionFactory = { connections.incrementAndGet(); error("Reading fixture attempted a connection") },
                             pairStore = object : PairingStorage {
                                 override fun load(): PairedComputer? = null
@@ -104,7 +104,6 @@ class V053ReadingDeviceTest {
                                 override fun forget() { pairingWrites.incrementAndGet(); error("Reading fixture attempted to clear pairing") }
                             }, db = database, networkAvailable = emptyFlow()
                         ).also { isolated = it }
-                    })
                 }
                 try { base.evaluate() }
                 finally {
@@ -203,7 +202,7 @@ class V053ReadingDeviceTest {
     private fun mountChat() {
         instrumentation.runOnMainSync { compose.activity.setContent {
             FixtureHost { key(variant.id) {
-                ChatScreen(state, (compose.activity.application as PocketApplication).repository,
+                ChatScreen(state, fixtureRepo,
                     onModels = { error("Unexpected model picker") }, onDetail = { error("Unexpected detail request") },
                     onReferences = { error("Unexpected references request") }, onReadingHistory = { readingHistory = it },
                     header = { ConversationHeader(state, {}, {}, {}, compact = readingHistory) })

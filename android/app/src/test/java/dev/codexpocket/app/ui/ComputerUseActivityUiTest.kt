@@ -27,7 +27,7 @@ import kotlin.math.roundToInt
 
 /** Steps Codex takes on the computer's screen read the way Codex shows them: the step's own title and the screen or the pointer. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], qualifiers = "w412dp-h915dp-xxhdpi")
+@Config(sdk = [35], qualifiers = "zh-rCN-w412dp-h915dp-xxhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class ComputerUseActivityUiTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()

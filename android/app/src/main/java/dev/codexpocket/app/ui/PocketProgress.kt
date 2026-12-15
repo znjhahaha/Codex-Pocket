@@ -1,5 +1,6 @@
 package dev.codexpocket.app.ui
 
+import dev.codexpocket.app.tr
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -47,7 +48,7 @@ internal fun Modifier.pocketShimmer(): Modifier = pocketSkeleton()
 @Composable
 internal fun PocketActivityIndicator(label: String) {
     PocketLoader(Modifier.semantics {
-        contentDescription = label
+        contentDescription = tr(label)
         progressBarRangeInfo = ProgressBarRangeInfo.Indeterminate
     }, dot = 4.dp)
 }

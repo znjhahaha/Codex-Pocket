@@ -17,6 +17,31 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 internal const val MinimapIdleMillis = 2_500L
 internal const val MinimapMotionMillis = 240
 internal const val MinimapSeekIntervalMillis = 50L
+/**
+ * What a seek costs is the frames it holds up: its own layout, and the frames after it in which the rows that have
+ * just appeared go on working (text is rendered off the main thread and laid out again when it is ready). Rows
+ * never shown before can cost a third of a second. Measured on 2026-12-13 on MuMu in a conversation of several
+ * hundred rows: seeking every 50 ms under a moving finger, as the rail used to, drew 10 frames in a 1.5 s drag, half
+ * of them 350 ms late; the thumb stood still with the transcript.
+ *
+ * Under a moving finger a seek that costs little is made often, spaced so that seeking takes at most one part in
+ * [MinimapSeekShare] of the time. One that costs more than [MinimapHeavySeekMillis] is not made while the finger
+ * moves at all: the thumb is drawn in every frame, the place is named beside it, and the transcript is taken there
+ * once the finger has rested for [MinimapSettleMillis] or has let go.
+ */
+internal const val MinimapSeekShare = 4L
+internal const val MinimapHeavySeekMillis = 32L
+internal const val MinimapSettleMillis = 90L
+/** For this long after the finger lets go, the frames are still watched: what the last seek held up is known to the next touch. */
+internal const val MinimapWatchAfterMillis = 400L
+/** When the next seek under a moving finger is due, counted from the last one; null when it is not to be made while moving. */
+internal fun minimapSeekSpacing(costMillis: Long): Long? =
+    if (costMillis > MinimapHeavySeekMillis) null else maxOf(MinimapSeekIntervalMillis, costMillis.coerceAtLeast(0L) * MinimapSeekShare)
+/**
+ * What a frame adds to the strain: nothing when it came within two frame times of the one before (one dropped frame
+ * is not a held-up transcript), otherwise what it was late by. A single stall is counted once and bounded.
+ */
+internal fun minimapFrameStrain(gapMillis: Long): Long = if (gapMillis <= 34L) 0L else (gapMillis - 17L).coerceAtMost(1_000L)
 
 /** Share this instance with the host so its animated reservation and the rail stay identical. */
 internal class ConversationMinimapState {
@@ -31,6 +56,19 @@ internal class ConversationMinimapState {
     internal var seekKey by mutableStateOf<String?>(null)
     internal var navigationToken: Any? = null
     internal var interaction by mutableLongStateOf(0L)
+    /** Where the thumb is while it is carried (px from the rail's top), NaN otherwise. Read while placing, not composing. */
+    internal var dragTop by mutableFloatStateOf(Float.NaN)
+    /**
+     * Let go, the thumb travels from where the finger left it ([settleFrom], px) to where the transcript is: [settle]
+     * is how much of that way is still to go, 1 at the moment of release and 0 at home. A share of the way, not a
+     * distance, because the transcript may still be moving to its place while the thumb travels.
+     */
+    internal val settle = androidx.compose.animation.core.Animatable(0f)
+    internal var settleFrom = Float.NaN
+    /** What the last seek cost to lay out. Rows never seen before can take a third of a second each. */
+    internal var seekCostMillis = 0L
+    /** By how much the frames have come late since the last seek, summed: what that seek held up after its own layout. */
+    internal var strainMillis = 0L
     internal var expansion: State<Float> = mutableFloatStateOf(0f)
     val reservedWidth: Dp get() = 24.dp + 24.dp * expansion.value
     val isInteracting: Boolean get() = held || previewKey != null || seeking
@@ -40,6 +78,13 @@ internal class ConversationMinimapState {
     internal fun touch() { interaction++ }
 }
 
+/**
+ * What this reads while composing is read by the screen that holds the transcript: a composable that returns a value
+ * has no scope of its own. So it reads only whether the rail is open. What the rail is doing from one frame to the
+ * next (the place under the finger, a seek on its way) is read in [MinimapIdleCollapse], which has a scope of its own.
+ * Measured 2026-12-13 on MuMu with simpleperf: with the named place read here, carrying the thumb recomposed the whole
+ * chat screen, the composer and every row in view in every frame, and that was half of the main thread's time.
+ */
 @Composable
 internal fun rememberConversationMinimapState(listState: LazyListState, scope: String = ""): ConversationMinimapState {
     val state = remember(listState, scope) { ConversationMinimapState() }
@@ -47,20 +92,28 @@ internal fun rememberConversationMinimapState(listState: LazyListState, scope: S
     val motion = preferences.animatorsEnabled && !preferences.highContrast && !preferences.batterySaver
     state.expansion = animateFloatAsState(if (state.expanded) 1f else 0f,
         if (motion) tween(MinimapMotionMillis) else snap(), label = "conversation-minimap-width")
+    MinimapIdleCollapse(state)
+    return state
+}
+
+/** Shuts an open rail that has been left alone for [MinimapIdleMillis]. */
+@Composable
+private fun MinimapIdleCollapse(state: ConversationMinimapState) {
     val touchExploration = rememberMinimapTouchExploration()
+    // Whether a place is named, not which: the name changes with every frame of a drag.
+    val previewing by remember(state) { derivedStateOf { state.previewKey != null } }
     // Compose exposes input focus but no public virtual-node accessibility-focus observer.
     // During touch exploration keep an opened rail until explicit collapse, so TalkBack focus
     // cannot lose its node to a timeout. Keyboard focus is tracked by the rail itself.
     val focused = state.focused || touchExploration || state.seeking
-    LaunchedEffect(state.expanded, state.held, state.previewKey, focused, state.interaction) {
-        if (minimapCanIdleCollapse(state.expanded, state.held, state.previewKey != null, focused)) {
+    LaunchedEffect(state.expanded, state.held, previewing, focused, state.interaction) {
+        if (minimapCanIdleCollapse(state.expanded, state.held, previewing, focused)) {
             val interaction = state.interaction
             delay(MinimapIdleMillis)
             if (interaction == state.interaction && minimapCanIdleCollapse(state.expanded,
                     state.held, state.previewKey != null, state.focused || touchExploration || state.seeking)) state.collapse()
         }
     }
-    return state
 }
 
 @Composable

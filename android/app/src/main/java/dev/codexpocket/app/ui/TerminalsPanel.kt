@@ -1,5 +1,6 @@
 package dev.codexpocket.app.ui
 
+import dev.codexpocket.app.tr
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -41,7 +42,7 @@ import kotlin.math.roundToInt
 @Composable
 internal fun TerminalsCapsule(count: Int, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val c = Pocket.colors
-    PocketGlassSurface(modifier.testTag("terminals-capsule").semantics { contentDescription = "$count 个终端在运行" },
+    PocketGlassSurface(modifier.testTag("terminals-capsule").semantics { contentDescription = tr("$count 个终端在运行") },
         shape = PocketRadii.capsule, onClick = onClick, dense = true) {
         Row(Modifier.heightIn(min = 36.dp).padding(start = 11.dp, end = 13.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)) {

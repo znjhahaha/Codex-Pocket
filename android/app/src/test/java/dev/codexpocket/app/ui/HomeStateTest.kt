@@ -37,6 +37,64 @@ class HomeStateTest {
         assertEquals(listOf("archive"), homeChatGroups(rows, emptyMap(), "query", true).map { it.id })
     }
 
+    @Test fun overviewTakesWaitingRunningAndPinnedOutOfTheirProjectsAndShowsEachProjectsNewestFew() {
+        val now = 1_800_000_000_000L
+        val rows = (1..9).map { chat("a$it", updated = now - it * 1000L) }
+        val waiting = rows[6]; val running = rows[7]; val pinned = rows[8].copy(pinned = true)
+        val all = rows.take(6) + waiting + running + pinned
+        val groups = homeOverviewGroups(all, mapOf(waiting.key.encoded to "pending", running.key.encoded to "inProgress"), now)
+        assertEquals(listOf("attention", "running", "pinned"), groups.take(3).map { it.id })
+        assertEquals(listOf(listOf(waiting), listOf(running), listOf(pinned)), groups.take(3).map { it.chats })
+        val project = groups[3]
+        assertEquals(rows.take(6), project.chats)
+        assertEquals(HomeOverviewInitial, project.initial)
+        assertEquals("Every conversation is on the page once", all.size, groups.sumOf { it.chats.size })
+        // What is shown: its newest few, then what was asked for, never more than there is; closed sections keep their count.
+        assertEquals(3, homeGroupShown(project, null))
+        assertEquals(6, homeGroupShown(project, 13))
+        assertEquals(3, homeGroupShown(project, 1))
+        assertEquals("A section with no limit shows everything", 1, homeGroupShown(groups[0], null))
+        assertEquals(2, homeGroupShown(project.copy(chats = rows.take(2)), null))
+    }
+
+    @Test fun projectsNothingHappenedInStartClosedButTheNewestFewAndTheFreshOnesStayOpen() {
+        val day = 86_400_000L; val now = 1_800_000_000_000L
+        // Eight projects worked in today, then four left for months.
+        val fresh = (1..8).map { chat("f$it", cwd = "D:/Fresh$it", updated = now - it * 1000L) }
+        val old = (1..4).map { chat("o$it", cwd = "D:/Old$it", updated = now - (60 + it) * day) }
+        val groups = homeOverviewGroups(fresh + old, emptyMap(), now)
+        assertEquals(12, groups.size)
+        assertEquals("No more than six start open, however many are fresh", List(6) { false } + List(6) { true }, groups.map { it.folded })
+        assertEquals(now - 1000L, groups.first().latest)
+        // With nothing fresh at all, the newest three are still open: the page is never only headers.
+        val stale = homeOverviewGroups(old, emptyMap(), now)
+        assertEquals(listOf(false, false, false, true), stale.map { it.folded })
+    }
+
+    @Test fun aSectionKeepsWhatWasChosenForItByHandAndForgetsAChoiceThatIsHowItStarts() {
+        val open = HomeChatGroup("p", "P", listOf(chat("a")))
+        val closed = open.copy(id = "q", folded = true)
+        assertTrue(homeGroupOpen(open, emptyList())); assertFalse(homeGroupOpen(closed, emptyList()))
+        val one = homeGroupToggled(open, emptyList())
+        assertEquals(listOf("c:p"), one); assertFalse(homeGroupOpen(open, one))
+        assertEquals("Opened again it is as it starts: nothing is kept", emptyList<String>(), homeGroupToggled(open, one))
+        val two = homeGroupToggled(closed, one)
+        assertEquals(listOf("c:p", "o:q"), two); assertTrue(homeGroupOpen(closed, two))
+        // A project that has since become fresh keeps the hand's choice rather than flipping.
+        assertTrue(homeGroupOpen(closed.copy(folded = false), two))
+        assertEquals(listOf("c:p"), homeGroupToggled(closed, two))
+    }
+
+    @Test fun oneProjectsOwnPageShowsMoreOfItAtOnce() {
+        val rows = (1..30).map { chat("r$it", updated = 1000L - it) }
+        val recent = homeChatGroups(rows, emptyMap(), "", false).single()
+        assertEquals("recent", recent.id)
+        assertEquals(HomeProjectInitial, homeGroupShown(recent, null))
+        assertEquals(HomeProjectStep, recent.step)
+        // Search results and the archive are whole: there is nothing to ask for.
+        assertEquals(30, homeGroupShown(homeChatGroups(rows, emptyMap(), "native", false).single(), null))
+    }
+
     @Test fun filtersApplyComputerRuntimeProjectArchiveAndSafeSearchTogether() {
         val match = chat("a").copy(archived = true)
         val rows = listOf(match, chat("b", computer = "pc-2").copy(archived = true),

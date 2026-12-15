@@ -1,5 +1,6 @@
 package dev.codexpocket.app.ui
 
+import dev.codexpocket.app.tr
 import dev.codexpocket.app.ui.kit.*
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -84,8 +85,9 @@ internal fun HomeProjectChips(projects: List<HomeProject>, selected: HomeProject
                     Modifier.testTag("home-project-all"), stringResource(R.string.all_projects), Modifier.pill(HomeAllProjects)) }
             items(projects, key = { it.id }) { project ->
                 DisposableEffect(project.id) { onDispose { pills.remove(project.id) } }
-                HomeProjectChip(project.title, selected == project, { onSelect(project) }, Modifier.testTag("home-project-${project.id}"),
-                    listOf(project.title, project.cwd, project.computerId).filter(String::isNotBlank).joinToString("，"), Modifier.pill(project.id))
+                val title = if (project.cwd.isBlank()) tr(project.title) else project.title
+                HomeProjectChip(title, selected == project, { onSelect(project) }, Modifier.testTag("home-project-${project.id}"),
+                    listOf(title, project.cwd, project.computerId).filter(String::isNotBlank).joinToString(dev.codexpocket.app.trMark("，")), Modifier.pill(project.id))
             }
         }
         HomeIconAction(PocketIcons.FolderOpen, stringResource(R.string.v03_home_choose_project), onProjects, Modifier.testTag("home-project-filter"))
@@ -103,14 +105,14 @@ private fun HomeProjectChip(title: String, selected: Boolean, onClick: () -> Uni
         else -> Pocket.colors.bg.copy(alpha = 0f)
     }, tween(pocketMotionMillis(180)), label = "home-project-selection")
     val ink by animateColorAsState(if (selected) Pocket.colors.ink else Pocket.colors.inkMuted, tween(pocketMotionMillis(180)), label = "home-project-ink")
-    val scale by animateFloatAsState(if (pressed) .97f else 1f, tween(pocketMotionMillis(120)), label = "home-project-press")
+    val scale by animateFloatAsState(if (pressed) .95f else 1f, pocketPressSpring(), label = "home-project-press")
     // 44dp touch target around a 34dp pill, so the chip row reads as a light filter, not a second header.
     Box(modifier.heightIn(min = 44.dp).widthIn(min = 56.dp, max = 168.dp)
         .selectable(selected, interactionSource = interaction, indication = null, role = Role.Tab, onClick = onClick)
         .semantics { contentDescription = description }, contentAlignment = Alignment.Center) {
         PText(title, Modifier.graphicsLayer { scaleX = scale; scaleY = scale }.then(pill).clip(PocketOval).background(background).padding(horizontal = 14.dp, vertical = 7.dp),
             style = Pocket.type.label, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-            color = ink,
+            color = ink, translate = false,
             maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
@@ -119,11 +121,13 @@ private fun HomeProjectChip(title: String, selected: Boolean, onClick: () -> Uni
 internal fun HomeLibraryHeader(archived: Boolean, onArchived: (Boolean) -> Unit, count: Int, searching: Boolean = false, onSearch: (() -> Unit)? = null) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            HomeScopeTab(stringResource(R.string.v02_recent), !archived, { onArchived(false) }, Modifier.testTag("home-filter-all"))
-            HomeScopeTab(stringResource(R.string.archived), archived, { onArchived(true) }, Modifier.testTag("home-filter-archive"))
+            HomeScopeTab(stringResource(R.string.v02_recent), !archived, { onArchived(false) }, Modifier.testTag("home-filter-all"), toward = 1f)
+            HomeScopeTab(stringResource(R.string.archived), archived, { onArchived(true) }, Modifier.testTag("home-filter-archive"), toward = 0f)
         }
-        PText(stringResource(R.string.v05_home_count, count), Modifier.weight(1f), style = Pocket.type.labelSmall,
-            color = Pocket.colors.inkMuted.copy(alpha = .7f), textAlign = androidx.compose.ui.text.style.TextAlign.End)
+        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+            PSwapText(stringResource(R.string.v05_home_count, count), style = Pocket.type.labelSmall,
+                color = Pocket.colors.inkMuted.copy(alpha = .7f), contentAlignment = Alignment.CenterEnd)
+        }
         if (onSearch != null) HomeIconAction(if (searching) PocketIcons.Close else PocketIcons.Search,
             stringResource(if (searching) R.string.v03_home_hide_search else R.string.v03_home_search), onSearch)
     }

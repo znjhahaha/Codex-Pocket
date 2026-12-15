@@ -16,7 +16,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk=[35],qualifiers="w320dp-h800dp-xxhdpi")
+@Config(sdk=[35],qualifiers="zh-rCN-w320dp-h800dp-xxhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class AssistantEndedQuestionTest {
     @get:Rule val compose=createAndroidComposeRule<MainActivity>()

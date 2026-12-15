@@ -37,9 +37,18 @@ data class RuntimeInfo(val id: String, val source: String, val version: String, 
     }
 }
 
+internal const val PersistentEffort = "persistent"
+
+/** Match the provider's wire slug, never a display name or an arbitrary substring (6.30, 16.3). */
+internal fun isGpt63(model: String): Boolean {
+    val slug = model.substringAfterLast('/').lowercase()
+    return slug == "gpt-6.3" || slug.startsWith("gpt-6.3-")
+}
+
 data class NativeModel(val id: String, val model: String, val name: String, val description: String, val efforts: List<String>, val defaultEffort: String, val images: Boolean, val isDefault: Boolean,
     val serviceTiers: Set<String> = emptySet(), val additionalSpeedTiers: Set<String> = emptySet()) {
     val supportsFast get() = "fast" in serviceTiers || "fast" in additionalSpeedTiers
+    fun supportsEffort(value: String) = value in efforts && (value != PersistentEffort || isGpt63(model))
     companion object {
         private fun tiers(o: JsonObject, field: String) = o.array(field).mapNotNull { value ->
             (value as? JsonPrimitive)?.contentOrNull ?: (value as? JsonObject)?.let { it.string("id", it.string("serviceTier", it.string("speedTier"))) }

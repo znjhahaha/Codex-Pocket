@@ -1,5 +1,6 @@
 package dev.codexpocket.app.ui
 
+import dev.codexpocket.app.tr
 import dev.codexpocket.app.ui.kit.*
 import android.graphics.ImageDecoder
 import androidx.compose.foundation.Image
@@ -26,6 +27,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
@@ -93,7 +95,7 @@ internal fun AttachmentStrip(attachments: List<LocalAttachment>, fileFor: (Local
             key(attachment.id) {
                 PSurface(shape = RoundedCornerShape(14.dp), color = Pocket.colors.fillStrong) {
                     Column(Modifier.width(128.dp)) {
-                        Box(Modifier.fillMaxWidth().height(72.dp).clickable(enabled = attachment.mime.startsWith("image/"), onClickLabel = context.getString(R.string.delivery_preview_image, attachment.name)) { preview = attachment }, contentAlignment = Alignment.Center) {
+                        Box(Modifier.fillMaxWidth().height(72.dp).clickable(enabled = attachment.mime.startsWith("image/"), onClickLabel = tr(context.getString(R.string.delivery_preview_image, attachment.name))) { preview = attachment }, contentAlignment = Alignment.Center) {
                             if (attachment.mime.startsWith("image/")) LocalImage(fileFor(attachment), attachment.name, 320, Modifier.fillMaxSize())
                             else PIcon(PocketIcons.Description, attachment.name, Modifier.size(28.dp))
                         }
@@ -129,7 +131,7 @@ internal fun LocalImage(file: File, name: String, maxSide: Int, modifier: Modifi
     }
     Box(modifier, contentAlignment = Alignment.Center) {
         val image = bitmap
-        if (image != null) Image(image, contentDescription = name, modifier = Modifier.fillMaxSize(), contentScale = if (crop) ContentScale.Crop else ContentScale.Fit)
+        if (image != null) Image(image, contentDescription = tr(name), modifier = Modifier.fillMaxSize(), contentScale = if (crop) ContentScale.Crop else ContentScale.Fit)
         else if (failed) Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(8.dp)) {
             PIcon(PocketIcons.Image, null)
             PText(LocalContext.current.getString(R.string.delivery_image_unavailable), style = Pocket.type.caption)
@@ -223,17 +225,17 @@ internal fun AttachmentChips(key: String, files: List<MentionedFile>, alignEnd: 
         if (grouped) {
             val images = files.all { it.image }
             Row(Modifier.clip(PocketOval).background(c.fill).clickable(role = Role.Button) { open = !open }
-                .testTag("desktop-images-toggle").semantics { stateDescription = if (open) "已展开" else "已收起" }
+                .testTag("desktop-images-toggle").semantics { stateDescription = tr(if (open) "已展开" else "已收起") }
                 .padding(start = 10.dp, end = 10.dp, top = 7.dp, bottom = 7.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 PIcon(if (images) PocketIcons.Image else PocketIcons.Description, null, Modifier.size(15.dp), tint = c.inkMuted)
-                PText(stringResource(if (images) R.string.v04_desktop_images else R.string.v04_attachments, files.size), style = Pocket.type.labelSmall, maxLines = 1)
+                PText(pluralStringResource(if (images) R.plurals.v04_desktop_images else R.plurals.v04_attachments, files.size, files.size), style = Pocket.type.labelSmall, maxLines = 1)
                 PIcon(PocketIcons.KeyboardArrowDown, null, Modifier.size(15.dp).graphicsLayer { rotationZ = chevron }, tint = c.inkMuted)
             }
         }
         if (!grouped || open) FlowRow(horizontalArrangement = arrangement, verticalArrangement = Arrangement.spacedBy(6.dp)) {
             files.forEach { file -> key(file.path.ifBlank { file.name }) {
                 Row(Modifier.widthIn(max = 240.dp).clip(RoundedCornerShape(10.dp)).background(c.fill.copy(alpha = .7f))
-                    .combinedClickable(role = Role.Button, onClickLabel = "只读预览", onLongClickLabel = "文件路径详情",
+                    .combinedClickable(role = Role.Button, onClickLabel = tr("只读预览"), onLongClickLabel = tr("文件路径详情"),
                         onClick = { if (onPreview != null && file.path.isNotBlank()) onPreview(file.path) else detailsPath = file.path.ifBlank { file.name } },
                         onLongClick = { detailsPath = file.path.ifBlank { file.name } })
                     .testTag("attachment-chip:${file.path.ifBlank { file.name }}")

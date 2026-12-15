@@ -1,5 +1,6 @@
 package dev.codexpocket.app.ui
 
+import dev.codexpocket.app.tr
 import androidx.compose.animation.*
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -40,10 +41,7 @@ internal val AssistantPageSpacing = 12.dp
 /** Details that open under their heading. Also used by the conversation's answered-question row. */
 @Composable
 internal fun AssistantExpansion(expanded: Boolean, content: @Composable () -> Unit) {
-    val motion = rememberPocketMotion()
-    AnimatedVisibility(expanded,
-        enter = fadeIn(tween(if (motion) PocketMotion.EnterMillis else 0)) + expandVertically(tween(if (motion) PocketMotion.EnterMillis else 0)),
-        exit = fadeOut(tween(if (motion) PocketMotion.ExitMillis else 0)) + shrinkVertically(tween(if (motion) PocketMotion.ExitMillis else 0))) { content() }
+    PExpand(expanded) { content() }
 }
 
 /**
@@ -62,8 +60,8 @@ internal fun AssistantExpansion(expanded: Boolean, content: @Composable () -> Un
         Column(Modifier.fillMaxWidth().clip(PocketRadii.field).background(c.sunken).border(1.dp, c.line.copy(alpha = .5f), PocketRadii.field)
             .animateContentSize(PocketMotion.resize<IntSize>().orSnap(motion))) {
             Row(Modifier.fillMaxWidth().heightIn(min = 54.dp)
-                .pocketPressable(enabled, Role.Button, pressedScale = .99f, onClickLabel = if (open) "收起选项" else "展开选项") { expanded = !open }
-                .testTag(tag).semantics { stateDescription = if (open) "已展开" else "已收起" }.padding(horizontal = 15.dp, vertical = 10.dp),
+                .pocketPressable(enabled, Role.Button, pressedScale = .99f, onClickLabel = tr(if (open) "收起选项" else "展开选项")) { expanded = !open }
+                .testTag(tag).semantics { stateDescription = tr(if (open) "已展开" else "已收起") }.padding(horizontal = 15.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 PText(selected, Modifier.weight(1f), style = Pocket.type.body, color = if (enabled) c.ink else c.inkMuted, maxLines = 3, overflow = TextOverflow.Ellipsis)
                 PToggleGlyph(MotionGlyphs.Chevron, open, Modifier.size(18.dp), c.inkFaint)

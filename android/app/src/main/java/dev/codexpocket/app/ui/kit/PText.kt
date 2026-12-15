@@ -15,6 +15,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import dev.codexpocket.app.tr
 
 @Composable
 private fun resolveStyle(style: TextStyle?, color: Color, weight: FontWeight?, align: TextAlign?, size: TextUnit = TextUnit.Unspecified,
@@ -26,14 +27,22 @@ private fun resolveStyle(style: TextStyle?, color: Color, weight: FontWeight?, a
         fontFamily = family, letterSpacing = tracking, textDecoration = decoration, lineHeight = leading))
 }
 
-/** Text in the container's ink and style. Foundation only; the ink follows [ProvidePInk]. */
+/**
+ * Text in the container's ink and style. Foundation only; the ink follows [ProvidePInk].
+ *
+ * The app's own words are shown in the language chosen ([tr]): that is done here, once, and not where each word is
+ * written. Someone's own words (a message, a title they gave, a file's name) are passed with [translate] false, so
+ * that a message which happens to read like one of the app's phrases is still shown as it was written. Styled text
+ * (the overload below) is never translated: it is a conversation's content.
+ */
 @Composable
 internal fun PText(text: String, modifier: Modifier = Modifier, style: TextStyle? = null, color: Color = Color.Unspecified,
     fontWeight: FontWeight? = null, textAlign: TextAlign? = null, maxLines: Int = Int.MAX_VALUE, minLines: Int = 1,
     overflow: TextOverflow = TextOverflow.Clip, softWrap: Boolean = true, onTextLayout: ((TextLayoutResult) -> Unit)? = null,
     fontSize: TextUnit = TextUnit.Unspecified, fontStyle: FontStyle? = null, fontFamily: FontFamily? = null,
-    letterSpacing: TextUnit = TextUnit.Unspecified, textDecoration: TextDecoration? = null, lineHeight: TextUnit = TextUnit.Unspecified) {
-    BasicText(text, modifier, resolveStyle(style, color, fontWeight, textAlign, fontSize, fontStyle, fontFamily, letterSpacing, textDecoration, lineHeight),
+    letterSpacing: TextUnit = TextUnit.Unspecified, textDecoration: TextDecoration? = null, lineHeight: TextUnit = TextUnit.Unspecified,
+    translate: Boolean = true) {
+    BasicText(if (translate) tr(text) else text, modifier, resolveStyle(style, color, fontWeight, textAlign, fontSize, fontStyle, fontFamily, letterSpacing, textDecoration, lineHeight),
         onTextLayout, overflow, softWrap, maxLines, minLines)
 }
 

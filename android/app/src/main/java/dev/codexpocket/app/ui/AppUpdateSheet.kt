@@ -1,5 +1,6 @@
 package dev.codexpocket.app.ui
 
+import dev.codexpocket.app.tr
 import dev.codexpocket.app.ui.kit.*
 import android.content.Context
 import android.content.Intent
@@ -216,7 +217,7 @@ internal fun AppUpdateRow(updater: AppUpdater, installed: String) {
     PocketActionRow("检查更新", PocketIcons.Download, { open = true }, subtitle = subtitle,
         trailing = if (known != null) ({ Box(Modifier.size(8.dp).pocketBounce(known).background(Pocket.colors.accent, CircleShape).testTag("update-dot")) }) else null)
     PocketActionRow("自动下载新版本", PocketIcons.Wifi, { updater.setAutomatic(!automatic) }, subtitle = "连着 Wi-Fi 时先下载好，再问你要不要安装",
-        trailing = { PocketToggle(automatic, updater::setAutomatic, Modifier.semantics { contentDescription = "自动下载新版本" }.testTag("update-automatic")) })
+        trailing = { PocketToggle(automatic, updater::setAutomatic, Modifier.semantics { contentDescription = tr("自动下载新版本") }.testTag("update-automatic")) })
     if (open) AppUpdateDialog(updater, installed) { open = false }
 }
 

@@ -1,6 +1,7 @@
 @file:OptIn(kotlinx.coroutines.FlowPreview::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 package dev.codexpocket.app.ui
 
+import dev.codexpocket.app.tr
 import dev.codexpocket.app.ui.kit.*
 import androidx.compose.ui.draw.clip
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -463,7 +464,7 @@ internal fun ChatScreen(s: PocketState, repo: PocketRepository, onModels: () -> 
                 exit = fadeOut(tween(pocketMotionMillis(110))) + scaleOut(tween(pocketMotionMillis(110)), targetScale = .9f)) {
                 val jumpLabel = stringResource(R.string.jump_latest)
                 PocketGlassSurface(onClick = { transcriptGesture.cancelResume(); jumpJob?.cancel(); jumpJob = scope.launch { following = true; if (keys.lastIndex - list.firstVisibleItemIndex > 30 || !android.animation.ValueAnimator.areAnimatorsEnabled()) list.scrollToItem(keys.lastIndex) else list.animateScrollToItem(keys.lastIndex) } },
-                    modifier = Modifier.padding(bottom = 6.dp).semantics { contentDescription = jumpLabel }, backdrop = transcriptBackdrop, shape = CircleShape, dense = true) {
+                    modifier = Modifier.padding(bottom = 6.dp).semantics { contentDescription = tr(jumpLabel) }, backdrop = transcriptBackdrop, shape = CircleShape, dense = true) {
                     Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
                         JumpToLatestGlyph(running = nativeLive && live != null)
                     }
@@ -507,6 +508,7 @@ internal fun ChatScreen(s: PocketState, repo: PocketRepository, onModels: () -> 
                 { if (s.timeline.activeTurn == null) flight.arm(rows.map { it.key }); repo.send() }, { repo.send(steer = true) }, { repo.stop() }, s.online && s.supports("references/list"),
                 attachmentCount = s.attachments.size,
                 stableLayout = s.attachments.isNotEmpty(),
+                persistent = s.effort == PersistentEffort && isGpt63(s.model.orEmpty()),
                 onPermissions = { permissionPanel = true; repo.refreshPermissions() }, permissionsExpanded = permissionPanel,
                 permissionLabel = s.permissions.label,
                 onPermissionAnchor = { permissionAnchor = it },

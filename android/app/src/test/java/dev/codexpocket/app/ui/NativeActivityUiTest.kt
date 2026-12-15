@@ -21,7 +21,7 @@ import org.robolectric.annotation.Config
 
 /** Host UI regression coverage; physical-device acceptance remains separate. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], qualifiers = "w412dp-h915dp-xxhdpi")
+@Config(sdk = [35], qualifiers = "zh-rCN-w412dp-h915dp-xxhdpi")
 class NativeActivityUiTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
     private fun item(json: String, complete: Boolean = false) = TimelineItem.from("turn", pocketJson.parseToJsonElement(json).jsonObject, complete)
@@ -96,7 +96,7 @@ class NativeActivityUiTest {
         compose.runOnIdle { assertNull(detailed) }
     }
 
-    @Test @Config(qualifiers = "w360dp-h800dp-xxhdpi")
+    @Test @Config(qualifiers = "zh-rCN-w360dp-h800dp-xxhdpi")
     fun failedToolAndPlanRemainReadableAtLargeFontInDarkMode() {
         val failed = item("""{"id":"c","type":"commandExecution","command":"./check","status":"failed","exitCode":9,"aggregatedOutput":"permission denied"}""", true)
         val plan = item("""{"id":"p","type":"turn/plan/updated","params":{"plan":[{"step":"Inspect","status":"completed"},{"step":"Run tests","status":"in_progress"}]}}""", true)

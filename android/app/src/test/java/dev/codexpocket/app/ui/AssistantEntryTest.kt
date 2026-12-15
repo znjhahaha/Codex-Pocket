@@ -21,7 +21,7 @@ import org.robolectric.annotation.GraphicsMode
 
 /** The assistant's entry is alive while it waits, answers a tap, and never changes size or moves its neighbours. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], qualifiers = "w360dp-h800dp-xxhdpi")
+@Config(sdk = [35], qualifiers = "zh-rCN-w360dp-h800dp-xxhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class AssistantEntryTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()

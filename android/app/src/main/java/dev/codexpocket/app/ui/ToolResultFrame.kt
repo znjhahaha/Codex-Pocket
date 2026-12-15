@@ -1,5 +1,6 @@
 package dev.codexpocket.app.ui
 
+import dev.codexpocket.app.tr
 import dev.codexpocket.app.ui.kit.*
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
@@ -34,7 +35,7 @@ internal fun ToolResultFrame(title: String, copyText: String, wrap: Boolean, onW
             Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                 PText(title, Modifier.weight(1f), style = Pocket.type.labelSmall,
                     color = c.inkMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Box(Modifier.semantics { stateDescription = if (wrap) "自动换行已开启" else "自动换行已关闭" }) {
+                Box(Modifier.semantics { stateDescription = tr(if (wrap) "自动换行已开启" else "自动换行已关闭") }) {
                     QuietAction(PocketIcons.WrapText, if (wrap) "关闭自动换行" else "开启自动换行", onWrap)
                 }
                 if (copyText.isNotBlank()) CopyGlyphAction(copied, if (onClose != null) "复制工具详情" else "复制工具内容") {

@@ -125,7 +125,7 @@ class AssistantCollaborationDeviceTest {
             assumeTrue("Opt in with assistantCollaborationDevice=true",
                 InstrumentationRegistry.getArguments().getString("assistantCollaborationDevice") == "true")
             val app = instrumentation.targetContext.applicationContext as PocketApplication
-            val field = PocketApplication::class.java.getDeclaredField("repository\$delegate").apply { isAccessible = true }
+            val field = PocketApplication::class.java.getDeclaredField("locations\$delegate").apply { isAccessible = true }
             val original = field.get(app) as Lazy<*>
             check(!original.isInitialized()) { "Use a fresh process; production repository is already initialized" }
             val runner = instrumentation as MonitoringInstrumentation

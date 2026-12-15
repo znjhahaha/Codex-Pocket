@@ -28,7 +28,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.input.TextFieldValue
@@ -73,7 +72,8 @@ import java.util.concurrent.TimeUnit
  */
 @RunWith(AndroidJUnit4::class)
 class V052ControlsDeviceTest {
-    private val compose = createAndroidComposeRule<MainActivity>()
+    private lateinit var fixtureRepo: PocketRepository
+    private val compose = isolatedComposeRule()
     // MuMu can route its IME to display 0 while this Activity is on another display.
     // Explicit false verifies touch/focus/history only; it never counts as system IME coverage.
     private val verifySystemIme get() = InstrumentationRegistry.getArguments().getString("v052ControlsIme") != "false"
@@ -87,15 +87,15 @@ class V052ControlsDeviceTest {
                     InstrumentationRegistry.getArguments().getString("v052Controls") == "true")
                 val instrumentation = InstrumentationRegistry.getInstrumentation()
                 val application = instrumentation.targetContext.applicationContext as PocketApplication
-                val field = PocketApplication::class.java.getDeclaredField("repository\$delegate").apply { isAccessible = true }
+                val field = PocketApplication::class.java.getDeclaredField("locations\$delegate").apply { isAccessible = true }
                 val original = field.get(application) as Lazy<*>
                 check(!original.isInitialized()) { "Run this fixture alone in a fresh instrumentation process" }
                 val database = Room.inMemoryDatabaseBuilder(application, PocketDatabase::class.java).build()
                 var isolated: PocketRepository? = null
                 instrumentation.runOnMainSync {
                     ProcessLifecycleOwner.get().lifecycle.removeObserver(application)
-                    field.set(application, lazy {
-                        PocketRepository(application,
+                    field.set(application, lazy { error("Unexpected live execution location") })
+                    fixtureRepo = PocketRepository(application,
                             connectionFactory = { connectionAttempts++; error("Fixture attempted a connection") },
                             pairStore = object : PairingStorage {
                                 override fun load(): PairedComputer? = null
@@ -103,7 +103,6 @@ class V052ControlsDeviceTest {
                                 override fun forget() { pairingWrites++; error("Fixture attempted to clear pairing") }
                             }, db = database, networkAvailable = emptyFlow()
                         ).also { isolated = it }
-                    })
                 }
                 try {
                     base.evaluate()

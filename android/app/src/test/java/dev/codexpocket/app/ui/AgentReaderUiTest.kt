@@ -28,7 +28,7 @@ import org.robolectric.annotation.GraphicsMode
 
 /** Local state/callback fixture: never selects a repository thread or submits a native command. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], qualifiers = "w360dp-h800dp-xxhdpi")
+@Config(sdk = [35], qualifiers = "zh-rCN-w360dp-h800dp-xxhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class AgentReaderUiTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()

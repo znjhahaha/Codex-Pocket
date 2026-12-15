@@ -1,5 +1,6 @@
 package dev.codexpocket.app.ui
 
+import dev.codexpocket.app.tr
 import dev.codexpocket.app.ui.kit.*
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.togetherWith
@@ -118,7 +119,7 @@ internal fun ViewerToggle(label: String, icon: ImageVector, on: Boolean, onClick
     val taps = rememberPTaps()
     Row(modifier.height(36.dp).graphicsLayer { scaleX = scale; scaleY = scale }.clip(PocketCapsule).background(fill)
         .clickable(interactionSource = interaction, indication = null, role = Role.Switch, onClick = taps.then(onClick))
-        .semantics { contentDescription = description; selected = on }.padding(horizontal = 12.dp),
+        .semantics { contentDescription = tr(description); selected = on }.padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         PTapIcon(icon, taps.count, Modifier.size(16.dp), tint = tint)
         if (label.isNotBlank()) PText(label, style = Pocket.type.labelSmall, color = tint, maxLines = 1)

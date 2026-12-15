@@ -21,6 +21,11 @@ param(
     [string]$UpdateOfferPath,
     [string]$TrustedUpdatePublicKey
 )
+# Setup starts this script without a window and cannot read what it prints. When Setup asks (POCKET_SETUP_FAILURE),
+# the script leaves two things in that file: here, that it ran at all, and where an installation is given up (the
+# catch at the end of this file), what stopped it. Nothing is written when the variable is not set, and nothing
+# about how the script runs or ends depends on it.
+if ($env:POCKET_SETUP_FAILURE) { try { [IO.File]::WriteAllText($env:POCKET_SETUP_FAILURE,'started',[Text.UTF8Encoding]::new($false)) } catch {} }
 $installerArguments=@{}
 foreach($entry in $PSBoundParameters.GetEnumerator()){$installerArguments[$entry.Key]=$entry.Value}
 . (Join-Path $PSScriptRoot 'windows-common.ps1')
@@ -2002,6 +2007,7 @@ if ($MyInvocation.InvocationName -ne '.') {
     } catch {
         $failure=$_; $stage=$_.Exception.Data['PocketStage'];$call=$_.Exception.Data['PocketCall'];$hr=$_.Exception.Data['PocketHResult']
         if (-not $stage) { $stage='preflight_or_state';$call='Invoke-PocketWindowsInstall';$hr='0x'+$_.Exception.HResult.ToString('X8') }
+        if ($env:POCKET_SETUP_FAILURE) { try { [IO.File]::WriteAllText($env:POCKET_SETUP_FAILURE,("failed`n"+$stage+' / '+$call+' / '+$hr+': '+$failure.Exception.Message+"`n"+$logPath),[Text.UTF8Encoding]::new($false)) } catch {} }
         $osCode=$_.Exception.Data['PocketOSCode']
         Write-PocketInstallEvent @{stage=$stage;call=$call;state='failed';hresult=$hr;osCode=$osCode;recovery='inspect_journal_then_retry'}
         Write-Output ('安装未完成。阶段：'+$stage+'；调用：'+$call+'；错误：'+$hr+'；系统代码：'+$osCode+'；诊断：'+$logPath)

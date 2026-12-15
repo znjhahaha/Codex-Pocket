@@ -31,7 +31,7 @@ import java.io.File
 
 /** The single stage: navigation, the attention capsule, task cards, `@`, merge and discard, the live reply, layout. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], qualifiers = "w360dp-h800dp-xxhdpi")
+@Config(sdk = [35], qualifiers = "zh-rCN-w360dp-h800dp-xxhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class AssistantStageTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()

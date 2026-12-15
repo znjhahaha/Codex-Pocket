@@ -21,11 +21,31 @@ export interface InstalledComponent {version?:string;generation?:string;pid?:num
 export interface UpgradeStatus {operationId:string;phase:string;failure?:string|null;updatedAt:number;fromGeneration?:string;toGeneration?:string;bridgeRestartRequired?:boolean|null}
 export interface InstallationStatus {consistent:boolean;installedVersion?:string;installedGeneration?:string;ui?:InstalledComponent;supervisor?:InstalledComponent;helper?:InstalledComponent;restartRequired?:boolean;upgrade?:UpgradeStatus;optionalIntegrations?:import('./installedRepair').OptionalIntegrations}
 export interface BackgroundRecovery {phase:'idle'|'waiting'|'starting'|'exhausted'|'blocked'|'recovered';attempts:number;maxAttempts:3;nextAttemptAt?:number|null;reason?:string|null}
-export interface Snapshot {platform?:string;runtimeReadiness?:RuntimeReadiness;assistantReadiness?:{ready?:boolean;runtimeReady?:boolean;preparationStatus?:string;error?:string};updates?:UpdateState;computerName:string; desired:boolean;supervisor:{phase:string;pid?:number;childPid?:number;updatedAt:number;failures:number;startupFailure?:StartupFailure|null;trayStartupFailure?:BackgroundStartupFailure|null;helperSpawnFailure?:BackgroundStartupFailure|null};relay:{state:string;host:string};devices:Device[];processes:ProcessInfo[];version:string;error?:string;startup:boolean|null;startupStatus?:"pending"|"known"|"unknown"|"requires_approval";routes?:RouteReport;cloudflareReceipt?:{phase:string;operationId:string;hostname?:string;tunnelId?:string;lastError?:string};connectivity?:ConnectivityStatus;sessionPreferences?:{defaultMode:string;revision:number};helperVersion?:string;connection?:{phase:string;helperUpdatedAt:number;connected:boolean;available?:boolean;authenticatedPhone?:boolean;configuredRoutes?:number|null;usableRoutes?:number;readyRouteIds?:string[];lastSuccessAt?:number|null;desiredChangedAt?:number};installation?:InstallationStatus;backgroundRecovery?:BackgroundRecovery;issues?:OperationError[];operationFailures?:OperationFailure[]}
+/** What Codex is doing on this computer, counted by the helper. A count is null when the helper could not verify it. */
+export interface Activity {observedAt?:number;activeTurns?:number|null;observedTurns?:number|null;pendingQuestions?:number|null}
+export interface KeepAwake {supported:boolean;enabled:boolean;holding:boolean}
+/**
+ * The words for it. `activeTurns` is a count verified across every runtime; where that could not be had,
+ * `observedTurns` is what the runtimes that answered were seen doing. Work that was seen is said; idleness is said
+ * only when it was verified: "idle" is a claim too.
+ */
+export function activitySummary(activity?:Activity|null) {
+ const verified=activity?.activeTurns,seen=activity?.observedTurns,pending=activity?.pendingQuestions;
+ const turns=typeof verified==='number'?verified:typeof seen==='number'&&seen>0?seen:null;
+ const known=turns!==null;
+ return {known,running:known&&turns>0,
+  line:!known?'':turns>0?`Codex 正在运行 ${turns} 个任务`:'Codex 空闲，没有任务在运行',
+  waiting:typeof pending==='number'&&pending>0?`${pending} 项等待你确认`:''};
+}
+export interface Snapshot {platform?:string;activity?:Activity|null;keepAwake?:KeepAwake;runtimeReadiness?:RuntimeReadiness;assistantReadiness?:{ready?:boolean;runtimeReady?:boolean;preparationStatus?:string;error?:string};updates?:UpdateState;computerName:string; desired:boolean;supervisor:{phase:string;pid?:number;childPid?:number;updatedAt:number;failures:number;startupFailure?:StartupFailure|null;trayStartupFailure?:BackgroundStartupFailure|null;helperSpawnFailure?:BackgroundStartupFailure|null};relay:{state:string;host:string};devices:Device[];processes:ProcessInfo[];version:string;error?:string;startup:boolean|null;startupStatus?:"pending"|"known"|"unknown"|"requires_approval";routes?:RouteReport;cloudflareReceipt?:{phase:string;operationId:string;hostname?:string;tunnelId?:string;lastError?:string};connectivity?:ConnectivityStatus;sessionPreferences?:{defaultMode:string;revision:number};helperVersion?:string;connection?:{phase:string;helperUpdatedAt:number;connected:boolean;available?:boolean;authenticatedPhone?:boolean;configuredRoutes?:number|null;usableRoutes?:number;readyRouteIds?:string[];lastSuccessAt?:number|null;desiredChangedAt?:number};installation?:InstallationStatus;backgroundRecovery?:BackgroundRecovery;issues?:OperationError[];operationFailures?:OperationFailure[]}
 export interface Pairing {payload:string;expiresAt:number;baselineIds:string[]}
 export const remainingSeconds=(expires:number,now:number)=> Math.max(0, Math.ceil(expires-now));
 export function pairingComplete(pair:Pairing, devices:Device[]) {return devices.some(d=>!d.revoked&&!pair.baselineIds.includes(d.id));}
 export const freshHeartbeat=(updated:number,now:number)=>updated>0&&updated<=now+2&&now-updated<=10;
+export function currentActivity(s:Snapshot,now:number){
+ const helper=s.connection?.helperUpdatedAt??0;
+ return freshHeartbeat(s.supervisor.updatedAt,now)&&freshHeartbeat(helper,now)&&freshHeartbeat(s.activity?.observedAt??helper,now)?s.activity:null;
+}
 export function health(s:Snapshot,now:number) {
  if(s.installation?.consistent===false)return 'failed';
  if(!s.desired&&['stopping','waiting_restart'].includes(s.connection?.phase||''))return s.connection!.phase;

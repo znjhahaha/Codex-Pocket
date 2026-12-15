@@ -1,5 +1,6 @@
 package dev.codexpocket.app.ui.kit
 
+import dev.codexpocket.app.tr
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.animation.animateColorAsState
@@ -77,7 +78,7 @@ internal fun PTextField(value: String, onValueChange: (String) -> Unit, modifier
     val outline by animateColorAsState(if (focused) c.accent.copy(alpha = .7f) else c.line.copy(alpha = .5f),
         PocketMotion.color<Color>().orSnap(motion), label = "field-focus")
     val style = (textStyle ?: Pocket.type.body).copy(color = if (enabled) c.ink else c.inkMuted)
-    BasicTextField(value, onValueChange, modifier.fillMaxWidth().semantics { if (label != null) contentDescription = label },
+    BasicTextField(value, onValueChange, modifier.fillMaxWidth().semantics { if (label != null) contentDescription = tr(label) },
         enabled = enabled, singleLine = singleLine, minLines = if (singleLine) 1 else minLines, maxLines = if (singleLine) 1 else maxLines,
         textStyle = style, cursorBrush = SolidColor(c.accent), visualTransformation = visualTransformation,
         keyboardOptions = keyboardOptions, keyboardActions = keyboardActions, interactionSource = interactions,

@@ -1,5 +1,6 @@
 package dev.codexpocket.app.ui
 
+import dev.codexpocket.app.tr
 import dev.codexpocket.app.ui.kit.*
 import android.Manifest
 import android.content.Intent
@@ -41,6 +42,9 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import dev.codexpocket.app.WatchService
@@ -118,22 +122,28 @@ private fun SettingsPageSegments(page: SettingsPage, onSelect: (SettingsPage) ->
     val slide = rememberPSlide(pages.size, page.ordinal, haptic = null) { onSelect(pages[it]) }
     CompositionLocalProvider(LocalPocketClearGlass provides true) {
         PSurface(modifier.fillMaxWidth().testTag("settings-segments"), shape = RoundedCornerShape(28.dp), color = Pocket.colors.fill) {
-            BoxWithConstraints(Modifier.fillMaxWidth().padding(5.dp)) {
-                val itemWidth = maxWidth / SettingsPage.entries.size
+            Box(Modifier.fillMaxWidth().padding(5.dp)) {
                 Box(Modifier.pocketSlide(slide)) {
                     Box(Modifier.matchParentSize()) {
-                        // Pulled past an end the thumb flattens against it; held, it presses in.
-                        val left = slide.start.value.coerceIn(0f, pages.size.toFloat())
-                        val right = slide.end.value.coerceIn(left, pages.size.toFloat())
-                        PSurface(Modifier.offset(x = itemWidth * left).width(itemWidth * (right - left)).fillMaxHeight()
+                        // Pulled past an end the thumb flattens against it; held, it presses in. Its edges are worked
+                        // out while it is measured (a move does not recompose the tabs) by the rule the tabs' own
+                        // edges follow, so at rest it lies exactly on a tab whatever the width divides into.
+                        PSurface(Modifier.layout { measurable, constraints ->
+                            val left = slide.start.value.coerceIn(0f, pages.size.toFloat())
+                            val right = slide.end.value.coerceIn(left, pages.size.toFloat())
+                            val from = settingsTabEdge(constraints.maxWidth, left, pages.size)
+                            val placeable = measurable.measure(Constraints.fixed(
+                                (settingsTabEdge(constraints.maxWidth, right, pages.size) - from).coerceAtLeast(0), constraints.maxHeight))
+                            layout(constraints.maxWidth, constraints.maxHeight) { placeable.placeRelative(from, 0) }
+                        }
                             .graphicsLayer { val held = 1f - .05f * slide.lift.value; scaleX = held; scaleY = held }
                             .border(1.dp, Pocket.colors.line.copy(alpha = .45f), RoundedCornerShape(24.dp))
                             .testTag("settings-selected-thumb"), shape = RoundedCornerShape(24.dp), color = Pocket.colors.accentSoft) { }
                     }
-                    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).selectableGroup()) {
+                    SettingsTabRow(Modifier.fillMaxWidth().selectableGroup()) {
                         SettingsPage.entries.forEach { item ->
                             val interaction = remember { MutableInteractionSource() }
-                            Box(Modifier.weight(1f).fillMaxHeight().heightIn(min = 48.dp).clip(RoundedCornerShape(24.dp))
+                            Box(Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(24.dp))
                                 .testTag("settings-tab:" + item.name).pocketSelectable(page == item, role = Role.Tab,
                                     interactionSource = interaction, pressedScale = .96f, haptic = null, onClick = { onSelect(item) })
                                 .padding(horizontal = 6.dp, vertical = 12.dp), contentAlignment = Alignment.Center) {
@@ -146,6 +156,22 @@ private fun SettingsPageSegments(page: SettingsPage, onSelect: (SettingsPage) ->
                 }
             }
         }
+    }
+}
+
+/** Where tab [position] begins in a row [width] px wide, counted in tabs: whole pixels, by one rule for the tabs and their thumb. */
+internal fun settingsTabEdge(width: Int, position: Float, count: Int): Int =
+    (width * position / count.coerceAtLeast(1)).let { kotlin.math.round(it).toInt() }
+
+/** Equal tabs as tall as the tallest, their edges on [settingsTabEdge]. */
+@Composable
+private fun SettingsTabRow(modifier: Modifier, content: @Composable () -> Unit) {
+    Layout(content, modifier) { measurables, constraints ->
+        val count = measurables.size
+        fun edge(index: Int) = settingsTabEdge(constraints.maxWidth, index.toFloat(), count)
+        val height = measurables.withIndex().maxOfOrNull { (index, tab) -> tab.maxIntrinsicHeight(edge(index + 1) - edge(index)) } ?: 0
+        val placeables = measurables.mapIndexed { index, tab -> tab.measure(Constraints.fixed(edge(index + 1) - edge(index), height)) }
+        layout(constraints.maxWidth, height) { placeables.forEachIndexed { index, tab -> tab.placeRelative(edge(index), 0) } }
     }
 }
 
@@ -271,12 +297,24 @@ internal fun SettingsScreen(s: PocketState, repo: PocketRepository, onPair: (() 
                     }
                     PocketActionRow(stringResource(R.string.glass_effect_title), PocketIcons.AutoAwesome, { repo.glassEffects(!s.glassEffects) },
                         subtitle = stringResource(R.string.glass_effect_description),
-                        trailing = { PocketToggle(s.glassEffects, repo::glassEffects, Modifier.semantics { contentDescription = context.getString(R.string.glass_effect_title) }) })
+                        trailing = { PocketToggle(s.glassEffects, repo::glassEffects, Modifier.semantics { contentDescription = tr(context.getString(R.string.glass_effect_title)) }) })
+                }
+                // Named in both languages, and each language in its own words, so it can be found by someone who reads neither.
+                SettingsSection("语言 · Language") {
+                    Row(Modifier.fillMaxWidth().selectableGroup().padding(8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(dev.codexpocket.app.PocketLanguage.System to context.getString(R.string.system),
+                            dev.codexpocket.app.PocketLanguage.Chinese to "简体中文", dev.codexpocket.app.PocketLanguage.English to "English").forEach { (tag, label) ->
+                            PocketPill(label, dev.codexpocket.app.PocketLanguage.choice == tag, { dev.codexpocket.app.PocketLanguage.choose(tag) },
+                                modifier = Modifier.weight(1f).testTag("settings-language:$tag"))
+                        }
+                    }
+                    PText("界面文字的语言。对话内容、项目名和文件名保持原样。", Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        style = Pocket.type.bodySmall, color = Pocket.colors.inkMuted)
                 }
                 if (s.paired) SettingsSection("后台与通知") {
                     PocketActionRow(context.getString(R.string.remote_watch), PocketIcons.Wifi, { changeWatch(!s.watch) },
                         subtitle = context.getString(R.string.watch_hint),
-                        trailing = { PocketToggle(s.watch, ::changeWatch, Modifier.semantics { contentDescription = context.getString(R.string.remote_watch) }) })
+                        trailing = { PocketToggle(s.watch, ::changeWatch, Modifier.semantics { contentDescription = tr(context.getString(R.string.remote_watch)) }) })
                     PText(context.getString(R.string.watch_limits), Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                         style = Pocket.type.bodySmall, color = Pocket.colors.inkMuted)
                     PocketActionRow(context.getString(R.string.v02_push), PocketIcons.NotificationsNone, { repo.registerPush() },

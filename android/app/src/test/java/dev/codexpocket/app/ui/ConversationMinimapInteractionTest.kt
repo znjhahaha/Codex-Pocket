@@ -65,6 +65,30 @@ class ConversationMinimapInteractionTest {
         assertEquals(target, coalescer.offer(target, 1, flush = true))
     }
 
+    @Test fun seeksUnderAMovingFingerAreSpacedByWhatTheyCost() {
+        // A cheap seek keeps the old cadence; a dearer one is repeated only so often that it takes a quarter of the time.
+        assertEquals(MinimapSeekIntervalMillis, minimapSeekSpacing(0))
+        assertEquals(MinimapSeekIntervalMillis, minimapSeekSpacing(12))
+        assertEquals(100L, minimapSeekSpacing(25))
+        assertEquals(128L, minimapSeekSpacing(MinimapHeavySeekMillis))
+        // One that holds up more than two frames is not made under a moving finger at all.
+        assertNull(minimapSeekSpacing(MinimapHeavySeekMillis + 1))
+        assertNull(minimapSeekSpacing(300))
+        assertEquals(MinimapSeekIntervalMillis, minimapSeekSpacing(-5))
+    }
+
+    @Test fun aFrameStrainsOnlyByWhatItCameLateBeyondOneDroppedFrame() {
+        assertEquals(0L, minimapFrameStrain(8))
+        assertEquals(0L, minimapFrameStrain(17))
+        assertEquals("one dropped frame is not a held-up transcript", 0L, minimapFrameStrain(34))
+        assertEquals(33L, minimapFrameStrain(50))
+        assertEquals(283L, minimapFrameStrain(300))
+        // A stall is counted once and bounded.
+        assertEquals(1_000L, minimapFrameStrain(60_000))
+        // Two frames each held up by three are enough for the transcript to wait for the finger to rest.
+        assertNull(minimapSeekSpacing(minimapFrameStrain(50) + minimapFrameStrain(50)))
+    }
+
     @Test fun longHistoryVisibilityStaysAfterFoldingAndResetsForANewConversation() {
         val latch = MinimapVisibilityLatch()
         assertFalse(latch.update("chat-a", 1.49f))

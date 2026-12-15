@@ -1,5 +1,6 @@
 package dev.codexpocket.app.ui
 
+import dev.codexpocket.app.tr
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -84,9 +85,9 @@ internal fun AssistantActivityRow(operation: AssistantOperation, verified: Boole
     Column(Modifier.fillMaxWidth().testTag("assistant-activity:${operation.id}")) {
         Row(Modifier.fillMaxWidth().pocketMinTouch()
             .pocketPressable(role = Role.Button, pressedScale = .99f,
-                onClickLabel = if (expanded) "收起执行步骤" else "展开执行步骤") { expanded = !expanded }
+                onClickLabel = tr(if (expanded) "收起执行步骤" else "展开执行步骤")) { expanded = !expanded }
             .testTag("assistant-activity-toggle:${operation.id}")
-            .semantics { stateDescription = if (expanded) "已展开" else "已收起" }
+            .semantics { stateDescription = tr(if (expanded) "已展开" else "已收起") }
             .padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             PText(view.label, Modifier.weight(1f, fill = false), style = Pocket.type.labelSmall, color = ink,

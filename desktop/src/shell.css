@@ -1,0 +1,230 @@
+/* The window's frame (a sidebar beside one scrolling page), what is new on its pages, and how things move.
+   Loaded last: it takes over the layout that style.css and management.css gave the old top bar. */
+
+/* Motion. Two springs in Apple's terms: a duration and a bounce. `--spring` (bounce about .3) is for what a pointer
+   lets go of and what arrives; `--spring-soft` (about .15) for what only changes place. Where `linear()` is not
+   understood the curves fall back to a single overshoot. Everything stops under prefers-reduced-motion (style.css). */
+:root{--side:236px;--spring:cubic-bezier(.34,1.4,.64,1);--spring-soft:cubic-bezier(.2,.9,.3,1);--amber:#b4701f}
+:root[data-theme=dark]{--amber:#e6b877}
+@supports (transition-timing-function:linear(0,1)){
+ :root{
+  --spring:linear(0,.008 1.1%,.034 2.3%,.134 4.9%,.264 7.3%,.683 14.3%,.797 16.5%,.89 18.6%,.967 20.7%,1.027 22.8%,1.073 25%,1.104 27.3%,1.123 30.6%,1.119 34.3%,1.018 49.5%,.988 58.6%,.985 65.2%,1 84.5%,1);
+  --spring-soft:linear(0,.011 1.1%,.043 2.3%,.166 4.9%,.52 11.2%,.721 15.4%,.858 19.5%,.948 23.8%,1.001 28.3%,1.026 33.5%,1.03 39.7%,1.004 60.6%,.999 78%,1);
+ }
+}
+@keyframes rise{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+@keyframes fade{from{opacity:0}to{opacity:1}}
+@keyframes pop{from{opacity:0;transform:scale(.6)}to{opacity:1;transform:none}}
+@keyframes ring{0%{transform:scale(.55);opacity:.7}80%,100%{transform:scale(1.3);opacity:0}}
+@keyframes modal-in{from{opacity:0;transform:scale(.92) translateY(10px)}to{opacity:1;transform:none}}
+@keyframes palette-in{from{opacity:0;transform:translateY(-14px) scale(.97)}to{opacity:1;transform:none}}
+@keyframes notice-in{from{opacity:0;transform:translateY(-8px) scale(.985)}to{opacity:1;transform:none}}
+@keyframes working-in{from{opacity:0;transform:translate(-50%,14px)}to{opacity:1;transform:translate(-50%,0)}}
+@keyframes packet{from{background-position:-45% 0}to{background-position:145% 0}}
+
+/* A press goes down at once and comes back on the spring. */
+button{transition:background .18s,color .18s,box-shadow .18s,border-color .18s,transform .45s var(--spring)}
+button:active:not(:disabled){transform:scale(.97);transition-duration:.18s,.18s,.18s,.18s,.07s}
+.text-link svg,.device-item>svg{transition:transform .4s var(--spring)}
+.text-link:hover svg,.device-item:hover>svg{transform:translateX(3px)}
+
+/* Frame */
+html,body,#root{height:100%}
+body{overflow:hidden}
+.app-shell{display:grid;grid-template-columns:var(--side) minmax(0,1fr);height:100vh;min-height:0;overflow:hidden}
+.app-sidebar{position:relative;z-index:10;display:flex;flex-direction:column;gap:6px;min-width:0;min-height:0;padding:20px 14px 14px;border-right:1px solid var(--line);
+ background:color-mix(in srgb,var(--surface) 72%,transparent);backdrop-filter:blur(32px) saturate(135%);-webkit-backdrop-filter:blur(32px) saturate(135%)}
+.app-sidebar .brand{width:auto;padding:2px 8px 18px}
+.app-shell .app-sidebar nav{position:relative;display:flex;flex-direction:column;gap:4px;margin:0;padding:0;border:0;border-radius:0;background:none;box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none}
+.app-sidebar nav button{position:relative;z-index:1;display:flex;align-items:center;gap:11px;height:42px;padding:0 12px;border:0;border-radius:12px;background:none;box-shadow:none;color:var(--muted);font-size:14px;text-align:left;white-space:nowrap}
+.app-sidebar nav button:hover:not(.active){color:var(--ink);background:color-mix(in srgb,var(--soft) 75%,transparent)}
+.app-sidebar nav button.active{color:var(--accent);font-weight:550;background:none;box-shadow:none}
+.app-sidebar nav button svg{flex-shrink:0;transition:transform .5s var(--spring)}
+.app-sidebar nav button.active svg{transform:scale(1.08)}
+/* One pill marks the page and travels to the next: 46px is a row and its gap. */
+.nav-pill{position:absolute;left:0;right:0;top:0;height:42px;border-radius:12px;background:var(--surface);box-shadow:0 2px 8px #18352a0d,inset 0 1px 0 #ffffff3d;
+ transform:translateY(calc(var(--at,0) * 46px));transition:transform .55s var(--spring)}
+:root[data-theme=dark] .nav-pill{box-shadow:0 2px 8px #0002,inset 0 1px 0 #ffffff14}
+/* Counts and marks are drawn, not written, and carry no alternative text: the button's name stays its label. */
+.app-sidebar nav button[data-count]::after{content:attr(data-count) / "";margin-left:auto;padding:1px 7px;border-radius:8px;background:var(--soft);color:var(--muted);font-size:11px;font-weight:400;font-variant-numeric:tabular-nums}
+.app-sidebar nav button.attention::after{content:"";margin-left:auto;width:7px;height:7px;border-radius:50%;background:var(--amber)}
+.side-fill{flex:1;min-height:12px}
+.side-status{display:flex;align-items:center;gap:11px;padding:11px 12px;border:1px solid var(--line);border-radius:14px;background:color-mix(in srgb,var(--surface) 70%,transparent)}
+.side-status>i{position:relative;flex-shrink:0;width:9px;height:9px;border-radius:50%;background:var(--muted);transition:background .3s}
+.side-status.online>i,.side-status.ready>i{background:var(--green)}
+.side-status.attention>i{background:var(--amber)}
+.side-status.online>i::after{content:"";position:absolute;inset:-5px;border:1.5px solid var(--green);border-radius:50%;opacity:0;animation:ring 2.6s ease-out infinite}
+.side-status>span{min-width:0}
+.side-status strong{display:block;font-size:13px;font-weight:550}
+.side-status small{display:block;margin-top:2px;font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.side-tools{display:flex;gap:8px;margin-top:6px}
+.side-search{flex:1;min-width:0;display:flex;align-items:center;gap:8px;height:38px;padding:0 10px;border:1px solid var(--line);border-radius:12px;background:color-mix(in srgb,var(--surface) 60%,transparent);color:var(--muted);font-size:12.5px}
+.side-search>span:not(.keys){flex:1;text-align:left;white-space:nowrap}
+.side-search:hover{color:var(--ink);background:var(--surface)}
+.app-sidebar .theme-toggle{flex-shrink:0;width:38px;height:38px;margin:0;border-radius:12px}
+.app-sidebar .theme-toggle svg{animation:pop .5s var(--spring)}
+.keys{display:inline-flex;gap:3px;flex-shrink:0}
+.keys kbd{padding:3px 5px;border:1px solid var(--line);border-radius:5px;background:var(--soft);color:var(--muted);font:inherit;font-size:10.5px;line-height:1;font-variant-numeric:tabular-nums}
+
+.app-main{min-width:0;min-height:0;display:flex;flex-direction:column;overflow-x:hidden;overflow-y:auto;scrollbar-gutter:stable;scrollbar-width:thin;scrollbar-color:color-mix(in srgb,var(--muted) 45%,transparent) transparent}
+.app-main .page{max-width:1000px;padding:26px 34px 28px;animation:none}
+/* A page arrives part by part: each rises into place a moment after the one above it. */
+.app-main .page>*{animation:rise .55s var(--spring-soft) backwards}
+.app-main .page>*:nth-child(2){animation-delay:.035s}
+.app-main .page>*:nth-child(3){animation-delay:.07s}
+.app-main .page>*:nth-child(4){animation-delay:.105s}
+.app-main .page>*:nth-child(5){animation-delay:.14s}
+.app-main .page>*:nth-child(6){animation-delay:.175s}
+.app-main .page>*:nth-child(n+7){animation-delay:.21s}
+.app-main footer{max-width:1000px;padding:0 36px 20px}
+.notice{animation:notice-in .45s var(--spring-soft) backwards!important}
+.notice .notice-action{gap:6px;padding:4px 10px;border:1px solid color-mix(in srgb,currentColor 35%,transparent);border-radius:8px}
+.notice .notice-action:hover{background:color-mix(in srgb,currentColor 9%,transparent)}
+.working{animation:working-in .45s var(--spring)}
+
+/* Overview */
+.overview-heading{margin:0 0 14px}
+.connection-focus{position:relative;margin-bottom:14px;padding:24px 26px;border:1px solid var(--line);border-radius:22px;background:var(--surface);box-shadow:inset 0 1px 0 #ffffff4f,0 8px 30px #17382b07;overflow:hidden}
+:root[data-theme=dark] .connection-focus{box-shadow:inset 0 1px 0 #ffffff0b,0 8px 30px #00000014}
+/* Connected, the card takes a little of the accent from the corner its mark is in. */
+.connection-focus::before{content:"";position:absolute;inset:0;background:radial-gradient(120% 150% at 0 0,color-mix(in srgb,var(--accent) 11%,transparent),transparent 58%);opacity:0;transition:opacity .7s;pointer-events:none}
+.connection-focus.online::before{opacity:1}
+.connection-focus>*{position:relative}
+.connection-focus h1{font-size:26px}
+.connection-symbol{position:relative;transition:background .35s,color .35s}
+.connection-symbol.online{animation:pop .6s var(--spring)}
+.connection-symbol.online::after{content:"";position:absolute;inset:-6px;border:1.5px solid var(--accent);border-radius:26px;opacity:0;animation:ring 2.8s ease-out infinite}
+.activity-strip{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;margin:0 0 14px;padding:10px 14px;border-radius:12px;background:color-mix(in srgb,var(--soft) 75%,transparent);color:var(--muted);font-size:12.5px}
+.activity-strip>i{flex-shrink:0;width:7px;height:7px;border-radius:50%;background:var(--muted)}
+.activity-strip.running{color:var(--ink)}
+.activity-strip.running>i{background:var(--accent);animation:breathe 1.6s ease-in-out infinite}
+.activity-waiting{color:var(--amber)}
+.activity-awake{margin-left:auto;padding:3px 9px;border-radius:20px;background:var(--accent-bg);color:var(--accent);font-size:11.5px}
+.quick-actions{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:22px}
+.action-tile{display:flex;align-items:center;gap:12px;min-width:0;padding:13px 14px;border:1px solid var(--line);border-radius:16px;background:var(--surface);text-align:left;box-shadow:inset 0 1px 0 #ffffff4f,0 4px 16px #17382b05}
+:root[data-theme=dark] .action-tile{box-shadow:inset 0 1px 0 #ffffff0b,0 4px 16px #0000000f}
+.action-tile:hover:not(:disabled){transform:translateY(-2px);border-color:color-mix(in srgb,var(--accent) 38%,var(--line));box-shadow:inset 0 1px 0 #ffffff4f,0 10px 26px #17382b12}
+.action-tile:active:not(:disabled){transform:scale(.97)}
+.action-icon{display:grid;place-items:center;flex-shrink:0;width:36px;height:36px;border-radius:11px;background:var(--accent-bg);color:var(--accent);transition:transform .5s var(--spring)}
+.action-tile:hover:not(:disabled) .action-icon{transform:rotate(-7deg) scale(1.07)}
+.action-copy{min-width:0}
+.action-copy strong{display:block;font-size:13.5px;font-weight:550;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.action-copy small{display:block;margin-top:3px;color:var(--muted);font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.device-item{border-radius:12px;transition:background .18s,transform .45s var(--spring)}
+.device-item:hover{background:color-mix(in srgb,var(--soft) 60%,transparent)}
+.advanced-connection{margin-bottom:22px}
+/* Connected, something is seen to travel the line between the two machines. */
+.live .line-track::after{content:"";position:absolute;inset:-2px 0;border-radius:3px;background:linear-gradient(90deg,transparent,var(--accent),transparent) no-repeat;background-size:26% 100%;opacity:.75;animation:packet 2.4s ease-in-out infinite}
+
+/* Controls */
+.switch{transition:background .25s}
+.switch span,.updates-panel .toggle span{transition:transform .45s var(--spring),width .2s}
+.switch:active:not(:disabled) span,.updates-panel .toggle:active:not(:disabled) span{width:22px}
+.switch.on:active:not(:disabled) span{transform:translateX(14px)}
+.updates-panel .toggle.on:active:not(:disabled) span{transform:translateX(10px)}
+.theme-picker button{transition:background .25s,color .2s,box-shadow .25s,transform .45s var(--spring)}
+.shortcut-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 28px;margin:0;padding:2px 24px 14px}
+.shortcut-list>div{display:flex;align-items:center;gap:14px;padding:10px 0;border-top:1px solid var(--line)}
+.shortcut-list>div:nth-child(-n+2){border-top:0}
+.shortcut-list dt{flex-shrink:0;width:72px}
+.shortcut-list dd{margin:0;color:var(--muted);font-size:13px}
+
+/* Connection settings: the same fields, set out as a form. */
+.route-panel{border-radius:18px}
+.route-panel label{color:var(--muted);font-size:12px}
+.route-panel select,.route-panel input,.route-form select,.route-form input{height:38px;padding:0 12px;border:1px solid var(--line);border-radius:10px;background:color-mix(in srgb,var(--soft) 60%,transparent);color:var(--ink);transition:border-color .18s,box-shadow .18s,background .18s}
+.route-panel select:hover:not(:disabled),.route-panel input:hover:not(:disabled){border-color:color-mix(in srgb,var(--accent) 35%,var(--line))}
+.route-panel select:focus-visible,.route-panel input:focus-visible{outline:0;border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 18%,transparent);background:var(--surface)}
+.route-panel select:disabled,.route-panel input:disabled{opacity:.55}
+.route-panel>p{margin:10px 0}
+.route-list{margin:14px 0}
+.route-list li{align-items:center;padding:11px 0}
+.route-list strong{flex-shrink:0;min-width:68px;font-size:12.5px;font-weight:550}
+.route-list code{padding:3px 8px;border-radius:7px;background:var(--soft);font-size:12px}
+.route-panel details{border-top:1px solid var(--line);margin-top:16px}
+.route-panel details>summary{padding:14px 0 12px;color:var(--ink)}
+
+/* Dialogs */
+.overlay{animation:fade .2s ease-out}
+.modal{animation:modal-in .5s var(--spring) backwards}
+.qr-wrap>svg{animation:fade .35s ease-out}
+.qr-wrap .pair-success{animation:pop .6s var(--spring)}
+.pair-left{width:238px;height:3px;margin:0 auto 10px;border-radius:3px;background:var(--soft);overflow:hidden}
+.pair-left i{display:block;height:100%;border-radius:3px;background:var(--accent);transform-origin:left;transition:transform 1s linear}
+
+/* Command palette */
+.palette-overlay{place-items:start center;padding-top:13vh;background:#111a3126;backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px)}
+.palette{width:560px;max-width:calc(100vw - 32px);border:1px solid var(--line);border-radius:18px;background:color-mix(in srgb,var(--bg) 88%,transparent);backdrop-filter:blur(30px) saturate(1.2);-webkit-backdrop-filter:blur(30px) saturate(1.2);
+ box-shadow:inset 0 1px 0 #ffffff66,0 24px 80px #0000003a;overflow:hidden;animation:palette-in .42s var(--spring-soft) backwards}
+:root[data-theme=dark] .palette{box-shadow:inset 0 1px 0 #ffffff1c,0 24px 80px #00000070}
+.palette-field{display:flex;align-items:center;gap:10px;padding:14px 16px;border-bottom:1px solid var(--line);color:var(--muted)}
+.palette-field input{flex:1;min-width:0;border:0;outline:0;background:none;color:var(--ink);font-size:15px}
+.palette-field input::placeholder{color:var(--muted)}
+.palette-list{max-height:min(52vh,420px);overflow-y:auto;padding:6px;scrollbar-width:thin}
+.palette-group{padding:10px 10px 4px;color:var(--muted);font-size:11px;letter-spacing:.04em}
+.palette-item{display:flex;align-items:center;gap:11px;padding:8px 10px;border-radius:10px;cursor:pointer;transition:background .12s}
+.palette-item.active{background:var(--accent-bg)}
+.palette-item[aria-disabled=true]{opacity:.45;cursor:default}
+.palette-icon{display:grid;place-items:center;flex-shrink:0;width:30px;height:30px;border-radius:9px;background:var(--soft);color:var(--muted);transition:background .12s,color .12s,transform .45s var(--spring)}
+.palette-item.active .palette-icon{background:var(--surface);color:var(--accent);transform:scale(1.06)}
+.palette-copy{flex:1;min-width:0}
+.palette-copy strong{display:block;font-size:13.5px;font-weight:500}
+.palette-copy small{display:block;margin-top:2px;color:var(--muted);font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.palette-empty{padding:28px 16px;color:var(--muted);font-size:13px;text-align:center}
+.palette-foot{display:flex;gap:16px;padding:9px 14px;border-top:1px solid var(--line);color:var(--muted);font-size:11px}
+.palette-foot span{display:inline-flex;align-items:center;gap:6px}
+
+/* A disclosure opens and closes instead of appearing, where the window can size to its content. */
+@supports (interpolate-size:allow-keywords){
+ :root{interpolate-size:allow-keywords}
+ details::details-content{block-size:0;overflow:clip;transition:block-size .4s var(--spring-soft),content-visibility .4s allow-discrete}
+ details[open]::details-content{block-size:auto}
+}
+/* The two looks cross-fade. */
+::view-transition-old(root),::view-transition-new(root){animation-duration:.26s}
+
+/* Narrow: the sidebar is a rail of icons. The words stay for assistive technology. */
+@media(max-width:900px){
+ :root{--side:72px}
+ .app-sidebar{padding:16px 10px 12px}
+ .app-sidebar .brand{justify-content:center;padding:2px 0 14px}
+ .app-sidebar .brand>span:last-child{display:none}
+ .nav-label,.side-status>span,.side-search>span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+ .app-sidebar nav button{justify-content:center;padding:0}
+ .app-sidebar nav button[data-count]::after{position:absolute;top:4px;right:4px;margin:0;padding:0 5px;font-size:10px}
+ .app-sidebar nav button.attention::after{position:absolute;top:8px;right:10px;margin:0}
+ .side-status{justify-content:center;padding:13px 0}
+ .side-tools{flex-direction:column}
+ .side-search{flex:none;justify-content:center;padding:0}
+ .app-sidebar .theme-toggle{width:100%}
+ .app-main .page{padding:20px 22px 24px}
+ .app-main footer{padding:0 24px 18px}
+ .quick-actions{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .connection-focus{padding:20px}
+}
+@media(max-width:700px){
+ .connection-focus{flex-wrap:wrap}
+ .focus-action{margin-left:0;width:100%}
+ .shortcut-list{grid-template-columns:1fr}
+ .shortcut-list>div:nth-child(2){border-top:1px solid var(--line)}
+ .overview-grid{grid-template-columns:1fr}
+}
+@media(prefers-reduced-transparency:reduce),(forced-colors:active){
+ .app-sidebar,.palette{background:var(--bg);backdrop-filter:none;-webkit-backdrop-filter:none}
+}
+
+/* A section is one card. What it holds lies flat inside it, under a hairline, not as a second card. */
+.section>.settings-list,.section>.diagnostic-list,.section>.device-list,.section>.runtime-list,.section>.connection-map,.section>.connection-facts{border:0;border-radius:0;background:none;box-shadow:none}
+.section>.settings-list,.section>.diagnostic-list,.section>.device-list,.section>.runtime-list,.section>.connection-map{border-top:1px solid var(--line)}
+.section>.connection-facts{border-top:1px solid var(--line);padding:13px 24px}
+.section>.connection-map{height:auto;padding:26px 24px 22px}
+.section>.device-list{min-height:0;height:calc(100% - 58px);padding:6px 12px 10px}
+.section>.device-list .device-item{padding:12px 10px}
+.overview-grid>.section{display:flex;flex-direction:column}
+.overview-grid>.section>.connection-map{flex:1}
+.setting-row{padding:18px 24px}
+.diagnostic-item{padding:18px 24px}
+.runtime{padding:18px 24px}
+.palette-overlay{backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px)}
+
+.switch.on{background:var(--accent)}

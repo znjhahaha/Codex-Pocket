@@ -1,5 +1,6 @@
 package dev.codexpocket.app.ui
 
+import dev.codexpocket.app.tr
 import dev.codexpocket.app.ui.kit.*
 import android.content.Context
 import android.content.Intent
@@ -214,7 +215,7 @@ internal fun stashPictureRatio(file: File): Float = runCatching {
 private fun StashRemove(label: String, tag: String, onClick: () -> Unit, modifier: Modifier = Modifier, overPicture: Boolean = false) {
     val c = Pocket.colors
     Box(modifier.size(PocketSpace.touch).testTag(tag).pocketPressable(role = androidx.compose.ui.semantics.Role.Button, pressedScale = .88f, highlight = false, onClick = onClick)
-        .semantics { contentDescription = label }, contentAlignment = Alignment.Center) {
+        .semantics { contentDescription = tr(label) }, contentAlignment = Alignment.Center) {
         Box(Modifier.size(26.dp).clip(CircleShape).background(if (overPicture) c.bg.copy(alpha = .78f) else c.fillStrong), contentAlignment = Alignment.Center) {
             PIcon(PocketIcons.Close, null, Modifier.size(13.dp), tint = c.inkMuted)
         }
@@ -228,7 +229,7 @@ internal fun StashPictureBlock(file: File?, label: String, path: String, onOpen:
     val ratio = remember(file?.path) { file?.let(::stashPictureRatio) ?: (4f / 3f) }
     Box(modifier.fillMaxWidth().padding(vertical = 6.dp).testTag("stash-picture:$path")) {
         Box(Modifier.heightIn(max = 340.dp).aspectRatio(ratio.coerceIn(.45f, 3.2f)).clip(RoundedCornerShape(14.dp)).background(c.sunken)
-            .then(if (file != null) Modifier.clickable(onClickLabel = "查看图片") { onOpen(file) } else Modifier)) {
+            .then(if (file != null) Modifier.clickable(onClickLabel = tr("查看图片")) { onOpen(file) } else Modifier)) {
             if (file != null) LocalImage(file, label.ifBlank { "图片" }, 1280, Modifier.fillMaxSize(), crop = true)
             else Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 PIcon(PocketIcons.Image, null, tint = c.inkFaint); PText("图片不在这台手机上了", style = Pocket.type.caption, color = c.inkFaint)
@@ -257,7 +258,7 @@ internal fun StashAudioBlock(file: File?, label: String, path: String, player: S
         Row(Modifier.padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Box(Modifier.size(PocketSpace.touch).testTag("stash-audio-play:$path")
                 .pocketPressable(file != null, androidx.compose.ui.semantics.Role.Button, pressedScale = .9f, highlight = false, haptic = PocketHaptic.Tap) { file?.let(player::toggle) }
-                .semantics { contentDescription = if (playing) "暂停" else "播放录音" }, contentAlignment = Alignment.Center) {
+                .semantics { contentDescription = tr(if (playing) "暂停" else "播放录音") }, contentAlignment = Alignment.Center) {
                 Box(Modifier.size(36.dp).clip(CircleShape).background(if (file != null) c.solid else c.fillStrong), contentAlignment = Alignment.Center) {
                     PSwap(playing, label = "audio-play") { on -> PIcon(if (on) PocketIcons.Pause else PocketIcons.Play, null, Modifier.size(16.dp), c.onSolid) }
                 }
@@ -288,7 +289,7 @@ internal fun StashFileBlock(file: File?, label: String, path: String, onRemove: 
     val c = Pocket.colors
     val context = LocalContext.current
     PSurface(modifier.fillMaxWidth().padding(vertical = 6.dp).testTag("stash-file:$path"), RoundedCornerShape(16.dp), c.sunken) {
-        Row(Modifier.then(if (file != null) Modifier.clickable(onClickLabel = "打开文件") { stashOpenFile(context, file) } else Modifier).padding(start = 14.dp),
+        Row(Modifier.then(if (file != null) Modifier.clickable(onClickLabel = tr("打开文件")) { stashOpenFile(context, file) } else Modifier).padding(start = 14.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             PIcon(PocketIcons.Description, null, Modifier.size(20.dp), tint = c.inkMuted)
             Column(Modifier.weight(1f).padding(vertical = 10.dp)) {
@@ -340,7 +341,7 @@ internal fun StashVoiceBar(dictating: Boolean, elapsed: Long, levels: List<Float
             PIconButton(PocketIcons.Close, if (dictating) "停止听写" else "不要这段录音", onCancel, Modifier.testTag("stash-voice-cancel"))
             Box(Modifier.size(PocketSpace.touch).testTag("stash-voice-done")
                 .pocketPressable(true, androidx.compose.ui.semantics.Role.Button, pressedScale = .9f, highlight = false, haptic = PocketHaptic.Confirm, onClick = onDone)
-                .semantics { contentDescription = if (dictating) "完成听写" else "存下这段录音" }, contentAlignment = Alignment.Center) {
+                .semantics { contentDescription = tr(if (dictating) "完成听写" else "存下这段录音") }, contentAlignment = Alignment.Center) {
                 Box(Modifier.size(38.dp).clip(CircleShape).background(c.solid), contentAlignment = Alignment.Center) { PIcon(PocketIcons.Check, null, Modifier.size(18.dp), c.onSolid) }
             }
         }

@@ -1,5 +1,6 @@
 package dev.codexpocket.app.ui.kit
 
+import dev.codexpocket.app.tr
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.LinearEasing
@@ -112,7 +113,7 @@ internal fun MotionIcon(glyph: MotionGlyph, progress: () -> Float, modifier: Mod
     tint: Color = Color.Unspecified, contentDescription: String? = null) {
     val ink = if (tint != Color.Unspecified) tint else Pocket.ink
     val pen = remember { GlyphScope() }
-    val described = if (contentDescription != null) Modifier.semantics { this.contentDescription = contentDescription; role = Role.Image } else Modifier
+    val described = if (contentDescription != null) Modifier.semantics { this.contentDescription = tr(contentDescription); role = Role.Image } else Modifier
     Canvas(modifier.then(described)) { drawGlyph(pen, glyph, progress(), ink) }
 }
 

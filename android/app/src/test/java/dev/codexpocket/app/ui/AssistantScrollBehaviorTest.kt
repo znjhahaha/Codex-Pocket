@@ -26,7 +26,7 @@ import org.robolectric.annotation.GraphicsMode
 
 /** Real Compose scrolling with a plain activity and in-memory action callbacks only. */
 @RunWith(RobolectricTestRunner::class)
-@Config(application = Application::class, sdk = [35], qualifiers = "w360dp-h800dp-xxhdpi")
+@Config(application = Application::class, sdk = [35], qualifiers = "zh-rCN-w360dp-h800dp-xxhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class AssistantScrollBehaviorTest {
     @get:Rule val compose = createEmptyComposeRule()
@@ -250,7 +250,7 @@ class AssistantScrollBehaviorTest {
         assertTrue(actions.isEmpty())
     }
 
-    @Test @Config(qualifiers = "w320dp-h710dp-xxhdpi")
+    @Test @Config(qualifiers = "zh-rCN-w320dp-h710dp-xxhdpi")
     fun largeTextReconciliationLeavesRoomToReadWithoutPreparationCard() {
         val state=initialState().let {it.copy(snapshot=it.snapshot!!.copy(ready=false,
             errorCode="service_reconciliation_required",preparationStatus="recoverable_error",

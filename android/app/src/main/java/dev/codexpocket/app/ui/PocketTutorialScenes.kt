@@ -1,5 +1,6 @@
 package dev.codexpocket.app.ui
 
+import dev.codexpocket.app.tr
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
@@ -117,7 +118,7 @@ internal fun TourStage(scene: TourScene, active: Boolean, modifier: Modifier = M
             val built = remember { Animatable(if (motion) 0f else 1f) }
             LaunchedEffect(Unit) { if (built.value < 1f) { pocketPause(180); built.animateTo(1f, tween(1250, easing = LinearEasing)) } }
             PBrandMark(Modifier.fillMaxSize(.5f).aspectRatio(1f), { built.value },
-                { if (built.value < 1f) 1f else .5f + .5f * cos(8.0 * PI * loop.value).toFloat() }, contentDescription = "Codex Pocket")
+                { if (built.value < 1f) 1f else .5f + .5f * cos(8.0 * PI * loop.value).toFloat() }, contentDescription = tr("Codex Pocket"))
         }
     }
 }

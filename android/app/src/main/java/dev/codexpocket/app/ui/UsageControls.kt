@@ -1,5 +1,6 @@
 package dev.codexpocket.app.ui
 
+import dev.codexpocket.app.tr
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -70,8 +71,8 @@ internal fun UsagePressCard(onClick: () -> Unit, description: String, modifier: 
     content: @Composable ColumnScope.() -> Unit) {
     val interaction = remember { MutableInteractionSource() }
     UsageCard(modifier.pocketPressScale(interaction, .98f).clip(PocketRadii.card)
-        .pocketPressable(interactionSource = interaction, pressedScale = 1f, onClickLabel = "查看明细", onClick = onClick)
-        .semantics { contentDescription = description }, spacing = spacing, content = content)
+        .pocketPressable(interactionSource = interaction, pressedScale = 1f, onClickLabel = tr("查看明细"), onClick = onClick)
+        .semantics { contentDescription = tr(description) }, spacing = spacing, content = content)
 }
 
 @Composable
@@ -101,7 +102,7 @@ internal fun rememberUsageTextWidth(): (String, TextStyle) -> Dp {
 }
 
 /** Facts for one caption that may wrap between facts but never inside one: spaces do not break, and a word joiner follows each slash. */
-internal fun usageFacts(facts: List<String>): String = facts.joinToString("${Typography.nbsp}· ") { it.replace(' ', Typography.nbsp).replace("/", "/\u2060") }
+internal fun usageFacts(facts: List<String>): String = facts.joinToString("${Typography.nbsp}· ") { tr(it).replace(' ', Typography.nbsp).replace("/", "/\u2060") }
 
 internal class UsageSegment(val label: String, val tag: String, val haptic: PocketHaptic? = PocketHaptic.Tick)
 
@@ -202,7 +203,7 @@ internal fun UsageListRow(first: Boolean, last: Boolean, onClick: () -> Unit, mo
     val top = if (first) 20.dp else 0.dp
     val bottom = if (last) 20.dp else 0.dp
     Column(modifier.fillMaxWidth().clip(RoundedCornerShape(top, top, bottom, bottom)).background(c.surface)
-        .pocketPressable(pressedScale = 1f, onClickLabel = onClickLabel, onClick = onClick)) {
+        .pocketPressable(pressedScale = 1f, onClickLabel = tr(onClickLabel), onClick = onClick)) {
         Column(Modifier.fillMaxWidth().heightIn(min = PocketSpace.touch).padding(horizontal = 14.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically), content = content)
         if (divider && !last) PDivider(Modifier.padding(horizontal = 14.dp), color = c.line.copy(alpha = .7f))
@@ -213,7 +214,7 @@ internal fun UsageListRow(first: Boolean, last: Boolean, onClick: () -> Unit, mo
 @Composable
 internal fun UsageShareBar(fraction: Float, description: String, modifier: Modifier = Modifier, color: Color = Pocket.colors.accent.copy(alpha = .8f)) {
     val track = Pocket.colors.fillStrong
-    Box(modifier.fillMaxWidth().height(3.dp).semantics { contentDescription = description }.drawBehind {
+    Box(modifier.fillMaxWidth().height(3.dp).semantics { contentDescription = tr(description) }.drawBehind {
         val radius = CornerRadius(size.height / 2)
         drawRoundRect(track, cornerRadius = radius)
         if (fraction > 0f) drawRoundRect(color, size = Size((size.width * fraction).coerceAtLeast(size.height), size.height), cornerRadius = radius)

@@ -1,5 +1,6 @@
 package dev.codexpocket.app.ui
 
+import dev.codexpocket.app.tr
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -47,12 +48,12 @@ internal fun AssistantModelControls(state: AssistantUiState, models: List<Native
     val assistantModel = modelMenuSelection(models, settings?.coordinatorModel ?: settings?.model, NativeModel::model, NativeModel::isDefault)
     val modelLabel = assistantModel?.name?.ifBlank { assistantModel.model } ?: settings?.coordinatorModel ?: settings?.model
         ?: if (settings == null) "模型加载中" else "继承默认模型"
-    val assistantEffort = settings?.coordinatorEffort ?: settings?.effort ?: assistantModel?.defaultEffort?.takeIf { it in assistantModel.efforts }
+    val assistantEffort = settings?.coordinatorEffort ?: settings?.effort ?: assistantModel?.defaultEffort?.takeIf { assistantModel.supportsEffort(it) }
     val effortLabel = assistantEffort?.let(context::effortLabel) ?: if (settings == null) "强度加载中" else "继承强度"
     val entryInteraction = remember { MutableInteractionSource() }
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
         Box(Modifier.testTag("assistant-model-open")
-            .semantics { contentDescription = "助理模型：$modelLabel，思考强度：$effortLabel"; if (!enabled) disabled() }
+            .semantics { contentDescription = tr("助理模型：$modelLabel，思考强度：$effortLabel"); if (!enabled) disabled() }
             .pocketPressable(enabled, Role.Button, entryInteraction, pressedScale = 1f, highlight = false) { opened = true }.pocketMinTouch()) {
         PocketGlassSurface(Modifier.pocketAnchor(anchor), PocketRadii.capsule, interactionSource = entryInteraction) {
             Row(Modifier.heightIn(min = 44.dp).padding(horizontal = 14.dp, vertical = 8.dp),
@@ -60,7 +61,8 @@ internal fun AssistantModelControls(state: AssistantUiState, models: List<Native
                 PIcon(PocketIcons.Settings, null, Modifier.size(16.dp), tint = Pocket.colors.inkMuted)
                 PText(modelLabel, Modifier.weight(1f, fill = false).testTag("assistant-model-label"), style = Pocket.type.labelSmall,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
-                PText("· $effortLabel", style = Pocket.type.labelSmall, color = Pocket.colors.inkMuted)
+                PText("· $effortLabel", style = Pocket.type.labelSmall,
+                    color = if (assistantEffort == PersistentEffort) Pocket.colors.persistentInk else Pocket.colors.inkMuted)
                 PIcon(PocketIcons.ExpandMore, null, Modifier.size(14.dp), tint = Pocket.colors.inkMuted)
             }
         }
@@ -98,7 +100,7 @@ internal fun AssistantModelControls(state: AssistantUiState, models: List<Native
                 }, list, onSelect = { chosen ->
                     if (enabled && models.any { it.id == chosen.id && it.model == chosen.model }) { act {
                         val selection = AssistantActions.model(scopeId, coordinator, chosen.model)
-                        if (explicitEffort == null || explicitEffort in chosen.efforts) selection
+                        if (explicitEffort == null || chosen.supportsEffort(explicitEffort)) selection
                         else selection.copy(params = JsonObject(selection.params + ("patch" to JsonObject(selection.params.obj("patch") +
                             ((if (coordinator) "coordinator_effort" else "effort") to JsonNull)))))
                     }; browse(false) }
@@ -111,16 +113,17 @@ internal fun AssistantModelControls(state: AssistantUiState, models: List<Native
             state.modelError?.let { PText(it, Modifier.padding(horizontal = 12.dp), style = Pocket.type.bodySmall, color = Pocket.colors.warning) }
             if (state.loading && models.isEmpty()) PocketProgressStatus("正在读取模型目录")
             // The ordinary chat slider stays outside the scrolling catalog.
-            val choices = supportedEffortChoices(model?.efforts.orEmpty())
+            val choices = model?.effortChoices().orEmpty()
             val shown = effectiveEffort ?: model?.defaultEffort?.takeIf { it in choices }
             if (choices.isNotEmpty()) {
                 PDivider(Modifier.padding(top = 4.dp))
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    PText("思考强度 · ${shown?.let(context::effortLabel) ?: "继承"}", Modifier.weight(1f).padding(start = 12.dp), style = Pocket.type.labelSmall, color = Pocket.colors.inkMuted)
+                    PText("思考强度 · ${shown?.let(context::effortLabel) ?: "继承"}", Modifier.weight(1f).padding(start = 12.dp), style = Pocket.type.labelSmall,
+                        color = if (shown == PersistentEffort && shown in choices) Pocket.colors.persistentInk else Pocket.colors.inkMuted)
                     PTextAction(if (coordinator) "跟随工作" else "默认", { act { AssistantActions.effort(scopeId, coordinator, null) } },
                         Modifier.testTag("assistant-effort-inherit"), enabled = enabled)
                 }
-                EffortTrack(choices, shown, shown in choices, enabled, shown ?: "继承") { value ->
+                EffortTrack(choices, shown, shown in choices, enabled, shown?.let(context::effortLabel) ?: "继承") { value ->
                     act { AssistantActions.effort(scopeId, coordinator, value) }
                 }
             }

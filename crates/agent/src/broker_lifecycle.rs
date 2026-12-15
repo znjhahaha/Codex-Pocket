@@ -621,7 +621,11 @@ impl Broker {
             && activity.writes == 0
             && activity.unknown == 0;
         let result=json!({"observedAt":observed_at,"idle":idle,"checkpointableUnknownOperations":if verified {Some(transferable)} else {None},"nativeTasksPreserved":verified,
-            "activeTurns":if verified {Some(activity.active)} else {None},"pendingQuestions":activity.pending,
+            "activeTurns":if verified {Some(activity.active)} else {None},
+            // What the runtimes that answered were seen doing, whether or not every runtime could be verified. A
+            // lower bound, for showing that work is going on and for keeping the computer awake through it: an
+            // update is still decided by `activeTurns` alone.
+            "observedActiveTurns":activity.active,"pendingQuestions":activity.pending,
             "pendingWrites":activity.writes,"unknownOperations":if verified {Some(activity.unknown)} else {None},"reason":if verified {None} else {Some("runtime_activity_unverified")}});
         // Release the writer guard before waking another read-only observer on
         // the state mutex. Actual writes still invalidate that observer's proof.

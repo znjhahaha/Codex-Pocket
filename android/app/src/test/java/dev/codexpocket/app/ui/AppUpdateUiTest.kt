@@ -28,7 +28,7 @@ import org.robolectric.annotation.GraphicsMode
 
 /** Updating is said in the middle of the screen: the look that was asked for, and the one offer that was not. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], qualifiers = "w412dp-h915dp-xxhdpi")
+@Config(sdk = [35], qualifiers = "zh-rCN-w412dp-h915dp-xxhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class AppUpdateUiTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()

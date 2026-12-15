@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
+    override fun attachBaseContext(base: android.content.Context) = super.attachBaseContext(PocketLanguage.localized(base))
     private val locations get() = (application as PocketApplication).locations
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)

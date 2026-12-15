@@ -1,5 +1,6 @@
 package dev.codexpocket.app.ui
 
+import dev.codexpocket.app.tr
 import dev.codexpocket.app.ui.kit.*
 import androidx.compose.foundation.horizontalScroll
 
@@ -41,6 +42,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
@@ -98,7 +100,7 @@ internal fun NativeActivityTrace(row: TranscriptRow, scope: String, expanded: Bo
             val label = summary?.let { traceLabel(it, confirmed) } ?: stringResource(R.string.v03_trace)
             val expansionState = stringResource(if (showItems) R.string.v03_expanded else R.string.v03_collapsed)
             TraceHeader(label, summary?.let(::summaryIcon), (summary?.failed ?: 0) > 0, showItems,
-                Modifier.testTag("activity-group-toggle:${row.key}").semantics { stateDescription = expansionState }) {
+                Modifier.testTag("activity-group-toggle:${row.key}").semantics { stateDescription = tr(expansionState) }) {
                 val next = !showItems
                 manualGroupExpanded = next
                 if (expanded != next) onExpand()
@@ -198,19 +200,19 @@ private fun traceLabel(summary: ActivitySummary, confirmed: Boolean): String {
     summary.reasoning.takeIf { it > 0 && summary.commands + summary.files + summary.tools + summary.agents + summary.web + summary.images +
         summary.reads + summary.searches + summary.lists + summary.skills == 0 }
         ?.let { stringResource(R.string.v04_trace_thought) },
-    summary.skills.takeIf { it > 0 }?.let { stringResource(R.string.v05_trace_sum_skills, it) },
-    summary.reads.takeIf { it > 0 }?.let { stringResource(R.string.v05_trace_sum_reads, it) },
-    summary.searches.takeIf { it > 0 }?.let { stringResource(R.string.v05_trace_sum_searches, it) },
-    summary.lists.takeIf { it > 0 }?.let { stringResource(R.string.v05_trace_sum_lists, it) },
-    summary.commands.takeIf { it > 0 }?.let { stringResource(R.string.v04_trace_sum_commands, it) },
-    summary.files.takeIf { it > 0 }?.let { stringResource(R.string.v04_trace_sum_files, it) },
+    summary.skills.takeIf { it > 0 }?.let { pluralStringResource(R.plurals.v05_trace_sum_skills, it, it) },
+    summary.reads.takeIf { it > 0 }?.let { pluralStringResource(R.plurals.v05_trace_sum_reads, it, it) },
+    summary.searches.takeIf { it > 0 }?.let { pluralStringResource(R.plurals.v05_trace_sum_searches, it, it) },
+    summary.lists.takeIf { it > 0 }?.let { pluralStringResource(R.plurals.v05_trace_sum_lists, it, it) },
+    summary.commands.takeIf { it > 0 }?.let { pluralStringResource(R.plurals.v04_trace_sum_commands, it, it) },
+    summary.files.takeIf { it > 0 }?.let { pluralStringResource(R.plurals.v04_trace_sum_files, it, it) },
     summary.web.takeIf { it > 0 }?.let { stringResource(R.string.v04_trace_sum_web) },
-    summary.images.takeIf { it > 0 }?.let { stringResource(R.string.v04_trace_sum_images, it) },
-    summary.computer.takeIf { it > 0 }?.let { "操作电脑 $it 步" },
-    summary.tools.takeIf { it > 0 }?.let { stringResource(R.string.v04_trace_sum_tools, it) },
-    summary.agents.takeIf { it > 0 }?.let { stringResource(R.string.v04_trace_sum_agents, it) },
+    summary.images.takeIf { it > 0 }?.let { pluralStringResource(R.plurals.v04_trace_sum_images, it, it) },
+    summary.computer.takeIf { it > 0 }?.let { tr("操作电脑 $it 步") },
+    summary.tools.takeIf { it > 0 }?.let { pluralStringResource(R.plurals.v04_trace_sum_tools, it, it) },
+    summary.agents.takeIf { it > 0 }?.let { pluralStringResource(R.plurals.v04_trace_sum_agents, it, it) },
     summary.failed.takeIf { it > 0 }?.let { stringResource(R.string.v04_trace_sum_failed, it) },
-    ).joinToString("，").ifBlank { stringResource(R.string.v03_trace) }
+    ).joinToString(dev.codexpocket.app.trMark("，")).ifBlank { stringResource(R.string.v03_trace) }
 }
 
 @Composable
@@ -240,9 +242,9 @@ private fun NativeToolRow(item: TimelineItem, scope: String, completedTurn: Bool
         val viewed = remember(item) { NativeActivityPresentation.viewedGallerySize(item) }
         if (viewed > 0) {
             TraceLine(onClick = onExpand, modifier = Modifier.testTag("activity-toggle:${item.key}")
-                .semantics { stateDescription = expansionState }) {
+                .semantics { stateDescription = tr(expansionState) }) {
                 TraceGlyph(PocketIcons.Image)
-                PText(stringResource(R.string.v04_trace_viewed_images, viewed), style = Pocket.type.body, fontSize = 14.sp, color = toneText())
+                PText(pluralStringResource(R.plurals.v04_trace_viewed_images, viewed, viewed), style = Pocket.type.body, fontSize = 14.sp, color = toneText())
                 ActivityExpansionIcon(expanded)
             }
             PExpand(expanded) {
@@ -294,7 +296,7 @@ private fun NativeToolRow(item: TimelineItem, scope: String, completedTurn: Bool
             command.steps.forEachIndexed { index, step -> key(index) {
                 val (verb, subject) = stepSentence(step, state)
                 TraceLine(onClick = onExpand, active = expanded, modifier = Modifier.testTag(if (index == 0) "activity-toggle:${item.key}" else "activity-step:${item.key}:$index")
-                    .semantics { stateDescription = "$status · $expansionState" }) {
+                    .semantics { stateDescription = tr("$status · $expansionState") }) {
                     StatusGlyph(running, stepIcon(step.kind))
                     ActivityTextFlow(running,item.liveStarted,Modifier.weight(1f,fill=false)) {
                     PText(verb, Modifier.then(if (subject.isBlank()) Modifier.weight(1f, fill = false) else Modifier),
@@ -327,7 +329,7 @@ private fun NativeToolRow(item: TimelineItem, scope: String, completedTurn: Bool
         val empty = value?.kind == ActivityKind.Reasoning && value.output.text.isBlank() && !running
         val image = value?.kind == ActivityKind.Image
         TraceLine(onClick = onExpand, active = expanded, enabled = !empty,
-            modifier = Modifier.testTag("activity-toggle:${item.key}").semantics { stateDescription = "$status · $expansionState" }) {
+            modifier = Modifier.testTag("activity-toggle:${item.key}").semantics { stateDescription = tr("$status · $expansionState") }) {
             // The robot glyph remains recognisable even while its native call is running.
             if (value?.kind == ActivityKind.Agents) TraceGlyph(PocketIcons.RobotOutline)
             else StatusGlyph(running, appAction?.icon?.let(::codexAppIcon) ?: computer?.let(::computerIcon) ?: kindIcon(value?.kind, value?.webAction))
@@ -482,7 +484,9 @@ internal fun activeAgentWorkSummary(agents: List<AgentRosterEntry>, names: Map<S
     val visibleNames = active.map { nativeAgentDisplayName(it.threadId, it.name, names) }.filter(String::isNotBlank).take(2)
     if (visibleNames.isEmpty()) return "${active.size} 个智能体正在工作"
     val others = active.size - visibleNames.size
-    return visibleNames.joinToString("、") + (if (others > 0) "和另外${others}个子智能体" else "") + "正在工作"
+    // Said whole, in the language shown: the names are theirs, the sentence around them is the app's.
+    val who = visibleNames.joinToString(dev.codexpocket.app.trMark("、"))
+    return if (others > 0) tr("${who}和另外${others}个子智能体正在工作") else tr("${who}正在工作")
 }
 
 @Composable
@@ -529,7 +533,7 @@ private fun FileLine(file: ActivityFile, state: ActivityStatus, expanded: Boolea
     val c = Pocket.colors
     val name = compactFileName(file.path).ifBlank { stringResource(R.string.v03_file_unknown) }
     TraceLine(onClick = onOpen, active = expanded, modifier = Modifier.testTag("activity-file:${file.id}")
-        .semantics { contentDescription = file.path; stateDescription = if (expanded) "已展开" else "已折叠" }) {
+        .semantics { contentDescription = tr(file.path); stateDescription = tr(if (expanded) "已展开" else "已折叠") }) {
         StatusGlyph(state == ActivityStatus.Running, PocketIcons.Edit)
         PText(fileActionLabel(file.kind, state), style = Pocket.type.body, fontSize = 14.sp,
             color = if (state == ActivityStatus.Failed) c.danger else toneText(), maxLines = 1, softWrap = false)

@@ -1,6 +1,7 @@
 @file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 package dev.codexpocket.app.ui
 
+import dev.codexpocket.app.tr
 import dev.codexpocket.app.ui.kit.*
 import android.content.Context
 import androidx.compose.foundation.background
@@ -133,8 +134,8 @@ private fun ExtensionRow(entry: ManagedExtension, expanded: Boolean, pending: Bo
         Column(Modifier.padding(12.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(Modifier.weight(1f).heightIn(min = 48.dp).clickable(role = Role.Button,
-                    onClickLabel = if (expanded) "收起详情" else "展开详情", onClick = onExpand)
-                    .semantics { stateDescription = if (expanded) "详情已展开" else "详情已收起" },
+                    onClickLabel = tr(if (expanded) "收起详情" else "展开详情"), onClick = onExpand)
+                    .semantics { stateDescription = tr(if (expanded) "详情已展开" else "详情已收起") },
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     SettingsCircleIcon(when (entry.kind) { "mcp" -> PocketIcons.Tune; "skill" -> PocketIcons.BookOpen; else -> PocketIcons.Cube })
                     Column(Modifier.weight(1f)) {
@@ -145,14 +146,10 @@ private fun ExtensionRow(entry: ManagedExtension, expanded: Boolean, pending: Bo
                     PIcon(if (expanded) PocketIcons.ExpandLess else PocketIcons.ExpandMore, null, Modifier.size(16.dp))
                 }
                 if (entry.enabled != null) PocketToggle(entry.enabled, { onToggle(entry.id, it) },
-                    Modifier.testTag("extension-toggle:" + entry.id).semantics { contentDescription = "启用扩展：" + entry.name },
+                    Modifier.testTag("extension-toggle:" + entry.id).semantics { contentDescription = tr("启用扩展：" + entry.name) },
                     enabled = online && entry.canToggle && !pending && !uncertain)
             }
-            androidx.compose.animation.AnimatedVisibility(expanded,
-                enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(pocketMotionMillis(180))) +
-                    androidx.compose.animation.expandVertically(androidx.compose.animation.core.tween(pocketMotionMillis(200))),
-                exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(pocketMotionMillis(180))) +
-                    androidx.compose.animation.shrinkVertically(androidx.compose.animation.core.tween(pocketMotionMillis(200)))) {
+            PExpand(expanded) {
                 Column(Modifier.padding(4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     PDivider()
                     if (entry.description.isNotBlank()) PText(entry.description, style = Pocket.type.bodySmall)

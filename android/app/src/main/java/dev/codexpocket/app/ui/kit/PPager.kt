@@ -1,5 +1,6 @@
 package dev.codexpocket.app.ui.kit
 
+import dev.codexpocket.app.tr
 import androidx.compose.animation.core.AnimationState
 import androidx.compose.animation.core.animateTo
 import androidx.compose.foundation.Canvas
@@ -127,7 +128,7 @@ internal fun PPager(state: PPagerState, modifier: Modifier = Modifier, content: 
     Box(modifier.clipToBounds().onSizeChanged { state.width = it.width.toFloat() }
         .draggable(drag, Orientation.Horizontal, enabled = state.count > 1, startDragImmediately = false,
             onDragStarted = { state.grab() }, onDragStopped = { velocity -> state.release(velocity, scope) })
-        .semantics { stateDescription = "第 ${state.page + 1} 页，共 ${state.count} 页" }) {
+        .semantics { stateDescription = tr("第 ${state.page + 1} 页，共 ${state.count} 页") }) {
         val first = floor(state.position).toInt()
         val shown = if (abs(state.position - first) < .001f) first..first else first..first + 1
         for (index in shown) if (index in 0 until state.count) key(index) {

@@ -52,6 +52,11 @@ internal data class PocketColors(
     val onDangerSoft: Color,
 )
 
+/** A long-running effort has its own ink and a night-sky track in either theme. */
+internal val PocketColors.persistentInk: Color get() = if (dark) Color(0xFFC9ACFF) else Color(0xFF5D2DA9)
+internal val PocketColors.persistentNight: Color get() = if (dark) Color(0xFF392573) else Color(0xFF2D1A61)
+internal val PocketColors.persistentGlow: Color get() = if (dark) Color(0xFF9364D3) else Color(0xFF7952B3)
+
 internal val PocketLightColors = PocketColors(
     dark = false,
     bg = Color(0xFFFAFAFA), surface = Color(0xFFFFFFFF), sunken = Color(0xFFF6F6F6),

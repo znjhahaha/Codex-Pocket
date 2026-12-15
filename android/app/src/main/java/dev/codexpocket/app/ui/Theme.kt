@@ -11,7 +11,10 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 import dev.codexpocket.app.ui.kit.PocketColors
@@ -42,8 +45,19 @@ fun PocketTheme(theme: String, content: @Composable () -> Unit) {
             }
         }
     }
+    // `stringResource` and `context.getString` answer in the language chosen for the app, which need not be the
+    // system's: only the resources are exchanged, the context is otherwise the activity's own.
+    val configuration = LocalConfiguration.current
+    val base = LocalContext.current
+    // The system's own language is asked of the system: this activity's configuration is in the language the app
+    // was last given, so read from it "follow the system" would follow the app's own earlier choice.
+    androidx.compose.runtime.remember(configuration) { dev.codexpocket.app.PocketLanguage.follow(android.content.res.Resources.getSystem().configuration) }
+    val language = dev.codexpocket.app.PocketLanguage.tag
+    val localized = androidx.compose.runtime.remember(base, configuration, language) { dev.codexpocket.app.PocketLanguage.localized(base) }
     ProvidePocketTokens(colors) {
         CompositionLocalProvider(
+            LocalContext provides localized,
+            LocalResources provides localized.resources,
             // Every plain clickable answers a touch the way Pocket's own controls do, not with a ripple.
             LocalIndication provides PocketPressIndication(pressedScale = .985f),
             LocalTextSelectionColors provides TextSelectionColors(colors.accent, colors.accent.copy(alpha = .32f)),

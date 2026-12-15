@@ -29,7 +29,7 @@ import kotlin.math.abs
 
 /** Pages move like a navigation stack: both are seen while one replaces the other, and only the one asked for is live. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], qualifiers = "w360dp-h800dp-xxhdpi")
+@Config(sdk = [35], qualifiers = "zh-rCN-w360dp-h800dp-xxhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class KitStageUiTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()

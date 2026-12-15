@@ -1,5 +1,6 @@
 package dev.codexpocket.app.ui
 
+import dev.codexpocket.app.tr
 import android.content.SharedPreferences
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -136,7 +137,7 @@ private fun AssistantDockChip(text: String, description: String, onClick: () -> 
     val c = Pocket.colors
     val ink = if (tone == PTone.Neutral) c.ink else assistantToneInk(tone)
     Box(modifier.heightIn(min = PocketSpace.touch).pocketPressable(enabled, Role.Button, pressedScale = .96f, highlight = false, onClick = onClick)
-        .semantics { contentDescription = description }, contentAlignment = Alignment.Center) {
+        .semantics { contentDescription = tr(description) }, contentAlignment = Alignment.Center) {
         Row(Modifier.clip(PocketRadii.capsule).background(if (tone == PTone.Accent) c.accentSoft else c.fillStrong).padding(horizontal = 10.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             if (icon != null) PIcon(icon, null, Modifier.size(14.dp), ink)
@@ -198,7 +199,7 @@ internal fun AssistantInputDock(composer: AssistantComposer, state: AssistantUiS
             offered.forEach { task -> key(task.id) {
                 PSurface(Modifier.testTag("assistant-mention:${task.id}").clip(PocketRadii.capsule)
                     .pocketPressable(role = Role.Button, haptic = PocketHaptic.Tick) { composer.target = task.id; composer.edit(composer.draft.substring(0, mention!!.first)) }
-                    .semantics { contentDescription = "发给任务 ${title(task)}" }, PocketRadii.capsule, c.surface, border = BorderStroke(1.dp, c.line)) {
+                    .semantics { contentDescription = tr("发给任务 ${title(task)}") }, PocketRadii.capsule, c.surface, border = BorderStroke(1.dp, c.line)) {
                     Row(Modifier.heightIn(min = PocketSpace.touch).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                         PText("@${title(task)}", Modifier.widthIn(max = 200.dp), style = Pocket.type.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
@@ -255,7 +256,7 @@ internal fun AssistantInputDock(composer: AssistantComposer, state: AssistantUiS
                                     }))
                                 composer.sent(action); action
                             }
-                        }.semantics { contentDescription = "发送" }, contentAlignment = Alignment.Center) {
+                        }.semantics { contentDescription = tr("发送") }, contentAlignment = Alignment.Center) {
                         Box(Modifier.size(38.dp).clip(CircleShape).background(if (canSend) c.solid else c.fillStrong), contentAlignment = Alignment.Center) {
                             PIcon(PocketIcons.ArrowUpward, null, Modifier.size(18.dp), if (canSend) c.onSolid else c.inkFaint)
                         }

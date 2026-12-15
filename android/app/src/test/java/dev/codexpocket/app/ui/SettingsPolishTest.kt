@@ -28,7 +28,7 @@ import org.robolectric.annotation.GraphicsMode
 
 /** Settings, project creation and the model menu: kit press feedback and moving glyphs over unchanged geometry. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], qualifiers = "w360dp-h800dp-xxhdpi")
+@Config(sdk = [35], qualifiers = "zh-rCN-w360dp-h800dp-xxhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class SettingsPolishTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()

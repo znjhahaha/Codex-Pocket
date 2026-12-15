@@ -1,5 +1,6 @@
 package dev.codexpocket.app.ui
 
+import dev.codexpocket.app.tr
 import dev.codexpocket.app.ui.kit.*
 import android.content.Context
 import androidx.compose.animation.core.animateFloatAsState
@@ -277,7 +278,7 @@ private fun ProjectPicker(projects: List<String>, selectedPath: String, query: S
     Column(Modifier.fillMaxSize().background(c.bg).testTag("project-picker")) {
         CreationHeader("选择项目", PocketIcons.ArrowBack, enabled, onDismiss)
         PTextField(query, onQuery, Modifier.padding(horizontal = 16.dp).padding(top = 4.dp, bottom = 12.dp).testTag("project-search")
-            .semantics { contentDescription = "搜索项目" }, placeholder = "搜索名称或路径", enabled = enabled, singleLine = true,
+            .semantics { contentDescription = tr("搜索项目") }, placeholder = "搜索名称或路径", enabled = enabled, singleLine = true,
             keyboardOptions = pathKeyboard(search = true), keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }),
             leading = { PIcon(PocketIcons.Search, null, Modifier.size(18.dp)) })
         val projectListState = rememberLazyListState()

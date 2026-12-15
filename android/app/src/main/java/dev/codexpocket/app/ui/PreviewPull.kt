@@ -1,5 +1,6 @@
 package dev.codexpocket.app.ui
 
+import dev.codexpocket.app.tr
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
@@ -315,10 +316,10 @@ internal fun BoxScope.PreviewPullTab(pull: PreviewPull, port: Int?, room: Dp, to
         // The finger's room on the edge: the grip at rest, all of the tab while it is out by itself.
         Box(Modifier.width(if (standing && pull.reach > 0f) with(density) { pull.reach.toDp() } else PreviewPull.Edge).height(PreviewPull.Height)
             .previewPull(pull, true, beside = false) { open() }
-            .clickable(source, LocalIndication.current, role = Role.Button, onClickLabel = "打开预览") {
+            .clickable(source, LocalIndication.current, role = Role.Button, onClickLabel = tr("打开预览")) {
                 if (pull.hint != null) { open(); pull.taken(motion) } else pull.hint(PreviewHint.Asked, motion)
             }
-            .semantics { contentDescription = "预览 localhost:$named，向左滑或点一下打开" }.testTag("preview-pull-edge"), contentAlignment = Alignment.CenterEnd) {
+            .semantics { contentDescription = tr("预览 localhost:$named，向左滑或点一下打开") }.testTag("preview-pull-edge"), contentAlignment = Alignment.CenterEnd) {
             val shape = RoundedCornerShape(topStart = 12.dp, bottomStart = 12.dp)
             Box(Modifier.graphicsLayer { alpha = (1f - pull.shown / 24.dp.toPx()).coerceIn(0f, 1f) }.size(PreviewPull.Grip, 44.dp)
                 .shadow(3.dp, shape, clip = false).clip(shape).background(c.surface).border(.5.dp, c.line.copy(alpha = .5f), shape)

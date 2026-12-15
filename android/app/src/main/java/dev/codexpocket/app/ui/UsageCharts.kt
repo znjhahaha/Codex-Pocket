@@ -1,5 +1,6 @@
 package dev.codexpocket.app.ui
 
+import dev.codexpocket.app.tr
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -81,7 +82,7 @@ private fun trendReading(metric: UsageTrendMetric, value: Double?): String = whe
 
 /** Marks only recorded buckets; null samples break the line, and a lone sample stays a point. */
 @Composable internal fun UsageSparkline(values: List<Double?>, modifier: Modifier, color: Color = usageSeries().main, grow: () -> Float = { 1f }) {
-    Canvas(modifier.semantics { contentDescription = "真实每日趋势：" + values.joinToString { it?.let(::usageDecimal) ?: "未知" } }) {
+    Canvas(modifier.semantics { contentDescription = tr("真实每日趋势：" + values.joinToString { it?.let(::usageDecimal) ?: "未知" }) }) {
         val max = values.filterNotNull().maxOrNull()?.takeIf { it > 0 } ?: 1.0
         val margin = 2.5.dp.toPx()
         val rise = (size.height - margin * 2) * grow().coerceIn(0f, 1f)
@@ -158,8 +159,10 @@ private fun trendReading(metric: UsageTrendMetric, value: Double?): String = whe
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Canvas(Modifier.fillMaxWidth().height(168.dp).testTag("usage-trend-chart")
                 .semantics {
-                    contentDescription = "${metric.label}趋势，时区 $zone，纵轴 0 到 ${usageDecimal(max)}；" + buckets.indices.joinToString("；") { describe(it) }
-                    stateDescription = focused?.let { "已选 " + describe(it) } ?: "未选择日期"
+                    // Each day is said in the language shown before the days are joined: joined first, they are one long hole.
+                    val days = buckets.indices.joinToString(dev.codexpocket.app.trMark("；")) { tr(describe(it)) }
+                    contentDescription = tr("${metric.label}趋势，时区 $zone，纵轴 0 到 ${usageDecimal(max)}；$days")
+                    stateDescription = tr(focused?.let { "已选 " + describe(it) } ?: "未选择日期")
                     if (buckets.isNotEmpty()) onClick("查看当日明细") { detail(buckets[focused ?: buckets.lastIndex]); true }
                     if (buckets.size > 1) {
                         progressBarRangeInfo = ProgressBarRangeInfo((focused ?: buckets.lastIndex).toFloat(), 0f..buckets.lastIndex.toFloat(), buckets.size - 2)

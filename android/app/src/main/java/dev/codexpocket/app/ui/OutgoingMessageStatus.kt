@@ -1,5 +1,6 @@
 package dev.codexpocket.app.ui
 
+import dev.codexpocket.app.tr
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -17,7 +18,7 @@ internal fun OutgoingMessageStatus(message: OutgoingUserMessage, online: Boolean
     var details by remember(message.clientId) { mutableStateOf(false) }
     when (message.phase) {
         "preparing", "submitted" -> PDots(Modifier.padding(horizontal = 10.dp).testTag("message-sending:${message.clientId}")
-            .semantics { contentDescription = "正在发送" }, dot = 4.dp)
+            .semantics { contentDescription = tr("正在发送") }, dot = 4.dp)
         "rejected" -> PIconButton(PocketIcons.ErrorOutline, "消息发送失败，查看或重试", { details = true },
             Modifier.testTag("message-failed:${message.clientId}"), tint = Pocket.colors.danger)
         "unknown" -> PTextAction("待核对", onCheck, Modifier.testTag("message-check:${message.clientId}"), enabled = online)

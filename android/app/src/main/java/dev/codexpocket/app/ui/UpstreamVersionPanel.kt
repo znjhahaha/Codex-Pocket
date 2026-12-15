@@ -27,9 +27,9 @@ internal fun UpstreamVersionPanel(s: PocketState, repo: PocketRepository) {
                     val value = versions?.get(key) as? JsonObject
                     val version = (value?.get("version") as? JsonPrimitive)?.contentOrNull ?: "未知"
                     val generation = (value?.get("generation") as? JsonPrimitive)?.contentOrNull
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        PText(title, style = Pocket.type.body)
-                        PText(version + (generation?.let { " · ${it.take(10)}" } ?: ""), style = Pocket.type.bodySmall)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        PText(title, Modifier.weight(1f), style = Pocket.type.body)
+                        PText(version + (generation?.let { " · ${it.take(10)}" } ?: ""), style = Pocket.type.bodySmall, textAlign = androidx.compose.ui.text.style.TextAlign.End)
                     }
                 }
                 val bridges = versions?.get("bridges") as? JsonArray

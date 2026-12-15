@@ -29,7 +29,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
-@Config(application=Application::class,sdk=[35],qualifiers="w360dp-h800dp-xxhdpi")
+@Config(application=Application::class,sdk=[35],qualifiers="zh-rCN-w360dp-h800dp-xxhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class AssistantModelPanelTest {
     @get:Rule val compose=createEmptyComposeRule()
@@ -226,6 +226,22 @@ class AssistantModelPanelTest {
         compose.onNodeWithText("Model 1").assertExists()
         compose.runOnIdle {keyboard=true};settle()
         listOf("assistant-model-handle","assistant-model-choose","effort-track","assistant-effort-inherit","assistant-model-retry").forEach(::assertFullyInsidePanel)
+    }
+
+    @Test fun persistentIsSentToTheChosenRoleOnly() {
+        val model = NativeModel("a","gpt-6.3-astra","GPT-6.3 Astra","",listOf("high","max","persistent"),"high",true,true)
+        models = listOf(model)
+        settings = AssistantSettings(model = model.model, coordinatorModel = model.model)
+        content()
+        compose.onNodeWithTag("assistant-model-open").performClick(); settle()
+        fun select(field: String) {
+            compose.onNodeWithTag("effort-track").performSemanticsAction(SemanticsActions.SetProgress) { it(2f) }
+            settle()
+            assertEquals(buildJsonObject { put(field, "persistent") }, actions.last().params.obj("patch"))
+        }
+        select("coordinator_effort")
+        compose.onNodeWithText("工作").performClick(); settle()
+        select("effort")
     }
 
     @Test fun downwardListDragNeverDismissesEvenAtTop() {

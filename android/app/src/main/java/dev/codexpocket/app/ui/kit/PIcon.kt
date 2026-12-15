@@ -1,5 +1,6 @@
 package dev.codexpocket.app.ui.kit
 
+import dev.codexpocket.app.tr
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
@@ -27,7 +28,7 @@ internal fun PIcon(icon: ImageVector, contentDescription: String?, modifier: Mod
 internal fun PIcon(painter: Painter, contentDescription: String?, modifier: Modifier = Modifier, tint: Color = Color.Unspecified) {
     val ink = if (tint != Color.Unspecified) tint else Pocket.ink
     val described = if (contentDescription != null) Modifier.semantics {
-        this.contentDescription = contentDescription
+        this.contentDescription = tr(contentDescription)
         role = Role.Image
     } else Modifier
     // The caller's size comes first in the chain, so it constrains the 24dp default.

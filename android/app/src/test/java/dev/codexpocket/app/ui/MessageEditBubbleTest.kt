@@ -22,7 +22,7 @@ import org.robolectric.annotation.GraphicsMode
 
 /** A sent message is edited in its own bubble: no dock, no dialog, and every state of the edit is said beside it. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], qualifiers = "w360dp-h800dp-xxhdpi")
+@Config(sdk = [35], qualifiers = "zh-rCN-w360dp-h800dp-xxhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class MessageEditBubbleTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()

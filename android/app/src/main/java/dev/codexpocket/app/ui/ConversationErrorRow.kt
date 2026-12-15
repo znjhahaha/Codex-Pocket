@@ -1,5 +1,6 @@
 package dev.codexpocket.app.ui
 
+import dev.codexpocket.app.tr
 import dev.codexpocket.app.ui.kit.*
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
@@ -39,7 +40,7 @@ internal fun ConversationErrorRow(error: ConversationErrorPresentation, identity
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Row(Modifier.weight(1f).heightIn(min = 32.dp)
                 .testTag("error-toggle:$identity")
-                .semantics { stateDescription = if (expanded) "错误详情已展开" else "错误详情已折叠" }
+                .semantics { stateDescription = tr(if (expanded) "错误详情已展开" else "错误详情已折叠") }
                 .clickable(interactionSource = interaction, indication = null, role = Role.Button) { expanded = !expanded },
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 PIcon(if (error.retrying) PocketIcons.Wifi else PocketIcons.ErrorOutline, null,

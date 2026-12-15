@@ -30,7 +30,7 @@ import org.robolectric.annotation.GraphicsMode
 
 /** Wire roles, not the CLI transport or a missing version, identify a Pocket assistant. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], qualifiers = "w400dp-h800dp-xxhdpi")
+@Config(sdk = [35], qualifiers = "zh-rCN-w400dp-h800dp-xxhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class RuntimePresentationUiTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()

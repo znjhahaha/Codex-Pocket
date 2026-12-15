@@ -23,7 +23,7 @@ import org.robolectric.annotation.GraphicsMode
 
 /** Component fixtures dispatch callbacks only; no repository, bridge or network is used. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], qualifiers = "w360dp-h800dp-xxhdpi")
+@Config(sdk = [35], qualifiers = "zh-rCN-w360dp-h800dp-xxhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class ManagementSettingsUiTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()

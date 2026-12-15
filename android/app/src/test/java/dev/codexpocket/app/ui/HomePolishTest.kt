@@ -24,7 +24,7 @@ import org.robolectric.annotation.GraphicsMode
 
 /** Home's motion polish: it moves between the same resting geometry as before, and stands still when motion is off. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], qualifiers = "w360dp-h720dp-xxhdpi")
+@Config(sdk = [35], qualifiers = "zh-rCN-w360dp-h720dp-xxhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class HomePolishTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()

@@ -101,7 +101,7 @@ internal fun ConversationActionsList(s: PocketState, onDismiss: () -> Unit, onFi
                 val turn by animateFloatAsState(if (showUnavailable) 180f else 0f, pocketPressSpring(), label = "unavailable-chevron")
                 PIcon(PocketIcons.ExpandMore, null, Modifier.size(18.dp).graphicsLayer { rotationZ = turn }, tint = c.inkMuted)
             })
-            AnimatedVisibility(showUnavailable, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
+            PExpand(showUnavailable) {
                 Column { unavailable.forEach { action -> PocketMenuItem(action.title, action.icon, {}, enabled = false, hint = action.reason) } }
             }
         }

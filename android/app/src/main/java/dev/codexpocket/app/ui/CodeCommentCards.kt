@@ -1,5 +1,6 @@
 package dev.codexpocket.app.ui
 
+import dev.codexpocket.app.tr
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -55,7 +56,7 @@ internal fun CodeCommentGroup(comments: List<CodeComment>) {
             }
             PDivider()
             PTextAction({ showAll = !showAll }, Modifier.padding(horizontal = 4.dp).testTag("code-comment-more")
-                .semantics { stateDescription = if (showAll) "已展开" else "已收起" },
+                .semantics { stateDescription = tr(if (showAll) "已展开" else "已收起") },
                 tint = c.solid, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)) {
                 PText(if (showAll) "收起评论" else "再显示 $remaining 条评论", Modifier.padding(end = 6.dp), style = Pocket.type.labelSmall)
                 ActivityExpansionIcon(showAll)
@@ -71,7 +72,7 @@ private fun CodeCommentRow(comment: CodeComment, fileLabel: String) {
     var expanded by rememberSaveable { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth().heightIn(min = PocketSpace.touch).clickable(role = Role.Button) { expanded = !expanded }
-            .semantics { stateDescription = if (expanded) "评论已展开" else "评论已收起" }
+            .semantics { stateDescription = tr(if (expanded) "评论已展开" else "评论已收起") }
             .testTag("code-comment-toggle").padding(horizontal = 12.dp, vertical = 7.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             comment.priority?.let { priority ->
@@ -81,21 +82,21 @@ private fun CodeCommentRow(comment: CodeComment, fileLabel: String) {
                     else -> PTone.Neutral
                 })
             }
-            PText(comment.title, Modifier.weight(1f), style = Pocket.type.label)
+            PText(comment.title, Modifier.weight(1f), style = Pocket.type.label, translate = false)
             ActivityExpansionIcon(expanded)
         }
         Row(Modifier.fillMaxWidth().testTag("code-comment-file").then(if (open == null) Modifier else
-            Modifier.heightIn(min = PocketSpace.touch).clickable(role = Role.Button, onClickLabel = "查看源文件") { open(comment.file) })
+            Modifier.heightIn(min = PocketSpace.touch).clickable(role = Role.Button, onClickLabel = tr("查看源文件")) { open(comment.file) })
             .padding(start = 12.dp, end = 12.dp, bottom = 7.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
             val ink = if (open == null) c.inkMuted else c.solid
             PIcon(PocketIcons.Description, null, Modifier.size(14.dp), tint = ink)
             Column(Modifier.weight(1f, fill = false)) {
                 // Spend the scarce width on the basename. Elide the disambiguating parent before the file name.
-                PText(fileLabel.substringAfterLast('/'), style = Pocket.type.labelSmall, color = ink,
+                PText(fileLabel.substringAfterLast('/'), style = Pocket.type.labelSmall, color = ink, translate = false,
                     maxLines = 2, overflow = TextOverflow.Ellipsis)
                 fileLabel.substringBeforeLast('/', "").takeIf(String::isNotEmpty)?.let { folder ->
-                    PText(folder, style = Pocket.type.caption, color = c.inkMuted, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+                    PText(folder, style = Pocket.type.caption, color = c.inkMuted, maxLines = 1, overflow = TextOverflow.MiddleEllipsis, translate = false)
                 }
             }
             comment.lines?.let { PText(it, style = Pocket.type.caption, color = c.inkMuted, softWrap = false, maxLines = 1) }
@@ -103,7 +104,7 @@ private fun CodeCommentRow(comment: CodeComment, fileLabel: String) {
         PExpand(expanded) {
             // The body can quote another directive. It is selectable prose, never another comment parser.
             SelectionContainer(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 12.dp)) {
-                PText(comment.body, Modifier.fillMaxWidth().testTag("code-comment-body"), style = Pocket.type.bodySmall)
+                PText(comment.body, Modifier.fillMaxWidth().testTag("code-comment-body"), style = Pocket.type.bodySmall, translate = false)
             }
         }
     }

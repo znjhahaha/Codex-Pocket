@@ -156,7 +156,7 @@ internal fun QuestionCard(
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     PText(question?.header?.takeIf { it.isNotBlank() } ?: if (batch.asynchronous) stringResource(R.string.v02_async) else stringResource(R.string.your_answer),
-                        Modifier.weight(1f), style = Pocket.type.labelSmall, color = Pocket.colors.inkMuted)
+                        Modifier.weight(1f), style = Pocket.type.labelSmall, color = Pocket.colors.inkMuted, translate = false)
                     PText(if (question == null) "0/0" else "${session.page + 1}/${batch.questions.size}", Modifier.testTag("question-page"),
                         style = Pocket.type.label)
                     if (batch.asynchronous && question != null && onDelete != null) {
@@ -173,7 +173,7 @@ internal fun QuestionCard(
                 if (question != null) {
                     val scroll = key(batch.id, question.id) { rememberScrollState() }
                     Column(Modifier.fillMaxWidth().heightIn(max = 260.dp).verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        PText(question.prompt, style = Pocket.type.body)
+                        PText(question.prompt, style = Pocket.type.body, translate = false)
                         if (phase == QuestionPhase.Waiting || phase == QuestionPhase.Offline || phase == QuestionPhase.Stale || phase == QuestionPhase.Submitting) {
                             question.options.forEachIndexed { index, option ->
                                 QuestionOptionRow(option.label, option.description, option.recommended,
@@ -203,8 +203,8 @@ internal fun QuestionCard(
                         if (!interactive && phase != QuestionPhase.Unsupported) {
                             if (question.secret) PText("敏感回答不会保存", style = Pocket.type.bodySmall)
                             else session.answer(question.id)?.let { answer ->
-                                PText("提交的回答：$answer", Modifier.testTag("question-submitted-answer:${question.id}"),
-                                    style = Pocket.type.body)
+                                PText(dev.codexpocket.app.tr("提交的回答：") + answer, Modifier.testTag("question-submitted-answer:${question.id}"),
+                                    style = Pocket.type.body, translate = false)
                             }
                         }
                     }
@@ -235,8 +235,8 @@ private fun QuestionOptionRow(label: String, description: String, recommended: B
             PIcon(if (selected) PocketIcons.CheckCircle else PocketIcons.RadioButtonUnchecked, null, Modifier.size(18.dp),
                 tint = if (enabled) Pocket.colors.accent else Pocket.colors.inkMuted)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                PText(label, style = Pocket.type.label)
-                if (description.isNotBlank()) PText(description, style = Pocket.type.bodySmall, color = Pocket.colors.inkMuted)
+                PText(label, style = Pocket.type.label, translate = false)
+                if (description.isNotBlank()) PText(description, style = Pocket.type.bodySmall, color = Pocket.colors.inkMuted, translate = false)
             }
             if (recommended) PSurface(shape = RoundedCornerShape(6.dp), color = Pocket.colors.accentSoft) {
                 PText("推荐", Modifier.padding(horizontal = 6.dp, vertical = 3.dp), style = Pocket.type.caption,

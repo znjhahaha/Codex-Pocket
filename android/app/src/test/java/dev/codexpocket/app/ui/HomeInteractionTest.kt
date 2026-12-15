@@ -19,7 +19,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], qualifiers = "w412dp-h915dp-xxhdpi")
+@Config(sdk = [35], qualifiers = "zh-rCN-w412dp-h915dp-xxhdpi")
 class HomeInteractionTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
 
@@ -83,6 +83,81 @@ class HomeInteractionTest {
         assertEquals(3, groups.flatMap { it.chats }.map { it.key }.distinct().size)
         assertEquals(listOf("search"), homeChatGroups(rows, statuses, "会话", false).map { it.id })
         assertEquals(listOf("archive"), homeChatGroups(rows, statuses, "", true).map { it.id })
+    }
+
+    @Test fun aProjectShowsItsNewestFewAndIsMadeLongerAndShortAgainByHand() {
+        val rows = (1..16).map { chat("m-$it", "会话 $it").copy(cwd = "D:/Many", updatedAt = (100 - it).toLong()) }
+        val group = "project:${HomeProject(rows.first().key.computerId, "D:/Many").id}"
+        fun row(index: Int) = "home-chat-${rows[index].key.encoded}"
+        content { ChatsHome(PocketPreviewStates.home.copy(chats = rows, unreadKeys = setOf(rows[8].key.encoded)), {}, {}, { _, _, _ -> }, {}, {}) }
+        compose.onNodeWithTag(row(2)).assertExists()
+        compose.onNodeWithTag(row(3)).assertDoesNotExist()
+        // The foot says how many more there are, and that one of them is new.
+        compose.onNodeWithTag("home-more-show-$group").assert(hasContentDescription("显示更多，Many还有 13 个会话"))
+        compose.onNodeWithText("1 条未读", useUnmergedTree = true).assertExists()
+        compose.onNodeWithTag("home-more-less-$group").assertDoesNotExist()
+        compose.onNodeWithTag("home-more-show-$group").performClick()
+        compose.onNodeWithTag("chats-home").performScrollToNode(hasTestTag(row(12)))
+        compose.onNodeWithTag(row(12)).assertExists()
+        compose.onNodeWithTag(row(13)).assertDoesNotExist()
+        compose.onNodeWithTag("chats-home").performScrollToNode(hasTestTag("home-more-show-$group"))
+        compose.onNodeWithTag("home-more-show-$group").performClick()
+        compose.onNodeWithTag("chats-home").performScrollToNode(hasTestTag(row(15)))
+        compose.onNodeWithTag(row(15)).assertExists()
+        // Everything is shown: only the way back is left.
+        compose.onNodeWithTag("chats-home").performScrollToNode(hasTestTag("home-more-less-$group"))
+        compose.onNodeWithTag("home-more-show-$group").assertDoesNotExist()
+        compose.onNodeWithTag("home-more-less-$group").performClick()
+        compose.onNodeWithTag(row(3)).assertDoesNotExist()
+        compose.onNodeWithTag(row(2)).assertExists()
+        // Made longer, closed and opened again, it is its short self.
+        compose.onNodeWithTag("home-more-show-$group").performClick()
+        compose.onNodeWithTag("chats-home").performScrollToNode(hasTestTag("home-group-$group"))
+        compose.onNodeWithTag("home-group-$group").performClick()
+        compose.onNodeWithTag(row(0)).assertDoesNotExist()
+        compose.onNodeWithTag("home-group-unread-$group", useUnmergedTree = true).assertExists()
+        compose.onNodeWithTag("home-group-$group").performClick()
+        compose.onNodeWithTag(row(2)).assertExists()
+        compose.onNodeWithTag(row(3)).assertDoesNotExist()
+    }
+
+    @Test fun whatWaitsRunsOrIsPinnedLeadsThePageOfAllProjectsAndNamesItsProject() {
+        val waiting = chat("w", "等待确认的会话").copy(cwd = "D:/Work/alpha", status = "pending", preview = "要运行命令")
+        val pinned = chat("p", "置顶的会话", pinned = true).copy(cwd = "D:/Work/beta", preview = "常用")
+        val plain = chat("n", "普通会话").copy(cwd = "D:/Work/alpha", preview = "别的")
+        content { ChatsHome(PocketPreviewStates.home.copy(chats = listOf(plain, pinned, waiting)), {}, {}, { _, _, _ -> }, {}, {}) }
+        val attention = compose.onNodeWithTag("home-group-attention").fetchSemanticsNode().boundsInRoot
+        val pins = compose.onNodeWithTag("home-group-pinned").fetchSemanticsNode().boundsInRoot
+        val project = compose.onNodeWithTag("home-group-project:${HomeProject(plain.key.computerId, plain.cwd).id}").fetchSemanticsNode().boundsInRoot
+        assertTrue(attention.top < pins.top && pins.top < project.top)
+        // Out of its project's section a conversation says where it is from; inside it there is no need.
+        compose.onNodeWithText("alpha · ${compose.activity.stateLabel("pending")} · 要运行命令").assertExists()
+        compose.onNodeWithText("beta · 常用").assertExists()
+        compose.onNodeWithText("别的").assertExists()
+        compose.onNodeWithTag("home-group-project:${HomeProject(pinned.key.computerId, pinned.cwd).id}").assertDoesNotExist()
+    }
+
+    @Test fun projectsLeftAloneWaitBehindOneRowAndOpenFromThere() {
+        val rows = (1..5).map { chat("old-$it", "旧会话 $it").copy(cwd = "D:/Old/p$it", updatedAt = (100 - it).toLong()) }
+        fun header(index: Int) = "home-group-project:${HomeProject(rows[index].key.computerId, rows[index].cwd).id}"
+        content { ChatsHome(PocketPreviewStates.home.copy(chats = rows, unreadKeys = setOf(rows[4].key.encoded)), {}, {}, { _, _, _ -> }, {}, {}) }
+        // The newest three are on the page however old they are; the other two are one row.
+        (0..2).forEach { compose.onNodeWithTag(header(it)).assertExists() }
+        (3..4).forEach { compose.onNodeWithTag(header(it)).assertDoesNotExist() }
+        compose.onNodeWithTag("home-older-projects").assert(hasStateDescription("已收起，2 个项目"))
+        compose.onNodeWithText("1 条未读", useUnmergedTree = true).assertExists()
+        compose.onNodeWithTag("home-older-projects").performClick()
+        compose.onNodeWithTag("home-older-projects").assert(hasStateDescription("已展开，2 个项目"))
+        compose.onNodeWithTag("chats-home").performScrollToNode(hasTestTag(header(4)))
+        // Each comes as a closed header saying it holds something new; its conversations follow a tap on it.
+        compose.onNodeWithTag("home-chat-${rows[4].key.encoded}").assertDoesNotExist()
+        compose.onNodeWithTag("home-group-unread-${header(4).removePrefix("home-group-")}", useUnmergedTree = true).assertExists()
+        compose.onNodeWithTag(header(4)).performClick()
+        compose.onNodeWithTag("chats-home").performScrollToNode(hasTestTag("home-chat-${rows[4].key.encoded}"))
+        compose.onNodeWithTag("home-chat-${rows[4].key.encoded}").assertExists()
+        compose.onNodeWithTag("chats-home").performScrollToNode(hasTestTag("home-older-projects"))
+        compose.onNodeWithTag("home-older-projects").performClick()
+        compose.onNodeWithTag(header(3)).assertDoesNotExist()
     }
 
     @Test fun disclosureNeverSelectsAChatAndBothMenuGesturesStaySeparate() {
@@ -192,6 +267,10 @@ class HomeInteractionTest {
         val projectB = "home-project-${HomeProject(other.key.computerId, "D:/B").id}"
         compose.onNodeWithTag(projectA).performClick()
         val target = "home-chat-${rows[20].key.encoded}"
+        // A project's own page starts with its newest dozen; the rest is asked for, and stays asked for on return.
+        compose.onNodeWithTag(target).assertDoesNotExist()
+        compose.onNodeWithTag("chats-home").performScrollToNode(hasTestTag("home-more-show-recent"))
+        compose.onNodeWithTag("home-more-show-recent").performClick()
         compose.onNodeWithTag("chats-home").performScrollToNode(hasTestTag(target))
         val before = compose.onNodeWithTag(target).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         compose.onNodeWithTag(projectB).performClick()
@@ -202,7 +281,7 @@ class HomeInteractionTest {
     }
 
     @Test fun allProjectGroupsRemainVerticalAndRowsExposeSafeSummarySourceAndStatus() {
-        val row = chat("a", "原生标题", pinned = true).copy(preview = "已完成登录校验", status = "failed")
+        val row = chat("a", "原生标题").copy(preview = "已完成登录校验", status = "failed")
         content { ChatsHome(PocketPreviewStates.home.copy(chats = listOf(row)), {}, {}, { _, _, _ -> }, {}, {}) }
         compose.onNodeWithTag("home-group-project:${HomeProject(row.key.computerId, row.cwd).id}").assertExists()
         compose.onNodeWithTag("home-shelf-pinned").assertDoesNotExist()
@@ -213,7 +292,7 @@ class HomeInteractionTest {
         compose.onNodeWithTag("home-chat-${row.key.encoded}").assert(hasStateDescription(compose.activity.stateLabel("failed")))
     }
 
-    @Test @Config(qualifiers = "w360dp-h800dp-xxhdpi")
+    @Test @Config(qualifiers = "zh-rCN-w360dp-h800dp-xxhdpi")
     fun headerSearchAndIndependentDockKeepTouchGeometryAtLargeText() {
         var created = 0
         content {

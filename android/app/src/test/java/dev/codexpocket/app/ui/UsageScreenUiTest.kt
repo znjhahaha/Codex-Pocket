@@ -114,7 +114,7 @@ internal object UsageUiFixtures {
 }
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], qualifiers = "w360dp-h800dp-xxhdpi")
+@Config(sdk = [35], qualifiers = "zh-rCN-w360dp-h800dp-xxhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class UsageScreenUiTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
@@ -278,7 +278,7 @@ class UsageScreenUiTest {
         compose.runOnIdle { assertEquals(1, opened); assertEquals(1, changes.size) }
     }
 
-    @Test @Config(qualifiers = "w411dp-h914dp-420dpi")
+    @Test @Config(qualifiers = "zh-rCN-w411dp-h914dp-420dpi")
     fun deviceCostRemainsCompleteOnOneLineWithManagementPadding() {
         content("dark") { UsageScreen(deviceAmount(), {}, {}, contentPadding = PaddingValues(horizontal = 16.dp)) }
         scroll("usage-metrics")
@@ -662,7 +662,7 @@ class UsageScreenUiTest {
     }
 
     // 320dp wide at 1.4x text: nothing numeric is cut, every control keeps a 48dp target, nothing leaves the screen.
-    @Test @Config(qualifiers = "w320dp-h800dp-xxhdpi")
+    @Test @Config(qualifiers = "zh-rCN-w320dp-h800dp-xxhdpi")
     fun narrowWidthWithLargeTextKeepsEveryNumberWholeAndEveryTargetFortyEightDp() {
         content("dark", 1.4f, motion = false) { UsageScreen(UsageUiFixtures.rich(), {}, {}, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp)) }
         val screen = compose.onNodeWithTag("usage-screen").fetchSemanticsNode().boundsInRoot

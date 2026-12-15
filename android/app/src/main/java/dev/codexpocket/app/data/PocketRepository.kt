@@ -145,6 +145,8 @@ class PocketRepository(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val dao = db.dao()
     private val preferences = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+    /** The application's context answering in the language shown (it may differ from the system's, and may change). */
+    private val words: Context get() = dev.codexpocket.app.PocketLanguage.localized(context)
     /** Rows of the commands the reader stopped from the terminals panel (Codex's item ids): kept so they never read as failures. */
     private val stoppedTerminalGate = Any()
     @Volatile private var stoppedTerminals: Set<StoppedTerminalRow> = preferences.getStringSet("stoppedTerminalItems", emptySet())
@@ -156,7 +158,10 @@ class PocketRepository(
     val connectionGrace: StateFlow<ConnectionGraceWindow> = connectionGraceWindows(_state, scope)
     val alerts = MutableSharedFlow<String>(extraBufferCapacity = 16)
     val conversationAlerts = MutableSharedFlow<ConversationAlert>(extraBufferCapacity = 32)
-    val threadLinkOpened = MutableSharedFlow<ThreadKey>(extraBufferCapacity = 1)
+    // A launcher intent can arrive before PocketRoot starts collecting. Deliver the last
+    // requested destination once, including when that conversation is already selected.
+    private val openRequests = Channel<ThreadKey>(Channel.CONFLATED)
+    val threadLinkOpened = openRequests.receiveAsFlow()
     private var pair: PairedComputer? = null
     @Volatile private var client: PocketConnection? = null
     private data class PreviewConnection(val computer: String, val transport: PocketConnection)
@@ -866,7 +871,7 @@ class PocketRepository(
                 if (!current()) return@launch
                 select(verified, onSelected = {
                     if (_state.value.selected?.key == verified.key && computer == pair?.computerId && connection == connectionGeneration.get())
-                        threadLinkOpened.tryEmit(verified.key)
+                        openRequests.trySend(verified.key)
                 }).join()
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { reject("此会话暂不可读取，请确认当前电脑的原运行入口和配置档案后重试") }
@@ -1202,7 +1207,7 @@ class PocketRepository(
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (failure: Exception) {
                 connectionDiagnostics.record(0, "initialization", "unknown", failure)
-                _state.update { it.copy(initialized = true, error = context.getString(R.string.pair_unlock_error)) }
+                _state.update { it.copy(initialized = true, error = words.getString(R.string.pair_unlock_error)) }
             }
             if (foreground) startConnection(restartPending = false)
         }
@@ -2002,7 +2007,7 @@ class PocketRepository(
                 val parent = o.string("parentThreadId").takeIf(String::isNotBlank) ?: old?.parentThreadId
                 // Absence of a directory conflict is not an exact online-owner permission.
                 // Only a fresh access proof may clear a previously observed conflict.
-                ChatEntity(key, runtimeId, o.string("source", r?.source.orEmpty()), o.string("name", context.getString(R.string.untitled_chat)), o.string("preview"), o.string("cwd"), o.number("updatedAt"), status, o.flag("conflict") || old?.conflict == true, query.archived, old?.pinned ?: false,
+                ChatEntity(key, runtimeId, o.string("source", r?.source.orEmpty()), o.string("name", words.getString(R.string.untitled_chat)), o.string("preview"), o.string("cwd"), o.number("updatedAt"), status, o.flag("conflict") || old?.conflict == true, query.archived, old?.pinned ?: false,
                     isSubagent = o.flag("isSubagent") || parent != null || old?.isSubagent == true, parentThreadId = parent,
                     relationSource = if (o.flag("isSubagent") || o.string("parentThreadId").isNotBlank()) "native" else old?.relationSource)
             }.distinctBy { it.key }
@@ -2513,7 +2518,7 @@ class PocketRepository(
         }
     }
     fun chooseModel(model: NativeModel, effort: String?) {
-        require(effort == null || effort in model.efforts)
+        require(effort == null || model.supportsEffort(effort))
         editSettings(NativeSettings(model = NativeSetting(true, model.model), effort = NativeSetting(true, effort)))
     }
     fun chooseMode(mode: String?) {
@@ -3046,7 +3051,7 @@ class PocketRepository(
             // Naming the new conversation materializes it without sending a turn.
             native(runtime.id,"thread/name/set",buildJsonObject {
                 put("threadId",nativeId)
-                put("name",context.getString(R.string.new_chat))
+                put("name",words.getString(R.string.new_chat))
             },mutation=true)
         }
         val read=native(runtime.id,"thread/read",buildJsonObject {put("threadId",nativeId);put("includeTurns",false)}).asObject().obj("thread")
@@ -3054,7 +3059,7 @@ class PocketRepository(
         if(projectId!=null && read.string("projectId")!=projectId) throw PocketOperationException(PocketFailure.ProjectAssociation)
         val response=JsonObject(created+read)
         val p = pair ?: return@action
-        val chat = ChatEntity(ThreadKey(p.computerId, runtime.configStoreId, response.string("id")), runtime.id, runtime.source, response.string("name", context.getString(R.string.new_chat)), response.string("preview"), response.string("cwd", cwd), response.number("updatedAt", System.currentTimeMillis() / 1000), "idle", false)
+        val chat = ChatEntity(ThreadKey(p.computerId, runtime.configStoreId, response.string("id")), runtime.id, runtime.source, response.string("name", words.getString(R.string.new_chat)), response.string("preview"), response.string("cwd", cwd), response.number("updatedAt", System.currentTimeMillis() / 1000), "idle", false)
         require(chat.key.nativeId.isNotBlank())
         dao.putChat(chat)
         val generation = selectionGeneration.incrementAndGet()
@@ -4075,9 +4080,9 @@ class PocketRepository(
             }
             val id = UUID.randomUUID().toString()
             File(files, id).writeBytes(bytes)
-            LocalAttachment(id, originalName ?: if (mime == "text/plain") "附件.txt" else context.getString(R.string.image_name, mime.substringAfter('/').replace("jpeg", "jpg")), mime)
+            LocalAttachment(id, originalName ?: if (mime == "text/plain") "附件.txt" else words.getString(R.string.image_name, mime.substringAfter('/').replace("jpeg", "jpg")), mime)
         }
-        if (key == null) _state.update { it.copy(sharedAttachments = (it.sharedAttachments + added).take(4), notice = context.getString(R.string.shared_choose_chat)) }
+        if (key == null) _state.update { it.copy(sharedAttachments = (it.sharedAttachments + added).take(4), notice = words.getString(R.string.shared_choose_chat)) }
         else saveDraft(attachments = (parseAttachments(drafts[key]?.attachments ?: "[]") + added).take(4), expectedKey = key)
         }
     }
@@ -4475,7 +4480,7 @@ class PocketRepository(
             val prefix = ThreadKey.prefix(computer)
             db.withTransaction { dao.clearHistory(prefix); dao.clearCursors(computer); dao.clearSnapshots(prefix) }
         }
-        eventLock.withLock { timelines.clear(); timelines.select(_state.value.selected?.key); conversationWindows.clear(); cursors.clear(); snapshotCursors.clear(); invalidateHistoryVerification(); _state.update { it.copy(timeline = NativeTimeline(), conversationCached = false, notice = context.getString(R.string.cache_cleared)) } }
+        eventLock.withLock { timelines.clear(); timelines.select(_state.value.selected?.key); conversationWindows.clear(); cursors.clear(); snapshotCursors.clear(); invalidateHistoryVerification(); _state.update { it.copy(timeline = NativeTimeline(), conversationCached = false, notice = words.getString(R.string.cache_cleared)) } }
         disconnect(); reconnect()
     }
     fun checkCommands() = action(lock = null) { reconcileCommands() }
@@ -4622,7 +4627,7 @@ class PocketRepository(
             }
             if (required.isNotEmpty()) {
                 invalidateHistoryVerification()
-                _state.update { it.copy(notice = if (response["pendingRequests"] is JsonArray) context.getString(R.string.history_refreshed) else context.getString(R.string.history_no_approvals)) }
+                _state.update { it.copy(notice = if (response["pendingRequests"] is JsonArray) words.getString(R.string.history_refreshed) else words.getString(R.string.history_no_approvals)) }
                 if (source != null) {
                     resyncRequested = true
                     throw WireException("snapshot_required", "Route preparation requires authoritative history")
@@ -4879,7 +4884,7 @@ class PocketRepository(
                     val guarded = s.approvals.any { it.key == pending.key && it.submitted } || pending.key in responding
                     s.copy(approvals = s.approvals.filterNot { a -> a.key == pending.key } + pending.copy(submitted = guarded))
                 }
-                alerts.tryEmit(context.getString(R.string.alert_input))
+                alerts.tryEmit(words.getString(R.string.alert_input))
             }
         }
         val threadId = params.string("threadId", params.obj("thread").string("id"))
@@ -4890,9 +4895,9 @@ class PocketRepository(
         key?.let { historyCaptures[it]?.takeIf { capture -> capture.runtime == runtime }?.add(envelope) }
         if (key != null && threadId.isNotBlank() && (_state.value.selected?.key != key || !foreground)) {
             val title = when {
-                requestId != null && requestId !is JsonNull -> context.getString(R.string.alert_input)
-                method == "turn/completed" -> context.getString(if (params.obj("turn").string("status") == "failed") R.string.alert_failed else R.string.alert_completed)
-                method == "item/completed" && params.obj("item").string("delivery") == "async" -> context.getString(R.string.alert_input)
+                requestId != null && requestId !is JsonNull -> words.getString(R.string.alert_input)
+                method == "turn/completed" -> words.getString(if (params.obj("turn").string("status") == "failed") R.string.alert_failed else R.string.alert_completed)
+                method == "item/completed" && params.obj("item").string("delivery") == "async" -> words.getString(R.string.alert_input)
                 else -> null
             }
             if (title != null) conversationAlerts.tryEmit(ConversationAlert(key, title, if (method == "turn/completed") "result" else "attention"))
@@ -4971,7 +4976,7 @@ class PocketRepository(
         if (key != null && threadId.isNotBlank() && (_state.value.selected?.key != key || !foreground) && visibleCompletion) setUnread(key, true)
         if (method in setOf("thread/started", "thread/archived", "thread/unarchived", "thread/name/updated", "thread/name/changed", "thread/renamed", "thread/closed", "thread/unloaded")) directoryRefresh.trySend(Unit)
         if (method == "thread/queue/changed" && _state.value.selected?.let { it.key == key && it.runtimeId == runtime } == true) queueRefresh.trySend(Unit)
-        if (method == "turn/completed") alerts.tryEmit(if (params.obj("turn").string("status") == "failed") context.getString(R.string.alert_failed) else context.getString(R.string.alert_completed))
+        if (method == "turn/completed") alerts.tryEmit(if (params.obj("turn").string("status") == "failed") words.getString(R.string.alert_failed) else words.getString(R.string.alert_completed))
         if (method == "turn/completed") {
             val chat = _state.value.selected?.takeIf { it.key == key && it.runtimeId == runtime }
             val completedId = params.obj("turn").string("id", params.string("turnId"))
@@ -6149,7 +6154,7 @@ class PocketRepository(
                 val threadId = route.string("threadId"); val runtimeId = route.string("runtimeId")
                 refreshDirectory()
                 val chat = dao.allChats().firstOrNull { it.key.computerId == pair?.computerId && it.key.nativeId == threadId && it.runtimeId == runtimeId }
-                if (chat != null && pendingNotification == eventId) { select(chat).join(); pendingNotification = null }
+                if (chat != null && pendingNotification == eventId) { openSelected(chat); pendingNotification = null }
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { _state.update { it.copy(notice = "通知暂不可用，请在会话列表查看") } }
         }
@@ -6157,7 +6162,10 @@ class PocketRepository(
     fun openChat(key: ThreadKey) = scope.launch {
         state.first { it.initialized }
         if (key.computerId != pair?.computerId) return@launch
-        dao.chat(key)?.let { select(it).join() }
+        dao.chat(key)?.let { openSelected(it) }
+    }
+    private suspend fun openSelected(chat: ChatEntity) {
+        select(chat, onSelected = { openRequests.trySend(chat.key) }).join()
     }
     private fun action(lock: Mutex? = actionLock, statusKey: String = "action:${UUID.randomUUID()}", globalBusy: Boolean = true, reportGlobalError: Boolean = true, block: suspend () -> Unit): Job = scope.launch {
         val owner = _state.value.selected?.key
@@ -6191,23 +6199,23 @@ class PocketRepository(
     }
     private fun safeError(e: Exception): String = when (e) {
         is PocketOperationException -> e.failure.label
-        is UnknownOutcomeException -> context.getString(R.string.unknown_error)
+        is UnknownOutcomeException -> words.getString(R.string.unknown_error)
         is WireException -> PocketFailure.fromCode(e.code)?.label ?: when (e.code) {
-            "offline", "disconnected" -> context.getString(R.string.offline_error)
+            "offline", "disconnected" -> words.getString(R.string.offline_error)
             "routes_unavailable" -> "暂时无法连接电脑：请检查同一 Wi-Fi、电脑连接状态或已配置的公网路线"
             "network_changed" -> "网络已变化，正在重新选择连接路线"
-            "timeout", "io", "connection_closed", "sync_timeout" -> context.getString(R.string.offline_error)
+            "timeout", "io", "connection_closed", "sync_timeout" -> words.getString(R.string.offline_error)
             "identity_mismatch", "protocol_mismatch" -> "电脑身份或协议不匹配，请核对当前电脑的配对信息"
-            "revoked", "device_revoked", "unauthorized", "authentication_failed" -> context.getString(R.string.revoked_error)
+            "revoked", "device_revoked", "unauthorized", "authentication_failed" -> words.getString(R.string.revoked_error)
             "permission_denied", "forbidden", "access_denied", "directory_authorization" -> "访问被拒绝，请在电脑端核对目录与会话权限后重试"
-            "unsupported", "unsupported_method", "method_not_found", "-32601" -> context.getString(R.string.unsupported_error)
+            "unsupported", "unsupported_method", "method_not_found", "-32601" -> words.getString(R.string.unsupported_error)
             "invalid_request", "invalid_params" -> "请求参数不符合接口要求，请更新手机版和电脑助手后重试"
             "rejected" -> "电脑未接受此操作，请检查目录是否存在及当前会话状态"
             "native_history_unavailable" -> "当前电脑 Codex 暂不支持此会话的历史读取；缓存与草稿已保留，可在电脑端查看。"
-            else -> context.getString(R.string.secure_request_error)
+            else -> words.getString(R.string.secure_request_error)
         }
-        is IllegalArgumentException -> context.getString(R.string.invalid_input_error)
-        else -> context.getString(if (connectionFailure(e)) R.string.offline_error else R.string.action_error)
+        is IllegalArgumentException -> words.getString(R.string.invalid_input_error)
+        else -> words.getString(if (connectionFailure(e)) R.string.offline_error else R.string.action_error)
     }
 }
 

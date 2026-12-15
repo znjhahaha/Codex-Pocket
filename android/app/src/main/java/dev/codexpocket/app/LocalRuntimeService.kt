@@ -14,6 +14,7 @@ import androidx.core.content.ContextCompat
 
 /** Keeps this application in the foreground while Codex runs on this phone, so its tasks are not ended in the background. */
 class LocalRuntimeService : Service() {
+    override fun attachBaseContext(base: android.content.Context) = super.attachBaseContext(PocketLanguage.localized(base))
     override fun onCreate() {
         super.onCreate()
         val manager = getSystemService(NotificationManager::class.java)

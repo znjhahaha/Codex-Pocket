@@ -1,5 +1,7 @@
 package dev.codexpocket.app.ui
 
+import dev.codexpocket.app.tr
+
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -136,7 +138,7 @@ val LocalAssistantArtifacts=staticCompositionLocalOf<AssistantArtifactSource?> {
                 menu=false
                 feedback=runCatching {
                     val intent=Intent(Intent.ACTION_SEND).apply {type="text/plain";putExtra(Intent.EXTRA_TEXT,artifact.content ?: artifact.safeWebUri);putExtra(Intent.EXTRA_TITLE,artifact.name)}
-                    context.startActivity(Intent.createChooser(intent,"分享成果"));null
+                    context.startActivity(Intent.createChooser(intent,tr("分享成果")));null
                 }.getOrElse {"暂时无法打开分享"}
             },Modifier.testTag("assistant-artifact-share"))
             val thread=artifact.threadId ?: artifact.taskId?.let {snapshot.job(it)?.threadId}

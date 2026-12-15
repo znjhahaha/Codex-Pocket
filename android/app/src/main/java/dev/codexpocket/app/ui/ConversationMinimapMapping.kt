@@ -259,13 +259,18 @@ internal fun minimapPlainExcerpt(text: String): String = buildString {
     if (isNotEmpty() && last().isHighSurrogate()) deleteCharAt(lastIndex)
 }.trim()
 
-internal fun minimapThumb(viewport: MinimapViewport?, height: Float, inset: Float, minimum: Float): MinimapThumb? {
+/**
+ * Where the thumb is for a viewport. By default its length is the viewport's share of the track, never less than
+ * [minimum]; with [fixed] it is [minimum] long wherever the transcript is, so it does not lengthen and shorten as
+ * rows of different weight pass.
+ */
+internal fun minimapThumb(viewport: MinimapViewport?, height: Float, inset: Float, minimum: Float, fixed: Boolean = false): MinimapThumb? {
     if (viewport == null || !height.isFinite() || height <= 0f || !inset.isFinite() || !minimum.isFinite() ||
         !viewport.start.isFinite() || !viewport.end.isFinite() || viewport.end <= viewport.start) return null
     val padding = inset.coerceIn(0f, height / 4f)
     val track = height - padding * 2f
     val span = (viewport.end - viewport.start).coerceIn(0f, 1f)
-    val thumbHeight = (span * track).coerceIn(minimum.coerceIn(0f, track), track)
+    val thumbHeight = if (fixed) minimum.coerceIn(0f, track) else (span * track).coerceIn(minimum.coerceIn(0f, track), track)
     val progress = if (span >= 1f) 0f else (viewport.start / (1f - span)).coerceIn(0f, 1f)
     return MinimapThumb(padding + progress * (track - thumbHeight), thumbHeight)
 }

@@ -27,7 +27,7 @@ import org.robolectric.annotation.GraphicsMode
 
 /** Each icon's own motion starts and ends in the pose the static icon rests in, and moves in between. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], qualifiers = "w360dp-h800dp-xxhdpi")
+@Config(sdk = [35], qualifiers = "zh-rCN-w360dp-h800dp-xxhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class KitIconGlyphTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()

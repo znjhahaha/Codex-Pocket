@@ -1,5 +1,6 @@
 package dev.codexpocket.app.ui
 
+import dev.codexpocket.app.tr
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -49,7 +50,7 @@ internal fun AssistantWorkReference(task: AssistantTask, state: AssistantUiState
         PSurface(Modifier.fillMaxWidth().padding(end = if (nested) 0.dp else 36.dp), PocketRadii.control, Pocket.colors.surface,
             border = BorderStroke(1.dp, Pocket.colors.line)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Row(Modifier.weight(1f).then(if (openable) Modifier.pocketPressable(role = Role.Button, onClickLabel = "打开工作对话") { read() } else Modifier)
+                Row(Modifier.weight(1f).then(if (openable) Modifier.pocketPressable(role = Role.Button, onClickLabel = tr("打开工作对话")) { read() } else Modifier)
                     .testTag("assistant-work-open:${task.id}").padding(start = 12.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     AssistantJobGlyph(view, Modifier.size(18.dp))

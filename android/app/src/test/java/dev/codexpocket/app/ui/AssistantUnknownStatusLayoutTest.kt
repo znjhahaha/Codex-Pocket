@@ -21,7 +21,7 @@ import org.robolectric.annotation.GraphicsMode
 import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk=[35], qualifiers="w320dp-h800dp-xxhdpi")
+@Config(sdk=[35], qualifiers="zh-rCN-w320dp-h800dp-xxhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class AssistantUnknownStatusLayoutTest {
     @get:Rule val compose=createAndroidComposeRule<MainActivity>()
@@ -82,7 +82,7 @@ class AssistantUnknownStatusLayoutTest {
         screenshot("unknown-320dp-font2-dark")
         assertRecoveryStillFenced()
     }
-    @Test @Config(qualifiers="w420dp-h800dp-xxhdpi")
+    @Test @Config(qualifiers="zh-rCN-w420dp-h800dp-xxhdpi")
     fun normalFontUnknownRemainsCompactAndRecoveryDisabled() {
         content({unknown()})
         assertCompactStatus(1)

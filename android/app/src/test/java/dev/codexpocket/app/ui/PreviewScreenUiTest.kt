@@ -32,7 +32,7 @@ import org.robolectric.annotation.GraphicsMode
 
 /** The preview's own chrome: opening, what the page reported, pointing at elements, and what goes back to the draft. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], qualifiers = "w412dp-h915dp-xxhdpi")
+@Config(sdk = [35], qualifiers = "zh-rCN-w412dp-h915dp-xxhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class PreviewScreenUiTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()

@@ -1,5 +1,6 @@
 package dev.codexpocket.app.ui.kit
 
+import dev.codexpocket.app.tr
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
@@ -78,7 +79,7 @@ internal fun PButton(text: String, onClick: () -> Unit, modifier: Modifier = Mod
     val working by animateFloatAsState(if (busy) 1f else 0f, PocketMotion.state<Float>().orSnap(motion), label = "button-busy")
     Box(modifier.heightIn(min = 50.dp).pocketPressScale(interaction).then(focusRing(focused)).clip(PocketRadii.capsule).background(fill)
         .pocketPressable(enabled && !busy, Role.Button, interaction, pressedScale = 1f, haptic = haptic, tint = label) { taps++; onClick() }
-        .semantics { if (busy) stateDescription = "进行中" }
+        .semantics { if (busy) stateDescription = tr("进行中") }
         .padding(horizontal = 20.dp, vertical = 12.dp), contentAlignment = Alignment.Center) {
         ProvidePInk(ink, Pocket.type.label) {
             Row(Modifier.graphicsLayer { alpha = 1f - working; scaleX = 1f - .06f * working; scaleY = scaleX },
@@ -129,7 +130,7 @@ internal fun PIconButton(icon: ImageVector, label: String, onClick: () -> Unit, 
     var taps by remember { mutableIntStateOf(0) }
     Box(modifier.size(PocketSpace.touch).pocketPressScale(interaction, .92f).clip(CircleShape)
         .pocketPressable(enabled, Role.Button, interaction, pressedScale = 1f, haptic = haptic) { taps++; onClick() }
-        .semantics { contentDescription = label }, contentAlignment = Alignment.Center) {
+        .semantics { contentDescription = tr(label) }, contentAlignment = Alignment.Center) {
         ProvidePInk(if (!enabled) c.inkMuted.copy(alpha = .6f) else if (tint != Color.Unspecified) tint else c.ink) {
             if (glyph != null) glyph() else PTapIcon(icon, taps, Modifier.size(20.dp), motion = motion)
         }
@@ -183,7 +184,7 @@ internal fun PBadge(text: String, modifier: Modifier = Modifier, tone: PTone = P
 @Composable
 internal fun PRow(title: String, onClick: () -> Unit, modifier: Modifier = Modifier, icon: ImageVector? = null, subtitle: String? = null,
     enabled: Boolean = true, selected: Boolean = false, destructive: Boolean = false, haptic: PocketHaptic? = null,
-    accentSelection: Boolean = false, glyph: (@Composable () -> Unit)? = null, trailing: (@Composable () -> Unit)? = null) {
+    accentSelection: Boolean = false, glyph: (@Composable () -> Unit)? = null, translate: Boolean = true, trailing: (@Composable () -> Unit)? = null) {
     val c = Pocket.colors
     val motion = rememberPocketMotion()
     val fill by animateColorAsState(if (!selected) Color.Transparent else if (accentSelection) c.accentSoft.copy(alpha = .42f) else c.fillStrong.copy(alpha = .7f),
@@ -198,8 +199,14 @@ internal fun PRow(title: String, onClick: () -> Unit, modifier: Modifier = Modif
         ProvidePInk(ink) {
             if (glyph != null) glyph() else if (icon != null) PTapIcon(icon, taps, Modifier.size(19.dp))
             Column(Modifier.weight(1f)) {
-                PText(title, style = Pocket.type.body, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (!subtitle.isNullOrBlank()) PText(subtitle, style = Pocket.type.caption, color = c.inkMuted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                // The app's own words in another language run longer than they were written: they take a line more
+                // rather than being cut short. A name someone gave (a file, a project) keeps to its one line.
+                val said = if (translate) tr(title) else title
+                PText(said, style = Pocket.type.body, maxLines = if (said != title) 2 else 1, overflow = TextOverflow.Ellipsis, translate = false)
+                if (!subtitle.isNullOrBlank()) {
+                    val note = if (translate) tr(subtitle) else subtitle
+                    PText(note, style = Pocket.type.caption, color = c.inkMuted, maxLines = if (note != subtitle) 3 else 2, overflow = TextOverflow.Ellipsis, translate = false)
+                }
             }
             if (trailing != null) trailing() else if (selected) PIcon(PocketIcons.Check, null, Modifier.size(17.dp))
         }

@@ -18,7 +18,7 @@ import org.robolectric.annotation.Config
 
 /** The main conversation and read-only child both use these shared components. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], qualifiers = "w412dp-h915dp-xxhdpi")
+@Config(sdk = [35], qualifiers = "zh-rCN-w412dp-h915dp-xxhdpi")
 class CompactionLifecycleUiTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
     private fun content(block: @Composable () -> Unit) {

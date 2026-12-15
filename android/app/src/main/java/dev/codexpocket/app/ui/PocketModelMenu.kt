@@ -1,6 +1,7 @@
 @file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 package dev.codexpocket.app.ui
 
+import dev.codexpocket.app.tr
 import dev.codexpocket.app.ui.kit.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -62,7 +63,7 @@ internal fun modelMenuBounds(viewport: Rect, anchor: Rect?, density: Float, widt
 internal fun NativeModel.matchesModelQuery(query: String): Boolean = query.trim().let { q ->
     q.isEmpty() || name.contains(q, true) || model.contains(q, true) || id.contains(q, true)
 }
-internal fun NativeModel.selectionEffort(current: String?): String? = current?.takeIf { it in efforts }
+internal fun NativeModel.selectionEffort(current: String?): String? = current?.takeIf(::supportsEffort)
 internal fun nativeComposerControlsEnabled(s: PocketState, method: String): Boolean =
     s.paired && s.activeRuntime?.online == true && s.selected != null && canMutate(s, method) && s.timeline.activeTurn == null
 
@@ -83,7 +84,7 @@ internal fun PocketEffortSelector(efforts: List<String>, effort: String?, enable
     val choices = remember(efforts) { supportedEffortChoices(efforts) }
     if (choices.isEmpty()) return
     FlowRow(Modifier.fillMaxWidth().selectableGroup().testTag("composer-effort")
-        .semantics { contentDescription = context.getString(R.string.reasoning) },
+        .semantics { contentDescription = tr(context.getString(R.string.reasoning)) },
         horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         choices.forEach { value ->
             EffortPill(if (value == null) context.getString(R.string.default_effort) else context.effortLabel(value),
@@ -194,17 +195,19 @@ private fun EffortCard(s: PocketState, model: NativeModel, onEffort: ((NativeMod
     val context = LocalContext.current
     val c = Pocket.colors
     val explicitEffort = s.effort
-    val choices = supportedEffortChoices(model.efforts)
+    val choices = model.effortChoices()
     val effective = explicitEffort ?: model.defaultEffort.takeIf { s.nativeSettings.effort.known && it in choices }
     val selectionKnown = effective != null && effective in choices
     val shown = when {
         explicitEffort != null && explicitEffort !in choices -> "当前：$explicitEffort"
+        effective == PersistentEffort -> context.effortLabel(effective)
         effective != null -> effective
         else -> "请选择强度"
     }
     Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.fillMaxWidth()) {
-        EffortCardHead(if(model.efforts.isEmpty()) "模型" else shown, model.name.ifBlank { model.model }, if (onFast != null) 40.dp else 0.dp, onModels)
+        EffortCardHead(if(model.efforts.isEmpty()) "模型" else shown, model.name.ifBlank { model.model }, if (onFast != null) 40.dp else 0.dp,
+            persistent = selectionKnown && effective == PersistentEffort, onModels = onModels)
         if (onFast != null) Box(Modifier.align(Alignment.TopEnd)) { FastLightning(s, onFast) }
         }
         EffortTrack(choices, effective, selectionKnown, onEffort != null && effortEnabled(s), shown) { value ->
@@ -215,14 +218,14 @@ private fun EffortCard(s: PocketState, model: NativeModel, onEffort: ((NativeMod
 
 /** The head of the effort card: the effort in the one colour of the popover, over the model's name, which opens the catalogue. */
 @Composable
-private fun EffortCardHead(title: String, name: String, inset: androidx.compose.ui.unit.Dp, onModels: () -> Unit) {
+private fun EffortCardHead(title: String, name: String, inset: androidx.compose.ui.unit.Dp, persistent: Boolean = false, onModels: () -> Unit) {
     val c = Pocket.colors
     Column(Modifier.fillMaxWidth().padding(horizontal = inset).heightIn(min = 48.dp).clip(PocketCapsule).pocketPressable(role = null, onClick = onModels)
         .testTag("model-picker-open").padding(vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        PText(title, Modifier.testTag("effort-title"), style = Pocket.type.label, color = effortAccent())
+        PText(title, Modifier.testTag("effort-title"), style = Pocket.type.label, color = if (persistent) c.persistentInk else effortAccent())
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
             PText(name, Modifier.weight(1f, fill = false), style = Pocket.type.labelSmall,
-                color = c.inkMuted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                color = c.inkMuted, maxLines = 2, overflow = TextOverflow.Ellipsis, translate = false)
             PIcon(PocketIcons.ChevronRight, null, Modifier.size(14.dp), tint = c.inkMuted)
         }
     }
@@ -300,7 +303,7 @@ internal fun FastLightning(s: PocketState, onFast: (Boolean) -> Unit) {
     PTooltip(reason ?: if (on) "关闭 Fast" else "开启 Fast") {
         Box(Modifier.size(48.dp).testTag("composer-fast")
             .graphicsLayer { scaleX = scale; scaleY = scale; alpha = if (reason == null) 1f else .45f }
-            .semantics { stateDescription = reason ?: if (on) "已开启" else "已关闭"; toggleableState = if (on) ToggleableState.On else ToggleableState.Off }
+            .semantics { stateDescription = tr(reason ?: if (on) "已开启" else "已关闭"); toggleableState = if (on) ToggleableState.On else ToggleableState.Off }
             .clickable(interactionSource = interaction, indication = null, enabled = reason == null, role = Role.Switch) { onFast(!on) },
             contentAlignment = Alignment.Center) {
             androidx.compose.animation.Crossfade(on, animationSpec = androidx.compose.animation.core.tween(pocketMotionMillis(120)), label = "fast-glyph") { selected ->
@@ -390,7 +393,7 @@ internal fun ModelCatalogChoices(models: List<NativeModel>, selected: String?, q
         .background(c.fillStrong.copy(alpha = .8f)).padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         PIcon(PocketIcons.Search, null, Modifier.size(16.dp), tint = c.inkMuted)
-        BasicTextField(query, onQuery, Modifier.weight(1f).testTag("model-search").semantics { contentDescription = "搜索模型" },
+        BasicTextField(query, onQuery, Modifier.weight(1f).testTag("model-search").semantics { contentDescription = tr("搜索模型") },
             singleLine = true, textStyle = Pocket.type.body.copy(color = c.ink), cursorBrush = SolidColor(c.accent),
             decorationBox = { inner -> Box { if (query.isEmpty()) PText("搜索模型", style = Pocket.type.body, color = c.inkMuted); inner() } })
     }

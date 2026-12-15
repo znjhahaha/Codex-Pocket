@@ -10,11 +10,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.room.Room
-import dev.codexpocket.app.MainActivity
+import dev.codexpocket.app.isolatedComposeRule
 import dev.codexpocket.app.data.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.emptyFlow
@@ -39,26 +38,25 @@ import android.os.SystemClock
 /** Real chat/row gestures with an unpaired, in-memory repository: no transport or model calls. */
 @RunWith(AndroidJUnit4::class)
 class TranscriptScrollingDeviceTest {
-    private val compose = createAndroidComposeRule<MainActivity>()
+    private val compose = isolatedComposeRule()
     @get:Rule val rules: TestRule = RuleChain.outerRule(TestRule { base, _ -> object : Statement() {
         override fun evaluate() {
             assumeTrue("Opt in with scrollRegression=true", InstrumentationRegistry.getArguments().getString("scrollRegression") == "true")
             val instrumentation = InstrumentationRegistry.getInstrumentation()
             val app = instrumentation.targetContext.applicationContext as PocketApplication
-            val field = PocketApplication::class.java.getDeclaredField("repository\$delegate").apply { isAccessible = true }
+            val field = PocketApplication::class.java.getDeclaredField("locations\$delegate").apply { isAccessible = true }
             val original = field.get(app) as Lazy<*>
             check(!original.isInitialized()) { "Run alone in a fresh instrumentation process" }
             db = Room.inMemoryDatabaseBuilder(app, PocketDatabase::class.java).build()
             instrumentation.runOnMainSync {
                 ProcessLifecycleOwner.get().lifecycle.removeObserver(app)
-                field.set(app, lazy {
-                    PocketRepository(app, connectionFactory = { error("Fixture must never connect") },
+                field.set(app, lazy { error("Unexpected live execution location") })
+                repo = PocketRepository(app, connectionFactory = { error("Fixture must never connect") },
                         pairStore = object : PairingStorage {
                             override fun load(): PairedComputer? = null
                             override fun save(pair: PairedComputer) = error("Fixture must never change pairing")
                             override fun forget() = error("Fixture must never forget pairing")
-                        }, db = db, networkAvailable = emptyFlow()).also { repo = it }
-                })
+                        }, db = db, networkAvailable = emptyFlow())
             }
             try { base.evaluate() } finally {
                 val until = SystemClock.elapsedRealtime() + 5000

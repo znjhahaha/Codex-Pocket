@@ -113,7 +113,7 @@ class V070LiveAcceptanceDeviceTest {
                 assumeTrue("Opt in with v070LiveAcceptance=true",
                     InstrumentationRegistry.getArguments().getString("v070LiveAcceptance") == "true")
                 val app = instrumentation.targetContext.applicationContext as PocketApplication
-                val field = PocketApplication::class.java.getDeclaredField("repository\$delegate")
+                val field = PocketApplication::class.java.getDeclaredField("locations\$delegate")
                     .apply { isAccessible = true }
                 val original = field.get(app) as Lazy<*>
                 check(!original.isInitialized()) { "V070 requires a fresh isolated instrumentation process" }

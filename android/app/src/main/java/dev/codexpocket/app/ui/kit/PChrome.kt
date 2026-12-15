@@ -1,5 +1,6 @@
 package dev.codexpocket.app.ui.kit
 
+import dev.codexpocket.app.tr
 import androidx.compose.foundation.background
 import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.ui.window.Popup
@@ -101,7 +102,7 @@ internal fun PFrame(modifier: Modifier = Modifier, header: @Composable () -> Uni
 internal fun PGlassIconButton(icon: ImageVector, label: String, onClick: () -> Unit, modifier: Modifier = Modifier,
     motion: PIconMotion = pocketIconMotion(icon), glyph: (@Composable () -> Unit)? = null) {
     var taps by remember { mutableIntStateOf(0) }
-    PocketGlassSurface(modifier.size(PocketSpace.touch).semantics { contentDescription = label }, CircleShape, onClick = { taps++; onClick() }) {
+    PocketGlassSurface(modifier.size(PocketSpace.touch).semantics { contentDescription = tr(label) }, CircleShape, onClick = { taps++; onClick() }) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             ProvidePInk(Pocket.colors.ink) { if (glyph != null) glyph() else PTapIcon(icon, taps, Modifier.size(20.dp), motion = motion) }
         }

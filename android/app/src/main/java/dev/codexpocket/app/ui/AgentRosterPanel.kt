@@ -1,5 +1,6 @@
 package dev.codexpocket.app.ui
 
+import dev.codexpocket.app.tr
 import dev.codexpocket.app.ui.kit.*
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -56,8 +57,8 @@ internal fun AgentRosterChip(
             .onGloballyPositioned { if (!expanded) anchor = it.boundsInRoot() }
             .testTag("agent-roster-chip")
             .semantics {
-                contentDescription = label
-                stateDescription = if (expanded) "已展开" else "已折叠"
+                contentDescription = tr(label)
+                stateDescription = tr(if (expanded) "已展开" else "已折叠")
             },
         shape = RoundedCornerShape(50),
         onClick = {
@@ -115,7 +116,7 @@ internal fun AgentRosterPanel(
             if (historical.isNotEmpty()) {
                 if (current.isNotEmpty()) PDivider(color = c.line.copy(alpha = .5f))
                 PocketTextButton({ othersExpanded = !othersExpanded }, modifier = Modifier.testTag("agent-roster-others-toggle")
-                    .semantics { stateDescription = if(othersExpanded) "已展开" else "已折叠" }) {
+                    .semantics { stateDescription = tr(if(othersExpanded) "已展开" else "已折叠") }) {
                     PText("其他子代理 · ${historical.size}")
                     PIcon(if(othersExpanded) PocketIcons.ExpandLess else PocketIcons.ExpandMore,null,Modifier.size(16.dp))
                 }
@@ -174,7 +175,7 @@ internal fun AgentRosterList(
                 val angle by androidx.compose.animation.core.animateFloatAsState(
                     if (historyExpanded) 180f else 0f, pocketPressSpring(), label = "agent-history-chevron")
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("agent-reader-history-toggle")
-                    .semantics { stateDescription = if (historyExpanded) "已展开" else "已折叠" }
+                    .semantics { stateDescription = tr(if (historyExpanded) "已展开" else "已折叠") }
                     .clickable(role = Role.Button, onClick = onHistoryExpanded)
                     .padding(horizontal = 6.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     PText("其他子代理 · ${historical.size}", Modifier.weight(1f),
@@ -216,7 +217,7 @@ private fun AgentRosterItem(agent: AgentRosterEntry, names: Map<String, String>,
         }
         Column(Modifier.fillMaxWidth().heightIn(min = 48.dp)
             .testTag("agent-roster-open:${agent.threadId}")
-            .semantics { contentDescription = "$name · $state · 查看子会话" }
+            .semantics { contentDescription = tr("$name · $state · 查看子会话") }
             .clickable(enabled = enabled, role = Role.Button) { onOpen(agent.threadId) }
             .padding(horizontal = 6.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             PText(name, Modifier.reasoningSweep(animate && agent.isCurrent && agent.status == ActivityStatus.Running),

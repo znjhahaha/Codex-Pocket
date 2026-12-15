@@ -29,3 +29,4 @@ pub mod connectivity;
 #[path = "../test_support/mod.rs"]
 mod test_support;
 pub mod update_task;
+pub mod setup_failure;

@@ -1,5 +1,6 @@
 package dev.codexpocket.app.ui
 
+import dev.codexpocket.app.tr
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -507,7 +508,7 @@ private fun AssistantConversation(state: AssistantUiState, snapshot: AssistantSn
             Row(Modifier.fillMaxWidth().assistantArrival(fresh).testTag("assistant-working"),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 AssistantAvatar(size = 24.dp, lively = true)
-                PTypingBubble(Modifier.testTag("assistant-typing").semantics { contentDescription = "助理正在处理" })
+                PTypingBubble(Modifier.testTag("assistant-typing").semantics { contentDescription = tr("助理正在处理") })
             }
         }
         item("tail") { Spacer(Modifier.height(1.dp)) }
@@ -554,10 +555,10 @@ internal fun AssistantMessageRow(message: AssistantChatMessage, scope: String, s
         var failure by remember(message.id) { mutableStateOf(false) }
         Row(Modifier.padding(start = 36.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         if (outgoing?.status == "rejected") PTextAction("!", { failure = !failure }, Modifier.testTag("assistant-send-failure:${outgoing.commandId}")
-            .semantics { contentDescription = "发送失败，查看原因与重试" }, tint = c.danger)
+            .semantics { contentDescription = tr("发送失败，查看原因与重试") }, tint = c.danger)
         if (outgoing != null && outgoing.status !in setOf("accepted", "rejected", "waiting"))
             PDots(Modifier.padding(horizontal = 6.dp).testTag("assistant-send-waiting:${outgoing.commandId}")
-                .semantics { contentDescription = if (outgoing.status == "unknown") "正在核对发送结果" else "正在发送" }, dot = 4.dp, color = c.inkMuted)
+                .semantics { contentDescription = tr(if (outgoing.status == "unknown") "正在核对发送结果" else "正在发送") }, dot = 4.dp, color = c.inkMuted)
         PSurface(Modifier.weight(1f, fill = false).testTag("assistant-message:${message.id}"), PocketRadii.card, c.fillStrong) {
             SelectionContainer { ReferenceText(message.text, emptyList(), Modifier.padding(horizontal = 14.dp, vertical = 10.dp), color = c.ink) }
         }

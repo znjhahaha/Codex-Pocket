@@ -1,5 +1,6 @@
 package dev.codexpocket.app.ui
 
+import dev.codexpocket.app.tr
 import dev.codexpocket.app.ui.kit.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -99,7 +100,7 @@ internal fun TranscriptRowView(row: TranscriptRow, messageScope: String, expande
                     val label = android.text.format.DateFormat.getTimeFormat(context).format(date)
                     val full = android.text.format.DateFormat.getMediumDateFormat(context).format(date) + " " + label
                     PText(label, Modifier.padding(end = 4.dp).testTag("message-time:${item.key}")
-                        .semantics { contentDescription = (if (time.fromTurnStart) "回合开始时间：" else "发送时间：") + full },
+                        .semantics { contentDescription = tr((if (time.fromTurnStart) "回合开始时间：" else "发送时间：") + full) },
                         style = Pocket.type.caption, color = Pocket.colors.inkMuted)
                 }
                 CopyAction(prose) { clipboard.setText(AnnotatedString(prose)) }
@@ -151,7 +152,7 @@ internal fun CompactionStatusRow(label: String, modifier: Modifier = Modifier) {
 @Composable
 internal fun QuietAction(icon: ImageVector, label: String, onClick: () -> Unit) {
     val taps = rememberPTaps()
-    QuietAction(taps.then(onClick)) { PTapIcon(icon, taps.count, Modifier.size(17.dp), tint = Pocket.colors.inkMuted, contentDescription = label) }
+    QuietAction(taps.then(onClick)) { PTapIcon(icon, taps.count, Modifier.size(17.dp), tint = Pocket.colors.inkMuted, contentDescription = tr(label)) }
 }
 
 @Composable

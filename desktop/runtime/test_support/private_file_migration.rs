@@ -892,6 +892,30 @@ fn private_file_migration_current_user_noop_does_not_require_write_owner() {
     );
     assert_eq!(before.dacl_bytes(), Descriptor::read(&path).dacl_bytes());
     assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), modified);
+    // The fixture may only be read by its own user, so its directory could not be removed when the test ended:
+    // every run left an `owner-migration-*` folder beside the sources. It is given back full access first.
+    let full = Descriptor::parse(&format!("D:P(A;;FA;;;{})", sid()));
+    let file = fs::OpenOptions::new()
+        .access_mode(READ_CONTROL | WRITE_DAC)
+        .open(&path)
+        .unwrap();
+    assert_eq!(
+        unsafe {
+            SetSecurityInfo(
+                file.as_raw_handle(),
+                SE_FILE_OBJECT,
+                DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+                null_mut(),
+                null_mut(),
+                full.dacl(),
+                null_mut(),
+            )
+        },
+        0
+    );
+    drop(file);
+    drop(dir);
+    assert!(!path.exists(), "the fixture's directory is removed with the test");
 }
 
 #[test]

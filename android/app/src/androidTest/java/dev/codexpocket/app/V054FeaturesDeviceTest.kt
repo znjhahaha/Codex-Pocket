@@ -17,7 +17,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -46,7 +45,8 @@ import java.util.concurrent.atomic.AtomicInteger
 /** Local actual-component fixture. Network/pairing access is rejected before Activity launch. */
 @RunWith(AndroidJUnit4::class)
 class V054FeaturesDeviceTest {
-    private val compose = createAndroidComposeRule<MainActivity>()
+    private lateinit var fixtureRepo: PocketRepository
+    private val compose = isolatedComposeRule()
     private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
     private val connections = AtomicInteger()
     private val pairingWrites = AtomicInteger()
@@ -56,15 +56,15 @@ class V054FeaturesDeviceTest {
                 assumeTrue("Opt in with v054Features=true",
                     InstrumentationRegistry.getArguments().getString("v054Features") == "true")
                 val application = instrumentation.targetContext.applicationContext as PocketApplication
-                val field = PocketApplication::class.java.getDeclaredField("repository\$delegate").apply { isAccessible = true }
+                val field = PocketApplication::class.java.getDeclaredField("locations\$delegate").apply { isAccessible = true }
                 val original = field.get(application) as Lazy<*>
                 check(!original.isInitialized()) { "Run V054 alone in a fresh instrumentation process" }
                 val database = Room.inMemoryDatabaseBuilder(application, PocketDatabase::class.java).build()
                 var isolated: PocketRepository? = null
                 instrumentation.runOnMainSync {
                     ProcessLifecycleOwner.get().lifecycle.removeObserver(application)
-                    field.set(application, lazy {
-                        PocketRepository(application,
+                    field.set(application, lazy { error("Unexpected live execution location") })
+                    fixtureRepo = PocketRepository(application,
                             connectionFactory = { connections.incrementAndGet(); error("Reading fixture attempted a connection") },
                             pairStore = object : PairingStorage {
                                 override fun load(): PairedComputer? = null
@@ -72,7 +72,6 @@ class V054FeaturesDeviceTest {
                                 override fun forget() { pairingWrites.incrementAndGet(); error("Reading fixture attempted to clear pairing") }
                             }, db = database, networkAvailable = emptyFlow()
                         ).also { isolated = it }
-                    })
                 }
                 try { base.evaluate() }
                 finally {
@@ -166,7 +165,7 @@ class V054FeaturesDeviceTest {
                                 4 -> SettingsScreen(state.copy(extensions = ExtensionManagementState("fixture", "fixture",
                                         phase = ExtensionPhase.Unsupported, status = "update_required",
                                         error = "运行中的电脑桥接需要更新，完成电脑任务后重新打开 Codex")),
-                                    (instrumentation.targetContext.applicationContext as PocketApplication).repository, management = true)
+                                    fixtureRepo, management = true)
                                 else -> Column(Modifier.verticalScroll(rememberScrollState())) {
                                     val user = TimelineItem.from("fixture-turn", buildJsonObject {
                                         put("id", "sent-time"); put("type", "userMessage"); put("startedAtMs", 1794145742534L)

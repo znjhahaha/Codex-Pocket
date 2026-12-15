@@ -19,7 +19,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], qualifiers = "w412dp-h915dp-xxhdpi")
+@Config(sdk = [35], qualifiers = "zh-rCN-w412dp-h915dp-xxhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class ProjectCreationUiTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
@@ -271,7 +271,7 @@ class ProjectCreationUiTest {
         assertEquals(1, submitted.size)
     }
 
-    @Test @Config(qualifiers = "w360dp-h720dp-xxhdpi")
+    @Test @Config(qualifiers = "zh-rCN-w360dp-h720dp-xxhdpi")
     fun rendersCompactLightFormWithReachableAction() {
         state = state.copy(chats = (1..12).map { n -> ChatEntity(ThreadKey("pc", "store", "t$n"),
             "desktop", "desktop", "会话$n", "", "D:\\Projects\\pocket-$n", n.toLong(), "idle", false) })
@@ -287,7 +287,7 @@ class ProjectCreationUiTest {
         compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollToIndex)).assertCountEquals(1)
     }
 
-    @Test @Config(qualifiers = "w360dp-h720dp-xxhdpi")
+    @Test @Config(qualifiers = "zh-rCN-w360dp-h720dp-xxhdpi")
     fun rendersDarkNewDirectoryAndPreservesRealError() {
         show("dark")
         click("新建目录")
@@ -322,7 +322,7 @@ class ProjectCreationUiTest {
     private fun formScroll() = compose.onNodeWithTag("project-form-scroll").fetchSemanticsNode()
         .config[androidx.compose.ui.semantics.SemanticsProperties.VerticalScrollAxisRange].value()
 
-    @Test @Config(qualifiers = "w360dp-h720dp-xxhdpi")
+    @Test @Config(qualifiers = "zh-rCN-w360dp-h720dp-xxhdpi")
     fun theProjectListIsAPageOverTheFormAndTheFormComesBackWhereItWas() {
         state = state.copy(chats = recent(12))
         show()

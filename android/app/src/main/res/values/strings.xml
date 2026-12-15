@@ -194,6 +194,11 @@
     <string name="effort_high">高</string>
     <string name="effort_xhigh">很高</string>
     <string name="effort_max">最高</string>
+    <string name="effort_persistent">持续</string>
+    <string name="home_collapse_group">收起%1$s</string>
+    <plurals name="home_more_in_group">
+        <item quantity="other">显示更多，%1$s还有 %2$d 个会话</item>
+    </plurals>
     <string name="effort_ultra">超高</string>
     <string name="mode_default">执行</string>
     <string name="welcome_connected">已连接 %1$s。选择一段对话，或开始新的工作。</string>

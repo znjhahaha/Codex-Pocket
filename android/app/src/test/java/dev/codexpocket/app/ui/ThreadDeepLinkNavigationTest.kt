@@ -26,7 +26,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], qualifiers = "w360dp-h800dp-xxhdpi")
+@Config(sdk = [35], qualifiers = "zh-rCN-w360dp-h800dp-xxhdpi")
 class ThreadDeepLinkNavigationTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
     private fun field(repo: PocketRepository, name: String) = PocketRepository::class.java.getDeclaredField(name).apply { isAccessible = true }
@@ -101,8 +101,14 @@ class ThreadDeepLinkNavigationTest {
                 compose.settleAssistantFrames()
                 compose.onNodeWithTag("thread-reference-open").assertIsEnabled().performClick()
             } else {
-                compose.onNodeWithTag("assistant-chat-list").performScrollToNode(hasTestTag("assistant-reference:${chat.key.nativeId}"))
-                compose.onNodeWithTag("assistant-reference:${chat.key.nativeId}").assertIsDisplayed().performClick()
+                // The single Markdown message may still be showing its preview when the list arrives.
+                val tag = "assistant-reference:${chat.key.nativeId}"
+                compose.waitUntil(5_000) {
+                    compose.mainClock.advanceTimeByFrame()
+                    compose.waitForIdle()
+                    compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
+                }
+                compose.onNodeWithTag(tag).performScrollTo().assertIsDisplayed().performClick()
             }
             compose.waitUntil(10_000) {
                 compose.mainClock.advanceTimeBy(16); compose.waitForIdle()

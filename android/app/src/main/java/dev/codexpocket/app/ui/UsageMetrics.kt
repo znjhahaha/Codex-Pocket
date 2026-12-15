@@ -1,5 +1,6 @@
 package dev.codexpocket.app.ui
 
+import dev.codexpocket.app.tr
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.Composable
@@ -144,7 +145,8 @@ private fun UsageTokenTile(t: UsageTotals, trend: List<UsageTrendBucket>, width:
     val density = LocalDensity.current
     val inner = with(density) { (width - 28.dp).roundToPx().coerceAtLeast(1) }
     val parts = listOf(t.tokens.cacheRead, t.tokens.freshInput, t.tokens.cacheWrite, t.tokens.output)
-    val legend = parts.mapIndexed { i, part -> "${UsageTokenLabels[i]} ${usageCompact(part)}" }
+    // Measured as they will be drawn: in the language shown.
+    val legend = parts.mapIndexed { i, part -> tr("${UsageTokenLabels[i]} ${usageCompact(part)}") }
     val measurer = rememberTextMeasurer()
     val legendStyle = usageLegendStyle()
     val textWidth = rememberUsageTextWidth()
@@ -162,7 +164,7 @@ private fun UsageTokenTile(t: UsageTotals, trend: List<UsageTrendBucket>, width:
         UsageTileHeader("令牌", "tokens", remember(trend) { trend.map { it.totals.chartValue(UsageTrendMetric.Tokens) } }, grow)
         UsageFigureText(figure, inner, Modifier.testTag("usage-value:tokens"))
         Canvas(Modifier.fillMaxWidth().padding(vertical = 2.dp).height(8.dp).clip(PocketRadii.capsule).testTag("usage-token-mix")
-            .semantics { contentDescription = "令牌构成：$mix" }) {
+            .semantics { contentDescription = tr("令牌构成：$mix") }) {
             drawRect(c.fillStrong)
             val sum = parts.sumOf { it.toDouble() }
             if (sum <= 0) return@Canvas

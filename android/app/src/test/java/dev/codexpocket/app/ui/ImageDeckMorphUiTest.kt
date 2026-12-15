@@ -26,7 +26,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], qualifiers = "w412dp-h915dp-xxhdpi")
+@Config(sdk = [35], qualifiers = "zh-rCN-w412dp-h915dp-xxhdpi")
 class ImageDeckMorphUiTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
     // Release declares MainActivity, and its onCreate already installs content. Route the

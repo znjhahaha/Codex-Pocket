@@ -31,6 +31,7 @@ import dev.codexpocket.app.data.LocalProviderModelRequest
 import dev.codexpocket.app.data.LocalProviderModelResult
 import dev.codexpocket.app.data.LocalProviderModelSearch
 import dev.codexpocket.app.data.LocalProviderModel
+import dev.codexpocket.app.data.PersistentEffort
 import dev.codexpocket.app.ui.kit.*
 import kotlinx.coroutines.launch
 
@@ -295,11 +296,12 @@ private fun ModelEditor(model: LocalProviderModel, isDefault: Boolean, reachable
         PText("按服务公布的能力选择；自定义别名也可在这里设置。", style = Pocket.type.caption, color = Pocket.colors.inkMuted)
         @OptIn(ExperimentalLayoutApi::class)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            LocalProviderModel.EFFORTS.forEach { effort ->
-                PPill(effort, effort in model.efforts.orEmpty(), {
+            val options = LocalProviderModel.effortOptions(model.id)
+            options.forEach { effort ->
+                PPill(if (effort == PersistentEffort) LocalContext.current.effortLabel(effort) else effort, effort in model.efforts.orEmpty(), {
                     onChange {
                         val values = it.efforts.orEmpty().toMutableSet().apply { if (!add(effort)) remove(effort) }
-                        it.copy(efforts = LocalProviderModel.EFFORTS.filter { value -> value in values }, defaultEffort = it.defaultEffort?.takeIf { value -> value in values })
+                        it.copy(efforts = options.filter { value -> value in values }, defaultEffort = it.defaultEffort?.takeIf { value -> value in values })
                     }
                 }, Modifier.testTag("this-phone-model-effort:${model.id}:$effort"))
             }
@@ -311,7 +313,7 @@ private fun ModelEditor(model: LocalProviderModel, isDefault: Boolean, reachable
                 @OptIn(ExperimentalLayoutApi::class)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     efforts.forEach { effort ->
-                        PPill(effort, model.defaultEffort == effort, {
+                        PPill(if (effort == PersistentEffort) LocalContext.current.effortLabel(effort) else effort, model.defaultEffort == effort, {
                             onChange { it.copy(defaultEffort = effort.takeIf { value -> it.defaultEffort != value }) }
                         }, Modifier.testTag("this-phone-model-default-effort:${model.id}:$effort"))
                     }

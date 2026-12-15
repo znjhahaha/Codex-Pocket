@@ -28,7 +28,7 @@ import kotlin.math.roundToInt
 
 /** Real trace rows, including their native result disclosure. No tool is executed by these fixtures. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], qualifiers = "w412dp-h915dp-xxhdpi")
+@Config(sdk = [35], qualifiers = "zh-rCN-w412dp-h915dp-xxhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class CodexAppActivityUiTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()

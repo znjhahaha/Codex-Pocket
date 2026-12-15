@@ -21,7 +21,7 @@ import org.robolectric.annotation.GraphicsMode
 import java.time.ZoneId
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], qualifiers = "w360dp-h720dp-xxhdpi")
+@Config(sdk = [35], qualifiers = "zh-rCN-w360dp-h720dp-xxhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class StashHomeUiTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()

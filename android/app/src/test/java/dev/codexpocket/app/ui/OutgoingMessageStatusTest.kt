@@ -13,7 +13,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], qualifiers = "w412dp-h915dp-xxhdpi")
+@Config(sdk = [35], qualifiers = "zh-rCN-w412dp-h915dp-xxhdpi")
 class OutgoingMessageStatusTest {
     @get:Rule val compose = createComposeRule()
     private val original = OutgoingUserMessage("client", ThreadKey("pc", "store", "chat"), "command", 1, "消息", "[]", "[]", 0)

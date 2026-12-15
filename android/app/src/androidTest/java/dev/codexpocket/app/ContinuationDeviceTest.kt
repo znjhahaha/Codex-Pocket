@@ -20,7 +20,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ProcessLifecycleOwner
@@ -50,7 +49,7 @@ import java.util.concurrent.TimeUnit
 /** Actual release UI/repository, deterministic transport, and in-memory history only. */
 @RunWith(AndroidJUnit4::class)
 class ContinuationDeviceTest {
-    private val compose = createAndroidComposeRule<MainActivity>()
+    private val compose = isolatedComposeRule()
     private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
     private lateinit var repo: PocketRepository
     private lateinit var db: PocketDatabase
@@ -105,20 +104,19 @@ class ContinuationDeviceTest {
         override fun evaluate() {
             assumeTrue(InstrumentationRegistry.getArguments().getString("continuationDevice") == "true")
             val app = instrumentation.targetContext.applicationContext as PocketApplication
-            val delegate = PocketApplication::class.java.getDeclaredField("repository\$delegate").apply { isAccessible = true }
+            val delegate = PocketApplication::class.java.getDeclaredField("locations\$delegate").apply { isAccessible = true }
             val original = delegate.get(app) as Lazy<*>
             check(!original.isInitialized()) { "Run alone in a fresh instrumentation process" }
             db = Room.inMemoryDatabaseBuilder(app, PocketDatabase::class.java).build()
             instrumentation.runOnMainSync {
                 ProcessLifecycleOwner.get().lifecycle.removeObserver(app)
-                delegate.set(app, lazy {
-                    PocketRepository(app, connectionFactory = { error("No network permitted") },
+                delegate.set(app, lazy { error("Unexpected live execution location") })
+                repo = PocketRepository(app, connectionFactory = { error("No network permitted") },
                         pairStore = object : PairingStorage {
                             override fun load(): PairedComputer? = null
                             override fun save(pair: PairedComputer): Unit = error("No pairing writes permitted")
                             override fun forget(): Unit = error("No pairing writes permitted")
-                        }, db = db, networkAvailable = emptyFlow()).also { repo = it }
-                })
+                        }, db = db, networkAvailable = emptyFlow())
             }
             try { base.evaluate() } finally {
                 if (::repo.isInitialized) runBlocking { (field("scope").get(repo) as CoroutineScope).coroutineContext[Job]?.cancelAndJoin() }

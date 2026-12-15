@@ -1,5 +1,6 @@
 package dev.codexpocket.app.ui.kit
 
+import dev.codexpocket.app.tr
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -67,7 +68,7 @@ internal fun PSheet(title: String, onDismiss: () -> Unit, subtitle: String? = nu
 @Composable
 internal fun PSheetClose(onClick: () -> Unit) {
     Box(Modifier.size(48.dp).clip(CircleShape).pocketPressable(role = Role.Button, pressedScale = .88f, highlight = false, onClick = onClick)
-        .semantics { contentDescription = "关闭" }, contentAlignment = Alignment.Center) {
+        .semantics { contentDescription = tr("关闭") }, contentAlignment = Alignment.Center) {
         Box(Modifier.size(30.dp).clip(CircleShape).background(Pocket.colors.fillStrong), contentAlignment = Alignment.Center) {
             PIcon(PocketIcons.Close, null, Modifier.size(15.dp), tint = Pocket.colors.inkMuted)
         }

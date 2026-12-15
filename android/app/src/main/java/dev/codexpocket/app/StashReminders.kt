@@ -60,7 +60,7 @@ internal object StashReminders {
 
     private fun show(context: Context, reminder: StashReminder) {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
-        manager.createNotificationChannel(NotificationChannel(CHANNEL, context.getString(R.string.notification_channel_stash_reminders), NotificationManager.IMPORTANCE_HIGH))
+        manager.createNotificationChannel(NotificationChannel(CHANNEL, PocketLanguage.localized(context).getString(R.string.notification_channel_stash_reminders), NotificationManager.IMPORTANCE_HIGH))
         val id = reminder.key.hashCode()
         val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         val open = PendingIntent.getActivity(context, id, Intent(context, MainActivity::class.java).putExtra(MainActivity.OPEN_STASH, reminder.note)
@@ -69,9 +69,9 @@ internal object StashReminders {
             .putExtra(NOTE, reminder.note).putExtra(LINE, reminder.line ?: -1).putExtra(TEXT, reminder.text).putExtra(ID, id), flags)
         val notification = NotificationCompat.Builder(context, CHANNEL).setSmallIcon(R.drawable.ic_pocket_notification)
             .setContentTitle(reminder.text.take(80))
-            .setContentText(if (reminder.line == null) "灵感 #${reminder.note} 到时间了" else "待办到时间了 · 灵感 #${reminder.note}")
+            .setContentText(tr(if (reminder.line == null) "灵感 #${reminder.note} 到时间了" else "待办到时间了 · 灵感 #${reminder.note}"))
             .setContentIntent(open).setAutoCancel(true).setCategory(NotificationCompat.CATEGORY_REMINDER).setPriority(NotificationCompat.PRIORITY_HIGH)
-            .addAction(0, "完成", answer(ACTION_DONE)).addAction(0, "一小时后", answer(ACTION_LATER)).build()
+            .addAction(0, tr("完成"), answer(ACTION_DONE)).addAction(0, tr("一小时后"), answer(ACTION_LATER)).build()
         runCatching { manager.notify(id, notification) }
     }
 }

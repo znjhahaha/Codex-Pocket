@@ -1,5 +1,6 @@
 package dev.codexpocket.app.ui
 
+import dev.codexpocket.app.tr
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -175,8 +176,8 @@ internal fun AssistantGroupInlineCard(group: AssistantGroup, tasks: List<Assista
     val waiting = tasks.count { state.snapshot?.taskNeedsAttention(it) == true }
     PCard(modifier.pocketMorphSource("Group:${group.id}", 20.dp).testTag("assistant-group:${group.id}").animateContentSize(PocketMotion.resize<androidx.compose.ui.unit.IntSize>().orSnap(motion)),
         color = c.surface, padding = PaddingValues(0.dp), spacing = 0.dp, border = BorderStroke(1.dp, c.line.copy(alpha = if (c.dark) .5f else .7f))) {
-        Column(Modifier.fillMaxWidth().pocketPressable(role = Role.Button, pressedScale = .99f, onClickLabel = if (expanded) "收起任务组" else "展开任务组") { expanded = !expanded }
-            .testTag("assistant-group-expand:${group.id}").semantics { stateDescription = if (expanded) "已展开" else "已收起" }
+        Column(Modifier.fillMaxWidth().pocketPressable(role = Role.Button, pressedScale = .99f, onClickLabel = tr(if (expanded) "收起任务组" else "展开任务组")) { expanded = !expanded }
+            .testTag("assistant-group-expand:${group.id}").semantics { stateDescription = tr(if (expanded) "已展开" else "已收起") }
             .padding(start = 16.dp, end = 12.dp, top = 12.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 PIcon(PocketIcons.Users, null, Modifier.size(18.dp), c.inkMuted)

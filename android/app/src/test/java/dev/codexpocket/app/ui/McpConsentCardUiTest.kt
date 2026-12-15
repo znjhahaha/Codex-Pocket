@@ -25,7 +25,7 @@ import org.robolectric.annotation.GraphicsMode
 
 /** An MCP tool waiting to be allowed: the card says which tool and with what, and gives only the answers the computer will take. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], qualifiers = "w412dp-h915dp-xxhdpi")
+@Config(sdk = [35], qualifiers = "zh-rCN-w412dp-h915dp-xxhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class McpConsentCardUiTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()

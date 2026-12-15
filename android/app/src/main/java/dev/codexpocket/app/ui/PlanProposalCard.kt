@@ -1,5 +1,6 @@
 package dev.codexpocket.app.ui
 
+import dev.codexpocket.app.tr
 import dev.codexpocket.app.ui.kit.*
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -58,7 +59,7 @@ internal fun planPress(onClick: () -> Unit, enabled: Boolean = true): Modifier {
 internal fun PlanIconAction(icon: ImageVector, label: String, enabled: Boolean = true, onClick: () -> Unit) {
     val taps = rememberPTaps()
     Box(Modifier.size(48.dp).then(planPress(taps.then(onClick), enabled)), contentAlignment = Alignment.Center) {
-        PTapIcon(icon, taps.count, Modifier.size(19.dp), tint = Pocket.colors.inkMuted, contentDescription = label)
+        PTapIcon(icon, taps.count, Modifier.size(19.dp), tint = Pocket.colors.inkMuted, contentDescription = tr(label))
     }
 }
 
@@ -86,7 +87,7 @@ internal fun PlanProposalCard(plan: ProposedPlan, messageKey: String, onReopenPl
                 runCatching { context.contentResolver.openOutputStream(uri, "wt")?.use { it.write(snapshot.toByteArray(Charsets.UTF_8)) }
                     ?: error("Document unavailable") }.isSuccess
             }
-            Toast.makeText(context, if (success) "已保存 Markdown" else "保存失败，请重试", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, tr(if (success) "已保存 Markdown" else "保存失败，请重试"), Toast.LENGTH_SHORT).show()
         }
     }
     val save: () -> Unit = { pendingExport = plan.markdownText; export.launch(plan.markdownFilename) }
@@ -112,7 +113,7 @@ internal fun PlanProposalCard(plan: ProposedPlan, messageKey: String, onReopenPl
                 }
                 if (overflowing) Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(40.dp)
                     .background(Brush.verticalGradient(listOf(Color.Transparent, c.surface))))
-                Box(Modifier.matchParentSize().semantics { contentDescription = "阅读完整计划" }.then(planPress({ readerOpen = true })))
+                Box(Modifier.matchParentSize().semantics { contentDescription = tr("阅读完整计划") }.then(planPress({ readerOpen = true })))
             }
             if (onReopenPlan != null) Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("plan-reopen")
                 .then(planPress(onReopenPlan)).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {

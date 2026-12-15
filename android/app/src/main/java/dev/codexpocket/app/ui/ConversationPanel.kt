@@ -1,5 +1,6 @@
 package dev.codexpocket.app.ui
 
+import dev.codexpocket.app.tr
 import dev.codexpocket.app.ui.kit.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -37,7 +38,7 @@ internal fun ContextIndicator(s: PocketState, onCompact: () -> Unit, onRefresh: 
     val percent = usage.fraction?.let { "${(it * 100).toInt()}%" } ?: "—"
     Row(Modifier.heightIn(min = 48.dp).onGloballyPositioned { if (!open) anchor = it.boundsInRoot() }
         .clickable { open = true; onRefresh() }.padding(horizontal = 6.dp).testTag("context-indicator")
-        .semantics { contentDescription = "上下文 $percent" }, verticalAlignment = Alignment.CenterVertically,
+        .semantics { contentDescription = tr("上下文 $percent") }, verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp)) {
         Canvas(Modifier.size(20.dp)) {
             val stroke = 3.dp.toPx()
@@ -56,7 +57,7 @@ internal fun ContextIndicator(s: PocketState, onCompact: () -> Unit, onRefresh: 
                 PText("上下文", Modifier.weight(1f), style = Pocket.type.label)
                 PText(percent, style = Pocket.type.titleSmall)
                 Box(Modifier.size(40.dp).testTag("context-refresh").clickable(enabled = s.online && !s.contextSnapshot.loading, onClick = onRefresh)
-                    .semantics { contentDescription = "刷新上下文" }, contentAlignment = Alignment.Center) {
+                    .semantics { contentDescription = tr("刷新上下文") }, contentAlignment = Alignment.Center) {
                     if (s.contextSnapshot.loading) PSpinner(Modifier.size(14.dp), 2.dp, Pocket.colors.solid)
                     else PIcon(PocketIcons.Refresh, null, Modifier.size(16.dp), tint = c.inkMuted)
                 }
@@ -193,7 +194,7 @@ internal fun ConversationPanel(s: PocketState, repo: PocketRepository, anchor: R
                 PocketMenuItem(if (s.selected?.pinned == true) "取消置顶" else "置顶", PocketIcons.PushPin, { s.selected?.let(repo::pin) })
                 CopyConversationLinkItem(s.selected) { url ->
                     clipboard.setText(AnnotatedString(url))
-                    android.widget.Toast.makeText(context, "已复制会话链接", android.widget.Toast.LENGTH_SHORT).show()
+                    android.widget.Toast.makeText(context, tr("已复制会话链接"), android.widget.Toast.LENGTH_SHORT).show()
                     onDismiss()
                 }
                 PocketMenuItem("项目文件", PocketIcons.FolderOpen, { onDismiss(); onFiles?.invoke() }, enabled = onFiles != null)

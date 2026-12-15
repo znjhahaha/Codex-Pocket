@@ -1,0 +1,2421 @@
+# Chinese as written in the sources, a tab, and how it reads in this language. See scripts/android-strings.py.
+\n问题已取消	\nQuestion cancelled
+   源码：	   Source: 
+ {0} 个智能体	 {0} [agent|agents]
+ · {0} 文件	 · {0} [file|files]
+ · {0} 次	 · {0} [call|calls]
+ · 在对照项目代码，通常要一到三分钟	 · checking against the project's code, usually one to three minutes
+ · 手动	 · manual
+ · 手动保存	 · saved by hand
+ · 服务响应 {0} 毫秒	 · service answered in {0} ms
+ · 自动保存	 · saved automatically
+ · 还有 {0} 条	 · {0} more
+ · 通常要半分钟到一分钟	 · usually half a minute to a minute
+ 已显示的正文与草稿已保留。	 The text shown and the draft were kept.
+ 等 {0} 个	 and {0} more
+ 草稿已保留。	 The draft was kept.
+/home/user/projects/新项目	/home/user/projects/new-project
+1 小时后	In 1 hour
+30 天	30 days
+30 天内	Within 30 days
+7 天	7 days
+7 天内	Within 7 days
+CC Switch 数据库无法打开	The CC Switch database could not be opened
+CC Switch 数据格式：{0}	CC Switch data format: {0}
+CC Switch 的记录格式与当前读取器不兼容。原始记录仍保留。	CC Switch's record format is not one this reader understands. The original records are kept.
+CLI 会话	CLI conversation
+CLI 连接	CLI connection
+Cloudflare 可见发现请求的 IP 与端口；关闭后仍可使用中转	Cloudflare can see the IP and port of discovery requests. With it off, the relay still works
+Codex 会话导入	Import Codex conversations
+Codex 启动尚未确认，稍后会自动检查。	Codex's start is not confirmed yet. It will be checked again shortly.
+Codex 在哪里运行，由你选	You choose where Codex runs
+Codex 在等你确认	Codex is waiting for you
+Codex 在等你确认 {0} 项	Codex is waiting for you on {0} [item|items]
+Codex 找到 {0} 处	Codex found {0}
+Codex 改完了 · 点这里刷新	Codex has finished · tap here to refresh
+Codex 正在工作	Codex is working
+Codex 正在看这个页面	Codex is looking at this page
+Codex 留在后台的命令，比如开发服务器和监听任务，会出现在这里。	Commands Codex leaves running in the background, such as dev servers and watchers, appear here.
+Codex 直接在手机上运行，不需要电脑	Codex runs right on the phone, no computer needed
+Codex 看了太久没有回答，稍后再试。	Codex looked for too long without answering. Try again later.
+Codex 看过了	Codex has looked
+Codex 起的页面，左滑打开	A page Codex started. Swipe left to open
+Codex 这次没有看成，稍后再试。	Codex could not look at it this time. Try again later.
+Linux · SSH：核对主机指纹，用密码或密钥连接	Linux · SSH: check the host's fingerprint, connect with a password or a key
+Linux 工具环境准备失败，请重试	Could not prepare the Linux tools. Try again
+Linux 环境未完成安装，原有目录已保留	The Linux environment was not fully installed. The existing folders were kept
+OpenAI 官方	OpenAI official
+Plan 模式	Plan mode
+Pocket · 移动端交互	Pocket · mobile interaction
+Pocket 助理	Pocket Assistant
+SSH 主机已添加	SSH host added
+SSH 主机已连接，此会话暂无实时运行时	The SSH host is connected. This conversation has no live runtime yet
+SSH 主机离线，显示已缓存的会话	The SSH host is offline. Showing cached conversations
+SSH 主机离线，连接后可重新读取模型	The SSH host is offline. Models can be read again once it is connected
+SSH 助理	SSH assistant
+SSH 登录失败，请检查地址、用户名和认证信息。	SSH sign-in failed. Check the address, user name and credentials.
+SSH 远程会话	SSH remote conversation
+Shell · 只读	Shell · read-only
+[图片]	[image]
+[报错] 	[error] 
+[警告] 	[warning] 
+[请求] 	[request] 
+tok/s · 输出 {0}	tok/s · output {0}
+{0} / {1} · 已加载	{0} / {1} · loaded
+{0} / {1} 个模型{2}，点一下启用	{0} / {1} models{2}, tap to enable
+{0} · {1} · 归属 {2}	{0} · {1} · owned by {2}
+{0} · {1} · 查看子会话	{0} · {1} · view the child conversation
+{0} · 内容会随消息一起发出	{0} · the content is sent along with the message
+{0} · 创建后开始新对话	{0} · a new conversation starts once it is created
+{0} · 协议 {1}{2}	{0} · protocol {1}{2}
+{0} · 原生 Codex 未提供费用；只统计这台电脑观察到或保留在本机历史中的用量，不与 CC Switch 合计。	{0} · native Codex gave no cost. Only usage this computer observed or kept in its own history is counted; it is not added to CC Switch's.
+{0} · 费用为 CC Switch 保存金额；代理与导入来源分别统计。	{0} · cost is the amount CC Switch saved. Proxy and imported sources are counted separately.
+{0} 下载好了	{0} is downloaded
+{0} 个 · 留在电脑上继续运行	{0} · still running on the computer
+{0} 个任务进行中{1}	{0} [task|tasks] in progress{1}
+{0} 个会话运行中	{0} [conversation|conversations] running
+{0} 个匹配行 · 仅搜索已加载内容	{0} matching [line|lines] · only loaded content is searched
+{0} 个原生子任务	{0} native [subtask|subtasks]
+{0} 个子代理失败	{0} [subagent|subagents] failed
+{0} 个文件	{0} [file|files]
+{0} 个智能体正在工作	{0} [agent|agents] working
+{0} 个模型	{0} [model|models]
+{0} 个等待你确认	{0} waiting for you
+{0} 个终端在运行	{0} [terminal|terminals] running
+{0} 个附件	{0} [attachment|attachments]
+{0} 份	{0} [copy|copies]
+{0} 减	{0} removed
+{0} 分 {1} 秒	{0} min {1} s
+{0} 分钟前	{0} min ago
+{0} 副本	{0} copy
+{0} 副本 {1}	{0} copy {1}
+{0} 加	{0} added
+{0} 天前	{0} [day|days] ago
+{0} 子代理	{0} [subagent|subagents]
+{0} 小时 {1} 分	{0} h {1} min
+{0} 已下载好，点一下安装	{0} is downloaded. Tap to install
+{0} 未完成。请重新核验，或打开电脑上的“总览”查看恢复操作。	{0} did not finish. Verify again, or open Overview on the computer for ways to recover.
+{0} 条	{0}
+{0} 条 · 报错、警告和失败的请求	{0} · errors, warnings and failed requests
+{0} 条失败记录	{0} failure [record|records]
+{0} 条未完成	{0} unfinished
+{0} 条未完成 · {1} 项待办	{0} unfinished · {1} [to-do|to-dos]
+{0} 条未读	{0} unread
+{0} 条等 AI	{0} waiting for AI
+{0} 条评论	{0} [comment|comments]
+{0} 次	{0} [call|calls]
+{0} 次费用未记录	{0} with no cost recorded
+{0} 秒	{0} s
+{0} 行 · {1}	{0} [line|lines] · {1}
+{0} 项分工：{1} 已完成 · {2} 执行中 · {3} 待处理	{0} [assignment|assignments]: {1} done · {2} running · {3} pending
+{0} 项工作进行中	{0} [piece|pieces] of work in progress
+{0} 项待你处理{1}	{0} waiting for you{1}
+{0} 项待处理	{0} pending
+{0} 项等你确认	{0} waiting for you
+{0} 项进行中	{0} in progress
+{0}{1} · 已中断	{0}{1} · interrupted
+{0}{1}失败	{0}{1} failed
+{0}分{1}秒	{0} min {1} s
+{0}和另外{1}个子智能体正在工作	{0} and {1} more [subagent|subagents] working
+{0}失败	{0} failed
+{0}小时{1}分	{0} h {1} min
+{0}尚未就绪，请在电脑端检查后重试	{0} is not ready yet. Check on the computer and try again
+{0}已中断	{0} interrupted
+{0}已完成	{0} done
+{0}年{1}月{2}日	{1}/{2}/{0}
+{0}开始工作	{0} started working
+{0}月{1}日	{0}/{1}
+{0}未完成，请重试。	{0} did not finish. Try again.
+{0}未完成：压缩包或项目名称无效。	{0} did not finish: the archive or the project name is invalid.
+{0}正在工作	{0} working
+{0}的改动{1}	{0}'s changes{1}
+{0}秒	{0} s
+{0}趋势，时区 {1}，纵轴 0 到 {2}；{3}	{0} trend, time zone {1}, vertical axis 0 to {2}; {3}
+{0}还没有合入，丢弃后会被删除，无法恢复。项目本身不受影响。	{0} has not been merged. Discarding deletes it and it cannot be recovered. The project itself is not affected.
+{0}（已保存）	{0} (saved)
+{0}，先放进草稿。	{0}; put in the draft first.
+{0}，想推进哪件事？	{0}, which one do you want to move forward?
+{0}，查看详情	{0}, view details
+{0}：{1} {2}，请求 {3}	{0}: {1} {2}, requests {3}
+{0}：{1}；{2}；点按查看明细	{0}: {1}; {2}; tap for details
+「+」添加图片、文本或引用；@ 选引用，/ 用命令或技能	"+" adds images, text or references; @ picks a reference, / runs a command or a skill
+「{0}」太大，没有复制进来。可以只在正文里记下它的名字。	"{0}" is too large and was not copied in. You can just note its name in the text.
+「{0}」没有读出来	"{0}" could not be read
+「{0}」没有读出来，没有加进来	"{0}" could not be read and was not added
+「管理」页签里看用量和已配对的设备，「设置」里调整外观和通知。	See usage and paired devices under Manage, and change appearance and notifications under Settings.
+一个单独的 Codex 只看这一屏页面，不占用你的对话；它找到的问题，你勾选后才交给对话。	A separate Codex looks only at this screen of the page and does not take up your conversation. What it finds goes to the conversation only once you tick it.
+一个单独的 Codex 看这一屏页面，并对照这个对话的项目代码；不占用你的对话，它找到的问题，你勾选后才交给对话。	A separate Codex looks at this screen of the page and checks it against this conversation's project code. It does not take up your conversation; what it finds goes to the conversation only once you tick it.
+一小时后	In an hour
+一次	Once
+一次 · {0}	Once · {0}
+一次事项需在未来400天的覆盖范围内	A one-time item must fall within the next 400 days
+一般	Normal
+上 {0} 条消息	{0} earlier [message|messages]
+上一个匹配行	Previous matching line
+上一个文件	Previous file
+上一处变更	Previous change
+上一批	Previous batch
+上一条消息还在送达	The previous message is still being delivered
+上一条消息还没确认送达	The previous message's delivery is not confirmed yet
+上一步	Back
+上一级	Up one level
+上一页	Previous page
+上一题	Previous question
+上下文	Context
+上下文 {0}	Context {0}
+上下文压缩失败	Context compaction failed
+上下文压缩已中断	Context compaction interrupted
+上下文压缩状态未知	Context compaction state unknown
+上下文大小（token）	Context size (tokens)
+上下文已压缩	Context compacted
+上下文读取失败，可重试	Could not read the context. You can retry
+上次 · {0}	Last · {0}
+上次恢复的结果尚未确认。检查状态后继续，避免重复启动。	The result of the last recovery is not confirmed. Check the state before going on, so it is not started twice.
+上次结果 · 	Last result · 
+上次运行中	Running last time
+上游	Upstream
+上游 ID（空白为全部）	Upstream ID (blank for all)
+上游拒绝请求 · HTTP 403	Upstream refused the request · HTTP 403
+上游服务暂不可用 · HTTP {0}	Upstream service unavailable for now · HTTP {0}
+上游未报告版本	Upstream reported no version
+上游返回了错误页面	Upstream returned an error page
+上游返回错误页面 · HTTP {0}	Upstream returned an error page · HTTP {0}
+上游连接超时 · HTTP {0}	Upstream connection timed out · HTTP {0}
+上游：{0}	Upstream: {0}
+上移	Move up
+下一个匹配行	Next matching line
+下一个文件	Next file
+下一处变更	Next change
+下一批	Next batch
+下一步	Next
+下一页	Next page
+下一题	Next question
+下午好	Good afternoon
+下周一 9:00	Next Monday 9:00
+下次 {0}	Next {0}
+下次 {0} · {1}	Next {0} · {1}
+下次 · {0}	Next · {0}
+下移	Move down
+下载中断了，可以再试一次，或者从发布页下载	The download was interrupted. Try again, or download from the release page
+下载中断，已保留进度，请重试	The download was interrupted. Progress was kept; try again
+下载大小 {0}	Download size {0}
+下载失败，已保留电脑上的成果快照，可重试。	The download failed. The snapshot of the result on the computer was kept; you can retry.
+下载已暂停，可继续下载	The download is paused. You can continue it
+下载并安装	Download and install
+下载的安装包和发布的校验值对不上，没有保留	The downloaded package does not match the published checksum and was not kept
+下载的文件不是这个应用的安装包，没有保留	The downloaded file is not this app's package and was not kept
+不再发给任务 {0}	Stop sending to task {0}
+不可选择	Cannot be chosen
+不思考	No thinking
+不打开 Pocket 也能记：把小组件放到桌面，或者用快捷设置里的磁贴、别的 App 的“分享”。	You can jot things down without opening Pocket: put the widget on the home screen, or use the Quick Settings tile or another app's Share.
+不支持思考强度	Reasoning effort not supported
+不是有效的 Codex Pocket 配对码	Not a valid Codex Pocket pairing code
+不用提醒了	No reminder needed
+不要这段录音	Discard this recording
+不记成待办	Not a to-do
+与服务器管理员提供的 SHA256 指纹核对一致后继续。	Continue once it matches the SHA256 fingerprint your server administrator gave you.
+丢弃分支	Discard branch
+丢弃这个分支？	Discard this branch?
+个人偏好	Personal preferences
+个别服务除了 Key 还要求带固定的请求头。内容和 Key 一样加密保存。	Some services want fixed request headers besides the key. They are stored encrypted, like the key.
+中	Medium
+中午好	Good afternoon
+中断	Interrupt
+中转可用 · 正在尝试直连	Relay available · trying a direct connection
+主机上的 Codex 尚未登录。请在主机终端执行 codex login 后再开始会话；使用自有模型服务的主机可忽略。	Codex on the host is not signed in. Run codex login in the host's terminal before starting a conversation. Hosts using their own model service can ignore this.
+主机上的 Pocket 目录是符号链接，为安全起见没有继续安装。	The Pocket folder on the host is a symbolic link. For safety the installation did not go on.
+主机地址	Host address
+主机密钥已变化，请核对服务器身份后重新连接。	The host key has changed. Check the server's identity and connect again.
+也可从相册选择二维码，或手动粘贴配对内容	You can also pick a QR code from the gallery, or paste the pairing content by hand
+也可以从最近项目中选择	Or choose from recent projects
+事项	Items
+二维码 5 分钟内有效，只在扫码时申请相机权限	The QR code is valid for 5 minutes. Camera permission is asked for only when scanning
+二进制	Binary
+二进制文件差异无法按行预览	A binary file's differences cannot be previewed line by line
+交互	Interaction
+交办新目标，或继续聊	Hand over a new goal, or keep chatting
+交办的工作会保留在这里。	Work you hand over is kept here.
+交接受阻	Handover blocked
+交接失败	Handover failed
+交接已取消	Handover cancelled
+交给 Codex	Hand to Codex
+亲切自然、轻松好懂。	Warm and natural, easy to follow.
+人格描述不能为空，最多 8KiB	The persona cannot be empty and is at most 8 KiB
+仅加入当前草稿，由你确认发送。	Only added to the current draft. You decide when to send.
+仅影响当前会话	Affects this conversation only
+仅成功代理请求贡献样本；TTFT 和输出速度仅使用成功流式记录。	Only successful proxy requests count as samples; TTFT and output speed use successful streamed records only.
+仅成功流式请求	Successful streamed requests only
+仅成功请求	Successful requests only
+仅批准本次请求公布的操作；不会更改会话权限预设。	Approves only what this request declares. The conversation's permission preset is not changed.
+仅支持已确认工作区内的相对文件链接	Only relative file links inside the confirmed workspace are supported
+仅文字	Text only
+仅统计保留明细，历史可能不完整；未混加日汇总或其他来源。	Only kept details are counted, so history may be incomplete. Daily summaries and other sources are not mixed in.
+今天	Today
+今晚 20:00	Tonight 20:00
+从一个问题开始，或继续电脑上的工作。	Start with a question, or carry on with work on the computer.
+从待回答中删除	Remove from unanswered
+代理请求	Proxy requests
+代理请求与会话导入分别统计。	Proxy requests and imported conversations are counted separately.
+代码	Code
+代码块	Code block
+令牌	Tokens
+令牌占比 {0}%	Token share {0}%
+令牌未记录	Tokens not recorded
+令牌构成：{0}	Token breakdown: {0}
+以后再说	Later
+任务	Tasks
+任务完成	Task finished
+任务完成后可切换 Fast	Fast can be switched once the task finishes
+任务用时 	Task time 
+任务组已不可用	The task group is no longer available
+任务说明	Task brief
+优先保留可用连接，直连验证通过后切换	A working connection is kept first; it switches once the direct one is verified
+会把{0}合入项目。有冲突或项目里有未提交的改动时不会改动项目，结果以电脑回执为准。	This merges {0} into the project. If there are conflicts or uncommitted changes in the project, the project is left alone. The computer's receipt is what counts.
+会话	Conversations
+会话 {0}	Conversation {0}
+会话与历史保存在执行位置，草稿保存在手机	Conversations and history are kept where Codex runs; drafts are kept on the phone
+会话仍在运行或历史未读完，请稍后重试	The conversation is still running or its history is not fully read. Try again later
+会话列表更新超时	Updating the conversation list timed out
+会话列表更新超时，已保留缓存，可重试	Updating the conversation list timed out. The cache was kept; you can retry
+会话历史读取超时，可重新加载；电脑连接状态单独显示。	Reading the conversation's history timed out. You can load it again; the computer's connection is shown separately.
+会话在读取期间发生变化，请重新加载。	The conversation changed while it was being read. Load it again.
+会话导入的推测性能已排除，没有实测样本时显示未知。	Speeds inferred for imported conversations are left out; with no measured samples it shows as unknown.
+会话尚无有效原生 ID	The conversation has no valid native ID yet
+会话已保存的权限	Permissions saved with the conversation
+会话已保存的权限 · 连接原生会话后可修改	Permissions saved with the conversation · can be changed once the native conversation is connected
+会话已切换，请重新读取原消息	The conversation was switched. Read the original message again
+会话已创建，但项目关联尚未确认，请在首页重新打开	The conversation was created, but its link to the project is not confirmed. Open it again from the home page
+会话引用	Conversation reference
+会话归属尚未同步 · 来源 {0}	Conversation ownership not synced yet · source {0}
+会话归属已变化，请刷新列表后重试	The conversation's owner changed. Refresh the list and try again
+会话归属已变化，请刷新归属后继续	The conversation's owner changed. Refresh ownership and continue
+会话归属已确认，可以继续发送。	Ownership of the conversation is confirmed. You can go on sending.
+会话归属核验	Conversation ownership check
+会话待恢复	Conversation to be restored
+会话接手	Take over conversation
+会话操作	Conversation actions
+会话未记录	Conversation not recorded
+会话权限	Conversation permissions
+会话权限未同步	Conversation permissions not synced
+会话标题	Conversation title
+会话正在交接，请等待完成	The conversation is being handed over. Wait for it to finish
+会话记录缺失	Conversation record missing
+会话设置缺失	Conversation settings missing
+会话读取失败	Could not read the conversation
+会话资料父目录	Parent folder for conversation files
+会话连接	Conversation connection
+会话链接	Conversation link
+会话链接格式无效	Invalid conversation link
+会话链接格式无效，仅支持 codex://threads/原生会话ID	Invalid conversation link. Only codex://threads/<native conversation ID> is supported
+会请求停止当前尝试，已有成果和记录仍保留。收到执行器确认后显示已停止。	This asks the current attempt to stop. Results and records so far are kept. It shows as stopped once the executor confirms.
+低	Low
+你	You
+你的回答	Your answer
+你的新项目	Your new project
+使用手机时区 · {0}	Use the phone's time zone · {0}
+使用教程	Tutorial
+使用此目录	Use this folder
+使用浏览器	Use the browser
+使用电脑	Use the computer
+使用这个目录	Use this folder
+使用这个运行入口	Use this runtime
+使用默认目录	Use the default folder
+例如 400K；留空用 Codex 的默认值	For example 400K; leave blank for Codex's default
+例如：好嘞，我来看看。留空不使用	For example: Sure, let me take a look. Leave blank for none
+例如：我的中转站	For example: my relay
+例如：自然口语、简洁直接	For example: natural and spoken, short and direct
+保存	Save
+保存后从下一次回复生效。	Takes effect from the next reply once saved.
+保存后用于后续回复和任务。	Used for later replies and tasks once saved.
+保存在此手机的项目目录中。	Saved in this phone's project folder.
+保存失败，请重新选择位置	Could not save. Choose a location again
+保存失败，请重试	Could not save. Try again
+保存并使用	Save and use
+保存的费用	Saved cost
+保存计划 Markdown	Save the plan as Markdown
+保存设置	Save settings
+保存运行入口，发送消息时启动。	Save the runtime; it starts when a message is sent.
+保存默认目录	Save default folder
+保留 {0} 个原附件或引用	Keeps {0} original [attachment or reference|attachments or references]
+保留原事项的执行范围与授权。	Keeps the original item's scope and authorization.
+保留原有写入授权；新增权限仍需审批。	Keeps the existing write authorization; new permissions still need approval.
+保留原有只读范围。	Keeps the existing read-only scope.
+修复后重试	Fix and retry
+修改	Edit
+修改当前对话名称	Rename this conversation
+修改计划	Revise plan
+修改记忆	Edit memory
+修订 {0} · {1}	Revision {0} · {1}
+修订历史	Revision history
+候选目录未能加载，请重试	Could not load the candidate folders. Try again
+停止	Stop
+停止会结束手机上正在进行的任务；会话记录和登录信息会保留，再次选择“此手机”即可继续。	Stopping ends the tasks running on the phone. Conversation records and sign-in are kept; choose This phone again to go on.
+停止听写	Stop dictation
+停止在此手机上运行	Stop running on this phone
+停止当前回复	Stop this reply
+停止等待	Stop waiting
+停止这项任务？	Stop this task?
+像发消息一样指挥 Codex	Direct Codex the way you send a message
+像身边的助理一样帮我整理和推进事情，看过成果后用易懂的话解释。	Help me sort things out and move them along like an assistant at my side, and explain results in plain words once you have read them.
+允许一次	Allow once
+允许使用已有写入授权	Allow the existing write authorization
+允许使用相机	Allow the camera
+允许公共 STUN 辅助发现	Allow discovery through public STUN
+允许助理执行命令、读写文件和访问网络，不再逐次请求 Codex 执行确认。	Lets the assistant run commands, read and write files and use the network without asking Codex to confirm each time.
+允许执行此命令？	Allow this command?
+允许最多保留到这个对话结束；不会更改电脑上的工具设置。	Allowed at most until this conversation ends. Tool settings on the computer are not changed.
+允许相机权限后开始扫描	Scanning starts once the camera is allowed
+允许网络访问	Allow network access
+允许运行这个工具？	Allow this tool to run?
+允许这些文件更改？	Allow these file changes?
+元素	Element
+先不下了	Not now
+先停止当前任务	Stop the current task first
+先在系统设置里允许 Pocket 安装应用，回来再点一次“安装”。	First allow Pocket to install apps in system settings, then come back and tap Install again.
+先在系统设置里允许 Pocket 安装应用，回来再点一次“现在安装”。	First allow Pocket to install apps in system settings, then come back and tap Install now again.
+先在设备页解决会话归属冲突	Resolve the conversation ownership conflict on the devices page first
+先完成电脑端更新交接，再重试准备。	Finish the update handover on the computer first, then prepare again.
+先核对上一操作的结果	Check the result of the last action first
+先理解我的需求，阅读并审阅成果，再给我结论和建议。	Understand what I need first, read and review the results, then give me conclusions and advice.
+先确认上一条消息的发送结果	Confirm the result of sending the previous message first
+先确认会话归属	Confirm who owns the conversation first
+全部时间	All time
+全部状态	All statuses
+公网直连	Direct over the internet
+关于	About
+关联的会话	Linked conversation
+关联项目	Linked project
+关联项目 {0}，更换	Linked project {0}, change
+关闭	Close
+关闭 Fast	Turn off Fast
+关闭子代理阅读	Close subagent reader
+关闭建议	Dismiss suggestions
+关闭自动换行	Turn off line wrapping
+关闭补光	Turn off the light
+关闭计划确认	Close plan confirmation
+关闭计划阅读	Close plan reader
+关闭问题卡片	Close question card
+关闭预览	Close preview
+其中没有 API Key，需要自己填写。	It has no API key in it; you need to fill one in.
+其他子代理 · {0}	Other subagents · {0}
+内存	Memory
+内容	Content
+内容按编号顺序并入 #{0}，图片和关联的会话一起带过去，其余几条随后删除。	Their content is merged into #{0} in numbered order, with images and linked conversations; the others are then deleted.
+再显示 {0} 个文件	Show {0} more [file|files]
+再显示 {0} 条评论	Show {0} more [comment|comments]
+再点一次停止	Tap again to stop
+再看一次	Check again
+再试一次	Try again
+写一整页	Write a full page
+写下希望助理记住的内容	Write what you want the assistant to remember
+写下补充要求	Write additional requirements
+写下要做的事并发送。运行中可用「立即引导」补充当前任务，或「加入队列」留到下一轮。	Write what needs doing and send. While it runs, Steer now adds to the current task and Add to queue keeps it for the next turn.
+写入	Write
+写成 200000、200K 或 1M 这样的大小。	Write a size such as 200000, 200K or 1M.
+写说明	Add a note
+冲突文件：{0}{1}。	Conflicting files: {0}{1}.
+准备中	Preparing
+准备状态	Preparation state
+分享	Share
+分享成果	Share results
+分享或复制文字	Share or copy the text
+分支	Branch
+分支 {0} 上	On branch {0}
+分支 · 	Branch · 
+分支已丢弃，改动没有合入项目	The branch was discarded. Its changes were not merged into the project
+分支聊天	Branch chat
+分钟	minutes
+切换	Switch
+切换或修改服务会重新启动手机上的 Codex，正在进行的任务会结束。	Switching or changing the service restarts Codex on the phone. Tasks in progress will end.
+切换执行位置	Change where it runs
+切换规划模式	Toggle plan mode
+列出已归档聊天	List archived chats
+列出目录	List folder
+列出聊天	List chats
+列出附件	List attachments
+列出项目	List projects
+列表	List
+刚刚	Just now
+创建	Create
+创建定时事项	Create a scheduled item
+创建时会在「{0}」上生成目录。	A folder will be created on "{0}" when it is created.
+创建时准备桌面运行环境	Prepare the desktop runtime on creation
+创建时区	Created in time zone
+创建时区 · {0}	Created in time zone · {0}
+创建时连接 Codex CLI	Connect the Codex CLI on creation
+创建独立对话，补充内容会留作草稿。	Creates a separate conversation; what you add is kept as a draft.
+创建项目并开始	Create the project and start
+初始化中	Initializing
+删除	Delete
+删除 #{0}	Delete #{0}
+删除事项	Delete item
+删除线	Strikethrough
+删除聊天	Delete chat
+删除这个定时事项？	Delete this scheduled item?
+删除这个服务	Delete this service
+删除这条灵感	Delete this idea
+删除这条记忆？	Delete this memory?
+刷新	Refresh
+刷新上下文	Refresh context
+刷新后读取当前筛选范围。	Refresh to read the current filter range.
+刷新失败 · 保留上次记录	Refresh failed · last record kept
+刷新版本与诊断	Refresh versions and diagnostics
+刷新目录	Refresh folder
+刷新间隔内，显示上次结果	Within the refresh interval; showing the last result
+刷新默认模式	Refresh default mode
+剩余 {0} {1}	{0} {1} left
+剪贴板里没有认得出的服务配置。可以粘贴 CC Switch 的分享链接、它导出的 JSON，或 config.toml 里带 base_url 的那几行。	No service configuration was recognized on the clipboard. You can paste a CC Switch share link, the JSON it exports, or the lines of config.toml that carry base_url.
+加入草稿	Add to draft
+加标题	Add a heading
+加粗	Bold
+加载历史中	Loading history
+加载更多请求	Load more requests
+加载更早记录	Load earlier records
+助理	Assistant
+助理 · 正在回复	Assistant · replying
+助理准备遇到问题，请检查电脑端后重试	The assistant ran into a problem while preparing. Check the computer and try again
+助理协调	Assistant coordination
+助理启动时还没有这个模型，正在进行的任务结束后再切换即可	The assistant did not have this model when it started. Switch once the running task finishes
+助理工作区	Assistant workspace
+助理已暂停，可在助理设置里恢复	The assistant is paused. Resume it in the assistant's settings
+助理恢复未完成，请重试准备	The assistant's recovery did not finish. Prepare again
+助理暂不支持在此手机上运行，请切换到电脑或 SSH 主机后使用	The assistant cannot run on this phone yet. Switch to a computer or an SSH host to use it
+助理未接受这条消息	The assistant did not accept this message
+助理未接受这次发送，草稿已保留	The assistant did not accept this send. The draft was kept
+助理未接受这次操作	The assistant did not accept this action
+助理模型：{0}，思考强度：{1}	Assistant model: {0}, reasoning effort: {1}
+助理正在处理	The assistant is working on it
+助理状态暂未更新，显示上次读取结果	The assistant's state has not been updated; showing what was read last
+助理的运行入口	The assistant's runtime
+助理自身模型未在电脑传入目录中确认	The assistant's own model is not confirmed in the list the computer sent
+助理设置	Assistant settings
+匹配记录	Matching records
+匹配路径 {0}	Matching path {0}
+历史会话	Past conversations
+历史可阅读，执行端尚未连接。	The history can be read; the executing side is not connected yet.
+历史对话	Past conversations
+历史来源 {0} · 当前来源 {1}	History source {0} · current source {1}
+历史记录（来源未记录）	History (source not recorded)
+压缩	Compact
+压缩上下文	Compact context
+压缩包超过 512 MB 或 2 万个文件的上限。	The archive is over the limit of 512 MB or 20,000 files.
+压缩当前会话后继续工作。已有草稿会保留。	Compact this conversation and keep working. Existing drafts are kept.
+压缩当前对话上下文	Compact this conversation's context
+原 Codex 仍占用这条会话，释放后会自动连接。	The original Codex still holds this conversation. It connects automatically once released.
+原会话	Original conversation
+原会话尚未同步，请稍后重试	The original conversation has not synced yet. Try again later
+原发送失败，旧版本未保存完整发送目标；请复制内容重新交办	The original send failed, and the older version did not save the full target. Copy the content and hand it over again
+原发送已记录，请核对原回执	The original send was recorded. Check the original receipt
+原对话	Original conversation
+原对话入口	Way into the original conversation
+原操作结果尚未确认，正在核对；不会重复提交	The result of the original action is not confirmed yet and is being checked. It will not be submitted twice
+原文件缺失，未能保存快照	The original file is missing, so no snapshot was saved
+原消息及后续会话已撤回，编辑稿已保留。	The original message and what followed were withdrawn. Your edit was kept.
+原消息读取失败，请重试	Could not read the original message. Try again
+原生 Codex	Native Codex
+原生 Codex 握手	Native Codex handshake
+原生 Codex 连接	Native Codex connection
+原生会话	Native conversation
+原生会话未返回有效标识	The native conversation returned no valid ID
+原生会话标识发生变化	The native conversation's ID changed
+原生会话记录	Native conversation record
+原生协议只能撤回回合首条用户消息	The native protocol can only withdraw the first user message of a turn
+原生差异已截断 · 仅显示已收到的内容	Native diff truncated · showing only what was received
+原生已确认操作未执行，编辑稿已保留	The action confirmed natively was not carried out. Your edit was kept
+原生已确认答案	Answer confirmed natively
+原生版本未报告	Native version not reported
+原生能力正在初始化，请稍后刷新	Native capabilities are initializing. Refresh shortly
+原生能力读取	Native capability read
+原生记录未提供子会话身份	The native record gives no identity for the child conversation
+原生输出已截断	Native output truncated
+原生运行时尚未提供此操作	The native runtime does not offer this action yet
+原编辑凭据已过期，编辑稿已保留；请在电脑端核对记录	The original edit credential has expired. Your edit was kept; check the record on the computer
+原请求已结束，回答是否送达仍待核对。	The original request has ended. Whether the answer arrived is still to be checked.
+原请求已结束，未提交回答。	The original request has ended. No answer was submitted.
+原请求状态尚未确认，请先核对结果。	The original request's state is not confirmed yet. Check the result first.
+原附件已无法读取，暂不能安全重发此消息	The original attachments can no longer be read, so this message cannot be safely sent again for now
+去安装	Install
+去掉第 {0} 处	Remove mark {0}
+参考对话	Reference conversation
+发出去的消息也能改	Sent messages can be edited too
+发布的版本信息无法读取，可以打开发布页查看	The published version information could not be read. You can open the release page to look
+发布的版本信息暂时不可用，可以打开发布页查看	The published version information is unavailable for now. You can open the release page to look
+发给 Codex	Send to Codex
+发给任务 {0}	Send to task {0}
+发送	Send
+发送修改后的消息	Send the edited message
+发送到此任务	Send to this task
+发送失败，查看原因与重试	Sending failed. See why and retry
+发送时间：	Sent at: 
+发送消息	Send message
+发送连接已变更，请核对原草稿	The connection changed while sending. Check the original draft
+发送连接已变更，请重试这条消息	The connection changed while sending. Send this message again
+发送连接已变更，附件草稿已保留	The connection changed while sending; the attachment draft was kept
+取消	Cancel
+取消交接	Cancel handover
+取消任务	Cancel task
+取消关联	Unlink
+取消归档	Unarchive
+取消登录	Cancel sign-in
+取消编辑并恢复草稿	Cancel editing and restore the draft
+取消置顶	Unpin
+取消置顶聊天	Unpin chat
+取消选择	Deselect
+口癖最多 1024 UTF-8 字节，不能包含空字符	A catchphrase is at most 1024 UTF-8 bytes and cannot contain null characters
+口癖（可选）	Catchphrase (optional)
+口袋助理	Pocket Assistant
+只保存在这台手机上	Saved on this phone only
+只显示符合筛选的灵感	Showing only ideas that match the filter
+只用于“让 Codex 看看”，不改变对话用的模型	Used only for Let Codex take a look; the conversation's model is not changed
+只看待办	To-dos only
+只看待办 · {0} 项	To-dos only · {0}
+只看这一项	Only this one
+只统计这台电脑在运行时观察到、或保留在本机原生历史中的 Codex 用量；更早或已清理的会话不在其中。不与 CC Switch 合计。	Only Codex usage this computer observed while running, or kept in its own native history, is counted; earlier or cleared conversations are not included. It is not added to CC Switch's.
+只能编辑用户消息	Only user messages can be edited
+只记下文件名	Note the file name only
+只读预览	Read-only preview
+只需要下载一次；以后更新应用，装好的环境和项目都会留着。	It is downloaded only once. When the app is updated later, the installed environment and your projects stay.
+可以更换日期或清除筛选条件。	You can change the date or clear the filters.
+可以用：{0} 毫秒后开始回答。	Works: it started answering after {0} ms.
+可以登录 OpenAI 官方账号，也可以像 CC Switch 那样填写第三方服务的地址和 Key，随时切换。Key 加密保存在这台手机上，仅用于访问你填写的模型服务。	You can sign in with an official OpenAI account, or fill in a third-party service's address and key the way CC Switch does, and switch at any time. The key is stored encrypted on this phone and used only to reach the model service you entered.
+可发图片	Accepts images
+可能仍在运行	May still be running
+可选择	Can be chosen
+右上角新建会话，选好项目和模型就能开聊	Start a conversation at the top right: pick a project and a model and start chatting
+合入	Merge
+合入改动	Merge changes
+合入时与项目里的改动冲突，项目没有被改动。{0}在原生会话里处理后可以再次合入。	Merging conflicted with changes in the project. The project was left alone. {0}It can be merged again once that is dealt with in the native conversation.
+合入结果待核对	Merge result to be checked
+合入这项任务的改动？	Merge this task's changes?
+合并	Merge
+合并 {0} 条灵感	Merge {0} [idea|ideas]
+同一会话的重复上报、历史导入与恢复或分叉继承的部分只计一次。	Repeated reports of one conversation, history imports and the parts inherited by a resume or a fork are counted once.
+同意这次	Agree this time
+同步中	Syncing
+名称	Name
+名称（可选）	Name (optional)
+后台与通知	Background and notifications
+后台监督报告	Supervisor report
+后天	Day after tomorrow
+后天 9:00	Day after tomorrow 9:00
+后续回合生效 · 当前审批不变	Takes effect from later turns · the current approval is unchanged
+向这个模型发一句话，看它能不能按 Codex 的方式回答；会用掉几个 token。	Sends this model one sentence to see whether it answers the way Codex needs. It uses a few tokens.
+启用扩展：{0}	Enable extension: {0}
+启用时保存 · {0}	Saved when enabled · {0}
+告诉助理“每天早上…”或“明天提醒我…”就能建一个	Tell the assistant "every morning…" or "remind me tomorrow…" to create one
+周一	Mon
+周一二三四五六日	MTWTFSS
+周三	Wed
+周二	Tue
+周五	Fri
+周六	Sat
+周四	Thu
+周日	Sun
+命令	Commands
+命令、读写文件和搜索按步骤列出，当前思考显示在底部状态区。	Commands, file reads and writes and searches are listed step by step; what it is thinking now shows in the status area at the bottom.
+命令与技能	Commands and skills
+和电脑的连接断开了，连上后刷新即可。	The connection to the computer dropped. Refresh once it is back.
+回合开始时间：	Turn started at: 
+回答合计最多 64KiB，请缩短后重试	Answers are at most 64 KiB in all. Shorten them and try again
+回答已提交，原请求尚未确认结束。	The answer was submitted. The original request is not confirmed as ended yet.
+回答已提交，原请求已结束。	The answer was submitted. The original request has ended.
+回答提交失败，查看或重试	The answer could not be submitted. View or retry
+回答未提交	Answer not submitted
+回答结果尚未确认，请先核对原请求。	The answer's result is not confirmed yet. Check the original request first.
+回答问题	Answer question
+回答：	Answer: 
+回答：{0}	Answer: {0}
+图片	Image
+图片 {0}	Image {0}
+图片、附件和格式	Images, attachments and formatting
+图片不在这台手机上了	The image is no longer on this phone
+图片中没有可读取的二维码，请选择清晰的配对码	No readable QR code in the image. Choose a clear pairing code
+图片已展开	Image expanded
+图片已收起	Image collapsed
+图片已过期	Image expired
+图片引用已失效，点击重试	The image reference is no longer valid. Tap to retry
+图片归属已变化，请重新打开	The image's owner changed. Open it again
+图片所属会话已切换	The conversation the image belongs to was switched
+图片所属会话或连接已变化，请重新打开图片	The conversation or connection the image belongs to changed. Open the image again
+图片暂不可读取，请确认连接并更新电脑助手	The image cannot be read for now. Check the connection and update the helper on the computer
+图片读取失败	Could not read the image
+图片读取失败，请重试	Could not read the image. Try again
+图片需小于 8 MiB	Images must be under 8 MiB
+在下面写一句，发出去就存好了，不用起标题，也不用想放哪里。之后可以让电脑上的 Codex 帮你说清楚，再交给某个项目去做。	Write a line below and send it: it is saved. No title needed, no need to decide where it goes. Later you can have Codex on the computer spell it out and hand it to a project.
+在助理设置中恢复，已暂停的任务可逐个恢复。	Resume it in the assistant's settings. Paused tasks can be resumed one by one.
+在应用私有目录中使用 Bash、Git、Python 和 Node。工具遵循会话中选择的权限；支持的隔离模式会在启动时验证，可在对话的权限菜单中查看。	Use Bash, Git, Python and Node in the app's private folder. Tools follow the permissions chosen in the conversation; supported isolation modes are verified at start and can be seen in the conversation's permission menu.
+在手机上继续 SSH 主机里的对话。	Carry on conversations on the SSH host from your phone.
+在此手机上开始或继续对话。	Start or continue a conversation on this phone.
+在此手机上运行	Run on this phone
+在此手机上运行前，需要先下载 Codex 和 Linux 工具	Codex and the Linux tools must be downloaded before running on this phone
+在浏览器中打开登录页面，输入下面的一次性验证码。	Open the sign-in page in a browser and enter the one-time code below.
+在浏览器里打开发布页	Open the release page in the browser
+在电脑上打开 Codex Pocket	Open Codex Pocket on the computer
+在电脑上打开 Codex Pocket 助手，点「添加设备」，用手机扫描配对二维码。	Open the Codex Pocket helper on the computer, choose Add device, and scan the pairing QR code with the phone.
+在电脑上生成新的配对码。当前会话缓存和草稿会保留。	Generate a new pairing code on the computer. The current conversation cache and drafts are kept.
+在电脑上继续	Continue on the computer
+在电脑端修复已保存的 Codex 配置或访问权限，再重试准备。	Repair the saved Codex configuration or access rights on the computer, then prepare again.
+在电脑端安装或定位 Codex CLI，再重试准备。	Install or locate the Codex CLI on the computer, then prepare again.
+在电脑端检查 Codex 服务与安装状态，再重试准备。	Check the Codex service and installation on the computer, then prepare again.
+在电脑端检查原服务归属，确认后重试准备。	Check who owns the original service on the computer, then prepare again once confirmed.
+在电脑端检查当前账号或自定义提供商配置，再重试准备。	Check the current account or custom provider configuration on the computer, then prepare again.
+在电脑端用现有 Codex 配置登录，再重试准备。	Sign in on the computer with the existing Codex configuration, then prepare again.
+在这台手机上优先显示	Shown first on this phone
+在页面上指出	Point at it on the page
+基于成果「{0}」（版本 {1}）继续。	Continue from the result "{0}" (version {1}).
+基于成果继续	Continue from result
+基于这个版本继续	Continue from this version
+处理待办	Handle to-dos
+备注	Note
+复制一份	Duplicate
+复制会话链接	Copy conversation link
+复制完整计划	Copy the whole plan
+复制完整路径	Copy full path
+复制工具内容	Copy tool content
+复制工具详情	Copy tool details
+复制已加载内容	Copy loaded content
+复制已收到的差异	Copy the diff received
+复制文件差异	Copy file diff
+复制源码	Copy source
+复制表格	Copy table
+复制链接	Copy link
+复制验证码	Copy code
+外观、后台通知与本机数据	Appearance, background notifications and data on this phone
+外部链接	External link
+多个运行端声明拥有这段对话，发送已暂停。请在电脑上确认会话归属，再重新核验	More than one runtime claims this conversation, so sending is paused. Confirm on the computer who owns it, then verify again
+多行	Multiple lines
+夜深了	It's late
+失败	Failed
+子代理	Subagent
+子代理 {0}	Subagent {0}
+子代理 {0} · {1}进行中	Subagents {0} · {1} in progress
+子代理 · 只读	Subagent · read-only
+子代理为只读会话	Subagents are read-only conversations
+子代理会话只读	Subagent conversations are read-only
+子代理正在工作	Subagents are working
+子任务	Subtask
+子任务 {0}	Subtask {0}
+子会话为只读	Child conversations are read-only
+子会话尚未出现在当前电脑的会话目录中	The child conversation has not appeared in this computer's conversation list yet
+子会话归属冲突，请刷新后重试	The child conversation's ownership conflicts. Refresh and try again
+存下这段录音	Keep this recording
+存到灵感	Save to Ideas
+存在，未计入	Present, not counted
+存成一段可以回放的录音	Saved as a recording you can play back
+它做了什么，都看得见	Everything it does is in view
+安装	Install
+安装代次与运行代次分别显示；监督进程的报告需结合电脑端进程核验。	The installed and running generations are shown separately; the supervisor's report needs checking against the processes on the computer.
+安装包内的 Linux 运行环境未通过校验，未向主机安装任何内容。请重新安装 Codex Pocket。	The Linux runtime in the package failed verification. Nothing was installed on the host. Reinstall Codex Pocket.
+安装包尚未包含此架构的 Linux 运行环境。	The package does not include a Linux runtime for this architecture yet.
+安装包的签名和已装的版本不同，系统不会让它覆盖安装；需要先卸载现在的版本	The package is signed differently from the installed version, so the system will not let it install over it. Uninstall the current version first
+安装包缺少此手机的 Linux 工具环境	The package lacks the Linux tools for this phone
+安装包缺少适合此手机的 Linux 工具环境	The package lacks Linux tools suited to this phone
+安装后重试	Install and retry
+安装由系统完成，配对和数据都会留着。	The system does the installing. Pairing and data are kept.
+完全访问	Full access
+完成	Done
+完成听写	Finish dictation
+完整结果	Full result
+官网	Website
+官网需要是 http:// 或 https:// 开头的地址，也可以留空。	The website must be an address starting with http:// or https://, or be left blank.
+定时事项尚未读取	Scheduled items not read yet
+定时类型待确认	Schedule type to be confirmed
+实施	Implement
+实施 #{0}	Implement #{0}
+实施中	Implementing
+实施此计划？	Carry out this plan?
+实时更新	Live updates
+审批	Approve
+密码	Password
+对照了项目代码	Checked against the project's code
+对照项目代码	Check against the project's code
+对话	Conversation
+对话 ID	Conversation ID
+对话 ID（空白为全部）	Conversation ID (blank for all)
+对话入口	Way into the conversation
+对话片段	Part of the conversation
+对话缩略图	Conversation minimap
+对话：{0}	Conversation: {0}
+导入	Import
+导入项目压缩包	Import a project archive
+导出	Export
+将安装签名的 Pocket 后台到当前用户目录。断开手机不会停止远程任务。	The signed Pocket background service will be installed in the current user's folder. Disconnecting the phone does not stop remote tasks.
+将聊天标为已读	Mark chat as read
+将聊天标为未读	Mark chat as unread
+小时	hours
+小标题	Subheading
+尚无修订记录	No revisions yet
+尚无执行记录	No runs yet
+尚未关联额度来源，可选择已配置账户查看	No quota source linked yet. Choose a configured account to view it
+尚未发现运行时	No runtime found yet
+尚未取得版本	Version not obtained yet
+尚未找到 CC Switch 用量	No CC Switch usage found yet
+尚未登录。登录 OpenAI 账号，或在上面添加第三方服务后才能开始对话。	Not signed in. Sign in with an OpenAI account, or add a third-party service above, before starting a conversation.
+尚未确认会话归属，发送已暂停。请在电脑上确认 Codex 已就绪，再重新核验	Ownership of the conversation is not confirmed, so sending is paused. Confirm on the computer that Codex is ready, then verify again
+尚未读到原会话的模型或权限设置，请在电脑打开一次这条会话后重试。	The original conversation's model or permission settings have not been read. Open this conversation once on the computer and try again.
+尚未读取模型目录	Model list not read yet
+尚未配对	Not paired
+局域网直连	Direct on the local network
+展开	Expand
+展开 {0}	Expand {0}
+展开 {0} 行未改动上下文	Expand {0} unchanged [line|lines] of context
+展开任务步骤	Expand task steps
+展开任务组	Expand task group
+展开完整计划	Expand the whole plan
+展开对话缩略图	Expand conversation minimap
+展开执行步骤	Expand run steps
+展开编辑	Expand to edit
+展开选项	Expand options
+展开问题	Expand question
+工作	Work
+工作中交付的文件会保留在这里。	Files delivered during work are kept here.
+工作分工	Work assignments
+工作区	Workspace
+工作区根目录	Workspace root
+工作对话	Work conversation
+工作目录	Working directory
+工作目录 · {0}	Working directory · {0}
+工作说明	Work brief
+工作选项	Work options
+工具图片暂不可读取，请更新电脑助手	Tool images cannot be read for now. Update the helper on the computer
+工具详情 · 只读	Tool details · read-only
+工具输出	Tool output
+左右滑动查看完整表格	Swipe sideways to see the whole table
+左右滑动查看完整金额	Swipe sideways to see the whole amount
+左右滑动翻页，右上角可以跳过	Swipe sideways to turn pages; you can skip at the top right
+左滑或点一下打开	Swipe left or tap to open
+差异已截断	Diff truncated
+已{0}	{0} done
+已{0}{1}	{0}{1} done
+已不在	Gone
+已不在这台手机上	No longer on this phone
+已中断	Interrupted
+已交付	Delivered
+已交付，查看成果或继续推进	Delivered. View the results or keep going
+已从剪贴板读出下面的内容，核对后保存。{0}	Read from the clipboard as below. Check it and save.{0}
+已使用 {0}%	{0}% used
+已保存	Saved
+已保存 Markdown	Markdown saved
+已保留部分成果，查看问题后继续	Some results were kept. Look at the problem and continue
+已停止	Stopped
+已停用	Disabled
+已关闭	Closed
+已删除	Deleted
+已删除 {0} 条灵感	{0} [idea|ideas] deleted
+已取消	Cancelled
+已合入项目	Merged into the project
+已合入项目{0}	Merged into the project{0}
+已同步对话的项目会显示在这里	Projects with synced conversations appear here
+已启用 · 等待真机送达验证	Enabled · waiting for delivery to be verified on a real device
+已启用模型	Enabled models
+已在其他端回答	Answered elsewhere
+已处理	Handled
+已复制会话链接	Conversation link copied
+已安排任务	Tasks arranged
+已完成	Done
+已完成 · {0}	Done · {0}
+已完成的灵感	Finished ideas
+已导入到 {0}，新建项目时选择这个目录即可。	Imported to {0}. Choose this folder when creating a project.
+已导出 {0}。	Exported {0}.
+已就绪	Ready
+已展开	Expanded
+已展开摘要	Summary expanded
+已展开，{0} 个会话	Expanded, {0} [conversation|conversations]
+已展开，{0} 个项目	Expanded, {0} [project|projects]
+已展示 1000 条，请缩小日期或筛选范围。	1000 shown. Narrow the dates or the filters.
+已展示当前范围内的请求。	All requests in the current range are shown.
+已开启	On
+已归档	Archived
+已归档会话仅供阅读	Archived conversations are read-only
+已恢复	Resumed
+已成需求	Now a requirement
+已找到会话，连接后可继续发送。	Conversation found. You can go on sending once connected.
+已折叠	Folded
+已排队	Queued
+已接收	Received
+已接收，等待执行资源	Received. Waiting for something to run it
+已提交	Submitted
+已提交 · 等待问题处理完成	Submitted · waiting for the question to be handled
+已提交的回答：	Answer submitted: 
+已收起	Collapsed
+已收起摘要	Summary collapsed
+已收起，{0} 个会话	Collapsed, {0} [conversation|conversations]
+已收起，{0} 个项目	Collapsed, {0} [project|projects]
+已新建{0}会话，电脑上会显示为单独的对话；原会话不受影响	A new {0} conversation was created. It shows as a separate conversation on the computer; the original is not affected
+已暂停	Paused
+已暂停，确认范围后可恢复	Paused. It can resume once the scope is confirmed
+已更新	Updated
+已有同名项目，请先改名压缩包再导入。	A project with that name exists. Rename the archive before importing.
+已有成果 · {0} 项	Results so far · {0}
+已有目录	Existing folder
+已有资料目录	Existing files folder
+已标 {0} 处	{0} marked
+已核对撤回成功，请确认后再发送	The withdrawal was checked and succeeded. Confirm before sending
+已核对撤回成功；可主动发送编辑稿	The withdrawal was checked and succeeded; you can send your edit yourself
+已核验 · 只读	Verified · read-only
+已核验 · 可写	Verified · writable
+已登录 · {0}	Signed in · {0}
+已知 {0} · 缺失 {1} · 无效 {2} · 零值 {3}	Known {0} · missing {1} · invalid {2} · zero {3}
+已知费用占比 {0}%	Share of known cost {0}%
+已知费用小计；未记录费用留空。	Subtotal of known cost; unrecorded cost is left blank.
+已确认	Confirmed
+已经是最新版本	Already the latest version
+已编辑 {0} 个文件	{0} [file|files] edited
+已置顶	Pinned
+已记录为 0 的费用有 {0} 条，定价状态未知；无法确认免费条数。	{0} are recorded with a cost of 0 and their pricing state is unknown, so how many were free cannot be confirmed.
+已询问 {0} 个问题	{0} [question|questions] asked
+已读取配对内容	Pairing content read
+已跳过	Skipped
+已转交电脑	Handed to the computer
+已转交电脑 · 等待原生答案确认	Handed to the computer · waiting for the native answer to be confirmed
+已达到 8 台配对设备上限，请在电脑上移除不再使用的设备后重试	The limit of 8 paired devices is reached. Remove devices no longer used on the computer and try again
+已运行	Ran
+已连接	Connected
+已连接此手机的 Codex，此会话暂无实时运行时	Connected to Codex on this phone. This conversation has no live runtime yet
+已送达	Delivered
+已选 {0}	{0} selected
+已选 {0} 条	{0} selected
+已选中	Selected
+已选择	Chosen
+已选择私钥 · 更换	Private key chosen · change
+已错过 · 已记录	Missed · recorded
+希望助理如何协助你	How you would like the assistant to help
+帮助	Help
+帮我抓住重点，审阅成果后先讲结论和影响，再给必要的依据与建议。	Help me get to the point: once you have reviewed the results, give conclusions and impact first, then the grounds and advice that are needed.
+帮我记住：	Remember this for me: 
+平均每次 {0}s	{0}s per call on average
+平均耗时	Average time
+应用	Apps
+应用与插件	Apps and plugins
+应用筛选	Apply filters
+应用设置	App settings
+应用访问	App access
+应用访问 · {0}	App access · {0}
+应用访问授权会在手机上询问，不必回电脑。	App access is asked for on the phone; there is no need to go back to the computer.
+底栏和分段控件都可以按住拖动切换	The bottom bar and segmented controls can be held and dragged to switch
+底部三个页签：会话、灵感、管理。点一行，会话从那一行展开；返回时收回原处。灵感只存在手机上，离线也能记。	Three tabs at the bottom: Conversations, Ideas and Manage. Tap a row and the conversation opens out of it; going back, it folds into place. Ideas are kept on the phone only, and can be jotted offline.
+延迟	Latency
+开启 Fast	Turn on Fast
+开启「后台关注」并允许通知，接收完成和待处理提醒	Turn on Background watch and allow notifications to hear when work finishes or needs you
+开启自动换行	Turn on line wrapping
+开始使用	Get started
+开始对话	Start conversation
+开始执行	Start running
+开始日期 yyyy-MM-dd	Start date yyyy-MM-dd
+开始检查	Start checking
+异步问题	Asynchronous question
+引导	Steer
+引用	Quote
+引用灵感（输入 # 也可以）	Reference an idea (typing # works too)
+引用详情	Reference details
+强度加载中	Loading efforts
+归属核验失败，尚未确认发送权限。请检查电脑连接后重试；草稿已保留。	The ownership check failed, so permission to send is not confirmed. Check the computer's connection and try again; the draft was kept.
+归档会话	Archive conversation
+归档后的对话会保留在这里，随时可以移回。	Archived conversations are kept here and can be moved back at any time.
+归档操作结果待确认，不会重复发送	The archive result is to be confirmed. It will not be sent again
+归档聊天	Archive chat
+当前	Current
+当前 Codex 未提供{0}	This Codex does not provide {0}
+当前中继：{0}	Current relay: {0}
+当前会话不可编辑	This conversation cannot be edited
+当前助手不支持上下文回读	This helper does not support reading the context back
+当前助手或运行时不支持额度查询	This helper or runtime does not support quota queries
+当前执行位置没有 CC Switch 请求记录。	This execution location has no CC Switch request records.
+当前接入缺少恢复能力，请更新电脑端后检查连接。	This connection lacks the ability to recover. Update the computer side and check the connection.
+当前操作完成后可切换 Fast	Fast can be switched once the current action finishes
+当前操作完成后可用	Available once the current action finishes
+当前操作已暂停或状态待确认，请先刷新。	The current action is paused or its state is unconfirmed. Refresh first.
+当前权限	Current permissions
+当前模型未在电脑传入目录中确认	The current model is not confirmed in the list the computer sent
+当前模型未提供 Fast 速度档位	The current model offers no Fast tier
+当前片段中未找到此标题	This heading was not found in the current excerpt
+当前电脑	This computer
+当前电脑 Codex 暂不支持此会话的历史读取；缓存与草稿已保留，可在电脑端查看。	Codex on this computer cannot read this conversation's history yet. The cache and draft were kept; you can view it on the computer.
+当前电脑助手不支持会话接手	This helper does not support taking over conversations
+当前电脑未找到此会话，链接也可能来自其他电脑	This conversation was not found on this computer. The link may come from another computer
+当前目录中无匹配文件	No matching files in this folder
+当前离线	Offline now
+当前范围没有可展示的分组。	Nothing to group in the current range.
+当前记录未包含可展示的对话标识。	The current records carry no conversation ID that can be shown.
+当前记忆	Current memories
+当前运行时	Current runtime
+当前运行时不允许此权限	The current runtime does not allow this permission
+当前运行时不支持 Fast	The current runtime does not support Fast
+当前运行时不支持会话权限选择	The current runtime does not support choosing conversation permissions
+当前运行时不支持实施计划	The current runtime does not support carrying out plans
+当前运行时不支持撤回，请更新电脑端	The current runtime does not support withdrawing. Update the computer side
+当前运行时不支持模型目录	The current runtime does not support a model list
+当前运行时未提供 serviceTier 能力	The current runtime does not offer serviceTier
+当前运行时未提供可选权限	The current runtime offers no permissions to choose from
+当前运行时未提供扩展管理能力	The current runtime does not offer extension management
+当前运行时未返回可用模型	The current runtime returned no usable models
+当前连接不支持浏览项目文件	This connection does not support browsing project files
+当前连接不支持读取文件	This connection does not support reading files
+当前页面尚未接入会话导航，请从会话页打开	This page is not wired to conversation navigation yet. Open it from the conversations page
+当前：{0}	Current: {0}
+录音	Recording
+录音和语音转文字	Recording and speech to text
+往上翻历史时，点输入框上方的箭头回到最新	When you scroll back through history, tap the arrow above the input to return to the latest
+待你处理	Waiting for you
+待你拍板	Yours to decide
+待办	To-do
+待办 {0}/{1}	To-dos {0}/{1}
+待办与进展	To-dos and progress
+待办到时间了 · 灵感 #{0}	A to-do is due · Idea #{0}
+待办都做完了	All to-dos are done
+待办：{0}	To-do: {0}
+待合入	To be merged
+待回答 · {0}	To answer · {0}
+待处理	Pending
+待处理 · {0}	Pending · {0}
+待批准{0}	Awaiting approval{0}
+待核对	To be checked
+待核对原执行	Original run to be checked
+待确认	To be confirmed
+待确认送达	Delivery to be confirmed
+待送达	To be delivered
+待重新同步 · 确认请求仍有效后可审批	To be re-synced · approve once the request is confirmed still valid
+待重新同步 · 确认请求仍有效后可拒绝	To be re-synced · decline once the request is confirmed still valid
+待重新同步 · 确认问题仍有效后提交	To be re-synced · submit once the question is confirmed still valid
+待重新同步 · 连接电脑后确认是否仍需审批	To be re-synced · connect the computer to confirm whether approval is still needed
+很高	Very high
+心里有数，随手可调	Know where things stand, adjust at any time
+快速模式	Fast mode
+思考 {0}	Thinking {0}
+思考强度	Reasoning effort
+思考强度 · {0}	Reasoning effort · {0}
+思考强度无效	Invalid reasoning effort
+性能	Performance
+总令牌	Total tokens
+总令牌：{0}；{1}；缓存命中率 {2}；点按查看明细	Total tokens: {0}; {1}; cache hit rate {2}; tap for details
+恢复	Resume
+恢复到最近聊天排序	Back to the order of recent chats
+恢复助理	Resume the assistant
+恢复对话与待处理事项超过 15 秒，请重连或在电脑管理页检查原生运行时	Restoring the conversation and pending items took over 15 seconds. Reconnect, or check the native runtime on the computer's management page
+恢复尚未开始的消息	Restore messages that have not started
+恢复控制	Recovery controls
+恢复此会话后可用	Available once this conversation is restored
+恢复目标	Restore target
+恢复结果尚未确认，请勿再次提交	The recovery result is not confirmed yet. Do not submit again
+恢复聊天	Restore chat
+恢复请求已接收，正在检查原会话。	The recovery request was received. Checking the original conversation.
+恢复这条消息	Restore this message
+想到什么，先记下来	Whatever comes to mind, jot it down first
+想到什么，记一笔	Jot down whatever comes to mind
+想到就记	Jot it down
+想到就记，离线也能用	Jot it down as it comes, offline too
+成功	Succeeded
+成功 {0} 次	{0} succeeded
+成功率	Success rate
+成功率：{0}；成功 {1} 次，失败 {2} 次；点按查看明细	Success rate: {0}; {1} succeeded, {2} failed; tap for details
+成功请求实测性能	Measured performance of successful requests
+成员	Members
+成员、详情与结果	Members, details and results
+成果	Results
+成果-{0}.md	result-{0}.md
+成果内容不可用	Result content unavailable
+我的项目	My project
+或输入项目目录	or enter a project folder
+所有会话，一眼看全	Every conversation at a glance
+所有项目	All projects
+所选任务已不可用	The chosen task is no longer available
+所选任务已不可用，移除	The chosen task is no longer available. Remove
+所选模型暂未确认可用，已保留选择；请更换模型或选择跟随默认后重试	The chosen model is not confirmed as available yet; the choice was kept. Change the model or follow the default and try again
+所选范围没有调用记录	No calls recorded in the chosen range
+所选运行环境尚未就绪，请稍后重试	The chosen runtime is not ready yet. Try again later
+所选项目将以只读方式处理。	The chosen project will be handled read-only.
+所选项目没有写入授权	The chosen project has no write authorization
+手机	Phone
+手机 Linux 环境信息不匹配，原有目录已保留	The phone's Linux environment information does not match. The existing folders were kept
+手机 Linux 环境信息不匹配，原有项目已保留	The phone's Linux environment information does not match. The existing projects were kept
+手机 Linux 环境未完成安装，原有目录已保留	The phone's Linux environment was not fully installed. The existing folders were kept
+手机上只能拒绝这项请求。	On the phone this request can only be declined.
+手机上的项目放在本应用的私有目录里。用压缩包把代码带进来，或把改好的项目带出去。	Projects on the phone live in this app's private folder. Bring code in as an archive, or take a finished project out.
+手机业务会话已建立 · {0} 个运行时	Phone session established · {0} [runtime|runtimes]
+手机空间不足，请腾出空间后重试	The phone is out of space. Free some up and try again
+手机项目目录已存在或无法创建	The project folder on the phone already exists or cannot be created
+打开	Open
+打开会话	Open conversation
+打开原生会话	Open native conversation
+打开发布页	Open the release page
+打开口袋助理	Open Pocket Assistant
+打开口袋助理，有待确认事项	Open Pocket Assistant, items waiting for confirmation
+打开工作对话	Open work conversation
+打开开发服务器的页面，标出要改的地方	Open a dev server's page and mark what to change
+打开文件	Open file
+打开灵感	Open idea
+打开登录页面	Open sign-in page
+打开聊天	Open chat
+打开这个页面	Open this page
+打开链接	Open link
+打开预览	Open preview
+执行	Run
+执行中	Running
+执行位置	Where it runs
+执行位置暂时无法读取，已有配对与会话数据已保留。	The execution locations cannot be read for now. Existing pairing and conversation data were kept.
+执行位置：{0}	Execution location: {0}
+执行历史 · {0}	Run history · {0}
+执行失败	Failed to run
+执行完成	Run finished
+执行服务已重启	The execution service restarted
+执行权限	Execution permissions
+执行能力	Execution capability
+执行范围	Scope
+执行计划	Carry out plan
+执行遇到问题	The run hit a problem
+扩展读取失败	Could not read extensions
+扫描二维码，确认后安全连接	Scan the QR code and confirm to connect securely
+扫描已暂停	Scanning paused
+扫描电脑上的配对二维码	Scan the pairing QR code on the computer
+扫码配对电脑	Scan to pair a computer
+技能	Skills
+把 Codex 装进口袋	Put Codex in your pocket
+把事项放在合适的时间	Put items at the right time
+把灵感放到桌面	Put Ideas on the home screen
+把琐事交给助理	Leave the chores to the assistant
+折叠上下文	Fold context
+报错	Error
+拍照	Take a photo
+拒绝	Decline
+拖一个框，圈住要改的地方	Drag a box around what to change
+拖动查看每日数值，点按查看当日明细	Drag to see each day's value; tap for that day's details
+指纹一致，信任此主机	The fingerprint matches. Trust this host
+按你的设置；服务以后声明什么都不会改它。	As you set it; whatever the service declares later will not change it.
+按对话记录 · 可能已经结束	From the conversation's record · may have ended
+按已记录编辑统计	Counted from recorded edits
+按所选时区执行；默认跳过错过的时间，可在每项中设置补执行。	Runs in the chosen time zone. Missed times are skipped by default; each item can be set to catch up.
+按时间范围和模型查看用量记录	View usage records by time range and model
+按服务公布的能力选择；自定义别名也可在这里设置。	Chosen by what the service declares; a custom alias can be set here too.
+按服务声明的能力。	As the service declares.
+按模型名称筛选	Filter by model name
+按自然日统计 · 最多 31 天	Counted by calendar day · 31 days at most
+按请求提供的选项允许或拒绝，有时可选「本会话允许」	Allow or decline with the options the request offers; sometimes Allow for this conversation is available
+按需确认	Confirm as needed
+换成手机宽度	Switch to phone width
+换成桌面宽度	Switch to desktop width
+换模型	Change model
+排版	Layout
+排队中	Queued
+接口	API
+接口地址需要以 https:// 开头；http:// 只能用于数字 IP 地址。	The API address must start with https://; http:// is only for numeric IP addresses.
+接口地址（Base URL）	API address (Base URL)
+推荐	Recommended
+提交修改	Submit changes
+提交回答	Submit answer
+提交的回答：	Answer submitted: 
+提出修改…	Suggest changes…
+提到的灵感	Ideas mentioned
+提醒	Reminder
+提醒 {0}	Reminder {0}
+提醒我明天上午	Remind me tomorrow morning
+提醒这条待办	Remind me of this to-do
+提醒这条灵感	Remind me of this idea
+提问	Question
+提问：{0}	Question: {0}
+插件	Plugins
+插件引用	Plugin reference
+搜索	Search
+搜索会话标题，会话按项目归组	Search conversation titles; conversations are grouped by project
+搜索名称或路径	Search by name or path
+搜索已加载源码	Search loaded source
+搜索文字	Search text
+搜索模型	Search models
+搜索灵感	Search ideas
+搜索结果	Search results
+搜索结果 · {0}	Search results · {0}
+搜索项目	Search projects
+搜索项目名称或路径	Search project names or paths
+搜索：{0}	Search: {0}
+摘要	Summary
+撤回并重新发送	Withdraw and send again
+撤回的是对话，已经写入的文件修改不会被撤销	What is withdrawn is the conversation; file changes already written are not undone
+撤销	Undo
+撤销 AI 改写	Undo AI rewrite
+撤销自动保存	Undo automatic save
+播放录音	Play recording
+操作已完成，会话列表暂未更新，请刷新列表	The action finished but the conversation list is not updated yet. Refresh the list
+操作未完成，编辑稿与原普通草稿已保留	The action did not finish. Your edit and the original draft were kept
+操作电脑 {0} 步	{0} [step|steps] on the computer
+操作结果待核对，不会自动重发	The result is to be checked. It will not be sent again automatically
+操作结果待确认，不会重复发送	The result is to be confirmed. It will not be sent again
+支持图片	Supports images
+支持的思考强度	Supported reasoning efforts
+收起	Collapse
+收起任务步骤	Collapse task steps
+收起任务组	Collapse task group
+收起对话缩略图	Collapse conversation minimap
+收起工具详情	Collapse tool details
+收起已完成	Collapse finished
+收起执行步骤	Collapse run steps
+收起搜索	Collapse search
+收起操作详情	Collapse action details
+收起文件	Collapse files
+收起更多设置	Collapse more settings
+收起目录	Collapse contents
+收起评论	Collapse comments
+收起详情	Hide details
+收起调用参数	Collapse call arguments
+收起路径	Collapse path
+收起选项	Collapse options
+收起问题	Collapse question
+收起项目与附件	Collapse project and attachments
+收起高级选项	Fewer options
+收集	Collected
+改完了，左滑看看	Finished. Swipe left to look
+放入草稿	Put in draft
+放大子代理阅读	Enlarge subagent reader
+放大文件差异	Enlarge file diff
+敏感回答不会保存	Sensitive answers are not saved
+敏感回答仅在当前界面内存中保留	Sensitive answers are kept only in this screen's memory
+敏感回答已隐藏	Sensitive answer hidden
+数据库文件损坏或不是有效的 SQLite 数据库，请在 CC Switch 中检查或恢复备份。	The database file is damaged or is not a valid SQLite database. Check it in CC Switch or restore a backup.
+数据来源	Data source
+数据来源 {0}	Data source {0}
+整个文件系统	The whole file system
+整理后的正文丢了图片，没有采用	The tidied text lost its images and was not used
+整理成一条清楚的需求	Tidy into one clear requirement
+文件	Files
+文件修改与命令执行	File changes and commands
+文件内容尚未核验，可在原对话查看引用	The file's content is not verified yet. See the reference in the original conversation
+文件差异	File diff
+文件引用	File reference
+文件快照已保留{0}	File snapshot kept{0}
+文件超过 50 MB	The file is over 50 MB
+文件超过 {0} MB	The file is over {0} MB
+文件超过后端 256 KiB 读取上限，当前仅为开头片段。搜索、复制和预览仅包含已加载内容。	The file is over the backend's 256 KiB read limit; this is only its beginning. Search, copy and preview cover loaded content only.
+文件路径详情	File path details
+文件选项	File options
+文件预览不加载外部图片。	File previews do not load external images.
+文件：{0}（超过 50 MB，未保存到灵感）	File: {0} (over 50 MB, not saved to Ideas)
+文字结果	Text result
+文本附件需为 256 KiB 以内的 UTF-8 文件	A text attachment must be a UTF-8 file of 256 KiB or less
+新	New
+新会话资料目录	Folder for new conversations' files
+新会话默认模式	Default mode for new conversations
+新侧	New side
+新助理对话	New assistant conversation
+新增记忆	New memory
+新对话	New conversation
+新对话回执缺少标识	The new conversation's receipt carries no ID
+新对话，资料放到其他目录	New conversation, files in another folder
+新建 git worktree 开发	Develop in a new git worktree
+新建对话	New conversation
+新建目录	New folder
+新开一个会话，这条灵感和图片会填好，选好项目后由你点发送	Opens a new conversation with this idea and its images filled in; you pick the project and press send
+新版本 {0}	New version {0}
+新版本已下载好	The new version is downloaded
+新版本的远程后台未能启动，已恢复之前的版本，现有会话不受影响。	The new version's remote background service could not start. The previous version was restored; existing conversations are not affected.
+新电脑	New computer
+新电脑未能保存，请重试。	The new computer could not be saved. Try again.
+新项目保存到	Save new projects to
+旁支	Side
+旁支 · 	Side · 
+旁支讨论	Side discussion
+无差异	No differences
+无效 token 行	Invalid token row
+无标题	Untitled
+无样本留空；已记录的零值保留。	Left blank where there are no samples; recorded zeros are kept.
+无法保存这条灵感	Could not save this idea
+无法打开保存位置	Could not open the save location
+无法打开分享	Could not open sharing
+无法核验项目权限，当前按只读处理	Project permissions cannot be verified; treated as read-only for now
+无法添加附件，草稿已保留	Could not add the attachment. The draft was kept
+无法读取会话已保存的配置，请重试	Could not read the configuration saved with the conversation. Try again
+无法读取所选附件	Could not read the chosen attachment
+无法读取此会话历史，缓存与草稿已保留。请重新加载或在电脑端检查该会话。	Could not read this conversation's history. The cache and draft were kept. Load it again or check the conversation on the computer.
+无法读取这张图片。电脑助手需要更新到 0.5 才能预览电脑上的图片。	Could not read this image. The helper on the computer needs to be 0.5 or later to preview images on the computer.
+无法连接 SSH，请检查地址和端口。	Could not connect over SSH. Check the address and port.
+无法连接模型服务，请检查地址和网络后重试。	Could not reach the model service. Check the address and the network and try again.
+无项目	No project
+日期 · YYYY-MM-DD	Date · YYYY-MM-DD
+日期与筛选	Dates and filters
+日期包含开始与结束当天。	The dates include the start and end days.
+日汇总表	Daily summary table
+旧侧	Old side
+旧记录未提供	Not given by older records
+早上好	Good morning
+时区	Time zone
+时区名称无效	Invalid time zone name
+时区覆盖时间无效	Invalid time zone override time
+时区覆盖时间超界	Time zone override time out of range
+时区规则超界	Time zone rule out of range
+时间	Time
+时间 · HH:mm	Time · HH:mm
+时间待确认	Time to be confirmed
+时间必须在 00:00 至 23:59	The time must be between 00:00 and 23:59
+时间格式为 HH:mm	The time format is HH:mm
+明天	Tomorrow
+明天 9:00	Tomorrow 9:00
+明细	Details
+星期	Weekday
+星期待确认	Weekday to be confirmed
+星期无效	Invalid weekday
+昨天	Yesterday
+是，实施此计划	Yes, carry out this plan
+显示	Show
+显示上次统计	Showing the last statistics
+显示上次认证连接记录；不代表当前进程在线。	Shows the last authenticated connection record; it does not mean the process is online now.
+显示全部灵感	Show all ideas
+显示名称	Display name
+显示更多	Show more
+晚上好	Good evening
+智能体	Agent
+智能体 {0}	Agent {0}
+智能体协作	Agents working together
+暂不可用 · {0}	Unavailable for now · {0}
+暂不支持当前用量格式	This usage format is not supported yet
+暂不支持这张图片	This image is not supported yet
+暂停	Pause
+暂停下载	Pause download
+暂停会交给电脑处理；已暂停任务需要单独继续。	Pausing is handed to the computer; paused tasks have to be resumed one by one.
+暂停助理	Pause the assistant
+暂停目标	Pause goal
+暂停送达	Delivery paused
+暂无下次执行时间	No next run time
+暂无可显示的差异	No differences to show
+暂无可验证的用量记录	No verifiable usage records yet
+暂无定时事项	No scheduled items
+暂无已保存的记忆	No saved memories
+暂无已加载提问	No questions loaded yet
+暂无最近项目，可返回输入目录路径。	No recent projects. Go back to enter a folder path.
+暂无法接入	Cannot connect for now
+暂无进行中的子代理	No subagents in progress
+暂时打不开 {0} 端口的页面。	The page on port {0} cannot be opened for now.
+暂时放下任务	Put tasks down for now
+暂时无法切换执行位置，请重试。	Cannot change where it runs right now. Try again.
+暂时无法打开分享	Cannot open sharing right now
+暂时无法确认操作结果，编辑稿已保留；请在电脑端核对	The result cannot be confirmed right now. Your edit was kept; check on the computer
+暂时无法访问更新地址，请检查网络后重试，或打开发布页	The update address cannot be reached right now. Check the network and try again, or open the release page
+暂时无法读取登录状态	The sign-in state cannot be read right now
+暂时无法连接电脑	Cannot reach the computer right now
+暂时无法连接电脑，会继续自动重连；已有内容都保留着。	Cannot reach the computer right now. It keeps reconnecting on its own; everything you have is kept.
+暂时无法连接电脑，请检查连接后重试。	Cannot reach the computer right now. Check the connection and try again.
+暂时无法连接电脑：请检查同一 Wi-Fi、电脑连接状态或已配置的公网路线	Cannot reach the computer right now: check that both are on the same Wi-Fi, the computer's connection, or the configured public route
+暂时联系不上电脑	Cannot reach the computer for now
+暂未建立直连，继续使用可用线路	No direct connection yet; still using the route that works
+更多	More
+更多操作	More actions
+更多设置：备注、官网、请求头	More settings: note, website, request headers
+更新中	Updating
+更新于 	Updated 
+更新于 {0}	Updated {0}
+更新任务状态	Update task status
+更新服务暂时无法提供版本信息，请稍后再试，或打开发布页	The update service cannot give version information right now. Try again later, or open the release page
+更新未完成，原选择已保留，请刷新后重试	The update did not finish. Your earlier choice was kept; refresh and try again
+更新此电脑的授权，保留会话缓存与草稿	Renew this computer's authorization, keeping the conversation cache and drafts
+更新电脑助手，并在当前任务结束后重新打开 Codex。已有会话仍可阅读。	Update the helper on the computer and reopen Codex once the current task ends. Existing conversations can still be read.
+更新电脑端 Codex CLI，确认任务、暂停和审批接口可用。	Update the Codex CLI on the computer and confirm its task, pause and approval interfaces are available.
+更新电脑端 Pocket 后，可在手机上审批。	Once Pocket on the computer is updated, you can approve from the phone.
+更新电脑端 Pocket 后，可在手机上拒绝这项请求。	Once Pocket on the computer is updated, you can decline this request from the phone.
+更新电脑端 helper 后重新连接。	Update the helper on the computer, then reconnect.
+更新结果待核对	Update result to be checked
+更新结果待核对，请刷新；不会自动重试	The update result is to be checked. Refresh; it will not be retried automatically
+更新聊天归档状态	Update the chat's archive state
+更新聊天置顶状态	Update the chat's pinned state
+更新聊天阅读状态	Update the chat's read state
+更新说明可在发布页查看	Release notes are on the release page
+更新请求过于频繁，GitHub 暂时限制了请求。请稍后再试，或打开发布页	Too many update requests; GitHub is limiting them for now. Try again later, or open the release page
+更新进展	Update progress
+更早	Earlier
+更早的项目	Earlier projects
+最后保留记录	Last kept record
+最后记录	Last record
+最多16KiB；保存后以电脑回执为准。	16 KiB at most; once saved, the computer's receipt is what counts.
+最多标 {0} 处	{0} [mark|marks] at most
+最小系统路径	Minimal system paths
+最新消息同步失败，可重新读取或恢复会话连接。	Could not sync the latest messages. Read again or restore the conversation's connection.
+最近	Recent
+最近一轮 {0} tokens	Last turn {0} tokens
+最近一轮 · 已使用 / 窗口	Last turn · used / window
+最近交付	Recently delivered
+最近使用	Recently used
+最近保存 · {0} · {1} 次记录	Last saved · {0} · {1} [record|records]
+最近结果已过期，等待刷新	The latest result has expired. Waiting for a refresh
+最近获取：{0}	Last fetched: {0}
+最近请求	Recent requests
+最近项目 · {0}	Recent projects · {0}
+有 {0} 步没成功	{0} [step|steps] did not succeed
+有一步没成功	One step did not succeed
+有一项操作需要恢复	One action needs recovering
+有件事需要你帮我一下	I need your help with something
+有文件改动时，回合末的卡片可逐个查看差异	When files change, the card at the end of the turn lets you view each diff
+有新版本 {0}	New version {0} available
+有模型的设置不完整，请检查显示名称和上下文大小。	Some models' settings are incomplete. Check the display name and context size.
+服务器中转	Server relay
+服务拒绝了请求（{0}）：{1}	The service refused the request ({0}): {1}
+服务暂时无法返回模型列表，请稍后重试。	The service cannot return a model list right now. Try again later.
+服务没有声明。模型能看图就打开，对话里才能拍照和选图。	The service did not declare it. Turn it on if the model can see images; only then can you take or pick photos in a conversation.
+服务没有返回任何内容。	The service returned nothing.
+服务返回了空列表，可以继续手动填写模型。	The service returned an empty list. You can go on filling in models by hand.
+服务返回了错误（{0}）。	The service returned an error ({0}).
+服务返回了错误：{0}	The service returned an error: {0}
+服务返回的模型列表格式无法识别，可以手动填写模型。	The model list the service returned is in a format that is not recognized. You can fill in models by hand.
+服务重定向了请求，请填写最终接口地址后重试。	The service redirected the request. Fill in the final API address and try again.
+服务需要兼容 OpenAI 的 Responses 接口，地址一般以 /v1 结尾。使用 OpenAI 官方 API Key 时填 https://api.openai.com/v1。	The service must be compatible with OpenAI's Responses API; the address usually ends in /v1. With an official OpenAI API key, use https://api.openai.com/v1.
+未使用	Not used
+未发现	Not found
+未命名对话	Untitled conversation
+未完成	Unfinished
+未开启	Off
+未找到	Not found
+未找到可预览此类型的应用，可保存后打开。	No app found that can preview this type. Save it and open it afterwards.
+未提供	Not given
+未提供数值	No value given
+未提供费用	No cost given
+未提供费用：此来源只记录令牌，不记录金额；这里不按令牌估算。	No cost given: this source records tokens only, not amounts; nothing is estimated from tokens here.
+未提供错误详情	No error details given
+未核验，按只读处理	Not verified, treated as read-only
+未知	Unknown
+未能保存，请重试。	Could not save. Try again.
+未能退出登录，请重试	Could not sign out. Try again
+未获得相机权限，可以从相册选择或手动粘贴	Camera permission was not granted. You can pick from the gallery or paste by hand
+未记录	Not recorded
+未记录或无效	Not recorded or invalid
+未请求额外权限	No extra permissions requested
+未连接	Not connected
+未选择日期	No date chosen
+未通过文件范围或内容核验	Did not pass the file scope or content check
+未配置华为推送	Huawei push not configured
+未配置时使用 Pocket 专用资料目录	Pocket's own files folder is used when none is set
+未配置查询	No query configured
+本会话允许	Allow for this conversation
+本会话都允许	Allow all for this conversation
+本机已提交 · 等待原生确认	Submitted from this phone · waiting for native confirmation
+本机运行时未启动	The runtime on this phone has not started
+本次未能更新，数值来自上次成功读取。	It could not be updated this time; the values are from the last successful read.
+本次观察用时 	Observed for 
+本轮回复结束后可用	Available once this turn's reply ends
+本轮子代理	This turn's subagents
+本轮文件变更	File changes this turn
+权限审批	Permission approval
+权限更改未确认，正在核对当前设置	The permission change is not confirmed; checking the current setting
+权限状态需要重新读取	The permission state needs reading again
+权限由电脑上的 Codex 管理	Permissions are managed by Codex on the computer
+权限选择不可用	Permission choice unavailable
+来源 · {0}	Source · {0}
+来源任务与继续操作	Source task and ways to continue
+来源未关联 · 独立查看	Source not linked · viewed on its own
+来自：{0}	From: {0}
+松手打开	Release to open
+极低	Minimal
+查找工作对话	Find work conversations
+查找文件	Find files
+查看	View
+查看{0}	View {0}
+查看不可用原因：{0}	See why it is unavailable: {0}
+查看任务	View task
+查看会话	View conversation
+查看原对话	View original conversation
+查看变更	View changes
+查看图片	View image
+查看子会话	View child conversation
+查看完整操作与权限	View the full action and permissions
+查看完整结果	View full result
+查看对话	View conversation
+查看当日明细	View that day's details
+查看成果	View results
+查看新进展	View new progress
+查看明细	View details
+查看智能体详情	View agent details
+查看更早消息	View earlier messages
+查看本次任务与成果	View this run's task and results
+查看源文件	View source file
+查看状态	View status
+查看请求明细	View request details
+查看调用参数	View call arguments
+查看过程	View process
+查看连接状态与已配对设备	View connection status and paired devices
+查询失败，可稍后重试	The query failed. Try again later
+标为已完成	Mark as done
+标为未完成	Mark as not done
+标了 {0} 处	{0} marked
+标题	Heading
+样本 {0} · 缺失 {1} · 无效 {2} · 排除 {3}	Samples {0} · missing {1} · invalid {2} · excluded {3}
+核对中	Checking
+核对失败，未重发任何请求；编辑稿已保留	The check failed. No request was sent again; your edit was kept
+核对操作结果	Check the action's result
+核验完成，发送仍暂停。{0}	Verification finished; sending is still paused. {0}
+框选	Box select
+桌面	Desktop
+桌面小组件：写一句就存好，最近几条也在上面	Home screen widget: write a line and it is saved, with the latest few shown on it
+桌面桥接	Desktop bridge
+桌面桥接：尚未取得版本	Desktop bridge: version not obtained yet
+桥接版本与助手不同，等待电脑端更新生效	The bridge's version differs from the helper's. Waiting for the computer-side update to take effect
+检查中	Checking
+检查主机	Check host
+检查应用更新	Check for app updates
+检查更新	Check for updates
+检查更新未完成，请稍后再试，或打开发布页	The update check did not finish. Try again later, or open the release page
+检查更新超时，请稍后再试，或打开发布页	The update check timed out. Try again later, or open the release page
+检查用的模型	Model used for checking
+检查用的模型：{0}	Model used for checking: {0}
+检查结果	Check result
+检查聊天进度	Check chat progress
+检查连接	Check connection
+模型	Model
+模型加载中	Loading models
+模型同步后可实施计划	Plans can be carried out once the model has synced
+模型名称只能包含英文字母、数字和符号。	A model name can contain only English letters, digits and symbols.
+模型在 40 秒内没有开始回答。	The model did not start answering within 40 seconds.
+模型服务	Model services
+模型未同步	Model not synced
+模型标识无效	Invalid model ID
+模型没有给出标题	The model gave no title
+模型没有返回内容	The model returned nothing
+模型目录读取失败	Could not read the model list
+模型（空白为全部）	Model (blank for all)
+模型：{0}	Model: {0}
+次	calls
+欢迎	Welcome
+正在{0}	{0}…
+正在{0}{1}	{0}{1}…
+正在上传附件	Uploading attachments
+正在下载 {0}	Downloading {0}
+正在下载手机运行环境	Downloading the phone's runtime
+正在使用 {0}	Using {0}
+正在使用「{0}」，对话会发往 {1}。	Using "{0}"; conversations go to {1}.
+正在保存目录…	Saving the folder…
+正在修改 {0}	Editing {0}
+正在修改文件	Editing files
+正在停止	Stopping
+正在停止 · {0}	Stopping · {0}
+正在停止回复，等待确认	Stopping the reply, waiting for confirmation
+正在停止，等待确认	Stopping, waiting for confirmation
+正在准备	Preparing
+正在准备 Bash、Git、Python 和 Node	Preparing Bash, Git, Python and Node
+正在准备执行位置	Preparing where it runs
+正在准备源码	Preparing the source
+正在准备连接	Preparing the connection
+正在切换 Fast	Switching Fast
+正在创建…	Creating…
+正在刷新	Refreshing
+正在刷新 · 上次更新	Refreshing · last updated
+正在加载子代理对话…	Loading the subagent's conversation…
+正在压缩上下文	Compacting context
+正在发给 Codex	Sending to Codex
+正在发送	Sending
+正在同步	Syncing
+正在同步会话	Syncing conversations
+正在同步权限	Syncing permissions
+正在听，说吧	Listening, go ahead
+正在启动本机 Codex	Starting Codex on this phone
+正在启动桌面	Starting the desktop
+正在启动此手机上的运行环境	Starting the runtime on this phone
+正在回答	Answering
+正在处理	Working
+正在处理交办目标	Working on the goal you handed over
+正在处理项目文件	Processing project files
+正在安装 Codex 和 Linux 工具	Installing Codex and the Linux tools
+正在完成{0}	Finishing {0}
+正在建立加密连接	Setting up an encrypted connection
+正在思考	Thinking
+正在恢复会话	Restoring the conversation
+正在恢复原会话，模型、权限和目录保持不变。	Restoring the original conversation; its model, permissions and folder stay the same.
+正在恢复原消息	Restoring the original message
+正在恢复对话与待处理事项	Restoring the conversation and pending items
+正在恢复连接	Restoring the connection
+正在恢复连接 · 已保留本机记录	Restoring the connection · records on this phone kept
+正在恢复连接，已保留会话与草稿。	Restoring the connection. Conversations and drafts were kept.
+正在手动配对	Pairing by hand
+正在打开电脑上的 localhost:{0}	Opening localhost:{0} on the computer
+正在打开网页	Opening a web page
+正在扫描	Scanning
+正在排版计划…	Laying out the plan…
+正在接着处理这条消息	Picking this message up again
+正在提交	Submitting
+正在提交 · 等待电脑确认	Submitting · waiting for the computer to confirm
+正在提交修改	Submitting changes
+正在搜索	Searching
+正在撤回会话	Withdrawing the conversation
+正在整理回复	Putting the reply together
+正在更新会话权限 · 等待运行端确认	Updating conversation permissions · waiting for the runtime to confirm
+正在查找引用…	Looking for references…
+正在查询额度	Checking quota
+正在校验手机运行环境	Verifying the phone's runtime
+正在核对原会话的连接状态。	Checking the original conversation's connection.
+正在核对原执行回执	Checking the original run's receipt
+正在核对原执行端，已有消息仍可阅读。	Checking the original executor; existing messages can still be read.
+正在核对原消息	Checking the original message
+正在核对发送结果	Checking the send result
+正在核对最新计划	Checking the latest plan
+正在核对结果	Checking the result
+正在核验，当前按只读处理	Verifying; treated as read-only for now
+正在检查会话	Checking the conversation
+正在检查连接	Checking the connection
+正在测试…	Testing…
+正在看	Looking
+正在看图片	Looking at an image
+正在看有没有新版本	Looking for a new version
+正在确认上次发送，草稿已保留	Confirming the last send. The draft was kept
+正在确认会话归属	Confirming who owns the conversation
+正在确认操作结果	Confirming the action's result
+正在确认这条会话由哪个运行端执行，历史仍可阅读。	Confirming which runtime runs this conversation. The history can still be read.
+正在获取模型列表…	Fetching the model list…
+正在补齐 Linux 运行依赖	Filling in the Linux runtime's dependencies
+正在让手机上的 Codex 改用所选服务	Switching Codex on the phone to the chosen service
+正在读取	Reading
+正在读取 Codex 操作能力	Reading what Codex can do
+正在读取 · 显示已知记录	Reading · showing known records
+正在读取…	Reading…
+正在读取上下文用量	Reading context usage
+正在读取主机身份	Reading the host's identity
+正在读取会话	Reading the conversation
+正在读取会话列表…	Reading the conversation list…
+正在读取会话权限	Reading conversation permissions
+正在读取原生能力，请稍候	Reading native capabilities. One moment
+正在读取图片	Reading the image
+正在读取子代理	Reading subagents
+正在读取子任务	Reading subtasks
+正在读取所选日期的记录。	Reading the records for the chosen dates.
+正在读取模型目录	Reading the model list
+正在读取用量	Reading usage
+正在读取用量 · 正在读取所选日期的记录。	Reading usage · reading the records for the chosen dates.
+正在读取电脑上的模型	Reading the computer's models
+正在读取电脑端回执核对结果，请勿重复发送。	Reading the computer's receipt to check the result. Do not send again.
+正在读取登录状态	Reading the sign-in state
+正在读取目录	Reading the folder
+正在读取附件…	Reading attachments…
+正在运行	Running
+正在运行 {0}	Running {0}
+正在连接	Connecting
+正在连接 Codex CLI	Connecting to the Codex CLI
+正在连接 · 保留上次记录	Connecting · last record kept
+正在连接 · 显示已知记录	Connecting · showing known records
+正在连接 · 显示已缓存内容	Connecting · showing cached content
+正在连接会话	Connecting to the conversation
+正在连接桌面会话	Connecting to the desktop conversation
+正在连接电脑	Connecting to the computer
+正在连接电脑 · 回答已保留	Connecting to the computer · your answer was kept
+正在连接电脑，已保留现有内容	Connecting to the computer. What you have was kept
+正在送达	Delivering
+正在释放 CLI	Releasing the CLI
+正在重新核验会话归属…	Verifying conversation ownership again…
+正在重新连接{0}	Reconnecting{0}
+正在验证电脑身份	Verifying the computer's identity
+正在验证身份	Verifying identity
+正在验证配对内容	Verifying the pairing content
+正在验证配对身份	Verifying the pairing identity
+正文已经改过，没有替换。需要的话请再试一次	The text has changed since, so nothing was replaced. Try again if you still want it
+此 SSH 主机上的 Codex	Codex on this SSH host
+此会话 ID 有多个配置档案归属，请从原会话打开	This conversation ID belongs to more than one profile. Open it from the original conversation
+此会话仅供阅读	This conversation is read-only
+此会话仍使用旧接入组件，结束当前任务后重启 Codex	This conversation still uses the old connector. Restart Codex once the current task ends
+此会话属于其他配置档案，请从原会话打开	This conversation belongs to another profile. Open it from the original conversation
+此会话已由其他运行入口持有，请刷新会话列表后重试	Another runtime holds this conversation. Refresh the conversation list and try again
+此会话暂不可读取，请确认当前电脑的原运行入口和配置档案后重试	This conversation cannot be read for now. Check its original runtime and profile on this computer and try again
+此会话的原运行入口离线，请在当前电脑恢复后重试	This conversation's original runtime is offline. Try again once it is back on this computer
+此会话的运行入口不支持读取，请更新电脑助手	This conversation's runtime cannot read it. Update the helper on the computer
+此会话的运行入口归属冲突，请在电脑端确认后重试	This conversation's runtime ownership conflicts. Confirm on the computer and try again
+此助手尚未提供扩展管理，请更新电脑助手	This helper does not offer extension management yet. Update the helper on the computer
+此子代理尚无对话内容	This subagent has no conversation yet
+此子代理暂无缓存内容	Nothing cached for this subagent yet
+此工具没有可用的文本详情	This tool has no text details
+此成果暂不可预览	This result cannot be previewed yet
+此手机	This phone
+此手机 Codex	Codex on this phone
+此手机 · 本地运行	This phone · running locally
+此手机上找不到这个目录	This folder was not found on this phone
+此手机上的 Codex	Codex on this phone
+此手机上的运行环境未能启动，请重试。已有本机会话与登录信息会保留。	The runtime on this phone could not start. Try again. Conversations and sign-in on this phone are kept.
+此手机助理	Assistant on this phone
+此手机的 Codex 未连接，显示已缓存的会话	Codex on this phone is not connected. Showing cached conversations
+此手机的 Codex 未连接，连接后可重新读取模型	Codex on this phone is not connected. Models can be read again once it is
+此手机的账号与模型服务	This phone's accounts and model services
+此手机还没有装好运行环境，装好后就能在这里运行 Codex	The runtime is not installed on this phone yet. Once it is, Codex can run here
+此手机：需安装包支持，并登录账号或配置模型服务	This phone: needs a package that supports it, and an account signed in or a model service set up
+此方案仅供阅读	This plan is read-only
+此方案已处理或已更新	This plan has been handled or updated
+此方案已经提交，请先核对结果	This plan has been submitted. Check the result first
+此权限范围尚未识别，请在原对话核对并批准。	This permission scope is not recognized yet. Check and approve it in the original conversation.
+此来源不记录金额	This source records no amounts
+此来源尚未配置额度查询	No quota query is configured for this source yet
+此来源已关闭自动查询，可手动刷新	Automatic queries are off for this source. You can refresh by hand
+此来源暂未提供额度数据	This source gives no quota data yet
+此桌面连接尚未完整接入，请在电脑空闲后重启 Codex	This desktop connection is not fully set up yet. Restart Codex when the computer is idle
+此消息包含当前无法保留的引用类型	This message contains a kind of reference that cannot be kept for now
+此消息是回合内插话，原生协议不能独立撤回	This message was added mid-turn; the native protocol cannot withdraw it on its own
+此版本不支持在手机上审批	This version does not support approving on the phone
+此电脑上的 Codex	Codex on this computer
+此目录没有可显示的文件	No files to show in this folder
+此链接的来源电脑与当前配对不一致，请切回原电脑	This link comes from a computer other than the one paired now. Switch back to that computer
+此问题包含敏感字段，当前异步协议会保存为聊天消息，请在电脑端处理	This question contains sensitive fields, and the current asynchronous protocol would save it as a chat message. Handle it on the computer
+此附件不是 UTF-8 文本	This attachment is not UTF-8 text
+每 {0} 分钟	Every {0} [minute|minutes]
+每 {0} 秒	Every {0} [second|seconds]
+每周	Weekly
+每天	Daily
+每天 · %02d:%02d	Daily · %02d:%02d
+每天会自己看一次；有新版本时先下载好，再问你要不要安装。	It checks by itself once a day. When there is a new version it downloads it first, then asks whether to install.
+每天早上给我一份简报	Give me a briefing every morning
+每条消息最多 4 个不同附件	At most 4 different attachments per message
+每条消息最多 4 个附件	At most 4 attachments per message
+每次模型请求计一次	Each model request counts once
+每轮首条消息可编辑，运行中先停止任务	The first message of each turn can be edited; stop the task first while it runs
+每隔多少分钟	Every how many minutes
+没成功	Did not succeed
+没有别的要改的地方了	Nothing else to change
+没有匹配的命令或技能	No matching commands or skills
+没有匹配的引用	No matching references
+没有匹配的文件	No matching files
+没有匹配的模型	No matching models
+没有匹配的项目	No matching projects
+没有可打开此链接的应用	No app can open this link
+没有在运行的终端	No terminals running
+没有录到声音	No sound was recorded
+没有待处理工作	No pending work
+没有测成，请重试。	The test did not go through. Try again.
+没有符合条件的灵感	No ideas match
+没有等你决定的事，也没有进行中的任务。	Nothing is waiting for your decision, and no task is in progress.
+没有需要合入的改动	No changes to merge
+没有麦克风权限	No microphone permission
+没有麦克风权限，可以在系统设置里打开	No microphone permission. You can turn it on in system settings
+没能完成	Could not finish
+没读到项目代码，只看了页面	The project's code could not be read; only the page was looked at
+沿用电脑默认 · 首次使用为 Pocket 专用目录	Follows the computer's default · Pocket's own folder on first use
+沿用电脑默认目录	Follow the computer's default folder
+注册未完成，可重新尝试	Registration did not finish. You can try again
+浅色、深色或跟随系统，液态玻璃可以关掉	Light, dark or following the system; the liquid glass can be turned off
+测试这个模型	Test this model
+浏览	Browse
+消息	Messages
+消息先留在手机上，助理恢复后自动送达	Messages stay on the phone for now and are delivered once the assistant is back
+消息先留在手机上，连上电脑后自动送达	Messages stay on the phone for now and are delivered once the computer is connected
+消息发送失败，查看或重试	The message could not be sent. View or retry
+消息和已完成的回复下方有复制按钮	There is a copy button under messages and finished replies
+消息已保存，但尚未发出	The message was saved but has not been sent yet
+消息未发送	Message not sent
+消息未能保存，请重试	The message could not be saved. Try again
+消息标识与原记录不一致，请核对这条消息	The message's ID does not match the original record. Check this message
+消息状态未能保存	The message's state could not be saved
+润色	Polish
+润色选中的文字	Polish the selected text
+添加	Add
+添加 SSH 主机	Add an SSH host
+添加到桌面	Add to home screen
+添加到消息	Add to message
+添加到草稿	Add to draft
+添加图片	Add image
+添加图片或文本文件	Add an image or text file
+添加服务	Add service
+添加磁贴	Add tile
+添加第三方服务	Add a third-party service
+添加这个请求头	Add this request header
+添加附件	Add attachment
+清掉做完的待办	Clear finished to-dos
+清空	Clear
+清空搜索	Clear search
+清除	Clear
+清除搜索	Clear search
+清除目标	Clear goal
+清除筛选	Clear filters
+源码	Source
+源码 {0}	Source {0}
+灵感	Ideas
+灵感 #	Idea #
+灵感 #{0}	Idea #{0}
+灵感 #{0} 到时间了	Idea #{0} is due
+点一条看它在哪，勾选你认同的	Tap one to see where it is, and tick the ones you agree with
+点卡片看任务与成果，保存时可自选位置	Tap a card to see the task and its results; you choose where to save
+点按行号添加草稿评论 · 旧侧 / 新侧	Tap a line number to add a draft comment · old side / new side
+点模型名称调整模型与思考强度，点盾牌调整权限	Tap the model name to change the model and reasoning effort, and the shield to change permissions
+点消息下方的铅笔，气泡原地变成输入框。改好后重新发送，这一轮及之后的对话会撤回重来。	Tap the pencil under a message and the bubble becomes an input in place. Send it again once changed; this turn and what followed are withdrawn and done over.
+点过程行展开或收起输出，更多内容见「打开完整详情」	Tap a step to expand or collapse its output; see Open full details for more
+点选	Tap
+点页面上要改的地方	Tap what should change on the page
+照电脑上 Codex 自己的设置	As Codex on the computer is set
+版本 {0}	Version {0}
+状态	Status
+状态尚未确认，等待电脑核对	State not confirmed yet. Waiting for the computer to check
+状态待确认	State to be confirmed
+状态未知	State unknown
+状态来自原生记录	State from the native record
+状态：{0}	Status: {0}
+独立 CLI	Standalone CLI
+独立宿主：{0}	Standalone host: {0}
+环境包校验失败，请重新下载	The environment package failed verification. Download it again
+环境安装未完成，请重试	The environment was not fully installed. Try again
+现在安装	Install now
+现在安装吗？安装由系统完成，配对和数据都会留着。	Install now? The system does the installing. Pairing and data are kept.
+现在是 {0}	It is now {0}
+现在没有需要处理的事	Nothing needs handling right now
+生成标题	Generate a title
+用 ChatGPT 账号登录	Sign in with a ChatGPT account
+用户名	User name
+用户问题	User question
+用时 	Took 
+用电脑上 Codex 的默认设置	Use the default settings of Codex on the computer
+用说的	Say it
+用量	Usage
+用量与设置	Usage and settings
+用量分布	Usage breakdown
+用量尚未接入	Usage not connected yet
+用量待更新	Usage to be updated
+用量数据库暂时被锁定	The usage database is locked for the moment
+用量数据库路径不可安全读取	The usage database's path cannot be read safely
+用量读取失败	Could not read usage
+由 Codex 在需要时请求执行确认。	Codex asks for confirmation when it needs to.
+由 {0} 检查	Checked by {0}
+电脑	Computer
+电脑上找不到这条会话的记录文件，无法继续执行。	This conversation's record file was not found on the computer, so it cannot go on running.
+电脑上没有可用的 Codex。	No Codex is available on the computer.
+电脑上的 Codex 不提供这个模型或推理强度，请刷新模型列表后重选	Codex on the computer does not offer this model or reasoning effort. Refresh the model list and choose again
+电脑上的 Codex 继续干活，你在手机上接着聊、看进度、点确认。之后可在「设置 › 应用设置 › 使用教程」重看。	Codex on the computer keeps working while you carry on chatting, watch progress and confirm from the phone. You can see this again under Settings › App settings › Tutorial.
+电脑上的 Git{0}不支持这种合入，这次没有合入。	Git{0} on the computer does not support this kind of merge. Nothing was merged this time.
+电脑上的助理暂时没有响应	The assistant on the computer is not responding for now
+电脑上的绝对路径	Absolute path on the computer
+电脑上的配置	Configuration on the computer
+电脑上的页面暂时取不到。	The page on the computer cannot be fetched for now.
+电脑上的默认模型	The computer's default model
+电脑仍在使用旧桥接，重启 Codex 后启用	The computer is still using the old bridge. It is enabled once Codex restarts
+电脑仍在执行这一轮，结束后会自动恢复控制。	The computer is still running this turn. Control comes back automatically when it ends.
+电脑会核验目录，并为每个新会话创建独立子目录。这里保存会话资料，任务仍使用所选项目的工作目录。	The computer verifies the folder and creates a separate subfolder for each new conversation. Conversation files are kept here; tasks still use the chosen project's working directory.
+电脑保留了一项尚未结束的请求。结束原请求并核对结果后，可以继续对话；不会重新执行。	The computer kept a request that has not ended. Once the original request ends and its result is checked, the conversation can go on; nothing is run again.
+电脑保留了原消息。恢复后继续处理，并保留原操作记录。	The computer kept the original message. Once restored it carries on, keeping the original record.
+电脑助手不支持此历史格式，请更新电脑助手。	The helper on the computer does not support this history format. Update the helper.
+电脑助手尚不支持此功能，请更新 Windows 端	The helper on the computer does not support this yet. Update the Windows side
+电脑助手尚未支持此功能，请更新后重试	The helper on the computer does not support this yet. Update and try again
+电脑助手待更新	Helper on the computer to be updated
+电脑助手运行	Helper running
+电脑助理	Assistant on the computer
+电脑尚未配置推送服务	No push service is configured on the computer yet
+电脑已保存文件快照，当前客户端尚未接通下载。	The computer saved a file snapshot; this client is not connected to the download yet.
+电脑已安装	Installed
+电脑已离线	Computer offline
+电脑已离线，显示最近获取的结果	The computer is offline. Showing the last result fetched
+电脑已连上，但 Codex CLI 没有启动起来。请在电脑上确认 Codex CLI 可用后再试	The computer is connected, but the Codex CLI did not start. Check on the computer that the Codex CLI works and try again
+电脑已连上，但电脑上的 Codex 还没接进来。在电脑上打开 Codex（已经开着就重开一次）后再试	The computer is connected, but Codex on it has not joined yet. Open Codex on the computer (reopen it if it is already open) and try again
+电脑已连接，此会话暂无实时运行时	The computer is connected. This conversation has no live runtime yet
+电脑操控	Computer control
+电脑暂不支持项目权限核验，当前按只读处理	The computer cannot verify project permissions yet; treated as read-only for now
+电脑暂时无法读取这条会话的历史，请恢复会话连接后重试。	The computer cannot read this conversation's history for now. Restore the conversation's connection and try again.
+电脑服务	Computer service
+电脑未找到这条会话，请刷新列表确认它是否已移动或归档。	The computer did not find this conversation. Refresh the list to see whether it was moved or archived.
+电脑未接受此操作，请检查目录是否存在及当前会话状态	The computer did not accept this action. Check that the folder exists and the conversation's current state
+电脑未接收这条消息。内容已保留，可以重新发送。	The computer did not receive this message. Its content was kept; you can send it again.
+电脑未连接	Computer not connected
+电脑桥接待更新	Bridge on the computer to be updated
+电脑桥接组件等待更新 · 请在电脑上完成更新	The bridge on the computer is waiting to be updated · finish the update on the computer
+电脑正在处理别的请求，稍后再试。	The computer is busy with another request. Try again later.
+电脑没有及时回应，稍后再试。	The computer did not answer in time. Try again later.
+电脑没有完成这次请求	The computer did not complete this request
+电脑没有提供模型列表	The computer gave no model list
+电脑状态同步超过 15 秒，可重新核验连接与会话归属	Syncing the computer's state took over 15 seconds. You can verify the connection and conversation ownership again
+电脑的 {0} 端口上没有程序在运行。	Nothing is running on port {0} of the computer.
+电脑的 {0} 端口不能预览：它不是一个网页，或者是不对手机开放的端口。	Port {0} of the computer cannot be previewed: it is not a web page, or it is a port not open to the phone.
+电脑的会话读取连接已断开	The computer's connection for reading conversations dropped
+电脑的会话读取连接已断开，请重新连接。	The computer's connection for reading conversations dropped. Reconnect.
+电脑离线，暂无已保存的用量	The computer is offline and no usage is saved yet
+电脑离线，连接后可重新读取模型	The computer is offline. Models can be read again once it is connected
+电脑离线；会话链接可复制，连接后再打开	The computer is offline. The conversation link can be copied and opened once connected
+电脑端 Codex 配置尚未就绪，请修复配置后重试	Codex's configuration on the computer is not ready. Fix the configuration and try again
+电脑端尚不支持用量读取	The computer side does not support reading usage yet
+电脑端尚未找到 Codex CLI，请安装或定位 CLI 后重试	The Codex CLI was not found on the computer. Install or locate it and try again
+电脑端版本还不支持灵感的 AI 整理，请先更新电脑端	The computer's version does not support tidying ideas with AI yet. Update the computer side first
+电脑端的 Pocket 更新后才能让 Codex 检查页面。	Pocket on the computer must be updated before Codex can check pages.
+电脑端的 Pocket 更新后才能预览页面。	Pocket on the computer must be updated before pages can be previewed.
+电脑读取超时	Reading from the computer timed out
+电脑读取超时，可稍后重新读取。	Reading from the computer timed out. You can read again later.
+电脑身份或协议不匹配，请核对当前电脑的配对信息	The computer's identity or protocol does not match. Check this computer's pairing information
+电脑返回的会话身份不一致，未打开目标	The conversation identity the computer returned does not match. The target was not opened
+电脑返回的状态不完整，请刷新后重试	The state the computer returned is incomplete. Refresh and try again
+电脑连接	Computer
+电脑：扫码配对的那台电脑	Computer: the one you paired by scanning
+界面文字的语言。对话内容、项目名和文件名保持原样。	The language of the app's own words. Conversations, project names and file names stay as they are.
+留空使用 Codex 默认模型	Leave blank to use Codex's default model
+留空使用默认目录	Leave blank to use the default folder
+留空则继续使用 {0}	Leave blank to keep using {0}
+登录与提供商	Sign-in and provider
+登录后重试	Sign in and retry
+登录密码	Sign-in password
+登录未完成，请重试	Sign-in did not finish. Try again
+目前仅支持 Linux SSH 主机。	Only Linux SSH hosts are supported for now.
+目录	Folder
+目录保存结果尚未确认，正在核对；不会重复提交	The result of saving the folder is not confirmed yet and is being checked. It will not be submitted twice
+目录结果不完整；仅显示后端返回的文件，筛选范围也仅限这些结果。	The listing is incomplete; only files the backend returned are shown, and filtering covers only those.
+目录路径	Folder path
+目录路径过长或包含控制字符	The folder path is too long or contains control characters
+目标	Goal
+直接在项目里开发	Develop right in the project
+直接说就行：交办一件事、定个提醒，或者让我记住点什么。做的过程和需要你决定的事，我会带回这里。	Just say it: hand something over, set a reminder, or have me remember something. I will bring what I do, and what needs your decision, back here.
+直连尚未稳定，保留原线路	The direct connection is not stable yet; keeping the original route
+直连尝试超时，继续使用可用线路	The direct attempt timed out; still using the route that works
+相关任务	Related tasks
+相册	Gallery
+相机不可用	Camera unavailable
+相机暂不可用，请重试、选择相册或手动粘贴	The camera is unavailable for now. Try again, pick from the gallery or paste by hand
+看看我的项目进展	Show me how my projects are going
+真实每日趋势：{0}	Actual daily trend: {0}
+知道了	Got it
+确认	Confirm
+确认丢弃	Confirm discard
+确认主机身份	Confirm the host's identity
+确认停止	Confirm stop
+确认删除	Confirm delete
+确认合入	Confirm merge
+确认后交给电脑处理，收到回执后列表才会更新。	Once confirmed it is handed to the computer; the list updates only when the receipt arrives.
+确认后它继续，改好的页面会自己刷新	Once confirmed it goes on, and the changed page refreshes by itself
+确认已结束	Confirm it has ended
+确认操作	Confirm action
+确认电脑名称，再给手机起个名字，方便认出它	Confirm the computer's name, then give the phone a name so it is easy to recognize
+确认电脑端正常运行，然后刷新重试。	Confirm the computer side is running normally, then refresh and retry.
+确认结果中	Confirming the result
+禁止访问	No access
+禁用网络访问	Disable network access
+离线	Offline
+离线 · 上次记录	Offline · last record
+离线 · 可查看已缓存内容	Offline · cached content can be viewed
+离线 · 显示上次记录，连接电脑后可打开	Offline · showing the last record; it can be opened once the computer is connected
+离线 · 缓存内容	Offline · cached content
+离线 · 连接运行端后可选择权限	Offline · permissions can be chosen once the runtime is connected
+离线 · 重新连接后提交	Offline · submit after reconnecting
+离线时先「重新连接」，连上后可用「连接诊断」	When offline, Reconnect first; once connected, Connection diagnostics is available
+离线，未核验	Offline, not verified
+私钥	Private key
+私钥密码（可选）	Private key passphrase (optional)
+私钥无法读取，请选择 PEM 或 OpenSSH 私钥文件。	The private key cannot be read. Choose a PEM or OpenSSH private key file.
+称呼、语气、模型与权限	Name, tone, model and permissions
+移到已归档，对话内容仍会保留	Moves it to Archived; the conversation's content is kept
+移回最近聊天，保留对话内容	Moves it back to recent chats, keeping the conversation's content
+移除	Remove
+移除图片	Remove image
+移除录音	Remove recording
+移除附件	Remove attachment
+移除附件 {0}	Remove attachment {0}
+稍后刷新重试。	Refresh and retry later.
+稍后送达	Delivered later
+稍等一下	One moment
+窗口 {0} tokens	Window {0} tokens
+端口	Port
+第 {0} 处	Mark {0}
+第 {0} 行	Line {0}
+第 {0} 行，添加草稿评论	Line {0}, add a draft comment
+第 {0} 页，共 {1} 页	Page {0} of {1}
+第一步	Step one
+等你确认	Waiting for you
+等待	Wait
+等待 Codex 就绪	Waiting for Codex to be ready
+等待{0}	Waiting for {0}
+等待{0}{1}	Waiting for {0}{1}
+等待中	Waiting
+等待会话释放	Waiting for the conversation to be released
+等待你在浏览器中完成登录	Waiting for you to finish signing in in the browser
+等待你确认	Waiting for you to confirm
+等待你确认下一步	Waiting for you to confirm the next step
+等待前一步	Waiting for the previous step
+等待华为设备令牌	Waiting for the Huawei device token
+等待原操作结果	Waiting for the original action's result
+等待原生答案确认	Waiting for the native answer to be confirmed
+等待原生答案确认 · 回答已保留	Waiting for the native answer to be confirmed · your answer was kept
+等待原运行时释放	Waiting for the original runtime to release it
+等待同一配置档案的 Codex 就绪	Waiting for Codex of the same profile to be ready
+等待回答 · 完成后提交全部答案	Waiting for answers · all answers are submitted once finished
+等待当前任务结束	Waiting for the current task to end
+等待当前操作完成	Waiting for the current action to finish
+等待恢复结果	Waiting for the recovery result
+等待我确认	Wait for my confirmation
+等待执行服务	Waiting for the execution service
+等待批准本次操作	Waiting for this action to be approved
+等待本机会话释放	Waiting for the conversation on this phone to be released
+等待本轮结束	Waiting for this turn to end
+等待电脑读回所选目录	Waiting for the computer to read back the chosen folder
+等待确认	Waiting for confirmation
+等待确认 · {0}	Waiting for confirmation · {0}
+等待读取用量	Waiting to read usage
+等待运行	Waiting to run
+等待运行端确认	Waiting for the runtime to confirm
+等待额度数据	Waiting for quota data
+等电脑上的 AI 处理	Waiting for AI on the computer
+筛选	Filter
+筛选 · {0}	Filter · {0}
+筛选当前目录	Filter this folder
+筛选（已启用）	Filter (on)
+简洁汇报	Brief reports
+简洁直接，重点清楚。	Short and direct, with the point clear.
+管理	Manage
+粘贴导入	Paste to import
+系统临时目录	System temporary folder
+紧凑	Compact
+累计使用 {0} tokens	{0} tokens used in all
+纯文本	Plain text
+线路与上游版本	Routes and upstream versions
+细节	Detail
+终端	Terminals
+结束原操作	End the original action
+结束原请求并确认结果后，可以再发一条消息继续。	Once the original request ends and its result is confirmed, you can send another message to go on.
+结束待恢复的原操作	End the original action that is waiting to be restored
+结束日期 yyyy-MM-dd	End date yyyy-MM-dd
+结果	Result
+结果丢了图片标记，没有采用	The result lost its image markers and was not used
+结果尚未确认，不能重复发送	The result is not confirmed yet, so it cannot be sent again
+结果比原文长太多，像是扩写，没有采用	The result is far longer than the original and looks like an expansion; it was not used
+统计口径	How it is counted
+统计口径与记录覆盖	How it is counted and what the records cover
+统计请求被拒绝	The statistics request was refused
+继承	Inherit
+继承强度	Inherit effort
+继承默认模型	Inherit the default model
+继续	Continue
+继续下载	Continue downloading
+继续任务	Continue task
+继续左滑	Keep swiping left
+继续执行	Keep running
+缓存写	Cache write
+缓存写入基础费用	Cache write base cost
+缓存命中率	Cache hit rate
+缓存快照 · {0} · {1}	Cached snapshot · {0} · {1}
+缓存读	Cache read
+缓存读取基础费用	Cache read base cost
+编写计划	Write a plan
+编辑	Edit
+编辑「{0}」	Edit "{0}"
+编辑了文件运行了命令	Edited files and ran commands
+编辑准备未完成，请重新读取此消息	Preparing the edit did not finish. Read this message again
+编辑定时事项	Edit scheduled item
+编辑此消息	Edit this message
+编辑消息	Edit message
+编辑稿已恢复，请核对原生记录后继续	Your edit was restored. Check the native record before going on
+缩小子代理阅读	Shrink subagent reader
+缩小日期范围或检查筛选条件后刷新。	Narrow the date range or check the filters, then refresh.
+缺少任务标识	Task ID missing
+缺少原操作标识	Original action ID missing
+缺少定时事项标识	Scheduled item ID missing
+缺少成员标识	Member ID missing
+缺少操作标识	Action ID missing
+缺少记忆标识	Memory ID missing
+缺少问题标识	Question ID missing
+网络已变化，正在重新选择连接路线	The network changed. Choosing a route again
+置顶	Pin
+置顶聊天	Pin chat
+耗时读取保存的 latency_ms；输出速度为合格样本总输出 / 总生成时间，排除输出少于 100 token 或生成少于 100 ms 的样本。	Time taken is the saved latency_ms. Output speed is total output over total generation time for qualifying samples, leaving out samples with fewer than 100 output tokens or under 100 ms of generation.
+能力未声明	Capability not declared
+脚本报错、控制台警告和失败的请求会记在这里。	Script errors, console warnings and failed requests are noted here.
+自动下载新版本	Download new versions automatically
+自动保存来自你本人陈述的长期信息，可随时撤销。记忆不代表执行授权。	Long-term information you stated yourself is saved automatically and can be undone at any time. A memory is not an authorization to act.
+自动尝试公网直连	Try a direct internet connection automatically
+自动换行	Wrap lines
+自动换行已关闭	Line wrapping is off
+自动换行已开启	Line wrapping is on
+自动跟随末尾	Following the end
+自定义	Custom
+自定义权限	Custom permissions
+自定义请求头	Custom request headers
+自然助理	Natural assistant
+自然口语、清楚直接。	Natural and spoken, clear and direct.
+草稿会保留，关闭后可继续编辑	The draft is kept; you can go on editing after closing
+获取模型列表	Fetch model list
+补充你希望修改的内容	Add what you would like changed
+补充要求	Add requirements
+补充说明（选填）	Additional notes (optional)
+补光灯	Light
+补执行一次	Run it once now
+要做的事，一行一件	Things to do, one per line
+要紧	Important
+观察用时 	Observed for 
+视口 	viewport 
+视觉	Visual
+角色与说话方式	Role and way of speaking
+角色定位	Role
+角色定位不能为空，最多 8KiB	The role cannot be empty and is at most 8 KiB
+警告	Warnings
+计划	Plan
+计划与提醒	Plans and reminders
+计划可定时或重复；按所选时区执行，错过默认跳过	Plans can be scheduled or repeated; they run in the chosen time zone, and missed ones are skipped by default
+计划完成后，可选「是，实施此计划」或「提出修改…」	When a plan is ready, choose Yes, carry out this plan or Suggest changes…
+认同 Codex 找到的 {0} 条	Agreed with {0} that Codex found
+让 AI 帮忙	Get AI's help
+让 Codex 在单独的分支和目录里做	Have Codex do it in a separate branch and folder
+让 Codex 看看	Let Codex take a look
+让助理记住你的习惯与事实	Let the assistant remember your habits and facts
+让电脑上的 AI 帮忙	Get help from AI on the computer
+记一条	Add a note
+记一条灵感	Jot down an idea
+记下	Jot down
+记下这个会话和项目	Remember this conversation and project
+记下这个项目，实施时默认用它	Remember this project and use it by default when implementing
+记住了 {0} 条	{0} remembered
+记录来源	Record source
+记录覆盖	Record coverage
+记待办	As a to-do
+记忆	Memory
+记忆不能为空，最多 16KiB	A memory cannot be empty and is at most 16 KiB
+记忆可查看、修改和删除，自动保存的记忆也能撤销	Memories can be viewed, edited and deleted, and automatically saved ones can be undone
+记忆尚未读取	Memories not read yet
+记成待办	Save as to-do
+设为 {0}	Set to {0}
+设为默认	Set as default
+设备与管理	Devices and management
+设备已移除	Device removed
+设置会话资料目录	Set the folder for conversation files
+设置当前对话目标	Set this conversation's goal
+设置这个模型	Set up this model
+访问被拒绝，请在电脑端核对目录与会话权限后重试	Access was denied. Check the folder and conversation permissions on the computer and try again
+访问被拒绝，请在电脑端核对目录与会话权限后重试。	Access was denied. Check the folder and conversation permissions on the computer and try again.
+评价 {0}	Review {0}
+评论	Comments
+评论已展开	Comments expanded
+评论已收起	Comments collapsed
+试试其他关键词，或清除项目筛选。	Try other keywords, or clear the project filter.
+该成果尚未同步或已不可用	This result has not synced yet or is no longer available
+该本地时间不存在，请避开夏令时切换空档	That local time does not exist. Avoid the gap when daylight saving time changes
+详情较长，仅预览前 16K 字符；复制可获取完整内容。	The details are long; only the first 16K characters are previewed. Copy to get everything.
+详细用量	Detailed usage
+语气不能为空，最多 2KiB	The tone cannot be empty and is at most 2 KiB
+语言 · Language	Language
+语音识别正忙，稍后再试	Speech recognition is busy. Try again later
+语音识别没有启动	Speech recognition did not start
+语音识别要联网，这会儿连不上	Speech recognition needs the network, which cannot be reached right now
+语音转文字	Speech to text
+说出问题在哪个文件、该怎么改；更慢，也多用些额度	Says which file the problem is in and how to change it; slower, and uses more quota
+说清楚	Make it clear
+说话风格	Way of speaking
+说话风格不能为空，最多 2KiB	The way of speaking cannot be empty and is at most 2 KiB
+请使用完整目录路径，不要包含 ..	Use a full folder path, without ..
+请先停止当前任务再编辑	Stop the current task before editing
+请先处理待审批请求	Handle the requests awaiting approval first
+请先打开会话	Open a conversation first
+请先核对上一次提交结果	Check the result of the last submission first
+请先确认会话归属	Confirm who owns the conversation first
+请先结束待恢复的原操作，再继续与助理对话	End the original action waiting to be restored before going on with the assistant
+请先读取启用状态。	Read whether it is enabled first.
+请先读取当前回复的运行状态	Read the running state of the current reply first
+请先选择要测试的模型。	Choose a model to test first.
+请先配对链接所属的电脑	Pair the computer the link belongs to first
+请切换到「电脑连接」重新连接，然后刷新。	Switch to Computer to reconnect, then refresh.
+请在电脑端检查当前账号或自定义提供商配置后重试	Check the current account or custom provider configuration on the computer and try again
+请在电脑端检查默认用量数据库文件。	Check the default usage database file on the computer.
+请在电脑端登录 Codex 后重试	Sign in to Codex on the computer and try again
+请填写名称，不超过 40 个字。	Enter a name of 40 characters or fewer.
+请填写完整的 API Key。	Enter the full API key.
+请填写完整的 API Key，或留空使用这个服务已保存的 Key。	Enter the full API key, or leave it blank to use the key saved for this service.
+请填写有效的接口地址；HTTP 地址只能使用数字 IP。	Enter a valid API address; HTTP addresses can only use a numeric IP.
+请填写项目目录	Enter the project folder
+请查看附件。	See the attachments.
+请检查地址、端口和认证信息。	Check the address, port and credentials.
+请检查日期、时区与筛选值。日期最多 31 天，标识最多 256 字节。	Check the dates, time zone and filter values. Dates span at most 31 days, IDs at most 256 bytes.
+请检查日期和时区	Check the date and time zone
+请求	Requests
+请求 ID	Request ID
+请求参数不符合接口要求，请更新手机版和电脑助手后重试	The request's parameters do not meet what the interface needs. Update the phone app and the helper on the computer and try again
+请求受到限流 · HTTP 429	The request was rate limited · HTTP 429
+请求头里有不能使用的名称或内容。	The request headers contain a name or content that cannot be used.
+请求明细	Request details
+请求明细暂不可用，请稍后重试。	Request details are unavailable for now. Try again later.
+请求未完成	Request not finished
+请求耗时	Request time
+请求过于频繁，请稍后重试。	Too many requests. Try again later.
+请点击在此手机上运行，下载手机环境	Tap Run on this phone to download the phone's environment
+请结合附件继续这项任务。	Continue this task using the attachments.
+请输入事项内容，最多 64KiB	Enter the item's content, 64 KiB at most
+请输入回答，最多 64KiB	Enter an answer, 64 KiB at most
+请输入有效日期和时间	Enter a valid date and time
+请输入有效时区	Enter a valid time zone
+请输入有效的手机项目名称	Enter a valid project name for the phone
+请输入此手机上的完整目录路径	Enter the full folder path on this phone
+请输入消息，最多 64KiB	Enter a message, 64 KiB at most
+请输入电脑上的完整目录路径	Enter the full folder path on the computer
+请输入电脑上的绝对路径，例如 D:\\Pocket\\Conversations	Enter an absolute path on the computer, such as D:\\Pocket\\Conversations
+请选择已授权项目	Choose an authorized project
+请选择强度	Choose an effort
+请选择有效定时类型	Choose a valid schedule type
+请选择有效执行权限	Choose a valid execution permission
+请选择电脑本地目录，不支持网络共享路径	Choose a local folder on the computer; network shares are not supported
+请选择运行入口	Choose a runtime
+请选择项目来源	Choose where the project comes from
+请重新打开此电脑的会话	Open this computer's conversation again
+请重新读取当前方案后再实施	Read the current plan again before carrying it out
+读取	Read
+读取会话权限失败，请重试	Could not read the conversation's permissions. Try again
+读取引用失败	Could not read references
+读取状态：{0}	Read status: {0}
+读取用量	Read usage
+读取终端	Read terminal
+读取聊天	Read chat
+读取详情	Read details
+调整侧栏设置	Adjust sidebar settings
+调整聊天所属项目	Change the chat's project
+调用	Calls
+调用统计	Call statistics
+账户额度	Account quota
+费用	Cost
+费用合计	Total cost
+费用合计为已保存的含倍率金额，四项基础费用可能与合计不同；未按令牌补价或再次乘倍率。	Total cost is the saved amount including the multiplier, so the four base costs may differ from it; nothing is priced from tokens or multiplied again.
+费用已知	Cost known
+费用无效	Cost invalid
+费用未记录	Cost not recorded
+费用缺失	Cost missing
+趋势	Trend
+跟随对话	Follow the conversation
+跟随工作	Follow work
+跟随工作设置	Follow the work settings
+跟随桌面	Follow the desktop
+跟随运行入口默认	Follow the runtime's default
+路径匹配最多扫描 {0} 层	Path matching scans at most {0} [level|levels]
+路线尚未确认	Route not confirmed yet
+跳转	Go
+跳转到行	Go to line
+跳过	Skip
+跳过并记录	Skip and record
+身份验证失败 · HTTP 401	Authentication failed · HTTP 401
+身份验证通过 · 手机会话已建立	Authenticated · phone session established
+轻松亲切	Relaxed and warm
+输入	Input
+输入 {0} · 输出 {1}	Input {0} · output {1}
+输入基础费用	Input base cost
+输入完整路径	Enter a full path
+输入框里还有没发的内容	The input still has unsent content
+输入电脑上开发服务器的端口。只能打开电脑自己的 localhost 页面。	Enter the port of the dev server on the computer. Only the computer's own localhost pages can be opened.
+输入路径	Enter a path
+输出	Output
+输出基础费用	Output base cost
+输出速度	Output speed
+边说边写进这条灵感	Written into this idea as you speak
+过程	Process
+运行一次	Run once
+运行中	Running
+运行中点停止键，可结束当前一轮	While it runs, the stop button ends the current turn
+运行中的电脑桥接需要更新，完成电脑任务后重新打开 Codex	The bridge running on the computer needs updating. Reopen Codex once the computer's tasks finish
+运行中的终端	Running terminals
+运行入口尚未就绪	The runtime is not ready yet
+运行失败	Failed to run
+运行环境	Runtimes
+运行环境没有完整送达，请检查网络和主机磁盘空间后重试。	The runtime did not arrive in full. Check the network and the host's disk space and try again.
+近 7 天	Last 7 days
+近 {0} 天	Last {0} [day|days]
+返回	Back
+返回主任务	Back to the main task
+返回会话操作	Back to conversation actions
+返回子代理列表	Back to the subagent list
+返回强度	Back to effort
+返回方案确认	Back to plan confirmation
+返回灵感	Back to Ideas
+返回行内差异	Back to the inline diff
+还有 {0} 条	{0} more
+还有 {0} 项	{0} more
+还没有归档的聊天	No archived chats yet
+还没有灵感，在下面写一句试试	No ideas yet. Try writing a line below
+还没有输出	No output yet
+还没有连上电脑	Not connected to the computer yet
+还没有连上电脑。	Not connected to the computer yet.
+这个地址没有 Responses 接口（/responses），Codex 无法使用它。	This address has no Responses API (/responses), so Codex cannot use it.
+这个地址没有模型列表接口，可以继续手动填写模型。	This address has no model list API. You can go on filling in models by hand.
+这个安装包不包含手机本机运行环境。	This package does not include the runtime for the phone itself.
+这个工具说明自己可能修改或删除内容。	This tool says it may change or delete content.
+这个时间已经过了	That time has already passed
+这个版本不能测试模型。	This version cannot test models.
+这个版本没有提供安装包，可以打开发布页看看	This version has no package. You can look at the release page
+这个端口号不能用。	This port number cannot be used.
+这些设置决定哪些事件需要通知；系统通知权限由主界面管理。	These settings decide which events notify you; the system notification permission is managed on the main screen.
+这些随消息一起交给了 Codex。	These were handed to Codex along with the message.
+这台主机上还没有找到 Codex。请先在主机上安装 Codex 命令行，再开始会话。	Codex was not found on this host. Install the Codex command line on the host before starting a conversation.
+这台主机不允许后台在重启后自行启动。主机重启后，重新打开此位置即可恢复；在主机上执行一次 sudo loginctl enable-linger {0} 可让后台随开机启动。	This host does not let the background service start by itself after a restart. After the host restarts, open this location again to restore it; running sudo loginctl enable-linger {0} once on the host lets it start at boot.
+这台手机在电脑上的授权已移除，请重新配对。	This phone's authorization on the computer was removed. Pair again.
+这台手机没有语音识别服务，可以用输入法自带的语音输入	This phone has no speech recognition service. You can use your keyboard's own voice input
+这台手机的语音识别这会儿用不了	Speech recognition is unavailable on this phone right now
+这台电脑	This computer
+这是原任务给出的文件引用，尚未获取内容。保存和分享文件需先通过电脑文件权限核验。	This is a file reference given by the original task; its content has not been fetched. Saving and sharing the file needs the computer's file permission check first.
+这是测试版；安装包会装成正式版，和这个测试版并存	This is a test build; the package installs as the release app, alongside this test build
+这条消息关于	This message is about
+这条消息尚未开始	This message has not started
+这条消息已保存	This message was saved
+这条消息已被修改或不在当前历史中，请重新加载	This message was changed or is not in the current history. Load it again
+这条消息未发送成功	This message was not sent
+这条灵感	This idea
+这条灵感和它的图片、附件会从手机上删除，不能恢复。	This idea and its images and attachments will be deleted from the phone and cannot be recovered.
+这条灵感已不在这台手机上	This idea is no longer on this phone
+这次恢复未完成，已有正文和草稿已保留。可重新检查连接。	This recovery did not finish. The text and draft so far were kept. You can check the connection again.
+这次提交未被接收，回答已保留。	This submission was not accepted. Your answer was kept.
+这段历史超过读取上限，请尝试较短的会话或在电脑端查看。	This history is over the read limit. Try a shorter conversation or view it on the computer.
+这段录音没有存下来	This recording was not saved
+这轮对话已中断	This turn was interrupted
+这轮对话已结束	This turn has ended
+这轮对话遇到问题	This turn ran into a problem
+这轮结束时未提交回答，原请求尚未确认结束。	No answer was submitted when this turn ended; the original request is not confirmed as ended yet.
+这项任务	This task
+这项工作暂不可用。	This work is unavailable for now.
+这项请求无法在手机上完成	This request cannot be completed on the phone
+进度	Progress
+进行中	In progress
+远程后台未能启动，请稍后重试。	The remote background service could not start. Try again later.
+远程环境准备未完成，请重试。已有远程会话与配对数据会保留。	Preparing the remote environment did not finish. Try again. Existing remote conversations and pairing data are kept.
+连上电脑后发送	Sent once the computer is connected
+连上电脑后送达	Delivered once the computer is connected
+连接	Connect
+连接 Codex 后可用	Available once Codex is connected
+连接 Linux，把项目留在远程电脑	Connect to Linux and keep projects on the remote computer
+连接中	Connecting
+连接你的电脑	Connect your computer
+连接全程加密，配对过的手机才能访问	The connection is encrypted throughout; only paired phones can get in
+连接另一台电脑	Connect another computer
+连接失败，请检查电脑后重试	Connection failed. Check the computer and try again
+连接已中断	Connection interrupted
+连接已变更	Connection changed
+连接并准备	Connect and prepare
+连接恢复后可重新加载会话，缓存与草稿已保留。	The conversation can be loaded again once the connection is back. The cache and draft were kept.
+连接执行位置后，可读取该位置的用量。	Once an execution location is connected, its usage can be read.
+连接支持引用的 Codex 后可用	Available once a Codex that supports references is connected
+连接未完成	Connection not finished
+连接电脑	Connect a computer
+连接电脑后可保存目录。	The folder can be saved once the computer is connected.
+连接电脑后可切换 Fast	Fast can be switched once the computer is connected
+连接电脑后可实施计划	Plans can be carried out once the computer is connected
+连接电脑后可用	Available once the computer is connected
+连接电脑后可继续使用助理	Connect the computer to go on using the assistant
+连接电脑后可继续恢复。	Recovery can go on once the computer is connected.
+连接电脑后可编辑	Editing is available once the computer is connected
+连接电脑后可读取候选目录	Candidate folders can be read once the computer is connected
+连接电脑后可读取图片	Images can be read once the computer is connected
+连接电脑后可选择模型	A model can be chosen once the computer is connected
+连接诊断	Connection diagnostics
+连着 Wi-Fi 时先下载好，再问你要不要安装	Downloads it first while on Wi-Fi, then asks whether to install
+退出登录	Sign out
+退出码 {0}	Exit code {0}
+选个时间	Pick a time
+选中的文字已经变了，没有替换	The selected text has changed, so nothing was replaced
+选择	Choose
+选择其他目录	Choose another folder
+选择工作区文件或原生引用	Choose a workspace file or a native reference
+选择模型	Choose a model
+选择模型和推理强度	Choose a model and reasoning effort
+选择电脑：{0}，{1}	Choose computer: {0}, {1}
+选择私钥文件	Choose a private key file
+选择这台电脑上的项目	Choose a project on this computer
+选择连接手机，生成配对二维码	Choose Connect a phone to generate a pairing QR code
+选择项目	Choose a project
+选择项目或添加附件	Choose a project or add attachments
+选择额度来源	Choose a quota source
+通用事项 · 助理工作区	General items · assistant workspace
+通用事项在助理工作区执行；关联项目需使用电脑核验的权限。	General items run in the assistant's workspace; a linked project uses the permissions the computer verified.
+通知意向	Notification preferences
+通知暂不可用，请在会话列表查看	Notifications are unavailable for now. Look in the conversation list
+通知没有打开，到时间不会提醒；可以在系统设置里打开	Notifications are off, so there will be no reminder at that time. You can turn them on in system settings
+速度	Speed
+遇到问题	Ran into a problem
+邻近：{0}	Nearby: {0}
+部分分工等待你处理，其余仍在执行	Some assignments are waiting for you; the rest are still running
+部分行数未提供	Some line counts were not given
+部分资料尚未更新，当前对话仍可继续	Some information has not been updated yet; this conversation can still go on
+部分配置档案的历史暂不可读，已保留可用会话	Some profiles' history cannot be read for now. The conversations that are available were kept
+配对内容待验证	Pairing content to be verified
+配对完成	Pairing complete
+配对码已过期，请在电脑上生成新的配对码	The pairing code has expired. Generate a new one on the computer
+重发会撤回此回合及后续会话，不会撤销文件修改。	Sending again withdraws this turn and what followed; file changes are not undone.
+重命名	Rename
+重命名聊天	Rename chat
+重复方式	Repeat
+重新加载此子代理	Load this subagent again
+重新发送	Send again
+重新扫描	Scan again
+重新扫码配对	Scan to pair again
+重新提交	Submit again
+重新核验	Verify again
+重新核验项目权限	Verify project permissions again
+重新检查	Check again
+重新看一遍配对、对话、确认和助理的用法	See again how pairing, conversations, confirmations and the assistant work
+重新读取	Read again
+重新读取消息	Read the message again
+重新读取登录状态	Read the sign-in state again
+重新读取目录	Read the folder again
+重新连接	Reconnect
+重新连接后可在原会话继续。	You can go on in the original conversation after reconnecting.
+重置 {0}	Reset {0}
+重试	Retry
+重试准备	Prepare again
+重试图片	Retry image
+鉴权失败，请检查 API Key 和该服务的访问权限。	Authentication failed. Check the API key and your access to this service.
+错误详情	Error details
+错误详情已展开	Error details expanded
+错误详情已折叠	Error details collapsed
+错过后补执行一次	Run once after a miss
+错过后跳过	Skip after a miss
+错过执行时	When a run is missed
+长期事实	Long-term facts
+问题已取消	Question cancelled
+问题格式尚未识别，请在原对话中回答。	The question's format is not recognized yet. Answer it in the original conversation.
+问题类型尚未识别，请在原对话中确认。	The question's type is not recognized yet. Confirm it in the original conversation.
+间隔	Interval
+间隔为 1分钟至366天	The interval is from 1 minute to 366 days
+阅读历史	Reading history
+阅读字体使用 MiSans，版权归小米所有。字体原文件及许可协议随应用提供。	Reading text is set in MiSans, copyright Xiaomi. The font files and their license come with the app.
+阅读完整计划	Read the whole plan
+队列消息	Queue message
+附件	Attachments
+附件.txt	attachment.txt
+附件上传未得到有效回执	The attachment upload got no valid receipt
+附件标识无效	Invalid attachment ID
+附件格式或大小无效	Invalid attachment format or size
+附件：{0}	Attachment: {0}
+随时可以吩咐	Ready when you are
+隐藏	Hide
+需处理	Needs attention
+需要你处理	Needs you
+需要你点头的事，不会错过	What needs your nod will not be missed
+需要你的回答	Needs your answer
+需要你的审批	Needs your approval
+需要你看一下	Needs a look from you
+需要你确认	Needs your confirmation
+需要你补充信息	Needs more information from you
+需要回答	Needs an answer
+需要审批或回答问题时，请求会出现在会话里，并汇总到会话列表顶部的「需要你确认」。是否需要审批，取决于当前会话权限。	When approval or an answer is needed, the request appears in the conversation and is gathered under Needs your confirmation at the top of the conversation list. Whether approval is needed depends on the conversation's current permissions.
+需要更新电脑助手或当前运行时不支持编辑	The helper on the computer needs updating, or the current runtime does not support editing
+需要重新配对	Needs pairing again
+页面刚刚切换，请在当前页面重新检查。	The page has just changed. Check again on the current page.
+页面已就绪，左滑打开	The page is ready. Swipe left to open
+页面打不开：{0}	The page cannot be opened: {0}
+页面报告的 {0} 个问题	{0} [problem|problems] the page reported
+页面报告的问题	Problems the page reported
+页面没有报错	The page reported no errors
+项目	Project
+项目、对话与用量跟随所选位置	Projects, chats and usage follow it
+项目、对话和用量都跟随当前的执行位置。在首页顶部的电脑菜单或「设置 › 电脑连接」切换。	Projects, conversations and usage all follow where Codex currently runs. Switch in the computer menu at the top of the home page or under Settings › Computer.
+项目与附件	Project and attachments
+项目名称	Project name
+项目当前不在任何分支上，这次没有合入。在电脑上切回分支后再合入。	The project is not on any branch right now, so nothing was merged this time. Switch back to a branch on the computer and merge again.
+项目文件	Project files
+项目权限已失效，请重新核验；当前按只读处理	The project permission is no longer valid. Verify again; treated as read-only for now
+项目来源无法核验，当前按只读处理	The project's source cannot be verified; treated as read-only for now
+项目根目录	Project root
+项目目录	Project folder
+项目目录核验未通过，请刷新后重新选择目录	The project folder did not pass verification. Refresh and choose the folder again
+项目知识	Project knowledge
+项目账户标识无效	Invalid project account ID
+项目里有尚未提交的改动，这次没有合入。先在电脑上提交或清理后再合入。	The project has uncommitted changes, so nothing was merged this time. Commit or clean up on the computer first, then merge again.
+预览	Preview
+预览 :{0}	Preview :{0}
+预览 localhost:{0}	Preview localhost:{0}
+预览 localhost:{0}，向左滑或点一下打开	Preview localhost:{0}, swipe left or tap to open
+预览成果	Preview result
+预览显示前 65,536 个字符 · 复制保留全文	The preview shows the first 65,536 characters · copying keeps the whole text
+预览电脑上的页面	Preview a page on the computer
+预览的页面	Previewed page
+额度	Quota
+额度服务请求失败，可稍后重试	The quota service request failed. Try again later
+额度来源暂不可用，请刷新来源后重试	The quota source is unavailable for now. Refresh the sources and try again
+额度查询脚本执行失败	The quota query script failed
+额度查询超时，可稍后重试	The quota query timed out. Try again later
+额度查询超过助手限制	The quota query went over the helper's limits
+额度查询配置或结果无效	The quota query's configuration or result is invalid
+首字耗时	First token
+首次使用需下载 Codex 和 Linux 工具	First use needs Codex and the Linux tools to be downloaded
+首次保留记录	First kept record
+首次准备 Linux 工具环境	Preparing the Linux tools for the first time
+首次记录	First record
+首页	Home
+首页右下角的圆形按钮是助理的入口。告诉它目标，它会拆成任务，在原生 Codex 会话里执行，再把成果带回来。	The round button at the bottom right of the home page is the way to the assistant. Tell it a goal and it breaks it into tasks, runs them in native Codex conversations, and brings the results back.
+马上就好	Almost there
+高	High
+高级选项	Advanced options
+麦克风这会儿用不了	The microphone is unavailable right now
+默认	Default
+默认会话资料目录	Default folder for conversation files
+默认强度	Default effort
+默认思考强度	Default reasoning effort
+默认模型	Default model
+默认模型（可手动填写）	Default model (can be filled in by hand)
+默认模式已在其他设备更新，请刷新后重试	The default mode was updated on another device. Refresh and try again
+默认目录	Default folder
+默认跟随桌面。独立 CLI 需要显式选择；已有任务保留当前归属。	Follows the desktop by default. A standalone CLI has to be chosen explicitly; existing tasks keep their current owner.
+默认项目：{0}	Default project: {0}
+（+{0}/-{1} · {2} 文件）	(+{0}/-{1} · {2} [file|files])
+（空）	(empty)
+：电脑上线后执行	: runs once the computer is online
+：电脑处理中，期间改动正文会让结果作废	: the computer is working on it; changing the text meanwhile voids the result

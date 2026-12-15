@@ -9,7 +9,25 @@ internal data class HomeProject(val computerId: String, val cwd: String) {
     val title: String get() = projectName(cwd).ifBlank { "无项目" }
 }
 
-internal data class HomeChatGroup(val id: String, val title: String, val chats: List<ChatEntity>, val subtitle: String? = null)
+/**
+ * A section of the home list. [initial] is how many of its conversations are on the page before more are asked for
+ * (0: all of them), [step] how many each asking adds; [folded] is a section that starts closed, and [latest] the time
+ * of its newest conversation, said on the header while it is closed.
+ */
+internal data class HomeChatGroup(val id: String, val title: String, val chats: List<ChatEntity>, val subtitle: String? = null,
+    val initial: Int = 0, val step: Int = HomeOverviewStep, val folded: Boolean = false, val latest: Long = 0)
+
+/** On the page of all projects a project shows its newest few; the rest are one tap away. */
+internal const val HomeOverviewInitial = 3
+internal const val HomeOverviewStep = 10
+internal const val HomePinnedInitial = 5
+/** One project's own page shows more of it at once. */
+internal const val HomeProjectInitial = 12
+internal const val HomeProjectStep = 20
+/** Projects that start open on the page of all projects: the newest few, and any worked in within a week, up to a limit. */
+internal const val HomeOpenProjects = 3
+internal const val HomeOpenProjectsMost = 6
+internal const val HomeFreshProjectMillis = 7 * 86_400_000L
 
 internal fun homeScopeKey(computerId: String, runtimeOrPath: String?): String =
     "${computerId.length}:$computerId" + (runtimeOrPath?.let { "${it.length}:$it" } ?: "-")
@@ -39,6 +57,27 @@ internal fun homeProjectGroups(chats: List<ChatEntity>): List<HomeChatGroup> = h
     .groupBy { HomeProject(it.key.computerId, it.cwd) }
     .map { (project, rows) -> HomeChatGroup("project:${project.id}", project.title, rows, project.cwd.takeIf(String::isNotBlank)) }
 
+/**
+ * The page of all projects. What waits for an answer, what is running and what is pinned come first, each once and
+ * out of its project (a project shows only its newest few, so a pin or a question would otherwise be out of sight);
+ * then every project with its newest conversations. A project nothing has happened in for a while starts closed.
+ */
+internal fun homeOverviewGroups(chats: List<ChatEntity>, statuses: Map<String, String>, now: Long): List<HomeChatGroup> {
+    val lifted = homeOrderedChats(chats).groupBy { chat ->
+        when { statuses[chat.key.encoded] == "pending" -> "attention"; statuses[chat.key.encoded] == "inProgress" -> "running"; chat.pinned -> "pinned"; else -> "" }
+    }
+    val first = listOf(Triple("attention", "需要你处理", 0), Triple("running", "运行中", 0), Triple("pinned", "置顶", HomePinnedInitial)).mapNotNull { (id, title, initial) ->
+        lifted[id]?.let { HomeChatGroup(id, title, it, initial = initial) }
+    }
+    var open = 0
+    return first + homeProjectGroups(lifted[""].orEmpty()).mapIndexed { index, group ->
+        val latest = homeUpdatedAtMillis(group.chats.first().updatedAt)
+        val starts = index < HomeOpenProjects || (now - latest < HomeFreshProjectMillis && open < HomeOpenProjectsMost)
+        if (starts) open++
+        group.copy(initial = HomeOverviewInitial, folded = !starts, latest = latest)
+    }
+}
+
 /** Selected projects partition into mutually exclusive sections; special views stay flat. */
 internal fun homeChatGroups(chats: List<ChatEntity>, statuses: Map<String, String>, search: String, archived: Boolean): List<HomeChatGroup> {
     val ordered = homeOrderedChats(chats)
@@ -47,9 +86,27 @@ internal fun homeChatGroups(chats: List<ChatEntity>, statuses: Map<String, Strin
         when { statuses[chat.key.encoded] == "inProgress" -> "running"; chat.pinned -> "pinned"; else -> "recent" }
     }
     return listOf("running" to "运行中", "pinned" to "置顶", "recent" to "最近").mapNotNull { (id, title) ->
-        partitions[id]?.let { HomeChatGroup(id, title, it) }
+        partitions[id]?.let { HomeChatGroup(id, title, it, initial = if (id == "recent") HomeProjectInitial else 0, step = HomeProjectStep) }
     }
 }
+
+/** Whether a section is open: what was last chosen for it by hand, else how it starts. */
+internal fun homeGroupOpen(group: HomeChatGroup, choices: List<String>): Boolean = when {
+    "o:${group.id}" in choices -> true
+    "c:${group.id}" in choices -> false
+    else -> !group.folded
+}
+
+/** The choices after the section's header is tapped. A choice that only says how the section starts anyway is not kept. */
+internal fun homeGroupToggled(group: HomeChatGroup, choices: List<String>): List<String> {
+    val opens = !homeGroupOpen(group, choices)
+    val rest = choices.filterNot { it == "o:${group.id}" || it == "c:${group.id}" }
+    return if (opens == !group.folded) rest else rest + ((if (opens) "o:" else "c:") + group.id)
+}
+
+/** How many of a section's conversations are on the page: what was asked for, never less than it starts with or more than it has. */
+internal fun homeGroupShown(group: HomeChatGroup, asked: Int?): Int =
+    if (group.initial <= 0) group.chats.size else (asked ?: group.initial).coerceIn(group.initial.coerceAtMost(group.chats.size), group.chats.size)
 
 // Cached previews have no trusted item type. Reject structured/control text rather than
 // trying to extract a possibly private protocol field as a user-visible summary.

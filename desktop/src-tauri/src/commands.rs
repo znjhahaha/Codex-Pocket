@@ -16,6 +16,8 @@ pub struct Context {
     pub control_start_error:Arc<Mutex<Option<OperationError>>>,
     pub background_recovery:Arc<Mutex<crate::background_recovery::BackgroundRecovery>>,
     pub preparation_error:Arc<Mutex<Option<OperationError>>>,
+    /// Whether the tray is holding the computer awake right now (see `power`).
+    pub keeping_awake:Arc<std::sync::atomic::AtomicBool>,
 }
 #[derive(Default)]
 pub struct StartupCache {
@@ -23,7 +25,7 @@ pub struct StartupCache {
     requires_approval:bool,
 }
 impl Context {
-    pub fn new(state:PathBuf,bin:PathBuf)->Self{Self{state,bin,operation:Arc::new(Mutex::new(())),startup_cache:Arc::new(Mutex::new(StartupCache::default())),action_failures:Arc::new(Mutex::new(Vec::new())),control_start_request:Arc::new(Mutex::new(None)),control_start_error:Arc::new(Mutex::new(None)),background_recovery:Arc::new(Mutex::new(Default::default())),preparation_error:Arc::new(Mutex::new(None))}}
+    pub fn new(state:PathBuf,bin:PathBuf)->Self{Self{state,bin,operation:Arc::new(Mutex::new(())),startup_cache:Arc::new(Mutex::new(StartupCache::default())),action_failures:Arc::new(Mutex::new(Vec::new())),control_start_request:Arc::new(Mutex::new(None)),control_start_error:Arc::new(Mutex::new(None)),background_recovery:Arc::new(Mutex::new(Default::default())),preparation_error:Arc::new(Mutex::new(None)),keeping_awake:Arc::new(std::sync::atomic::AtomicBool::new(false))}}
 }
 pub(crate) fn fail(stage:&str,error:anyhow::Error)->OperationError{OperationError::from_error(stage,&error)}
 pub(crate) fn join_error(_:impl std::fmt::Display)->OperationError{OperationError::new("desktop","unavailable",true)}
@@ -168,6 +170,18 @@ fn read_required_config(state:&Path)->Result<Value,OperationError>{
 fn optional_state<T:serde::de::DeserializeOwned>(path:&Path)->anyhow::Result<Option<T>>{
     match storage::read(path){Ok(value)=>Ok(Some(value)),Err(error) if error.downcast_ref::<std::io::Error>().is_some_and(|e|e.kind()==std::io::ErrorKind::NotFound)=>Ok(None),Err(error)=>Err(error)}
 }
+#[derive(serde::Serialize,serde::Deserialize,Default,Clone,Copy)]
+struct KeepAwake{enabled:bool}
+fn keep_awake_path(state:&Path)->PathBuf{storage::control(state).join("keep-awake.json")}
+/// Off until someone turns it on: a computer that stops sleeping by itself would be a surprise.
+fn keep_awake_enabled(state:&Path)->bool{optional_state::<KeepAwake>(&keep_awake_path(state)).ok().flatten().unwrap_or_default().enabled}
+/// What Codex is doing, from the helper's own verified count. Null fields mean the helper could not verify it.
+fn activity(status:&Value,authoritative:bool,now:u64)->Value{
+    let live=&status["lifecycle"];
+    if !authoritative||!live["observedAt"].as_u64().is_some_and(|at|connection::fresh(at,now)){return Value::Null}
+    // `observedTurns` is what the runtimes that answered were seen doing: a lower bound when not all could be verified.
+    json!({"observedAt":live["observedAt"],"activeTurns":live["activeTurns"],"observedTurns":live["observedActiveTurns"],"pendingQuestions":live["pendingQuestions"]})
+}
 fn snapshot(c:&Context)->Value{
     let current=current_context(c);let c=&current;
     let mut issues=Vec::<OperationError>::new();
@@ -258,11 +272,15 @@ fn snapshot(c:&Context)->Value{
     json!({"platform":std::env::consts::OS,"computerName":config["computerName"].as_str().or(config["computer_name"].as_str()).unwrap_or("此电脑"),"desired":desired.enabled,"supervisor":supervisor,"startupStatus":if consistent{startup_cache_status(c)}else{"unknown"},
         "relay":{"state":status["state"].as_str().unwrap_or("unknown"),"host":host},"devices":paired,"processes":processes,"version":env!("CARGO_PKG_VERSION"),"startup":startup_on,
         "runtimeReadiness":runtime_readiness,"assistantReadiness":assistant,"updates":updates,
+        "activity":activity(&status,authoritative,storage::now()),
+        "keepAwake":{"supported":crate::power::SUPPORTED,"enabled":consistent&&keep_awake_enabled(&c.state),"holding":c.keeping_awake.load(std::sync::atomic::Ordering::Relaxed)},
         "backgroundRecovery":c.background_recovery.lock().ok().map(|v|json!(*v)),
         "installation":installation,"connection":{"phase":phase,"connected":phase=="connected","available":available,"configuredRoutes":readiness.configured,"usableRoutes":if available{readiness.ready_ids.len()}else{0},"readyRouteIds":if available{readiness.ready_ids}else{Vec::new()},"authenticatedPhone":status["authenticatedPhone"],"helperUpdatedAt":status["updatedAt"].as_u64().unwrap_or(0),"lastSuccessAt":status["lastActivityAt"],"desiredChangedAt":desired.changed_at},
         "issues":issues,"operationFailures":crate::operation_failures::history(c),"discoveryErrors":status["discoveryErrors"],"routes":routes,"cloudflareReceipt":if consistent {storage::read::<Value>(&storage::control(&c.state).join("connectivity/fixed-tunnel.json")).unwrap_or(Value::Null)}else{Value::Null},"connectivity":connectivity,"helperVersion":status["helperVersion"],"sessionPreferences":if consistent&&desired.enabled {process::local_control(&c.state,"session/preferences/read",json!({})).unwrap_or(Value::Null)}else{Value::Null}})
 }
-pub fn tray_status(c:&Context)->String{
+/// What the tray shows and does on one turn of its loop.
+pub struct TrayState{pub tooltip:String,pub remote_enabled:bool,pub keep_awake:bool}
+pub fn tray_state(c:&Context)->TrayState{
     // Read-only probes may wait for a missing helper. Do not hold the action
     // mutex during them: manual recovery must remain reachable. Re-read mutable
     // intent under the mutex before dispatch; live duplicate ownership is also
@@ -276,7 +294,51 @@ pub fn tray_status(c:&Context)->String{
         }
     }
     let label=match report["connection"]["phase"].as_str(){Some("connected")=>"连接线路已就绪",Some("ready")=>"可以扫码配对",Some("setup_required")=>"请选择连接方式",Some("stopped")=>"远程连接已暂停",Some("failed")=>"连接需要检查",Some("starting")=>"正在启动助手",_=>"正在准备连接"};
-    format!("Codex Pocket · {label}")
+    // The remaining control probes may have outlived the reading that started this pass.
+    if !connection::fresh(report["activity"]["observedAt"].as_u64().unwrap_or(0),storage::now()){
+        report["activity"]=Value::Null;
+    }
+    TrayState{tooltip:tray_tooltip(label,&report["activity"]),remote_enabled:report["desired"]==true,
+        keep_awake:crate::power::wanted(report["keepAwake"]["enabled"]==true,&report["activity"])}
+}
+fn tray_tooltip(label:&str,activity:&Value)->String{
+    match crate::power::running(activity){
+        0=>format!("Codex Pocket · {label}"),
+        turns=>format!("Codex Pocket · {label} · {turns} 个任务运行中"),
+    }
+}
+#[tauri::command]
+pub async fn set_keep_awake(context:State<'_,Context>,enabled:bool)->Result<(),OperationError>{
+    let c=context.inner().clone();
+    tauri::async_runtime::spawn_blocking(move||{
+        let _guard=c.operation.try_lock().map_err(|_|OperationError::new("desktop","operation_busy",true))?;
+        core_preflight(&c)?;
+        storage::private_dir(&storage::control(&c.state)).map_err(|e|fail("state_access",e))?;
+        storage::atomic(&keep_awake_path(&c.state),&KeepAwake{enabled}).map_err(|e|fail("state_access",e))
+    }).await.map_err(join_error)?
+}
+/// Show an exported diagnostics file in its folder. Only a file this application wrote there is shown.
+#[tauri::command]
+pub async fn reveal_diagnostics(path:String)->Result<(),OperationError>{
+    tauri::async_runtime::spawn_blocking(move||{
+        let root=storage::diagnostics_root().map_err(|e|fail("export",e))?;
+        let file=exported_diagnostics(&root,Path::new(&path)).ok_or_else(||OperationError::new("export","diagnostics_path_rejected",false))?;
+        #[cfg(windows)]
+        {let mut select=std::ffi::OsString::from("/select,");select.push(&file);Command::new("explorer.exe").arg(select).spawn().map_err(|e|fail("export",e.into()))?;}
+        #[cfg(target_os = "macos")]
+        Command::new("/usr/bin/open").arg("-R").arg(&file).spawn().map_err(|e|fail("export",e.into()))?;
+        #[cfg(not(any(windows,target_os = "macos")))]
+        let _=file;
+        Ok(())
+    }).await.map_err(join_error)?
+}
+/// The file itself when it is a diagnostics export directly inside the diagnostics folder, else nothing.
+fn exported_diagnostics(root:&Path,path:&Path)->Option<PathBuf>{
+    let name=path.file_name()?.to_str()?;
+    let stamp=name.strip_prefix("diagnostics-")?.strip_suffix(".json")?;
+    if stamp.is_empty()||!stamp.bytes().all(|b|b.is_ascii_digit())||path.parent()?!=root{return None}
+    let file=root.join(name);
+    file.is_file().then_some(file)
 }
 #[tauri::command]
 pub async fn dashboard(context:State<'_,Context>)->Result<Value,OperationError>{
@@ -1001,4 +1063,57 @@ fn ensure_gateway(c:&Context,url:&str)->Result<(),OperationError>{
  prefs["gateway"]=json!({"bind":bind});
  let file=dir.join(format!("gateway-request-{}.json",std::process::id()));storage::atomic(&file,&prefs).map_err(|e|fail("route_request_write",e))?;
  let result=process::agent(&c.bin.join(pocket_desktop_runtime::platform::file("pocket-agent.exe")),&c.state,"routes/configure",&["--config",&file.to_string_lossy()]).map_err(|e|fail("route_apply",e));let _=std::fs::remove_file(file);result.map(|_|())
+}
+
+#[cfg(test)]
+mod activity_tests {
+    use super::*;
+    #[test]
+    fn the_tray_says_how_many_tasks_run_only_when_some_do(){
+        assert_eq!(tray_tooltip("连接线路已就绪",&json!({"activeTurns":2})),"Codex Pocket · 连接线路已就绪 · 2 个任务运行中");
+        assert_eq!(tray_tooltip("连接线路已就绪",&json!({"activeTurns":0})),"Codex Pocket · 连接线路已就绪");
+        assert_eq!(tray_tooltip("远程连接已暂停",&Value::Null),"Codex Pocket · 远程连接已暂停");
+    }
+    #[test]
+    fn activity_is_reported_only_from_a_fresh_reading_of_a_verified_helper(){
+        let now=1_800_000_000;
+        let status=json!({"lifecycle":{"observedAt":now-2,"activeTurns":3,"pendingQuestions":1}});
+        assert_eq!(activity(&status,true,now),json!({"observedAt":now-2,"activeTurns":3,"observedTurns":null,"pendingQuestions":1}));
+        // An unverified reading still says what was seen running.
+        let partial=json!({"lifecycle":{"observedAt":now,"activeTurns":null,"observedActiveTurns":2,"pendingQuestions":0}});
+        assert_eq!(activity(&partial,true,now),json!({"observedAt":now,"activeTurns":null,"observedTurns":2,"pendingQuestions":0}));
+        // The helper's own "could not verify" (null) is passed on as it is, never turned into a zero.
+        assert_eq!(activity(&json!({"lifecycle":{"observedAt":now,"activeTurns":null,"pendingQuestions":0}}),true,now)["activeTurns"],Value::Null);
+        assert_eq!(activity(&status,false,now),Value::Null);
+        assert_eq!(activity(&json!({"lifecycle":{"observedAt":now-600,"activeTurns":3}}),true,now),Value::Null);
+        assert_eq!(activity(&Value::Null,true,now),Value::Null);
+    }
+    #[test]
+    fn keeping_awake_is_off_until_written_and_reads_back(){
+        let root=tempfile::tempdir().unwrap();
+        assert!(!keep_awake_enabled(root.path()));
+        storage::private_dir(&storage::control(root.path())).unwrap();
+        storage::atomic(&keep_awake_path(root.path()),&KeepAwake{enabled:true}).unwrap();
+        assert!(keep_awake_enabled(root.path()));
+        storage::atomic(&keep_awake_path(root.path()),&KeepAwake{enabled:false}).unwrap();
+        assert!(!keep_awake_enabled(root.path()));
+    }
+    #[test]
+    fn only_an_export_that_lies_in_the_diagnostics_folder_is_shown(){
+        let root=tempfile::tempdir().unwrap();
+        let file=root.path().join("diagnostics-1800000000.json");
+        std::fs::write(&file,b"{}").unwrap();
+        assert_eq!(exported_diagnostics(root.path(),&file),Some(file.clone()));
+        // Not there, not named as an export, or somewhere else: nothing is opened.
+        assert_eq!(exported_diagnostics(root.path(),&root.path().join("diagnostics-1800000001.json")),None);
+        std::fs::write(root.path().join("notes.json"),b"{}").unwrap();
+        assert_eq!(exported_diagnostics(root.path(),&root.path().join("notes.json")),None);
+        std::fs::write(root.path().join("diagnostics-..json"),b"{}").unwrap();
+        assert_eq!(exported_diagnostics(root.path(),&root.path().join("diagnostics-..json")),None);
+        let other=tempfile::tempdir().unwrap();
+        let elsewhere=other.path().join("diagnostics-1800000000.json");
+        std::fs::write(&elsewhere,b"{}").unwrap();
+        assert_eq!(exported_diagnostics(root.path(),&elsewhere),None);
+        assert_eq!(exported_diagnostics(root.path(),&root.path().join("sub").join("..").join("diagnostics-1800000000.json")),None);
+    }
 }

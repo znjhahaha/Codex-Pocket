@@ -1,5 +1,6 @@
 package dev.codexpocket.app.ui
 
+import dev.codexpocket.app.tr
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -62,7 +63,7 @@ internal fun AssistantAttentionCapsule(attention: AssistantAttention, onOpen: ()
     Box(modifier.fillMaxWidth().testTag("assistant-attention-slot").animateContentSize(PocketMotion.state<IntSize>().orSnap(motion))) {
         if (summary != null) PocketGlassSurface(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 6.dp).fillMaxWidth()
             .then(if (waiting) Modifier.border(1.5.dp, c.warning.copy(alpha = .8f), PocketRadii.capsule) else Modifier)
-            .testTag("assistant-attention").semantics { contentDescription = "$summary，查看详情" }, PocketRadii.capsule, onClick = onOpen) {
+            .testTag("assistant-attention").semantics { contentDescription = tr("$summary，查看详情") }, PocketRadii.capsule, onClick = onOpen) {
             Row(Modifier.fillMaxWidth().heightIn(min = PocketSpace.touch).padding(start = 14.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (waiting) PPulseGlyph(MotionGlyphs.Alert, attention.pending, Modifier.size(18.dp), c.warning)

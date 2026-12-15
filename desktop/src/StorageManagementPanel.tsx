@@ -1,6 +1,8 @@
 import {useCallback,useEffect,useRef,useState} from 'react';
+import {createPortal} from 'react-dom';
 import {invoke} from '@tauri-apps/api/core';
 import {DeleteOutline,FolderOpen,RefreshCw} from './PocketIcons';
+import {useModalKeyboard} from './ui';
 import {storageBytes,storageBlockedReason,readPendingStorageClean,savePendingStorageClean,type AssistantStorage,type StorageCleanRequest,type StorageCleanResult} from './storageManagement';
 import './StorageManagementPanel.css';
 
@@ -21,6 +23,7 @@ export function StorageManagementPanel({disabled=false}:{disabled?:boolean}) {
  useEffect(()=>{alive.current=true;return()=>{alive.current=false}},[]);
  useEffect(()=>{if(!disabled&&!data)void refresh()},[disabled,data,refresh]);
  const locked=disabled||loading||cleaning;
+ const dialog=useModalKeyboard(!!confirm,()=>{if(!cleaning)setConfirm(null)});
  const selectedRows=data?.conversations.filter(c=>selected.includes(c.id))??[];
  const requestClean=()=>{
   if(pending.current){setConfirm(pending.current);return}
@@ -69,13 +72,13 @@ export function StorageManagementPanel({disabled=false}:{disabled?:boolean}) {
    {!data.cache.canClean&&<p className="panel-intro">{data.cache.count===0?'目前没有可清理的缓存。':`缓存：${storageBlockedReason(data.cache.blockedReason)}。`}</p>}
    <p className="panel-intro">清理所选对话会移除 Pocket 里的消息、附件和成果。Codex 原生历史与项目文件保留；共享数据库的记录内容大小不等于可释放空间。</p>
   </>}
-  {confirm&&<div className="overlay"><section className="modal confirmation storage-confirm" role="dialog" aria-modal="true" aria-labelledby="storage-confirm-title">
+  {confirm&&createPortal(<div className="overlay"><section ref={dialog} className="modal confirmation storage-confirm" role="dialog" aria-modal="true" aria-labelledby="storage-confirm-title">
    <h2 id="storage-confirm-title">清理所选 Pocket 数据？</h2>
    {confirm.conversationIds.length>0&&<ul>{confirm.conversationIds.map(id=><li key={id}>{data?.conversations.find(c=>c.id===id)?.title||id}</li>)}</ul>}
    {confirm.cache&&<p>同时删除当前可重建的缓存文件。</p>}
    <p>对话消息、附件和成果删除后无法从 Pocket 恢复。仍在运行或等待处理的对话会跳过。</p>
    <div className="modal-actions"><button className="button" disabled={cleaning} onClick={()=>setConfirm(null)}>取消</button><button className="button primary" disabled={locked} onClick={()=>void clean()}>{cleaning?'正在清理':'确认清理'}</button></div>
-  </section></div>}
+  </section></div>,document.body)}
  </section>;
 }
 function message(error:unknown,fallback:string):string {

@@ -1,5 +1,6 @@
 package dev.codexpocket.app.ui
 
+import dev.codexpocket.app.tr
 import dev.codexpocket.app.ui.kit.*
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
@@ -121,14 +122,14 @@ internal fun HomeHeader(s: PocketState, tab: HomeTab, compact: Boolean, hostExpa
         if (tab == HomeTab.Stash) StashHeader()
         else Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             PocketGlassSurface(onClick = onHost, shape = PocketOval, modifier = Modifier.weight(1f).testTag("home-host")
-                .semantics { contentDescription = "选择电脑：${s.computerName}，$connection"; stateDescription = if (hostExpanded) "已展开" else "已收起" }) {
+                .semantics { contentDescription = tr("选择电脑：${s.computerName}，$connection"); stateDescription = tr(if (hostExpanded) "已展开" else "已收起") }) {
                 // One line: title, then the computer in gray with its connection dot. Less stacked text than before.
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 16.dp, end = 12.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     PocketDestinationTitle(when(tab) { HomeTab.Chats -> "Codex"; HomeTab.Stash -> "灵感"; HomeTab.Devices -> "管理" },
                         Modifier.semantics { heading() })
                     Box(Modifier.width(26.dp).height(18.dp), contentAlignment = Alignment.Center) {
-                        if (restoring) ActivityMotionIcon(ActivityMotion.Connection,true,Modifier.size(17.dp).testTag("home-reconnecting").semantics { contentDescription = "正在恢复连接" })
+                        if (restoring) ActivityMotionIcon(ActivityMotion.Connection,true,Modifier.size(17.dp).testTag("home-reconnecting").semantics { contentDescription = tr("正在恢复连接") })
                         else Box(Modifier.size(6.dp).testTag("home-connectivity").background(if (s.online) Color(0xFF34C759) else Pocket.colors.inkFaint, CircleShape))
                     }
                     PText(s.computerName.ifBlank { stringResource(R.string.v03_home_computer) }, Modifier.weight(1f),
@@ -137,12 +138,12 @@ internal fun HomeHeader(s: PocketState, tab: HomeTab, compact: Boolean, hostExpa
                 }
             }
             if (tab == HomeTab.Chats && search != null) PocketGlassSurface(onClick = search::toggle, shape = CircleShape, modifier = Modifier.size(48.dp).testTag("home-header-search")
-                .semantics { contentDescription = context.getString(if (search.expanded) R.string.v03_home_hide_search else R.string.v03_home_search) }) {
+                .semantics { contentDescription = tr(context.getString(if (search.expanded) R.string.v03_home_hide_search else R.string.v03_home_search)) }) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { PToggleGlyph(HomeGlyphs.SearchClose, search.expanded, Modifier.size(21.dp), tint = Pocket.ink) }
             }
             val canCreate = s.online && (s.supports(BrokerCapability.EnsureRuntime) || s.runtimes.any { it.online && s.supports("thread/start", it) })
             PocketGlassSurface(onClick = onNew.takeIf { canCreate }, shape = CircleShape, modifier = Modifier.size(48.dp).testTag("home-new-chat")
-                .semantics { contentDescription = context.getString(R.string.new_chat); if (!canCreate) disabled() }) {
+                .semantics { contentDescription = tr(context.getString(R.string.new_chat)); if (!canCreate) disabled() }) {
                 Box(Modifier.fillMaxSize().clip(CircleShape).background(Color(0xFF222222)), contentAlignment = Alignment.Center) {
                     PIcon(PocketIcons.Edit, null, Modifier.size(21.dp), tint = Color.White.copy(alpha = if (canCreate) 1f else .4f))
                 }
@@ -194,7 +195,7 @@ internal fun PocketHomeNavigation(tab: HomeTab, attention: Int, onNew: (() -> Un
                     val marked = item == HomeTab.Chats && attention > 0
                     Column(Modifier.width(itemWidth).fillMaxHeight().heightIn(min = 58.dp).clip(PocketOval)
                         .selectable(selected, interactionSource = interaction, indication = null, role = Role.Tab, onClick = { onSelect(item) })
-                        .semantics { if (marked) stateDescription = "$attention 项待处理" }
+                        .semantics { if (marked) stateDescription = tr("$attention 项待处理") }
                         .testTag("home-tab-${item.name.lowercase()}"), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                         Box(Modifier.offset(y = offset).graphicsLayer { scaleX = scale; scaleY = scale }) {
                             // Only the tab being entered plays; the one left behind returns to rest at once.

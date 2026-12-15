@@ -38,7 +38,7 @@ import org.robolectric.annotation.GraphicsMode
 
 /** Exercises the real pairing screen and modal on the host; no camera or repository connection. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], qualifiers = "w412dp-h915dp-xxhdpi")
+@Config(sdk = [35], qualifiers = "zh-rCN-w412dp-h915dp-xxhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class PairingConfirmationUiTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()

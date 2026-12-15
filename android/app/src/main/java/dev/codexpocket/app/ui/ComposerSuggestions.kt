@@ -1,5 +1,6 @@
 package dev.codexpocket.app.ui
 
+import dev.codexpocket.app.tr
 import dev.codexpocket.app.ui.kit.*
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -59,7 +60,7 @@ internal fun ComposerSuggestions(
                 PText(if (trigger.kind == ComposerTriggerKind.Command) "命令与技能" else "引用",
                     Modifier.weight(1f), style = Pocket.type.label)
                 Box(Modifier.size(48.dp).focusProperties { canFocus = false }
-                    .clickable(role = Role.Button, onClick = onDismiss).semantics { contentDescription = "关闭建议" },
+                    .clickable(role = Role.Button, onClick = onDismiss).semantics { contentDescription = tr("关闭建议") },
                     contentAlignment = Alignment.Center) {
                     PIcon(PocketIcons.Close, null, Modifier.size(18.dp), tint = Pocket.colors.inkMuted)
                 }

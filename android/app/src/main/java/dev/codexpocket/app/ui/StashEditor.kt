@@ -1,5 +1,6 @@
 package dev.codexpocket.app.ui
 
+import dev.codexpocket.app.tr
 import dev.codexpocket.app.ui.kit.*
 import android.net.Uri
 import android.provider.OpenableColumns
@@ -209,7 +210,7 @@ internal fun StashEditor(stash: StashService, s: PocketState, draft: StashNote, 
             val done = note.status == StashStatus.Done
             Box(Modifier.size(PocketSpace.touch), contentAlignment = Alignment.Center) {
                 PCheck(done, { finished -> scope.launch { flush(); stash.store.update(id) { it.copy(status = if (finished) StashStatus.Done else StashStatus.Collect) } } },
-                    Modifier.testTag("stash-editor-done").semantics { contentDescription = if (done) "标为未完成" else "标为已完成" })
+                    Modifier.testTag("stash-editor-done").semantics { contentDescription = tr(if (done) "标为未完成" else "标为已完成") })
             }
             Box(Modifier.pocketAnchor(moreAnchor)) { PIconButton(PocketIcons.MoreHoriz, "更多", { moreMenu = true }) }
         }

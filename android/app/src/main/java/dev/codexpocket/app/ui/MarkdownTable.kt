@@ -1,5 +1,6 @@
 package dev.codexpocket.app.ui
 
+import dev.codexpocket.app.tr
 import dev.codexpocket.app.ui.kit.*
 import android.content.Context
 import android.graphics.Canvas
@@ -101,7 +102,7 @@ internal class MarkdownTableView(context: Context) : View(context) {
                     .setIncludePad(false).setLineSpacing(8*density,1f).setBreakStrategy(android.graphics.text.LineBreaker.BREAK_STRATEGY_HIGH_QUALITY).build()
             } }
             heights=IntArray(cells.size) { index -> (cells[index].maxOfOrNull { it.height } ?: 0)+(20*density).toInt() }
-            contentDescription=value.plainText
+            contentDescription=tr(value.plainText)
             requestLayout()
         }
         invalidate()

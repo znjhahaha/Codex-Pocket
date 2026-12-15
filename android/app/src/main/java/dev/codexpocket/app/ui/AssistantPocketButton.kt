@@ -1,5 +1,6 @@
 package dev.codexpocket.app.ui
 
+import dev.codexpocket.app.tr
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -63,7 +64,7 @@ fun AssistantPocketButton(onClick: () -> Unit, modifier: Modifier = Modifier, en
         .pocketPressScale(interaction, .9f).clip(CircleShape).background(c.sunken)
         .border(1.dp, Brush.linearGradient(listOf(c.accent.copy(alpha = if (enabled) .55f else .2f), c.line)), CircleShape)
         .pocketPressable(enabled, Role.Button, interaction, pressedScale = 1f, haptic = PocketHaptic.Tap, onClick = taps.then(onClick))
-        .semantics { contentDescription = if (attention) "打开口袋助理，有待确认事项" else "打开口袋助理" }, contentAlignment = Alignment.Center) {
+        .semantics { contentDescription = tr(if (attention) "打开口袋助理，有待确认事项" else "打开口袋助理") }, contentAlignment = Alignment.Center) {
         Box(Modifier.size(46.dp).drawBehind {
             drawCircle(Brush.radialGradient(listOf(disc, disc.copy(alpha = .72f)), center = Offset(size.width * .35f, size.height * .3f), radius = size.width * .9f))
             if (attention && enabled) {

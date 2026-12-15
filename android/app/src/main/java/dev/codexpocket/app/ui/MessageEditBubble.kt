@@ -1,5 +1,6 @@
 package dev.codexpocket.app.ui
 
+import dev.codexpocket.app.tr
 import dev.codexpocket.app.ui.kit.*
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
@@ -70,7 +71,7 @@ internal fun MessageEditBubble(host: MessageEditHost, modifier: Modifier = Modif
             .clip(shape).background(c.surface).border(1.5.dp, outline, shape).padding(horizontal = 16.dp, vertical = 11.dp)) {
             BasicTextField(shown, { next -> field = next; val changed = reported != next.text; reported = next.text; if (changed) host.onText(next.text) },
                 Modifier.fillMaxWidth().heightIn(max = 220.dp).focusRequester(focus).testTag("message-edit-text")
-                    .semantics { contentDescription = "编辑消息" },
+                    .semantics { contentDescription = tr("编辑消息") },
                 enabled = editable, textStyle = Pocket.type.body.copy(color = if (editable) c.ink else c.inkMuted),
                 cursorBrush = SolidColor(c.accent))
         }
@@ -115,7 +116,7 @@ private fun EditRound(icon: ImageVector, label: String, enabled: Boolean, fill: 
     val motion = rememberPocketMotion()
     val shade by animateColorAsState(fill, PocketMotion.color<Color>().orSnap(motion), label = "edit-round")
     Box(modifier.size(44.dp).clip(CircleShape).pocketPressable(enabled, Role.Button, pressedScale = .9f, haptic = haptic, onClick = taps.then(onClick))
-        .semantics { contentDescription = label }, contentAlignment = Alignment.Center) {
+        .semantics { contentDescription = tr(label) }, contentAlignment = Alignment.Center) {
         Box(Modifier.size(36.dp).background(shade, CircleShape), contentAlignment = Alignment.Center) {
             PTapIcon(icon, taps.count, Modifier.size(18.dp), tint = ink)
         }

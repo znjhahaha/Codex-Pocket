@@ -1,5 +1,6 @@
 package dev.codexpocket.app.ui
 
+import dev.codexpocket.app.tr
 import dev.codexpocket.app.ui.kit.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.interaction.DragInteraction
@@ -122,7 +123,10 @@ private fun ColumnScope.HomeProjectSessions(
 ) {
     var search by rememberSaveable { mutableStateOf("") }
     var archived by rememberSaveable { mutableStateOf(false) }
-    var collapsedGroups by rememberSaveable { mutableStateOf(emptyList<String>()) }
+    // What was chosen by hand for a section ("o:id" opened, "c:id" closed) and how many of it were asked for ("n:id").
+    var foldChoices by rememberSaveable { mutableStateOf(emptyList<String>()) }
+    var askedCounts by rememberSaveable { mutableStateOf(emptyList<String>()) }
+    var olderOpen by rememberSaveable { mutableStateOf(false) }
     var searchExpanded by rememberSaveable { mutableStateOf(false) }
     val chats = remember(s.chats, s.computerId, runtimeFilter, project, search, archived) {
         homeFilteredChats(s.chats, s.computerId, runtimeFilter, project, search, archived)
@@ -131,9 +135,12 @@ private fun ColumnScope.HomeProjectSessions(
         chats.associate { it.key.encoded to homeChatStatus(s, it) }
     }
     val groups = remember(chats, statuses, project, search, archived) {
-        if (project == null && search.isBlank() && !archived) homeProjectGroups(chats)
+        if (project == null && search.isBlank() && !archived) homeOverviewGroups(chats, statuses, System.currentTimeMillis())
         else homeChatGroups(chats, statuses, search, archived)
     }
+    val asked = remember(askedCounts) { askedCounts.associate { it.substringAfter(':') to (it.substringBefore(':').toIntOrNull() ?: 0) } }
+    // Conversations taken out of their project (waiting, running, pinned) say which project they are from.
+    val overview = project == null && search.isBlank() && !archived
     val attentionCount = questionAttentionCount(s)
     val runtimes = remember(s.runtimes) { s.runtimes.associateBy { it.id } }
     val canCreate = s.online && (s.supports(BrokerCapability.EnsureRuntime) || s.runtimes.any { (runtimeFilter == null || it.id == runtimeFilter) && s.supports("thread/start", it) })
@@ -179,9 +186,7 @@ private fun ColumnScope.HomeProjectSessions(
     val motion = rememberPocketMotion()
     HomeLibraryHeader(archived, { archived = it }, chats.size,
         searching = searchExpanded, onSearch = toggleSearch.takeIf { searchCoordinator == null })
-    androidx.compose.animation.AnimatedVisibility(searchExpanded,
-        enter = androidx.compose.animation.fadeIn(tween(pocketMotionMillis(160))) + androidx.compose.animation.expandVertically(tween(pocketMotionMillis(180))),
-        exit = androidx.compose.animation.fadeOut(tween(pocketMotionMillis(100))) + androidx.compose.animation.shrinkVertically(tween(pocketMotionMillis(180)))) {
+    PExpand(searchExpanded) {
         Box(Modifier.padding(horizontal = 20.dp).padding(bottom = 8.dp)) { PocketSearch(search, { search = it }, stringResource(R.string.search_chats)) }
     }
     if (!searchExpanded && search.isNotBlank()) Box(Modifier.padding(horizontal = 20.dp).padding(bottom = 4.dp)) {
@@ -205,19 +210,41 @@ private fun ColumnScope.HomeProjectSessions(
             HomeEmptyState(search, project?.cwd, archived, s.online, canCreate,
                 onClearFilters = { search = ""; onClearProject() }, onShowRecent = { archived = false }, onNew = onNew)
         }
-        groups.forEach { group ->
-            val expanded = group.id !in collapsedGroups
+        fun section(group: HomeChatGroup) {
+            val expanded = homeGroupOpen(group, foldChoices)
+            val shown = homeGroupShown(group, asked[group.id])
+            val unread = group.chats.count { it.key.encoded in s.unreadKeys }
             item(key = "home-group-${group.id}", contentType = "group-header") {
-                HomeGroupHeader(group, expanded, { collapsedGroups = if (expanded) collapsedGroups + group.id else collapsedGroups - group.id }, homeItemMotion(motion))
+                HomeGroupHeader(group, expanded, unread, {
+                    foldChoices = homeGroupToggled(group, foldChoices)
+                    // A section closed and opened again is its short self: it does not stay as long as it was made.
+                    if (expanded) askedCounts = askedCounts.filterNot { it.substringAfter(':') == group.id }
+                }, homeItemMotion(motion))
             }
             // Both project and status sections use the same lazy vertical flow.
-            if (expanded) itemsIndexed(group.chats, key = { _, chat -> chat.key.encoded }, contentType = { _, _ -> "chat" }) { index, chat ->
+            if (expanded) itemsIndexed(group.chats.subList(0, shown), key = { _, chat -> chat.key.encoded }, contentType = { _, _ -> "chat" }) { index, chat ->
                 val archiveMethod = if (chat.archived) "thread/unarchive" else "thread/archive"
                 ChatHomeRow(chat, statuses[chat.key.encoded].orEmpty(), chat.key.encoded in s.unreadKeys, s.online,
                     { onSelect(chat) }, { onPin(chat) }, { onArchive(chat) },
                     archiveEnabled = s.archiveUnavailableReason(chat) == null, showDivider = index < group.chats.lastIndex,
-                    modifier = homeItemMotion(motion).pocketEntrance(entrance, index))
+                    modifier = homeItemMotion(motion).pocketEntrance(entrance, index),
+                    projectLabel = if (overview && group.subtitle == null) projectName(chat.cwd).takeIf(String::isNotBlank) else null)
             }
+            if (expanded && group.initial in 1 until group.chats.size) item(key = "home-more-${group.id}", contentType = "group-more") {
+                val set = { count: Int -> askedCounts = askedCounts.filterNot { it.substringAfter(':') == group.id } + "$count:${group.id}" }
+                HomeGroupMore(group, shown, group.chats.subList(shown, group.chats.size).count { it.key.encoded in s.unreadKeys },
+                    onMore = { set((shown + group.step).coerceAtMost(group.chats.size)) }, onLess = { set(group.initial) }, homeItemMotion(motion))
+            }
+        }
+        // Projects left alone for a while wait behind one row: on a computer with dozens of them their headers alone filled pages.
+        val older = groups.filter { it.folded }
+        groups.forEach { if (!it.folded) section(it) }
+        if (older.isNotEmpty()) {
+            item(key = "home-older-projects", contentType = "group-header") {
+                HomeOlderProjects(older.size, older.sumOf { group -> group.chats.count { it.key.encoded in s.unreadKeys } }, olderOpen,
+                    { olderOpen = !olderOpen }, homeItemMotion(motion))
+            }
+            if (olderOpen) older.forEach { section(it) }
         }
         if (s.nextThreads != null && s.online) item(key = "home-load-more", contentType = "footer") {
             Box(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp), contentAlignment = Alignment.Center) {
@@ -259,11 +286,13 @@ private fun HomeSyncState(s: PocketState, onRetry: () -> Unit) {
     }
 }
 @Composable
-internal fun HomeScopeTab(text: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+internal fun HomeScopeTab(text: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, toward: Float = .5f) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val focused by interaction.collectIsFocusedAsState()
-    val indicator by animateFloatAsState(if (selected) 1f else 0f, tween(pocketMotionMillis(180)), label = "home-scope-selection")
+    // [toward] is the side the other tab is on (0 start, 1 end): the underline leaves toward it and arrives from it,
+    // so one line is seen to pass between the two.
+    val indicator by animateFloatAsState(if (selected) 1f else 0f, PocketMotion.state<Float>().orSnap(rememberPocketMotion()), label = "home-scope-selection")
     Box(
         modifier.heightIn(min = 48.dp).widthIn(min = 64.dp).clip(RoundedCornerShape(8.dp))
             .background(if (pressed || focused) Pocket.colors.sunken else Color.Transparent)
@@ -273,12 +302,15 @@ internal fun HomeScopeTab(text: String, selected: Boolean, onClick: () -> Unit, 
         PocketTabLabel(text, selected, Modifier.padding(horizontal = 2.dp, vertical = 12.dp),
             style = Pocket.type.label,
             color = if (selected) Pocket.colors.ink else Pocket.colors.inkMuted)
-        Box(Modifier.align(Alignment.BottomCenter).width(26.dp).height(2.dp).graphicsLayer { alpha = indicator; scaleX = .6f + .4f * indicator }.background(Pocket.colors.ink, CircleShape))
+        Box(Modifier.align(Alignment.BottomCenter).width(26.dp).height(2.dp).graphicsLayer {
+            alpha = indicator.coerceIn(0f, 1f); scaleX = indicator.coerceAtLeast(0f)
+            transformOrigin = androidx.compose.ui.graphics.TransformOrigin(toward, .5f)
+        }.background(Pocket.colors.ink, CircleShape))
     }
 }
 
 @Composable
-private fun HomeGroupHeader(group: HomeChatGroup, expanded: Boolean, onToggle: () -> Unit, modifier: Modifier = Modifier) {
+private fun HomeGroupHeader(group: HomeChatGroup, expanded: Boolean, unread: Int, onToggle: () -> Unit, modifier: Modifier = Modifier) {
     val rotation by animateFloatAsState(if (expanded) 90f else 0f, PocketMotion.glyph<Float>().orSnap(rememberPocketMotion()), label = "home-group-${group.id}")
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
@@ -288,16 +320,90 @@ private fun HomeGroupHeader(group: HomeChatGroup, expanded: Boolean, onToggle: (
     Row(modifier.padding(horizontal = 10.dp).fillMaxWidth().heightIn(min = 44.dp).padding(top = 6.dp)
         .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onToggle)
         .testTag("home-group-${group.id}")
-        .semantics { heading(); stateDescription = if (expanded) "已展开，${group.chats.size} 个会话" else "已收起，${group.chats.size} 个会话"
-            group.subtitle?.let { contentDescription = "${group.title}，$it" } }
+        .semantics { heading(); stateDescription = tr(if (expanded) "已展开，${group.chats.size} 个会话" else "已收起，${group.chats.size} 个会话")
+            group.subtitle?.let { contentDescription = group.title + dev.codexpocket.app.trMark("，") + it } }
         .padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (group.subtitle != null) PIcon(PocketIcons.Folder, null, Modifier.size(15.dp), tint = tint)
+        // A project is a folder; the sections taken out of the projects carry the mark their rows carry.
+        when {
+            group.subtitle != null -> PIcon(PocketIcons.Folder, null, Modifier.size(15.dp), tint = tint)
+            group.id == "attention" -> PIcon(PocketIcons.PendingActions, null, Modifier.size(15.dp), tint = c.accent)
+            group.id == "running" -> PSpinner(Modifier.size(13.dp), stroke = 1.6.dp, color = tint)
+            group.id == "pinned" -> PIcon(PocketIcons.PushPin, null, Modifier.size(15.dp), tint = tint)
+        }
         Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            PText(group.title, Modifier.weight(1f, fill = false), style = Pocket.type.label, fontWeight = FontWeight.SemiBold, color = tint,
+            PText(group.title, Modifier.weight(1f, fill = false), style = Pocket.type.label, fontWeight = FontWeight.SemiBold, color = tint, translate = group.subtitle == null,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
             PText(group.chats.size.toString(), color = c.inkMuted.copy(alpha = .7f), style = Pocket.type.labelSmall)
         }
+        // Closed, a section still says whether anything in it is new and when it was last worked in.
+        HomeClosedNote(!expanded) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (unread > 0) Box(Modifier.size(6.dp).background(c.accent, CircleShape).testTag("home-group-unread-${group.id}"))
+                homeRelativeTime(group.latest, System.currentTimeMillis())?.let {
+                    PText(it, style = Pocket.type.labelSmall, color = c.inkMuted.copy(alpha = .7f), maxLines = 1)
+                }
+            }
+        }
         PIcon(PocketIcons.ChevronRight, null, Modifier.size(14.dp).rotate(rotation), tint = tint)
+    }
+}
+
+/** The one row the projects nothing has happened in wait behind. */
+@Composable
+private fun HomeOlderProjects(count: Int, unread: Int, open: Boolean, onToggle: () -> Unit, modifier: Modifier = Modifier) {
+    val rotation by animateFloatAsState(if (open) 90f else 0f, PocketMotion.glyph<Float>().orSnap(rememberPocketMotion()), label = "home-older")
+    val c = Pocket.colors
+    Row(modifier.padding(horizontal = 10.dp).fillMaxWidth().heightIn(min = 48.dp).padding(top = 6.dp).clip(RoundedCornerShape(14.dp))
+        .clickable(role = Role.Button, onClick = onToggle).testTag("home-older-projects")
+        .semantics { heading(); stateDescription = tr(if (open) "已展开，$count 个项目" else "已收起，$count 个项目") }
+        .padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        PIcon(PocketIcons.Inventory2, null, Modifier.size(15.dp), tint = c.inkMuted)
+        PText("更早的项目", style = Pocket.type.label, fontWeight = FontWeight.SemiBold, color = c.inkMuted, maxLines = 1)
+        PText(count.toString(), Modifier.weight(1f), color = c.inkMuted.copy(alpha = .7f), style = Pocket.type.labelSmall)
+        if (unread > 0 && !open) {
+            Box(Modifier.size(6.dp).background(c.accent, CircleShape))
+            PText("$unread 条未读", style = Pocket.type.labelSmall, color = c.accent, maxLines = 1)
+        }
+        PIcon(PocketIcons.ChevronRight, null, Modifier.size(14.dp).rotate(rotation), tint = c.inkMuted)
+    }
+}
+
+/** What a closed section says beside its arrow fades in and out with it; it takes no room while the section is open. */
+@Composable
+private fun HomeClosedNote(visible: Boolean, content: @Composable () -> Unit) {
+    val shown by animateFloatAsState(if (visible) 1f else 0f, PocketMotion.state<Float>().orSnap(rememberPocketMotion()), label = "home-group-closed")
+    if (shown > 0f) Box(Modifier.graphicsLayer { alpha = shown.coerceIn(0f, 1f) }) { content() }
+}
+
+/**
+ * The foot of a section that is longer than what it shows: how many more there are (and how many of those are new),
+ * and, once it has been made longer, the way back to its short self.
+ */
+@Composable
+private fun HomeGroupMore(group: HomeChatGroup, shown: Int, unreadBelow: Int, onMore: () -> Unit, onLess: () -> Unit, modifier: Modifier = Modifier) {
+    val c = Pocket.colors
+    val left = group.chats.size - shown
+    val title = if (group.subtitle == null) tr(group.title) else group.title
+    val more = androidx.compose.ui.res.pluralStringResource(R.plurals.home_more_in_group, left, title, left)
+    val collapse = stringResource(R.string.home_collapse_group, title)
+    Row(modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, bottom = 2.dp).testTag("home-more-${group.id}"),
+        verticalAlignment = Alignment.CenterVertically) {
+        if (left > 0) PTextAction(onMore, Modifier.testTag("home-more-show-${group.id}")
+            .semantics { contentDescription = more }, tint = c.inkMuted) {
+            PIcon(PocketIcons.ExpandMore, null, Modifier.padding(end = 6.dp).size(15.dp))
+            PText("显示更多", maxLines = 1)
+            PSwapText(" · 还有 $left 条", style = Pocket.type.labelSmall, color = c.inkMuted.copy(alpha = .7f))
+            if (unreadBelow > 0) {
+                Box(Modifier.padding(start = 8.dp, end = 4.dp).size(6.dp).background(c.accent, CircleShape))
+                PText("$unreadBelow 条未读", style = Pocket.type.labelSmall, color = c.accent, maxLines = 1)
+            }
+        }
+        Spacer(Modifier.weight(1f))
+        if (shown > group.initial) PTextAction(onLess, Modifier.testTag("home-more-less-${group.id}")
+            .semantics { contentDescription = collapse }, tint = c.inkMuted) {
+            PIcon(PocketIcons.ExpandLess, null, Modifier.padding(end = 6.dp).size(15.dp))
+            PText("收起", maxLines = 1)
+        }
     }
 }
 
@@ -357,6 +463,7 @@ private fun HomeProjectsSheet(projects: List<HomeProject>, selected: HomeProject
                 PocketActionRow(
                     title = project.title,
                     subtitle = project.cwd,
+                    translate = project.cwd.isBlank(),
                     icon = PocketIcons.FolderOpen,
                     onClick = { onSelect(project) },
                     selected = selected == project,
@@ -387,6 +494,7 @@ internal fun ChatHomeRow(
     archiveEnabled: Boolean = online,
     showDivider: Boolean = true,
     modifier: Modifier = Modifier,
+    projectLabel: String? = null,
 ) {
     val context = LocalContext.current
     var menu by rememberSaveable(chat.key.encoded) { mutableStateOf(false) }
@@ -416,8 +524,8 @@ internal fun ChatHomeRow(
         Column(Modifier.fillMaxWidth().heightIn(min = 64.dp).pocketMorphSource("chat:${chat.key.encoded}").graphicsLayer { scaleX = scale; scaleY = scale }
             .clip(RoundedCornerShape(16.dp)).background(pressColor)
             .combinedClickable(interactionSource = interaction, indication = null, onClick = onSelect, onLongClick = { menu = true },
-                onLongClickLabel = actionsLabel, role = Role.Button)
-            .semantics { stateDescription = listOfNotNull(unreadLabel.takeIf { unread }, rowStatus).joinToString("，") }
+                onLongClickLabel = tr(actionsLabel), role = Role.Button)
+            .semantics { stateDescription = tr(listOfNotNull(unreadLabel.takeIf { unread }, rowStatus).joinToString("，")) }
             .testTag("home-chat-${chat.key.encoded}").padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.Center) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 HomeRowStatus(status, unread, chat.pinned)
@@ -425,19 +533,22 @@ internal fun ChatHomeRow(
                     Modifier.size(14.dp).testTag("home-cli-${chat.key.encoded}"),
                     tint = c.inkMuted.copy(alpha = .65f))
                 PText(title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    style = Pocket.type.body, fontWeight = if (unread) FontWeight.SemiBold else FontWeight.Medium)
+                    style = Pocket.type.body, fontWeight = if (unread) FontWeight.SemiBold else FontWeight.Medium, translate = false)
                 LocalStashChatTags.current[chat.key.encoded]?.let { ids ->
                     PText(ids.joinToString(" ") { "#$it" }, Modifier.testTag("home-stash-${chat.key.encoded}"), maxLines = 1,
                         style = Pocket.type.labelSmall, color = c.accent)
                 }
                 if (relative.isNotBlank()) PText(relative, maxLines = 1, style = Pocket.type.labelSmall, color = c.inkMuted)
             }
-            val line = when (status) {
-                "failed", "pending", "inProgress", "lastRunning" -> rowStatus + if (preview.isNotBlank()) " · $preview" else ""
+            // The state is the app's word and is said in the language shown; what follows it is the conversation's own.
+            val said = when (status) {
+                "failed", "pending", "inProgress", "lastRunning" -> tr(rowStatus) + if (preview.isNotBlank()) " · $preview" else ""
                 else -> preview
             }
+            // Out of its project's section, a conversation leads its line with the project it is from.
+            val line = if (projectLabel == null) said else projectLabel + if (said.isNotBlank()) " · $said" else ""
             if (line.isNotBlank()) PText(line, Modifier.padding(top = 3.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                style = Pocket.type.body, color = if (status == "failed") c.danger else c.inkMuted)
+                style = Pocket.type.body, color = if (status == "failed") c.danger else c.inkMuted, translate = false)
         }
     }
     if (menu) {
@@ -480,7 +591,8 @@ private fun HomeRowStatus(status: String, unread: Boolean, pinned: Boolean) {
     if (!unread && shown == null) return
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         if (unread) Box(Modifier.size(7.dp).background(Pocket.colors.accent, CircleShape).testTag("unread"))
-        if (shown != null) PIcon(
+        if (status == "inProgress") PSpinner(Modifier.size(13.dp).testTag("home-running"), stroke = 1.6.dp, color = Pocket.colors.ink)
+        else if (shown != null) PIcon(
             shown, null, Modifier.size(15.dp),
             tint = when (status) {
                 "pending" -> Pocket.colors.accent
@@ -500,12 +612,12 @@ internal fun HomeIconAction(icon: ImageVector, label: String, onClick: () -> Uni
     val pressed by interaction.collectIsPressedAsState()
     val focused by interaction.collectIsFocusedAsState()
     val pressColor by animateColorAsState(if (pressed || focused) Pocket.colors.fillStrong else Color.Transparent, tween(pocketMotionMillis(120)), label = "home-icon-press")
-    val iconScale by animateFloatAsState(if (pressed) .88f else 1f, tween(pocketMotionMillis(160)), label = "home-icon-scale")
+    val iconScale by animateFloatAsState(if (pressed) .88f else 1f, pocketPressSpring(), label = "home-icon-scale")
     val taps = rememberPTaps()
     Box(
         modifier.size(48.dp).clip(CircleShape).background(pressColor)
             .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = taps.then(onClick))
-            .semantics { contentDescription = label },
+            .semantics { contentDescription = tr(label) },
         contentAlignment = Alignment.Center,
     ) { PTapIcon(icon, taps.count, Modifier.size(20.dp).graphicsLayer { scaleX = iconScale; scaleY = iconScale }, tint = Pocket.colors.inkMuted) }
 }
@@ -552,7 +664,7 @@ internal fun PocketSearch(value: String, onValue: (String) -> Unit, hint: String
             PIcon(PocketIcons.Search, null, Modifier.size(20.dp), tint = Pocket.colors.inkMuted)
             BasicTextField(
                 value, onValue,
-                Modifier.weight(1f).padding(vertical = 12.dp).semantics { contentDescription = hint },
+                Modifier.weight(1f).padding(vertical = 12.dp).semantics { contentDescription = tr(hint) },
                 singleLine = true,
                 textStyle = Pocket.type.body.copy(color = Pocket.colors.ink),
                 cursorBrush = SolidColor(Pocket.colors.solid),

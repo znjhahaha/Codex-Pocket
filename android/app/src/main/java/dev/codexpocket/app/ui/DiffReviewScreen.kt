@@ -1,5 +1,6 @@
 package dev.codexpocket.app.ui
 
+import dev.codexpocket.app.tr
 import dev.codexpocket.app.ui.kit.*
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
@@ -121,7 +122,7 @@ internal fun DetailScreen(item: TimelineItem, onBack: () -> Unit, onSource: (Str
                                 append("  ")
                                 withStyle(androidx.compose.ui.text.SpanStyle(color = remove)) { append("−${file.deletions}") }
                             }, style = Pocket.type.label, fontFamily = FontFamily.Monospace,
-                                modifier = Modifier.semantics { contentDescription = context.getString(R.string.delivery_diff_counts, file.additions, file.deletions) })
+                                modifier = Modifier.semantics { contentDescription = tr(context.getString(R.string.delivery_diff_counts, file.additions, file.deletions)) })
                             ViewerToggle(stringResource(R.string.v02_open_source), PocketIcons.Code, false, { if (canRead && file.path.isNotBlank()) onSource(file.path) })
                         } })
                 }

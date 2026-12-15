@@ -1,5 +1,6 @@
 package dev.codexpocket.app.ui
 
+import dev.codexpocket.app.tr
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -53,7 +54,7 @@ internal enum class UsageGrouping(val key: String, val label: String) { Provider
         totals.performance.outputSpeed.tokensPerSecond?.let { "${usageDecimal(it)} tok/s" },
         "${usageCompact(totals.requests)} 次")
     // The share bar closes each row, so the rows need no hairline between them.
-    UsageListRow(first, last, onSelect, Modifier.testTag(tag), onClickLabel = "只看这一项", divider = false) {
+    UsageListRow(first, last, onSelect, Modifier.testTag(tag), onClickLabel = tr("只看这一项"), divider = false) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             PText(title, Modifier.weight(1f), style = Pocket.type.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
             PText(value, Modifier.width(IntrinsicSize.Max).testTag("$tag:value"), style = usageNumber(), maxLines = 1, softWrap = false)
@@ -67,7 +68,7 @@ internal enum class UsageGrouping(val key: String, val label: String) { Provider
 @Composable internal fun UsageRequestRow(request: UsageRequestDetail, zone: String, tag: String, first: Boolean, last: Boolean,
     can: UsageCapabilities = UsageCapabilities(), onDetail: () -> Unit) {
     val ok = request.statusCode in 200..299
-    UsageListRow(first, last, onDetail, Modifier.testTag(tag), onClickLabel = "查看请求明细") {
+    UsageListRow(first, last, onDetail, Modifier.testTag(tag), onClickLabel = tr("查看请求明细")) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             PText(request.model, Modifier.weight(1f), style = Pocket.type.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
             request.statusCode?.let { PBadge(it.toString(), tone = if (ok) PTone.Positive else PTone.Danger) }

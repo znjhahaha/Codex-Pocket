@@ -23,7 +23,7 @@ import org.robolectric.annotation.GraphicsMode
 
 /** The capsule above the composer and the panel behind it: what is running, what it prints, and stopping it on purpose. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], qualifiers = "w412dp-h915dp-xxhdpi")
+@Config(sdk = [35], qualifiers = "zh-rCN-w412dp-h915dp-xxhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class TerminalsPanelUiTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()

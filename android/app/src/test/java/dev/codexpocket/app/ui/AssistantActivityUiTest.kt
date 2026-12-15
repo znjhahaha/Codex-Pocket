@@ -25,7 +25,7 @@ import java.io.File
 
 /** Real Compose/Skia pictures and interactions; entirely synthetic operations, no model or transport. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], qualifiers = "w360dp-h800dp-xxhdpi")
+@Config(sdk = [35], qualifiers = "zh-rCN-w360dp-h800dp-xxhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class AssistantActivityUiTest {
     @get:Rule val compose = createComposeRule()

@@ -81,6 +81,8 @@ async fn cli_errors_and_unrecognized_statuses_never_prove_idle() {
         assert_eq!(value["nativeTasksPreserved"], false);
         assert_eq!(value["activeTurns"], Value::Null);
         assert_eq!(value["reason"], "runtime_activity_unverified");
+        // Nothing was seen running; that is said as a count, not as proof of idleness.
+        assert_eq!(value["observedActiveTurns"], 0);
     }
 }
 
@@ -101,6 +103,7 @@ async fn cli_active_and_waiting_statuses_keep_blocking() {
         assert_eq!(value["idle"], false);
         assert_eq!(value["nativeTasksPreserved"], true);
         assert_eq!(value["activeTurns"], 1);
+        assert_eq!(value["observedActiveTurns"], 1);
         assert_eq!(lists, 2);
     }
 }

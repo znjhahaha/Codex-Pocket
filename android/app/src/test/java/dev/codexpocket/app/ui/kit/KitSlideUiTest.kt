@@ -31,7 +31,7 @@ import kotlin.math.abs
 
 /** A sliding selection can be carried by a finger as well as sent by a tap. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], qualifiers = "w360dp-h800dp-xxhdpi")
+@Config(sdk = [35], qualifiers = "zh-rCN-w360dp-h800dp-xxhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class KitSlideUiTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()

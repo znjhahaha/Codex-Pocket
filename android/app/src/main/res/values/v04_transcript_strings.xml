@@ -17,16 +17,16 @@
     <string name="v04_trace_opened">已打开网页</string>
     <string name="v04_trace_found">已在网页中查找</string>
     <string name="v04_trace_viewed_image">已查看图像</string>
-    <string name="v04_trace_viewed_images">已查看 %1$d 张图像</string>
+    <plurals name="v04_trace_viewed_images"><item quantity="other">已查看 %1$d 张图像</item></plurals>
     <string name="v04_trace_generated_image">已生成图像</string>
     <string name="v04_trace_thought">已思考</string>
     <string name="v04_trace_thinking">正在思考</string>
-    <string name="v04_trace_sum_commands">运行了 %1$d 条命令</string>
-    <string name="v04_trace_sum_files">编辑了 %1$d 个文件</string>
-    <string name="v04_trace_sum_tools">调用了 %1$d 个工具</string>
-    <string name="v04_trace_sum_agents">协作了 %1$d 次</string>
+    <plurals name="v04_trace_sum_commands"><item quantity="other">运行了 %1$d 条命令</item></plurals>
+    <plurals name="v04_trace_sum_files"><item quantity="other">编辑了 %1$d 个文件</item></plurals>
+    <plurals name="v04_trace_sum_tools"><item quantity="other">调用了 %1$d 个工具</item></plurals>
+    <plurals name="v04_trace_sum_agents"><item quantity="other">协作了 %1$d 次</item></plurals>
     <string name="v04_trace_sum_web">搜索了网页</string>
-    <string name="v04_trace_sum_images">查看了 %1$d 张图像</string>
+    <plurals name="v04_trace_sum_images"><item quantity="other">查看了 %1$d 张图像</item></plurals>
     <string name="v04_trace_sum_failed">%1$d 项失败</string>
     <string name="v04_trace_more">还有 %1$d 项</string>
     <!-- Codex's parsed shell actions: exploration lines rather than commands. -->
@@ -39,14 +39,14 @@
     <string name="v05_trace_listed">已列出</string>
     <string name="v05_trace_listing">正在列出</string>
     <string name="v05_trace_in">（%1$s）</string>
-    <string name="v05_trace_sum_reads">已读取 %1$d 个文件</string>
+    <plurals name="v05_trace_sum_reads"><item quantity="other">已读取 %1$d 个文件</item></plurals>
     <string name="v05_home_count">%1$d 个</string>
-    <string name="v05_trace_sum_searches">已搜索 %1$d 次</string>
-    <string name="v05_trace_sum_lists">已列出 %1$d 个目录</string>
-    <string name="v05_trace_sum_skills">加载了 %1$d 个技能</string>
+    <plurals name="v05_trace_sum_searches"><item quantity="other">已搜索 %1$d 次</item></plurals>
+    <plurals name="v05_trace_sum_lists"><item quantity="other">已列出 %1$d 个目录</item></plurals>
+    <plurals name="v05_trace_sum_skills"><item quantity="other">加载了 %1$d 个技能</item></plurals>
     <string name="v05_trace_sum_web">已搜索网页</string>
     <string name="v04_saved_on_desktop">在电脑上</string>
     <string name="v04_attached_file">附件</string>
-    <string name="v04_desktop_images">%1$d 张图片</string>
-    <string name="v04_attachments">%1$d 个附件</string>
+    <plurals name="v04_desktop_images"><item quantity="other">%1$d 张图片</item></plurals>
+    <plurals name="v04_attachments"><item quantity="other">%1$d 个附件</item></plurals>
 </resources>

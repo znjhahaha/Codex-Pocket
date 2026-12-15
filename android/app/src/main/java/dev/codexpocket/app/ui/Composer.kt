@@ -1,6 +1,7 @@
 @file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 package dev.codexpocket.app.ui
 
+import dev.codexpocket.app.tr
 import dev.codexpocket.app.ui.kit.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -127,6 +128,7 @@ internal fun PocketComposer(text: String, model: String, detail: String, running
     // Parent checks before == current draft text, then rebases/persists with the supplied native edit range.
     onTextEdit: ((before: String, after: String, edit: ReferenceTextEdit?) -> Unit)? = null,
     stableLayout: Boolean = false,
+    persistent: Boolean = false,
 ) {
     val menuBinding = LocalComposerMenuBinding.current
     val reportAnchor = onModelAnchor ?: menuBinding.onAnchor
@@ -324,11 +326,11 @@ internal fun PocketComposer(text: String, model: String, detail: String, running
                     if (motion) PocketMotion.page() else snap()) { it / 2 } +
                     shrinkVertically(if (motion) PocketMotion.page() else snap(), shrinkTowards = Alignment.Bottom)) {
                 Box(Modifier.padding(end = 4.dp, bottom = 6.dp).onGloballyPositioned { reportAnchor(it.boundsInRoot()) }) {
-                    ComposerModelChip(model, detail, menuExpanded, modelChevron, modelDescription, onClick = onModels)
+                    ComposerModelChip(model, detail, menuExpanded, modelChevron, modelDescription, persistent = persistent, onClick = onModels)
                 }
             }
             PocketGlassSurface(modifier = Modifier.fillMaxWidth().testTag("composer-surface")
-                .semantics { stateDescription = if (compact) "紧凑" else "多行" }
+                .semantics { stateDescription = tr(if (compact) "紧凑" else "多行") }
                 .onGloballyPositioned { if (!showModel) reportAnchor(it.boundsInRoot()) }, shape = RoundedCornerShape(28.dp), dense = true) {
                 // Fixed composition slots retain the editor's focus, cursor and IME composition as the layout changes.
                 Layout(modifier = Modifier.fillMaxWidth().then(if(stableLayout) Modifier else Modifier.animateContentSize(
@@ -339,7 +341,7 @@ internal fun PocketComposer(text: String, model: String, detail: String, running
                         if (attachmentCount > 0) PText(attachmentCount.toString(), Modifier.align(Alignment.TopEnd)
                             .clip(PocketCapsule).background(Pocket.colors.fillStrongest)
                             .padding(horizontal = 4.dp).testTag("composer-attachment-count")
-                            .semantics { contentDescription = "$attachmentCount 个附件" },
+                            .semantics { contentDescription = tr("$attachmentCount 个附件") },
                             style = Pocket.type.caption, color = Pocket.colors.ink)
                     }
                     Box(Modifier.fillMaxWidth().heightIn(max = if (compact) 44.dp else editorLimit)) {
@@ -390,7 +392,7 @@ internal fun PocketComposer(text: String, model: String, detail: String, running
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                                 val steerLabel = stringResource(R.string.v02_steer)
                                 ComposerPill(steerLabel, PocketIcons.SubdirectoryArrowRight, availability.steer, showSteerLabel,
-                                    Modifier.testTag("composer-steer").semantics { contentDescription = steerLabel }, onSteer)
+                                    Modifier.testTag("composer-steer").semantics { contentDescription = tr(steerLabel) }, onSteer)
                                 ComposerStopButton(availability.stop, { turnGlyph.value }, stop)
                             }
                         }
@@ -474,7 +476,8 @@ internal fun PocketComposer(text: String, model: String, detail: String, running
  * A preview's look names its model with the same capsule ([tag] tells the two apart).
  */
 @Composable
-internal fun ComposerModelChip(model: String, detail: String, open: Boolean, chevron: Float, description: String, tag: String = "composer-model", onClick: () -> Unit) {
+internal fun ComposerModelChip(model: String, detail: String, open: Boolean, chevron: Float, description: String, tag: String = "composer-model",
+    persistent: Boolean = false, onClick: () -> Unit) {
     val c = Pocket.colors
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
@@ -484,7 +487,7 @@ internal fun ComposerModelChip(model: String, detail: String, open: Boolean, che
         tween(pocketMotionMillis(140)), label = "model-chip-fill")
     Row(Modifier.widthIn(max = 240.dp).heightIn(min = 40.dp)
         .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick)
-        .testTag(tag).semantics { contentDescription = description; stateDescription = if (open) "已展开" else "已收起" },
+        .testTag(tag).semantics { contentDescription = tr(description); stateDescription = tr(if (open) "已展开" else "已收起") },
         verticalAlignment = Alignment.CenterVertically) {
         Row(Modifier.height(34.dp).graphicsLayer { scaleX = scale; scaleY = scale }.clip(PocketCapsule).background(fill)
             .padding(start = 13.dp, end = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -492,7 +495,7 @@ internal fun ComposerModelChip(model: String, detail: String, open: Boolean, che
             PText(model, Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis, style = Pocket.type.label, color = c.ink)
             if (detail.isNotBlank()) androidx.compose.animation.AnimatedContent(detail, transitionSpec = {
                 fadeIn(tween(pocketMotionMillis(140))) togetherWith fadeOut(tween(pocketMotionMillis(90)))
-            }, label = "model-chip-detail") { value -> PText(value, maxLines = 1, style = Pocket.type.label, color = c.inkMuted) }
+            }, label = "model-chip-detail") { value -> PText(value, maxLines = 1, style = Pocket.type.label, color = if (persistent) c.persistentInk else c.inkMuted) }
             PIcon(PocketIcons.KeyboardArrowDown, null, Modifier.size(14.dp).graphicsLayer { rotationZ = chevron }, tint = c.inkMuted)
         }
     }
@@ -530,7 +533,7 @@ private fun ComposerStopButton(enabled: Boolean, morph: () -> Float, onStop: () 
     val scale by animateFloatAsState(if (pressed) .9f else 1f, pocketPressSpring(), label = "composer-stop")
     val label = stringResource(R.string.stop_turn)
     Box(Modifier.size(44.dp).clickable(interactionSource = interaction, indication = null, enabled = enabled, role = Role.Button, onClick = onStop)
-        .semantics { contentDescription = label }, contentAlignment = Alignment.Center) {
+        .semantics { contentDescription = tr(label) }, contentAlignment = Alignment.Center) {
         Box(Modifier.size(34.dp).graphicsLayer { scaleX = scale; scaleY = scale }
             .background(if (enabled) c.ink else c.fillStrong, CircleShape), contentAlignment = Alignment.Center) {
             // The glyph's square is 10 of 24 grid units: 26.4dp draws it at the 11dp it has always been.
@@ -607,7 +610,7 @@ private fun QueueIcon(icon: androidx.compose.ui.graphics.vector.ImageVector, lab
         tween(pocketMotionMillis(120)), label = "queue-icon")
     val taps = rememberPTaps()
     Box(Modifier.size(40.dp, 44.dp).clickable(interactionSource = interaction, indication = null, enabled = enabled, role = Role.Button, onClick = taps.then(onClick))
-        .semantics { contentDescription = label }, contentAlignment = Alignment.Center) {
+        .semantics { contentDescription = tr(label) }, contentAlignment = Alignment.Center) {
         PTapIcon(icon, taps.count, Modifier.size(17.dp), tint = tint)
     }
 }

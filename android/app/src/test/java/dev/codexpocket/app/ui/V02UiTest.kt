@@ -26,7 +26,7 @@ import java.io.File
 
 /** Real Compose/Android host rendering, deliberately not emulator/device acceptance. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], qualifiers = "w412dp-h915dp-xxhdpi")
+@Config(sdk = [35], qualifiers = "zh-rCN-w412dp-h915dp-xxhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class V02UiTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
@@ -165,7 +165,7 @@ class V02UiTest {
         compose.onNodeWithTag("composer-history-preview").assertDoesNotExist()
         compose.onNodeWithTag("composer-input").assertTextEquals("中文草稿")
     }
-    @Test @Config(qualifiers = "w360dp-h800dp-xxhdpi")
+    @Test @Config(qualifiers = "zh-rCN-w360dp-h800dp-xxhdpi")
     fun dialogActionsStayReachableWithLargeChineseText() {
         content { PocketTheme("light") {
             val density = androidx.compose.ui.platform.LocalDensity.current
@@ -210,7 +210,7 @@ class V02UiTest {
         compose.onNodeWithTag("composer-input").assertTextEquals("草稿")
         screenshot("queue-inline")
     }
-    @Test @Config(qualifiers = "w360dp-h800dp-xxhdpi")
+    @Test @Config(qualifiers = "zh-rCN-w360dp-h800dp-xxhdpi")
     fun floatingHomeDockLeavesLastConversationReachableAtLargeText() {
         val sample = PocketPreviewStates.chats.first()
         val chats = (1..24).map { index -> sample.copy(key = ThreadKey("preview-pc", "preview-store", "scroll-$index"), title = "会话 $index", updatedAt = (25 - index).toLong(), status = "completed", pinned = false) }
@@ -226,6 +226,12 @@ class V02UiTest {
             }
         } }
         val lastTag = "home-chat-${chats.last().key.encoded}"
+        // A project shows its newest few; the last of two dozen is three askings away.
+        val more = "home-more-show-project:${HomeProject(sample.key.computerId, sample.cwd).id}"
+        repeat(3) {
+            compose.onNodeWithTag("chats-home").performScrollToNode(hasTestTag(more))
+            compose.onNodeWithTag(more).performClick()
+        }
         compose.onNodeWithTag("chats-home").performScrollToNode(hasTestTag(lastTag))
         val last = compose.onNodeWithTag(lastTag).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         val dock = compose.onNodeWithTag("home-navigation").fetchSemanticsNode().boundsInRoot
@@ -235,7 +241,7 @@ class V02UiTest {
         assertTrue(opened); assertTrue(created)
         screenshot("home-narrow-large-text")
     }
-    @Test @Config(qualifiers = "w360dp-h800dp-xxhdpi")
+    @Test @Config(qualifiers = "zh-rCN-w360dp-h800dp-xxhdpi")
     fun longDraftKeepsSendAndStopOutsideScrollingEditor() {
         content { PocketTheme("light") { Surface { Box(Modifier.fillMaxSize(), contentAlignment = androidx.compose.ui.Alignment.BottomCenter) {
             PocketComposer((1..35).joinToString("\n") { "第 $it 行中文草稿" }, "Codex", "高", true,

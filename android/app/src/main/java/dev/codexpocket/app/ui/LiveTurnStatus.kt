@@ -1,5 +1,6 @@
 package dev.codexpocket.app.ui
 
+import dev.codexpocket.app.tr
 import dev.codexpocket.app.ui.kit.*
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
@@ -91,7 +92,7 @@ internal fun LiveTurnStatus(turnId: String, status: LiveStatus, modifier: Modifi
         // Tapping replaces the compact prose with its separate paragraphs, in the same location.
         Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("live-reasoning-toggle")
             .clickable(interactionSource = interaction, indication = null, role = Role.Button) { expanded = !expanded }
-            .semantics { stateDescription = if (expanded) "已展开摘要" else "已收起摘要" }
+            .semantics { stateDescription = tr(if (expanded) "已展开摘要" else "已收起摘要") }
             .padding(vertical = 10.dp)) {
             if (!expanded) NativeSummaryProse(parts.last(), "live-summary:$turnId:${reasoning?.itemId}:last", maxLines = 2,
                 active = active)
@@ -148,7 +149,7 @@ internal fun TaskElapsedLabel(info: NativeTurnInfo?, modifier: Modifier = Modifi
     val elapsed = seconds ?: return
     val observed = info?.observed == true || (info?.startedAtMs == null && info?.observedStartNanos != null)
     PText(elapsedLabel(elapsed), modifier.testTag("task-elapsed-label").semantics {
-        contentDescription = (if (observed) "本次观察用时 " else "任务用时 ") + elapsedLabel(elapsed)
+        contentDescription = tr((if (observed) "本次观察用时 " else "任务用时 ") + elapsedLabel(elapsed))
     }, style = Pocket.type.caption, color = Pocket.colors.inkMuted)
 }
 

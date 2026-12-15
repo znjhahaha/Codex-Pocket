@@ -28,7 +28,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], qualifiers = "w412dp-h915dp-xxhdpi")
+@Config(sdk = [35], qualifiers = "zh-rCN-w412dp-h915dp-xxhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class CodeCommentsUiTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
@@ -172,7 +172,7 @@ class CodeCommentsUiTest {
         compose.onAllNodesWithTag("code-comment-toggle").assertCountEquals(3)
     }
 
-    @Test @Config(qualifiers = "w320dp-h915dp-xxhdpi")
+    @Test @Config(qualifiers = "zh-rCN-w320dp-h915dp-xxhdpi")
     fun darkNarrowAndLargeTextKeepsTheFileRangeAndExpansionVisible() {
         RuntimeEnvironment.setFontScale(1.45f)
         content(theme = "dark") {

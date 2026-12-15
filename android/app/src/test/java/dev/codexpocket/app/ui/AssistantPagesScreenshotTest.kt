@@ -19,7 +19,7 @@ import org.robolectric.annotation.GraphicsMode
 
 /** Renders the assistant's pages (tasks, task detail, results, plans, memory, settings) to build/reports/assistant for review. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], qualifiers = "w360dp-h800dp-xxhdpi")
+@Config(sdk = [35], qualifiers = "zh-rCN-w360dp-h800dp-xxhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class AssistantPagesScreenshotTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()

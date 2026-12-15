@@ -1,5 +1,6 @@
 package dev.codexpocket.app.ui
 
+import dev.codexpocket.app.tr
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -44,8 +45,8 @@ internal fun UsageSourceCapsule(busy: Boolean, canRefresh: Boolean, onRefresh: (
         val stacked = choice || labels + 110.dp > maxWidth
         val location = @Composable { part: Modifier ->
             val press = if (choose == null) Modifier else Modifier.heightIn(min = 48.dp).clip(PocketRadii.capsule)
-                .pocketPressable(onClickLabel = "切换执行位置", haptic = PocketHaptic.Tap, onClick = choose).testTag("usage-location")
-            Row(part.then(press).semantics(mergeDescendants = true) { contentDescription = "执行位置：$place" },
+                .pocketPressable(onClickLabel = tr("切换执行位置"), haptic = PocketHaptic.Tap, onClick = choose).testTag("usage-location")
+            Row(part.then(press).semantics(mergeDescendants = true) { contentDescription = tr("执行位置：$place") },
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (roomy) PIcon(if (target?.kind == ExecutionTargetKind.LinuxSsh) PocketIcons.Terminal else PocketIcons.Computer, null, Modifier.size(18.dp), tint = c.inkMuted)
                 PText(place, Modifier.weight(1f, fill = false), style = Pocket.type.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -55,15 +56,15 @@ internal fun UsageSourceCapsule(busy: Boolean, canRefresh: Boolean, onRefresh: (
         // The only source this state offers: shown as the selected one, with nothing to switch to.
         val chosen = @Composable {
             if (choice) UsageSegmented(sources.map { UsageSegment(it.label, "usage-source:${it.wire}") }, sources.indexOf(current),
-                { onSource(sources[it]) }, Modifier.padding(end = 14.dp).semantics { contentDescription = "数据来源" })
+                { onSource(sources[it]) }, Modifier.padding(end = 14.dp).semantics { contentDescription = tr("数据来源") })
             else Box(Modifier.clip(PocketRadii.capsule).background(c.accentSoft).testTag("usage-source:${current.wire}")
-                .semantics(mergeDescendants = true) { contentDescription = "数据来源 $source"; selected = true }
+                .semantics(mergeDescendants = true) { contentDescription = tr("数据来源 $source"); selected = true }
                 .padding(horizontal = if (roomy) 11.dp else 9.dp, vertical = 5.dp)) {
                 PText(source, style = Pocket.type.labelSmall, color = c.onAccentSoft, maxLines = 1, softWrap = false)
             }
         }
         val refresh = @Composable {
-            PIconButton(PocketIcons.Refresh, "刷新", onRefresh, Modifier.testTag("usage-refresh").semantics { if (busy) stateDescription = "正在刷新" },
+            PIconButton(PocketIcons.Refresh, "刷新", onRefresh, Modifier.testTag("usage-refresh").semantics { if (busy) stateDescription = tr("正在刷新") },
                 enabled = canRefresh, haptic = PocketHaptic.Tap) {
                 PLoopGlyph(MotionGlyphs.RefreshSpin, busy, tint = if (busy) c.accent else Color.Unspecified)
             }
@@ -192,7 +193,7 @@ internal fun UsageStatusLine(state: UsageScreenState, snapshot: UsageSnapshot?, 
     if (quiet != null) {
         val text = if (time == null) quiet.first else "${quiet.first} · ${usageTime(time, zone).substring(5, 16)}"
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp).testTag("usage-status").semantics(mergeDescendants = true) {
-            contentDescription = if (time == null) text else "${quiet.first} · ${usageTime(time, zone)} · $zone"
+            contentDescription = tr(if (time == null) text else "${quiet.first} · ${usageTime(time, zone)} · $zone")
             liveRegion = LiveRegionMode.Polite
         }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             UsageDot(quiet.second)
@@ -282,7 +283,7 @@ internal fun UsageSkeleton() {
             if (tall) { bar(Modifier.fillMaxWidth().height(8.dp)); bar(Modifier.fillMaxWidth(.5f).height(10.dp)) }
         }
     }
-    Column(Modifier.fillMaxWidth().clearAndSetSemantics { testTag = "usage-skeleton"; contentDescription = "正在读取用量" },
+    Column(Modifier.fillMaxWidth().clearAndSetSemantics { testTag = "usage-skeleton"; contentDescription = tr("正在读取用量") },
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { tile(Modifier.weight(1f), false); tile(Modifier.weight(1f), false) }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { tile(Modifier.weight(1.6f), true); tile(Modifier.weight(1f), true) }

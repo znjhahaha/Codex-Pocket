@@ -37,7 +37,7 @@ import org.robolectric.annotation.GraphicsMode
 
 /** The real album action and decoder; only the external picker result is supplied by the host. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], qualifiers = "w412dp-h915dp-xxhdpi")
+@Config(sdk = [35], qualifiers = "zh-rCN-w412dp-h915dp-xxhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class PairingAlbumDocumentTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()

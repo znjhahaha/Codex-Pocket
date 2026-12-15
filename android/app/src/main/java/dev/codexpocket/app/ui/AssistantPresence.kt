@@ -1,5 +1,6 @@
 package dev.codexpocket.app.ui
 
+import dev.codexpocket.app.tr
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -98,7 +99,7 @@ internal fun RowScope.AssistantIdentity(presence: AssistantPresence) {
         Box(Modifier.align(Alignment.BottomEnd).offset(x = 2.dp, y = 2.dp).size(11.dp).background(c.bg, CircleShape).padding(2.dp)
             .background(shown, CircleShape).testTag("assistant-readiness")
             // Spoken only when the line beside the name says nothing: otherwise the same words would be read twice.
-            .then(if (presence.line == null) Modifier.semantics { contentDescription = presence.description } else Modifier))
+            .then(if (presence.line == null) Modifier.semantics { contentDescription = tr(presence.description) } else Modifier))
     }
     PocketDestinationTitle("口袋助理", Modifier.semantics { heading() })
     PSwapText(presence.line.orEmpty(), Modifier.weight(1f).testTag("assistant-presence"), style = Pocket.type.labelSmall, color = c.inkMuted)

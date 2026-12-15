@@ -23,6 +23,7 @@ import dev.codexpocket.app.ui.StashCaptureSheet
 
 /** A blank note that is ready to type into: from the tile, the widget, the launcher shortcut or another app's share. */
 class StashCaptureActivity : ComponentActivity() {
+    override fun attachBaseContext(base: android.content.Context) = super.attachBaseContext(PocketLanguage.localized(base))
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -70,7 +71,7 @@ class StashCaptureActivity : ComponentActivity() {
         fun publishShortcut(context: Context) {
             runCatching {
                 ShortcutManagerCompat.pushDynamicShortcut(context, ShortcutInfoCompat.Builder(context, "stash_capture")
-                    .setShortLabel("记一条").setLongLabel("记一条灵感")
+                    .setShortLabel(tr("记一条")).setLongLabel(tr("记一条灵感"))
                     .setIcon(IconCompat.createWithResource(context, R.drawable.ic_stash_shortcut))
                     .setIntent(intent(context)).build())
             }
@@ -79,6 +80,7 @@ class StashCaptureActivity : ComponentActivity() {
 }
 
 class StashTileService : TileService() {
+    override fun attachBaseContext(base: android.content.Context) = super.attachBaseContext(PocketLanguage.localized(base))
     // The Intent overload is required below API 34; newer devices use PendingIntent.
     @android.annotation.SuppressLint("StartActivityAndCollapseDeprecated")
     @Suppress("DEPRECATION")

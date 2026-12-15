@@ -19,7 +19,9 @@ test('desktop pages, themes, pair countdown and explicit stop', async ({ page },
   await page.screenshot({path:testInfo.outputPath('overview-light.png'),fullPage:true});
   await page.getByRole('button',{name:'切换明暗主题'}).click();
   await expect(page.locator('html')).toHaveAttribute('data-theme','dark');
-  await expect(page.getByRole('navigation').getByRole('button',{name:'概览',exact:true})).toHaveCSS('background-color','rgba(29, 41, 39, 0.81)');
+  // The page in view is marked by the pill that travels between the entries, not by the entry's own ground.
+  await expect(page.locator('.nav-pill')).toHaveCSS('background-color','rgba(29, 41, 39, 0.81)');
+  await expect(page.getByRole('navigation').getByRole('button',{name:'概览',exact:true})).toHaveAttribute('aria-current','page');
   await page.screenshot({path:testInfo.outputPath('overview-dark.png'),fullPage:true,animations:'disabled'});
   await page.getByRole('navigation').getByRole('button',{name:'设备与连接',exact:true}).click();
   await expect(page.getByText('Mate 70 Pro',{exact:true})).toBeVisible();

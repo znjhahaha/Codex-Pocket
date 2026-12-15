@@ -1,5 +1,6 @@
 package dev.codexpocket.app.ui
 
+import dev.codexpocket.app.tr
 import dev.codexpocket.app.ui.kit.*
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
@@ -69,7 +70,7 @@ internal fun PermissionPanel(state: PermissionState, online: Boolean, running: B
                 }
                 Box(Modifier.size(48.dp).testTag("permission-refresh")
                     .clickable(enabled = online && !busy && state.status != "unsupported", role = Role.Button, onClick = onRefresh)
-                    .semantics { contentDescription = "重新读取" }, contentAlignment = Alignment.Center) {
+                    .semantics { contentDescription = tr("重新读取") }, contentAlignment = Alignment.Center) {
                     if (busy) PSpinner(Modifier.size(16.dp), 2.dp, Pocket.colors.solid)
                     else PIcon(PocketIcons.Refresh, null, Modifier.size(18.dp), tint = c.inkMuted)
                 }
@@ -115,7 +116,7 @@ private fun PermissionPresetRow(preset: PermissionPreset, selected: Boolean, ena
                 else -> Color.Transparent
             }).testTag("permission-preset:${preset.id}")
             .selectable(selected, enabled = enabled, role = Role.RadioButton, interactionSource = interaction, indication = null, onClick = onClick)
-            .semantics { stateDescription = if (selected) "已选择" else if (!enabled) "不可选择" else "可选择" }
+            .semantics { stateDescription = tr(if (selected) "已选择" else if (!enabled) "不可选择" else "可选择") }
             .padding(start = 10.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             PIcon(when (preset.id) {
@@ -126,11 +127,11 @@ private fun PermissionPresetRow(preset: PermissionPreset, selected: Boolean, ena
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 PText(preset.label, style = Pocket.type.body, color = foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (preset.description.isNotBlank()) PText(preset.description, style = Pocket.type.caption,
-                    color = if (full && (enabled || selected)) accent else c.inkMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    color = if (full && (enabled || selected)) accent else c.inkMuted, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
             if (selected) PIcon(PocketIcons.Check, "当前权限", Modifier.size(16.dp), tint = accent)
             else if (!preset.enabled) Box(Modifier.size(40.dp).clickable { showReason = !showReason }
-                .semantics { contentDescription = "查看不可用原因：${preset.label}" }, contentAlignment = Alignment.Center) {
+                .semantics { contentDescription = tr("查看不可用原因：${preset.label}") }, contentAlignment = Alignment.Center) {
                 PIcon(PocketIcons.Info, null, Modifier.size(16.dp), tint = c.inkMuted)
             }
         }

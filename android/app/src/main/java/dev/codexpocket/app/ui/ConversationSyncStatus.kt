@@ -1,5 +1,6 @@
 package dev.codexpocket.app.ui
 
+import dev.codexpocket.app.tr
 import dev.codexpocket.app.ui.kit.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
@@ -67,7 +68,7 @@ internal fun ConversationSyncStatus(label: String, compact: Boolean = false) {
     Row(Modifier.testTag("conversation-sync").semantics(mergeDescendants = true) {
         liveRegion = LiveRegionMode.Polite
         if (progressing) progressBarRangeInfo = ProgressBarRangeInfo.Indeterminate
-        if (compact) contentDescription = label
+        if (compact) contentDescription = tr(label)
     }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
         ActivityMotionIcon(ActivityMotion.Connection, progressing, Modifier.size(13.dp))
         if (!compact) PText(label, style = Pocket.type.labelSmall,

@@ -1,5 +1,6 @@
 package dev.codexpocket.app.ui
 
+import dev.codexpocket.app.tr
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.graphics.Bitmap
@@ -579,7 +580,7 @@ internal fun PreviewWorkCapsule(work: PreviewWork, finished: Boolean, modifier: 
         val over = done && !state.busy
         val label = if (over) "Codex 改完了 · 点这里刷新" else state.label
         // The page under it can be any colour: it is opaque, outlined and lifted, so it reads over all of them.
-        PSurface(Modifier.shadow(10.dp, PocketRadii.capsule, clip = false).testTag("preview-work").semantics { contentDescription = label },
+        PSurface(Modifier.shadow(10.dp, PocketRadii.capsule, clip = false).testTag("preview-work").semantics { contentDescription = tr(label) },
             shape = PocketRadii.capsule, color = c.surface, border = BorderStroke(1.dp, c.line.copy(alpha = .7f))) {
             Row(Modifier.clickable(onClick = onClick).heightIn(min = 38.dp).widthIn(max = 320.dp).padding(start = 12.dp, end = 14.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -690,7 +691,7 @@ private fun PreviewBar(session: PreviewSession, onClose: () -> Unit, onProblems:
                     enter = if (motion) scaleIn(PocketSprings.bouncy(.36f), initialScale = .4f) + fadeIn(PocketMotion.enter()) else EnterTransition.None,
                     exit = if (motion) scaleOut(PocketMotion.exit(), targetScale = .5f) + fadeOut(PocketMotion.exit()) else ExitTransition.None) {
                     Box(Modifier.pocketBounce(counted, depth = .2f).defaultMinSize(minWidth = 16.dp).height(16.dp).clip(CircleShape).background(c.danger).padding(horizontal = 4.dp)
-                        .semantics { contentDescription = "$counted 条" }, contentAlignment = Alignment.Center) {
+                        .semantics { contentDescription = tr("$counted 条") }, contentAlignment = Alignment.Center) {
                         PText(if (counted > 99) "99+" else "$counted", style = Pocket.type.caption.copy(fontFeatureSettings = "tnum"), color = c.onDanger, maxLines = 1)
                     }
                 }
@@ -801,7 +802,7 @@ private fun PreviewTray(session: PreviewSession, link: PreviewLink, modifier: Mo
 private fun PreviewTrayHead(session: PreviewSession, shut: String, content: @Composable RowScope.() -> Unit) {
     Row(Modifier.fillMaxWidth().heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         content()
-        PTextAction({ session.tray = !session.tray }, Modifier.testTag("preview-tray-toggle").semantics { contentDescription = if (session.tray) "收起" else shut }) {
+        PTextAction({ session.tray = !session.tray }, Modifier.testTag("preview-tray-toggle").semantics { contentDescription = tr(if (session.tray) "收起" else shut) }) {
             PSwapText(if (session.tray) "收起" else shut, style = Pocket.type.label)
             PToggleChevron(session.tray)
         }
@@ -840,8 +841,8 @@ private fun PreviewPinsTray(session: PreviewSession, link: PreviewLink, onPins: 
                     val ring by animateColorAsState(if (on) c.accent else androidx.compose.ui.graphics.Color.Transparent, PocketMotion.color<androidx.compose.ui.graphics.Color>().orSnap(motion), label = "pin-ring")
                     Row(Modifier.animateItem().fillMaxWidth().testTag("preview-pin-${pin.number}"), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         // The number is the mark's own: tapped, the page shows where it is.
-                        Box(Modifier.size(36.dp).clip(CircleShape).clickable(onClickLabel = "在页面上指出") { session.select(pin.number) }
-                            .semantics { contentDescription = "第 ${pin.number} 处" }, contentAlignment = Alignment.Center) {
+                        Box(Modifier.size(36.dp).clip(CircleShape).clickable(onClickLabel = tr("在页面上指出")) { session.select(pin.number) }
+                            .semantics { contentDescription = tr("第 ${pin.number} 处") }, contentAlignment = Alignment.Center) {
                             Box(Modifier.size(28.dp).border(2.dp, ring, CircleShape))
                             Box(Modifier.size(22.dp).pocketBubblePop(TransformOrigin.Center).pocketBounce(on).clip(CircleShape).background(c.danger), contentAlignment = Alignment.Center) {
                                 PText("${pin.number}", style = Pocket.type.caption.copy(fontFeatureSettings = "tnum"), color = c.onDanger)
@@ -919,7 +920,7 @@ private fun PreviewReviewTray(session: PreviewSession, link: PreviewLink, onEval
                         val pointed = session.pointed == issue.id
                         val ground by animateColorAsState(if (pointed) c.accentSoft else c.sunken, PocketMotion.color<androidx.compose.ui.graphics.Color>().orSnap(motion), label = "issue-ground")
                         val mark by animateColorAsState(if (pointed) c.accent else c.inkFaint, PocketMotion.color<androidx.compose.ui.graphics.Color>().orSnap(motion), label = "issue-mark")
-                        Row(Modifier.animateItem().pocketEntrance(entrance, index).fillMaxWidth().clip(PocketRadii.control).background(ground).clickable(onClickLabel = "在页面上指出") { session.show(issue) }
+                        Row(Modifier.animateItem().pocketEntrance(entrance, index).fillMaxWidth().clip(PocketRadii.control).background(ground).clickable(onClickLabel = tr("在页面上指出")) { session.show(issue) }
                             .padding(end = 10.dp, bottom = 8.dp).testTag("preview-issue-${issue.id}"), verticalAlignment = Alignment.Top) {
                             PCheck(issue.id in session.chosen, { session.choose(issue.id, it) }, Modifier.testTag("preview-issue-check-${issue.id}"), touch = 40.dp)
                             Column(Modifier.weight(1f).padding(top = 9.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -937,7 +938,7 @@ private fun PreviewReviewTray(session: PreviewSession, link: PreviewLink, onEval
                                     PIcon(PocketIcons.Wrench, null, Modifier.padding(top = 2.dp).size(12.dp), tint = c.inkMuted)
                                     PText(issue.fix, Modifier.weight(1f), style = Pocket.type.caption, color = c.ink, maxLines = 6, overflow = TextOverflow.Ellipsis)
                                 }
-                                if (issue.source.isNotBlank()) Row(Modifier.testTag("preview-issue-source-${issue.id}").semantics { contentDescription = "源码 ${issue.source}" },
+                                if (issue.source.isNotBlank()) Row(Modifier.testTag("preview-issue-source-${issue.id}").semantics { contentDescription = tr("源码 ${issue.source}") },
                                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                                     PIcon(PocketIcons.Code, null, Modifier.size(12.dp), tint = c.accent)
                                     PText(issue.place, Modifier.weight(1f), style = Pocket.type.mono.copy(fontSize = Pocket.type.caption.fontSize, lineHeight = Pocket.type.caption.lineHeight),
@@ -982,7 +983,7 @@ private fun PreviewModelChip(session: PreviewSession, link: PreviewLink, onModel
     val effort = link.choice.effort?.let(context::effortLabel).orEmpty()
     val chevron by animateFloatAsState(if (session.modelMenu) 180f else 0f, pocketPressSpring(), label = "preview-model-chevron")
     Box(Modifier.onGloballyPositioned { session.modelAnchor = it.boundsInRoot() }) {
-        ComposerModelChip(name, effort, session.modelMenu, chevron, "检查用的模型：" + listOf(name, effort).filter(String::isNotBlank).joinToString("，"), "preview-model", onModel)
+        ComposerModelChip(name, effort, session.modelMenu, chevron, "检查用的模型：" + listOf(name, effort).filter(String::isNotBlank).joinToString("，"), "preview-model", onClick = onModel)
     }
 }
 
@@ -1070,7 +1071,7 @@ internal fun PreviewCapsuleSlot(port: Int?, onClick: (Int) -> Unit) {
         exit = if (motion) fadeOut(tween(120)) + scaleOut(tween(140), targetScale = .9f) else fadeOut(tween(0))) {
         val target = shown ?: return@AnimatedVisibility
         var taps by remember { mutableIntStateOf(0) }
-        PocketGlassSurface(Modifier.padding(bottom = 6.dp).testTag("preview-capsule").semantics { contentDescription = "预览 localhost:$target" },
+        PocketGlassSurface(Modifier.padding(bottom = 6.dp).testTag("preview-capsule").semantics { contentDescription = tr("预览 localhost:$target") },
             shape = PocketRadii.capsule, onClick = { taps++; onClick(target) }, dense = true) {
             Row(Modifier.heightIn(min = 36.dp).padding(start = 11.dp, end = 13.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 ProvidePInk(c.ink) {

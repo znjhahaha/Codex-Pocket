@@ -1,5 +1,6 @@
 package dev.codexpocket.app.ui
 
+import dev.codexpocket.app.tr
 import dev.codexpocket.app.ui.kit.*
 import androidx.compose.foundation.horizontalScroll
 
@@ -241,7 +242,7 @@ private fun AgentReaderTranscript(state: AgentReaderState, online: Boolean, memo
         BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
         val gutter = if (minimapShown) minOf(minimapState.reservedWidth, maxWidth * .18f) else 0.dp
         LazyColumn(Modifier.fillMaxSize().padding(start = gutter).testTag("agent-reader-transcript")
-            .semantics { stateDescription = if (memory.following) "自动跟随末尾" else "阅读历史" }
+            .semantics { stateDescription = tr(if (memory.following) "自动跟随末尾" else "阅读历史") }
             .transcriptUserGesture(list, memory.gesture, { memory.following = false }, {})
             .layerBackdrop(backdrop), state = list,
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),

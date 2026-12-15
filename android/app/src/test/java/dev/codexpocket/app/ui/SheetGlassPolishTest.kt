@@ -28,7 +28,7 @@ import org.robolectric.annotation.GraphicsMode
 
 /** Sheets settle on a spring and tick at the dismiss point; glass answers a press the same way whoever owns the click. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], qualifiers = "w360dp-h800dp-xxhdpi")
+@Config(sdk = [35], qualifiers = "zh-rCN-w360dp-h800dp-xxhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class SheetGlassPolishTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
