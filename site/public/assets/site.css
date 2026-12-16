@@ -806,7 +806,7 @@ h1 { margin-top: 22px; font-size: clamp(30px, 6.3vw, 86px); font-weight: 700; li
   .tour__hud { display: block; padding: 30px var(--gutter) 0; }
   .tour__tabs { width: 100%; grid-template-columns: repeat(var(--count), minmax(0, 1fr)); }
   .tour__tabs [role="tab"] { font-size: 12.5px; }
-  .tour__scene { display: flex; gap: 0; max-width: none; padding: 24px 0 0; overflow-x: auto; overscroll-behavior-x: contain; scroll-snap-type: x mandatory; scrollbar-width: none; }
+  .tour__scene { position: relative; display: flex; gap: 0; max-width: none; padding: 24px 0 0; overflow-x: auto; overscroll-behavior-x: contain; scroll-snap-type: x mandatory; scrollbar-width: none; }
   .tour__scene::-webkit-scrollbar { display: none; }
   .chapter { flex: 0 0 100%; align-content: start; gap: 24px; padding: 0 var(--gutter) 6px; scroll-snap-align: center; scroll-snap-stop: always; }
   .chapter__phone { transform: perspective(1100px) rotateX(calc((1 - var(--e, 1)) * 58deg)) rotateY(calc(var(--d, 0) * -44deg)) scale(calc(.84 + var(--e, 1) * .16 - var(--a, 0) * .1)); }
