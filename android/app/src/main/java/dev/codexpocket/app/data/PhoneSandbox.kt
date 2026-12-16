@@ -10,7 +10,8 @@ import kotlinx.serialization.json.*
 internal object PhoneSandbox {
     fun verify(layout: LocalRuntimeLayout): Boolean {
         val revision = File(layout.root, "linux/rootfs/.pocket-environment.json").lastModified()
-        val identity = "${Build.FINGERPRINT}:${layout.libraries.path}:$revision:2"
+        val identity = "${Build.FINGERPRINT}:${layout.libraries.path}:$revision:2" +
+            if (layout.runtime == layout.guestRuntime) "" else ":${layout.runtime.name}"
         val cache = File(layout.root, "sandbox-capability.json")
         runCatching { Json.parseToJsonElement(cache.readText()).jsonObject }.getOrNull()?.let {
             if (it.string("identity") == identity) return it.flag("supported")

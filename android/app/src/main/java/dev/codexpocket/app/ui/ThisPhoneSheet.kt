@@ -18,6 +18,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.codexpocket.app.PocketApplication
+import dev.codexpocket.app.data.PhoneEngineState
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import dev.codexpocket.app.data.LocalAccess
@@ -94,6 +97,12 @@ internal fun ThisPhoneSheet(added: Boolean, account: LocalAccount, progress: Str
                     }
                 }
             }
+            (context.applicationContext as? PocketApplication)?.let { app ->
+                val engine = remember(app) { app.locations.thisPhone.engine }
+                val info by engine.state.collectAsStateWithLifecycle()
+                LaunchedEffect(engine, applying) { if (!applying) engine.inspect() }
+                PhoneEnginePanel(info, engine::checkUpdates, engine::install, engine::restore)
+            }
             PText("项目文件", style = Pocket.type.titleSmall)
             PText("手机上的项目放在本应用的私有目录里。用压缩包把代码带进来，或把改好的项目带出去。", style = Pocket.type.caption, color = Pocket.colors.inkMuted)
             projects.names.forEach { name ->
@@ -149,7 +158,63 @@ private fun PhoneEnvironmentStatus(environment: PhoneLinuxProgress) {
     }
 }
 
+@Composable
+internal fun PhoneEnginePanel(state: PhoneEngineState, check: () -> Unit, install: () -> Unit, restore: () -> Unit) {
+    val versions = state.versions ?: return
+    var logs by remember { mutableStateOf(false) }
+    var notes by remember(state.offer?.id) { mutableStateOf(false) }
+    PSection("运行环境", Modifier.testTag("engine-panel").pocketResize()) {
+        for ((name, value) in listOf("Codex 引擎" to versions.codex, "Linux" to versions.linux, "Pocket 助手" to versions.agent)) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                PText(name, Modifier.weight(1f), style = Pocket.type.bodySmall)
+                PText(value ?: "未能读取", Modifier.widthIn(max = 164.dp), style = Pocket.type.bodySmall,
+                    color = Pocket.colors.inkMuted, translate = value == null)
+            }
+        }
+        if (!state.enabled) return@PSection
+        PDivider()
+        state.message?.let { PText(it, Modifier.padding(12.dp), style = Pocket.type.bodySmall, color = Pocket.colors.inkMuted) }
+        if (state.pending && state.message == null) PText("等待下次空闲启动", Modifier.padding(12.dp), style = Pocket.type.bodySmall)
+        if (!state.pending) {
+            PRow("检查引擎更新", check, Modifier.testTag("engine-check"), icon = PocketIcons.Refresh, enabled = !state.busy)
+            state.offer?.let { release ->
+                PRow("更新说明", { notes = !notes }, Modifier.testTag("engine-notes"), icon = PocketIcons.Info,
+                    subtitle = "Codex ${release.codex} · ${phoneEnvironmentBytes(release.manifest.archiveBytes)}")
+                PExpand(notes) {
+                    PText(release.notes, Modifier.padding(12.dp), style = Pocket.type.bodySmall, translate = false)
+                }
+                PButton("下载并安装引擎", install, Modifier.fillMaxWidth().testTag("engine-install"), enabled = !state.busy, leading = PocketIcons.Download)
+            }
+            if (state.previous) PRow("恢复上一个版本", restore, Modifier.testTag("engine-restore"), icon = PocketIcons.ArrowBack, enabled = !state.busy)
+        }
+        if (state.events.isNotEmpty()) {
+            PRow("更新日志", { logs = !logs }, Modifier.testTag("engine-log"))
+            PExpand(logs) {
+                Column(Modifier.padding(12.dp)) {
+                    state.events.forEach { line ->
+                        val time = line.substringBefore(' ').toLongOrNull()?.let { java.text.DateFormat.getDateTimeInstance(
+                            java.text.DateFormat.SHORT, java.text.DateFormat.SHORT).format(java.util.Date(it)) }
+                        val event = line.substringAfter(' ')
+                        val description = when (event.substringBefore(' ')) {
+                            "checked" -> "已检查引擎版本"
+                            "queued" -> "等待下次空闲启动"
+                            "active" -> "已切换运行版本"
+                            "incompatible" -> "此版本与手机环境不兼容"
+                            "reverted", "interrupted" -> "启动未通过，已恢复原版"
+                            else -> "操作未完成，原版本已保留"
+                        }
+                        PText(description, style = Pocket.type.bodySmall)
+                        PText(listOfNotNull(time, event.substringAfter(' ', "").ifBlank { null }).joinToString(" · "),
+                            style = Pocket.type.caption, color = Pocket.colors.inkMuted, translate = false)
+                    }
+                }
+            }
+        }
+    }
+}
+
 private fun phoneEnvironmentBytes(bytes: Long): String = when {
     bytes >= 1024L * 1024 * 1024 -> String.format(java.util.Locale.ROOT, "%.2f GB", bytes / (1024.0 * 1024 * 1024))
+    bytes < 1024L * 1024 -> String.format(java.util.Locale.ROOT, "%.1f KB", bytes / 1024.0)
     else -> String.format(java.util.Locale.ROOT, "%.1f MB", bytes / (1024.0 * 1024))
 }

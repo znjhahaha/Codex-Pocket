@@ -229,7 +229,11 @@ private fun PocketContent(s: PocketState, repo: PocketRepository) {
     }?.takeIf { it != page }
     // A note named in a message or a draft opens over the page it is named on.
     val openStashNote: ((Int) -> Unit)? = stash?.let { service -> { id: Int -> service.store.note(id)?.let { stashOpen = it }; Unit } }
-    CompositionLocalProvider(LocalStashOpen provides openStashNote) {
+    val tasks = remember(repo) { TaskActions(repo) }
+    LaunchedEffect(home) { if (home) tasks.next = null }
+    LaunchedEffect(s.selected?.key) { if (tasks.next?.thread != s.selected?.key) tasks.next = null }
+    CompositionLocalProvider(LocalStashOpen provides openStashNote, LocalTasks provides tasks, LocalTaskChat provides s.selected) {
+        if (tasks.show) TaskCenter(tasks, s, openChat)
     PStage(page, depth = { it.depth }, back = backPage, onBack = goBack.takeIf { canGoBack }, source = { shown ->
         // What each page opens out of: its row on the home list, its card in the conversation, the assistant's button.
         when (shown) {

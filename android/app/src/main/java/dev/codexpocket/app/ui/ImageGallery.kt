@@ -88,6 +88,8 @@ internal val LocalImageConnection = staticCompositionLocalOf { 0L to false }
 private val LocalGalleryToolRefs = staticCompositionLocalOf<Map<String, ToolMediaRef>> { emptyMap() }
 private val imageDecodeSlots = Semaphore(2)
 private val galleryImageBytes = GalleryImageBytes()
+internal fun cachedShareImage(owner: String?, media: ToolMediaRef, epoch: Long) =
+    galleryImageBytes.cached("$owner:${media.cacheKey}:$epoch")
 
 internal class ToolMediaLoadException(val status: ToolMediaStatus) : Exception()
 

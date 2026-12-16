@@ -16,6 +16,7 @@ internal class GalleryImageBytes(
     private val pending = mutableMapOf<String, Deferred<ByteArray>>()
     private val downloads = Semaphore(4)
     private val gate = Any()
+    fun cached(key: String): ByteArray? = cache.get(key)
 
     suspend fun get(key: String, read: suspend () -> ByteArray): ByteArray {
         val job = synchronized(gate) {

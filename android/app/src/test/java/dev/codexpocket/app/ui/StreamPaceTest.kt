@@ -4,6 +4,52 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class StreamPaceTest {
+    @Test fun onlyAppendsFadeAndReplacementsReset() {
+        val ink = WetInk()
+        ink.change("A", "A中文", 0, true)
+        ink.change("A中文", "A中文🙂", 50, true)
+        assertEquals(listOf(1, 2, 3), ink.runs.map { it.start })
+        assertEquals(5, ink.runs.last().end)
+        ink.expire(300)
+        assertEquals(1, ink.runs.size)
+        ink.change("A中文🙂", "B", 310, true)
+        assertTrue(ink.runs.isEmpty())
+        ink.change("B", "BC", 330, true)
+        ink.change("BC", "BCD", 340, false)
+        assertTrue(ink.runs.isEmpty())
+    }
+
+    @Test fun softInkStartsLightAndSettlesWithoutALastFrameJump() {
+        val ink = WetInk()
+        assertEquals(.04f, ink.opacity(0), .001f)
+        assertTrue(ink.opacity(90) in .23f.. .27f)
+        assertEquals(.52f, ink.opacity(150), .001f)
+        assertEquals(1f, ink.opacity(300), .001f)
+        val frames = (0L..304L step 16).map(ink::opacity)
+        assertTrue(frames.zipWithNext().all { (a, b) -> b - a in 0f.. .08f })
+        assertTrue(frames[1] - frames.first() < .01f)
+        assertTrue(1f - ink.opacity(284) < .01f)
+        val previous = WetInk(InkStyle.Previous)
+        assertEquals(.7875f, previous.opacity(90), .001f)
+        previous.change("A", "ABC", 0, true)
+        assertEquals(1, previous.runs.size)
+        previous.expire(180)
+        assertTrue(previous.runs.isEmpty())
+    }
+
+    @Test fun aCoalescedBurstGetsOrderedTimesAndBoundedDrawingWork() {
+        val ink = WetInk()
+        ink.change("", "a", 100, true)
+        ink.change("a", "a中🙂文", 140, true)
+        assertEquals(listOf(1, 2, 4, 5), ink.runs.map { it.end })
+        assertTrue(ink.runs.zipWithNext().all { (a, b) -> a.time <= b.time })
+        assertTrue(ink.runs[1].time < ink.runs.last().time)
+        assertEquals(140L, ink.runs.last().time)
+        ink.change("a中🙂文", "a中🙂文" + "长".repeat(2000), 500, true)
+        assertTrue(ink.runs.size <= 8)
+        assertEquals(2005, ink.runs.last().end)
+        assertEquals(500L, ink.runs.last().time)
+    }
     private val frame = 1.0 / 60
 
     @Test fun aBurstIsLetOutOverAFewFramesAndIsAllThereWithinThreeQuartersOfASecond() {

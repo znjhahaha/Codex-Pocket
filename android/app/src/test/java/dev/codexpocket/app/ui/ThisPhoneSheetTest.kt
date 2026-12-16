@@ -9,6 +9,10 @@ import dev.codexpocket.app.data.LocalAccess
 import dev.codexpocket.app.data.LocalAccount
 import dev.codexpocket.app.data.LocalProviderSummary
 import dev.codexpocket.app.data.PhoneLinuxProgress
+import dev.codexpocket.app.data.PhoneEngineVersions
+import dev.codexpocket.app.data.PhoneEngineState
+import dev.codexpocket.app.data.PhoneEngineFeed
+import kotlinx.serialization.json.*
 import dev.codexpocket.wire.ExecutionTarget
 import dev.codexpocket.wire.ExecutionTargetDirectory
 import dev.codexpocket.wire.ExecutionTargetKind
@@ -33,6 +37,37 @@ class ThisPhoneSheetTest {
         compose.waitForIdle()
     }
     private val relay = LocalProviderSummary("relay", "我的中转站", "https://relay.example/v1", "gpt-5.5", "sk-…cdef")
+    @Test fun enginePanelShowsActualVersionsAndOnlyOffersManualActionsInQa() {
+        val fixture = Json.parseToJsonElement(requireNotNull(javaClass.getResourceAsStream("/phone-engine-fixture.json"))
+            .bufferedReader().use { it.readText() }).jsonObject
+        val offer = PhoneEngineFeed("arm64-v8a", 99, "ubuntu", fixture.getValue("config").jsonPrimitive.content)
+            .verify(fixture.getValue("envelope").jsonPrimitive.content)
+        var state by mutableStateOf(PhoneEngineState(PhoneEngineVersions("Ubuntu 24.04", "0.170.0", "0.7.1")))
+        content { PhoneEnginePanel(state, { events += "check" }, { events += "install" }, { events += "restore" }) }
+        listOf("Ubuntu 24.04", "0.170.0", "0.7.1").forEach { compose.onNodeWithText(it).assertExists() }
+        assertFalse(exists("engine-check") || exists("engine-install") || exists("engine-restore"))
+        state = state.copy(enabled = true, previous = true)
+        compose.onNodeWithTag("engine-check").performClick()
+        state = state.copy(offer = offer)
+        compose.onNodeWithTag("engine-notes").performClick()
+        compose.onNodeWithText("Fixture notes").assertExists()
+        val bitmap = compose.runOnIdle {
+            val view = compose.activity.window.decorView
+            android.graphics.Bitmap.createBitmap(view.width, view.height, android.graphics.Bitmap.Config.ARGB_8888).also {
+                view.draw(android.graphics.Canvas(it))
+            }
+        }
+        java.io.File("build/reports/phone-environment/engine.png").also { it.parentFile!!.mkdirs() }.outputStream().use {
+            bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)
+        }
+        bitmap.recycle()
+        compose.onNodeWithTag("engine-install").performClick()
+        compose.onNodeWithTag("engine-restore").performClick()
+        assertEquals(listOf("check", "install", "restore"), events)
+        state = state.copy(pending = true)
+        compose.waitForIdle()
+        assertFalse(exists("engine-check") || exists("engine-install") || exists("engine-restore"))
+    }
     private var saves = true
     private fun sheet(added: Boolean, account: LocalAccount, progress: String? = null, access: LocalAccess = LocalAccess(), applying: Boolean = false) = content {
         ThisPhoneSheet(added, account, progress, { events += "dismiss" }, { events += "start" }, { events += "chatgpt" },

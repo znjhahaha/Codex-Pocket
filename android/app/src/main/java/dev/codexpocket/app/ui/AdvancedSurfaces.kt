@@ -89,7 +89,7 @@ internal fun AttentionHome(s: PocketState, repo: PocketRepository, onOpenChat: (
 
 @Composable
 internal fun AttachmentActionSheet(images: Boolean, onDismiss: () -> Unit, onCamera: () -> Unit, onImages: () -> Unit, onText: () -> Unit,
-    onPreview: (() -> Unit)? = null) {
+    onPreview: (() -> Unit)? = null, onCompare: (() -> Unit)? = null, onWidget: (() -> Unit)? = null) {
     PocketSheet(title = stringResource(R.string.v02_attach), onDismiss = onDismiss) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 12.dp).padding(bottom = 16.dp)) {
             PocketActionRow(stringResource(R.string.v02_camera), PocketIcons.PhotoCamera, onCamera, enabled = images)
@@ -98,6 +98,8 @@ internal fun AttachmentActionSheet(images: Boolean, onDismiss: () -> Unit, onCam
             PocketActionRow(stringResource(R.string.v02_text_context), PocketIcons.Description, onText, subtitle = stringResource(R.string.v02_text_context_detail))
             // Not something attached, but something brought to the conversation the same way: a page to point at.
             if (onPreview != null) PocketActionRow("预览电脑上的页面", PocketIcons.Globe, onPreview, subtitle = "打开开发服务器的页面，标出要改的地方")
+            if (onCompare != null) PocketActionRow("前后对比", PocketIcons.Marquee, onCompare)
+            if (onWidget != null) PocketActionRow("交互式回答", PocketIcons.Sparkle, onWidget)
         }
     }
 }

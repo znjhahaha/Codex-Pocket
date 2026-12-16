@@ -203,6 +203,11 @@ private fun ColumnScope.HomeProjectSessions(
         if ((!s.online || showInitialLoading || s.directoryError != null) && !quietRestore) item(key = "home-state", contentType = "state") {
             HomeSyncState(s, onRetry = { onRefresh(search, archived, false) })
         }
+        if (!archived && search.isBlank()) item(key = "project-tasks") {
+            LocalTasks.current?.let { actions ->
+                PRow("任务中心", { actions.show = true }, Modifier.padding(horizontal = 8.dp), icon = PocketIcons.Checklist)
+            }
+        }
         if (attentionCount > 0 && !archived && search.isBlank()) item(key = "home-attention", contentType = "attention") {
             HomeAttentionEntry(attentionCount, onAttention, homeItemMotion(motion))
         }

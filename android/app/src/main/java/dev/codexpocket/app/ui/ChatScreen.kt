@@ -55,6 +55,7 @@ internal fun ChatScreen(s: PocketState, repo: PocketRepository, onModels: () -> 
     val context = LocalContext.current
     val locationKind = LocalExecutionLocation.current?.kind
     val chat = s.selected ?: return
+    val tasks = LocalTasks.current
     ObserveThreadHandoff(s, repo)
     DisposableEffect(repo, chat.key) {
         val observation = repo.observeConversation(chat.key)
@@ -183,6 +184,7 @@ internal fun ChatScreen(s: PocketState, repo: PocketRepository, onModels: () -> 
         var terminalsPanel by remember { mutableStateOf(false) }
         // A page on the computer being looked at, and the port being asked for by hand.
         var previewPort by rememberSaveable { mutableStateOf<Int?>(null) }
+        val baseline = remember(chat.key) { mutableStateOf<Pair<Int,PageShot>?>(null) }
         var previewPath by rememberSaveable { mutableStateOf<String?>(null) }
         var previewAsk by remember { mutableStateOf(false) }
         // The page last looked at from this conversation: a swipe goes back to it when no terminal names one.
@@ -501,11 +503,17 @@ internal fun ChatScreen(s: PocketState, repo: PocketRepository, onModels: () -> 
                 PText("正在确认上次发送，草稿已保留", style = Pocket.type.bodySmall, color = Pocket.colors.inkMuted)
                 PocketTextButton({ repo.checkCommands() }, enabled = s.online) { PText("查看状态") }
             }
+            tasks?.next?.takeIf { it.thread == chat.key }?.let { task ->
+                Row(Modifier.padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+                    PText(task.title, Modifier.weight(1f), style = Pocket.type.bodySmall, maxLines = 1)
+                    PTextAction("取消关联", { tasks.next = null })
+                }
+            }
             if (dockPlan == null && s.messageEdit == null) composerState.SaveableStateProvider("normal-composer") { PocketComposer(s.draft?.text.orEmpty(), s.modelSelectionLabel,
                 listOfNotNull(s.effort?.let(context::effortLabel), s.mode?.takeUnless { it == "default" }?.let { context.modeLabel(it, it) }).filter(String::isNotBlank).joinToString(" · "),
                 s.timeline.activeTurn != null, composerAvailability(s), repo::editDraft, onModels,
                 { attachmentSheet = true }, onReferences,
-                { if (s.timeline.activeTurn == null) flight.arm(rows.map { it.key }); repo.send() }, { repo.send(steer = true) }, { repo.stop() }, s.online && s.supports("references/list"),
+                { if (s.timeline.activeTurn == null) flight.arm(rows.map { it.key }); if (tasks?.next?.thread == chat.key) tasks.send() else repo.send() }, { tasks?.next = null; repo.send(steer = true) }, { repo.stop() }, s.online && s.supports("references/list"),
                 attachmentCount = s.attachments.size,
                 stableLayout = s.attachments.isNotEmpty(),
                 persistent = s.effort == PersistentEffort && isGpt63(s.model.orEmpty()),
@@ -540,6 +548,7 @@ internal fun ChatScreen(s: PocketState, repo: PocketRepository, onModels: () -> 
         // What the conversation is doing is worked out only while a preview is open over it.
         val previewWork = if (previewPort == null) PreviewWork() else remember(s.timeline, s.sendBusy, pending.size) { PreviewWorks.of(s.timeline, s.sendBusy, pending.size) }
         PreviewHost(previewPort, open = { repo.openPreview(it) }, onClose = { previewPort = null }, path = previewPath, link = PreviewLink(
+            baseline = baseline,
             onDraft = { text, pictures -> repo.previewToDraft(text, pictures) },
             onSend = { text, pictures -> repo.previewSend(text, pictures) },
             blocked = PreviewWorks.blocked(s.online, previewWork, s.draft?.text.orEmpty(), s.attachments.size, s.uncertainSend),
@@ -552,11 +561,19 @@ internal fun ChatScreen(s: PocketState, repo: PocketRepository, onModels: () -> 
             conversation = s.model?.takeIf { id -> previewModels.any { it.model == id } }, code = PreviewReview.CODE in s.capabilities))
         if (permissionPanel) PermissionPanel(s.permissions, s.online, s.timeline.activeTurn != null,
             onDismiss = { permissionPanel = false }, onRefresh = { repo.refreshPermissions() }, onSelect = { repo.choosePermission(it) }, anchor = permissionAnchor)
+        var comparing by remember { mutableStateOf(false) }
+        if (comparing) ComparePicker(null, { comparing = false }) { note, pictures ->
+            if (repo.state.value.selected?.key == chat.key) repo.previewToDraft(note, pictures)
+        }
         if (attachmentSheet) AttachmentActionSheet(s.currentModel?.images == true, onDismiss = { attachmentSheet = false }, onCamera = {
             attachmentSheet = false
             runCatching { captureUri(context).also { capture = it.toString(); camera.launch(it) } }.onFailure { capture = null; repo.reportError(context.getString(R.string.v02_camera_unavailable)) }
         }, onImages = { attachmentSheet = false; picker.launch(arrayOf("image/jpeg", "image/png", "image/webp")) }, onText = { attachmentSheet = false; picker.launch(arrayOf("text/plain", "text/markdown", "application/json")) },
-            onPreview = if (canPreview) ({ attachmentSheet = false; previewAsk = true }) else null)
+            onPreview = if (canPreview) ({ attachmentSheet = false; previewAsk = true }) else null,
+            onCompare = { attachmentSheet = false; comparing = true },
+            onWidget = if (s.supports("turn/start")) ({ attachmentSheet = false
+                WidgetOwner(repo,chat.key,"").adopt(widgetHint)
+            }) else null)
     }
 }
 

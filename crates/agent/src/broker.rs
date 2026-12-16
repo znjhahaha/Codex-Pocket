@@ -2451,6 +2451,7 @@ impl Broker {
                 preview_evaluate::CAPABILITY,
                 preview_evaluate::OPTIONS,
                 preview_evaluate::CODE,
+                preview_evaluate::TASKS,
                 "push/status",
                 "push.apns.v1",
                 "push/register",
@@ -3715,6 +3716,7 @@ impl Broker {
             "assistant/project/read" => return self.assistant_project_read(device, &p).await,
             stash_ai::CAPABILITY => return self.stash_ai(device, &p).await,
             preview_evaluate::METHOD => return self.preview_evaluate(device, &p).await,
+            preview_evaluate::SUMMARY => return self.task_summary(device, &p).await,
             preview if preview.starts_with("preview/") => return self.preview.request(device, preview, &p, &self.preview_reserved()).await,
             "routes/list" => return Ok(crate::config::routes::snapshot(&self.config,&self.state_dir)),
             "session/preferences/read" => {

@@ -20,6 +20,7 @@
 30 天内	Within 30 days
 7 天	7 days
 7 天内	Within 7 days
+AI 摘要	AI summary
 CC Switch 数据库无法打开	The CC Switch database could not be opened
 CC Switch 数据格式：{0}	CC Switch data format: {0}
 CC Switch 的记录格式与当前读取器不兼容。原始记录仍保留。	CC Switch's record format is not one this reader understands. The original records are kept.
@@ -31,6 +32,7 @@ Codex 启动尚未确认，稍后会自动检查。	Codex's start is not confirm
 Codex 在哪里运行，由你选	You choose where Codex runs
 Codex 在等你确认	Codex is waiting for you
 Codex 在等你确认 {0} 项	Codex is waiting for you on {0} [item|items]
+Codex 引擎	Codex engine
 Codex 找到 {0} 处	Codex found {0}
 Codex 改完了 · 点这里刷新	Codex has finished · tap here to refresh
 Codex 正在工作	Codex is working
@@ -47,6 +49,7 @@ Linux 环境未完成安装，原有目录已保留	The Linux environment was no
 OpenAI 官方	OpenAI official
 Plan 模式	Plan mode
 Pocket · 移动端交互	Pocket · mobile interaction
+Pocket 助手	Pocket helper
 Pocket 助理	Pocket Assistant
 SSH 主机已添加	SSH host added
 SSH 主机已连接，此会话暂无实时运行时	The SSH host is connected. This conversation has no live runtime yet
@@ -202,6 +205,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 下载失败，已保留电脑上的成果快照，可重试。	The download failed. The snapshot of the result on the computer was kept; you can retry.
 下载已暂停，可继续下载	The download is paused. You can continue it
 下载并安装	Download and install
+下载并安装引擎	Download and install engine
 下载的安装包和发布的校验值对不上，没有保留	The downloaded package does not match the published checksum and was not kept
 下载的文件不是这个应用的安装包，没有保留	The downloaded file is not this app's package and was not kept
 不再发给任务 {0}	Stop sending to task {0}
@@ -233,6 +237,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 二进制	Binary
 二进制文件差异无法按行预览	A binary file's differences cannot be previewed line by line
 交互	Interaction
+交互式回答	Interactive reply
 交办新目标，或继续聊	Hand over a new goal, or keep chatting
 交办的工作会保留在这里。	Work you hand over is kept here.
 交接受阻	Handover blocked
@@ -264,6 +269,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 令牌构成：{0}	Token breakdown: {0}
 以后再说	Later
 任务	Tasks
+任务中心	Task center
 任务完成	Task finished
 任务完成后可切换 Fast	Fast can be switched once the task finishes
 任务用时 	Task time 
@@ -325,6 +331,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 例如：我的中转站	For example: my relay
 例如：自然口语、简洁直接	For example: natural and spoken, short and direct
 保存	Save
+保存修改前	Save before
 保存后从下一次回复生效。	Takes effect from the next reply once saved.
 保存后用于后续回复和任务。	Used for later replies and tasks once saved.
 保存在此手机的项目目录中。	Saved in this phone's project folder.
@@ -332,6 +339,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 保存失败，请重试	Could not save. Try again
 保存并使用	Save and use
 保存的费用	Saved cost
+保存相册	Save to photos
 保存计划 Markdown	Save the plan as Markdown
 保存设置	Save settings
 保存运行入口，发送消息时启动。	Save the runtime; it starts when a message is sent.
@@ -342,7 +350,9 @@ tok/s · 输出 {0}	tok/s · output {0}
 保留原有只读范围。	Keeps the existing read-only scope.
 修复后重试	Fix and retry
 修改	Edit
+修改前	Before
 修改当前对话名称	Rename this conversation
+修改意见	Feedback
 修改计划	Revise plan
 修改记忆	Edit memory
 修订 {0} · {1}	Revision {0} · {1}
@@ -381,6 +391,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 先确认会话归属	Confirm who owns the conversation first
 全部时间	All time
 全部状态	All statuses
+全部项目	All projects
 公网直连	Direct over the internet
 关于	About
 关联的会话	Linked conversation
@@ -398,6 +409,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 关闭预览	Close preview
 其中没有 API Key，需要自己填写。	It has no API key in it; you need to fill one in.
 其他子代理 · {0}	Other subagents · {0}
+其他设备	Other devices
 内存	Memory
 内容	Content
 内容按编号顺序并入 #{0}，图片和关联的会话一起带过去，其余几条随后删除。	Their content is merged into #{0} in numbered order, with images and linked conversations; the others are then deleted.
@@ -417,8 +429,10 @@ tok/s · 输出 {0}	tok/s · output {0}
 准备中	Preparing
 准备状态	Preparation state
 分享	Share
+分享为图片	Share as image
 分享成果	Share results
 分享或复制文字	Share or copy the text
+分割线	Divider
 分支	Branch
 分支 {0} 上	On branch {0}
 分支 · 	Branch · 
@@ -463,6 +477,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 刷新目录	Refresh folder
 刷新间隔内，显示上次结果	Within the refresh interval; showing the last result
 刷新默认模式	Refresh default mode
+前后对比	Before and after
 剩余 {0} {1}	{0} {1} left
 剪贴板里没有认得出的服务配置。可以粘贴 CC Switch 的分享链接、它导出的 JSON，或 config.toml 里带 base_url 的那几行。	No service configuration was recognized on the clipboard. You can paste a CC Switch share link, the JSON it exports, or the lines of config.toml that carry base_url.
 加入草稿	Add to draft
@@ -600,6 +615,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 后天 9:00	Day after tomorrow 9:00
 后续回合生效 · 当前审批不变	Takes effect from later turns · the current approval is unchanged
 向这个模型发一句话，看它能不能按 Codex 的方式回答；会用掉几个 token。	Sends this model one sentence to see whether it answers the way Codex needs. It uses a few tokens.
+启动未通过，已恢复原版	Startup failed. Previous version restored.
 启用扩展：{0}	Enable extension: {0}
 启用时保存 · {0}	Saved when enabled · {0}
 告诉助理“每天早上…”或“明天提醒我…”就能建一个	Tell the assistant "every morning…" or "remind me tomorrow…" to create one
@@ -628,8 +644,10 @@ tok/s · 输出 {0}	tok/s · output {0}
 图片	Image
 图片 {0}	Image {0}
 图片、附件和格式	Images, attachments and formatting
+图片不可用	Image unavailable
 图片不在这台手机上了	The image is no longer on this phone
 图片中没有可读取的二维码，请选择清晰的配对码	No readable QR code in the image. Choose a clear pairing code
+图片处理失败	Could not process image
 图片已展开	Image expanded
 图片已收起	Image collapsed
 图片已过期	Image expired
@@ -641,6 +659,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 图片读取失败	Could not read the image
 图片读取失败，请重试	Could not read the image. Try again
 图片需小于 8 MiB	Images must be under 8 MiB
+圈选	Avatars
 在下面写一句，发出去就存好了，不用起标题，也不用想放哪里。之后可以让电脑上的 Codex 帮你说清楚，再交给某个项目去做。	Write a line below and send it: it is saved. No title needed, no need to decide where it goes. Later you can have Codex on the computer spell it out and hand it to a project.
 在助理设置中恢复，已暂停的任务可逐个恢复。	Resume it in the assistant's settings. Paused tasks can be resumed one by one.
 在应用私有目录中使用 Bash、Git、Python 和 Node。工具遵循会话中选择的权限；支持的隔离模式会在启动时验证，可在对话的权限菜单中查看。	Use Bash, Git, Python and Node in the app's private folder. Tools follow the permissions chosen in the conversation; supported isolation modes are verified at start and can be seen in the conversation's permission menu.
@@ -686,6 +705,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 多行	Multiple lines
 夜深了	It's late
 失败	Failed
+头像	Compare current page
 子代理	Subagent
 子代理 {0}	Subagent {0}
 子代理 {0} · {1}进行中	Subagents {0} · {1} in progress
@@ -698,6 +718,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 子会话为只读	Child conversations are read-only
 子会话尚未出现在当前电脑的会话目录中	The child conversation has not appeared in this computer's conversation list yet
 子会话归属冲突，请刷新后重试	The child conversation's ownership conflicts. Refresh and try again
+字/秒	chars/s
 存下这段录音	Keep this recording
 存到灵感	Save to Ideas
 存在，未计入	Present, not counted
@@ -727,6 +748,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 实时更新	Live updates
 审批	Approve
 密码	Password
+对比当前页面	Circle
 对照了项目代码	Checked against the project's code
 对照项目代码	Check against the project's code
 对话	Conversation
@@ -796,12 +818,15 @@ tok/s · 输出 {0}	tok/s · output {0}
 已使用 {0}%	{0}% used
 已保存	Saved
 已保存 Markdown	Markdown saved
+已保存到相册	Saved to photos
 已保留部分成果，查看问题后继续	Some results were kept. Look at the problem and continue
 已停止	Stopped
 已停用	Disabled
 已关闭	Closed
+已切换运行版本	Engine version switched
 已删除	Deleted
 已删除 {0} 条灵感	{0} [idea|ideas] deleted
+已加入草稿	Added to draft
 已取消	Cancelled
 已合入项目	Merged into the project
 已合入项目{0}	Merged into the project{0}
@@ -854,6 +879,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 已核对撤回成功；可主动发送编辑稿	The withdrawal was checked and succeeded; you can send your edit yourself
 已核验 · 只读	Verified · read-only
 已核验 · 可写	Verified · writable
+已检查引擎版本	Engine version checked
 已登录 · {0}	Signed in · {0}
 已知 {0} · 缺失 {1} · 无效 {2} · 零值 {3}	Known {0} · missing {1} · invalid {2} · zero {3}
 已知费用占比 {0}%	Share of known cost {0}%
@@ -885,6 +911,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 帮我记住：	Remember this for me: 
 平均每次 {0}s	{0}s per call on average
 平均耗时	Average time
+并排查看	Side by side
 应用	Apps
 应用与插件	Apps and plugins
 应用筛选	Apply filters
@@ -989,6 +1016,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 总令牌	Total tokens
 总令牌：{0}；{1}；缓存命中率 {2}；点按查看明细	Total tokens: {0}; {1}; cache hit rate {2}; tap for details
 恢复	Resume
+恢复上一个版本	Restore previous version
 恢复到最近聊天排序	Back to the order of recent chats
 恢复助理	Resume the assistant
 恢复对话与待处理事项超过 15 秒，请重连或在电脑管理页检查原生运行时	Restoring the conversation and pending items took over 15 seconds. Reconnect, or check the native runtime on the computer's management page
@@ -1014,6 +1042,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 成果	Results
 成果-{0}.md	result-{0}.md
 成果内容不可用	Result content unavailable
+我	Me
 我的项目	My project
 或输入项目目录	or enter a project folder
 所有会话，一眼看全	Every conversation at a glance
@@ -1044,6 +1073,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 打开开发服务器的页面，标出要改的地方	Open a dev server's page and mark what to change
 打开文件	Open file
 打开灵感	Open idea
+打开独立预览	Open separate preview
 打开登录页面	Open sign-in page
 打开聊天	Open chat
 打开这个页面	Open this page
@@ -1078,6 +1108,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 拍照	Take a photo
 拒绝	Decline
 拖一个框，圈住要改的地方	Drag a box around what to change
+拖动对比	Swipe to compare
 拖动查看每日数值，点按查看当日明细	Drag to see each day's value; tap for that day's details
 指纹一致，信任此主机	The fingerprint matches. Trust this host
 按你的设置；服务以后声明什么都不会改它。	As you set it; whatever the service declares later will not change it.
@@ -1127,13 +1158,17 @@ tok/s · 输出 {0}	tok/s · output {0}
 搜索项目名称或路径	Search project names or paths
 搜索：{0}	Search: {0}
 摘要	Summary
+摘要暂时不可用	Summary unavailable
 撤回并重新发送	Withdraw and send again
 撤回的是对话，已经写入的文件修改不会被撤销	What is withdrawn is the conversation; file changes already written are not undone
 撤销	Undo
 撤销 AI 改写	Undo AI rewrite
 撤销自动保存	Undo automatic save
+撤销遮挡	Undo redaction
+播放	Play
 播放录音	Play recording
 操作已完成，会话列表暂未更新，请刷新列表	The action finished but the conversation list is not updated yet. Refresh the list
+操作未完成，原版本已保留	Operation failed. Previous version kept.
 操作未完成，编辑稿与原普通草稿已保留	The action did not finish. Your edit and the original draft were kept
 操作电脑 {0} 步	{0} [step|steps] on the computer
 操作结果待核对，不会自动重发	The result is to be checked. It will not be sent again automatically
@@ -1171,6 +1206,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 数据库文件损坏或不是有效的 SQLite 数据库，请在 CC Switch 中检查或恢复备份。	The database file is damaged or is not a valid SQLite database. Check it in CC Switch or restore a backup.
 数据来源	Data source
 数据来源 {0}	Data source {0}
+数据系列	Data series
 整个文件系统	The whole file system
 整理后的正文丢了图片，没有采用	The tidied text lost its images and was not used
 整理成一条清楚的需求	Tidy into one clear requirement
@@ -1280,6 +1316,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 暂无最近项目，可返回输入目录路径。	No recent projects. Go back to enter a folder path.
 暂无法接入	Cannot connect for now
 暂无进行中的子代理	No subagents in progress
+暂无需要跟进的任务	No tasks to follow yet
 暂时打不开 {0} 端口的页面。	The page on port {0} cannot be opened for now.
 暂时放下任务	Put tasks down for now
 暂时无法切换执行位置，请重试。	Cannot change where it runs right now. Try again.
@@ -1296,10 +1333,12 @@ tok/s · 输出 {0}	tok/s · output {0}
 更多	More
 更多操作	More actions
 更多设置：备注、官网、请求头	More settings: note, website, request headers
+更新下一步	Update next step
 更新中	Updating
 更新于 	Updated 
 更新于 {0}	Updated {0}
 更新任务状态	Update task status
+更新日志	Update history
 更新服务暂时无法提供版本信息，请稍后再试，或打开发布页	The update service cannot give version information right now. Try again later, or open the release page
 更新未完成，原选择已保留，请刷新后重试	The update did not finish. Your earlier choice was kept; refresh and try again
 更新此电脑的授权，保留会话缓存与草稿	Renew this computer's authorization, keeping the conversation cache and drafts
@@ -1310,10 +1349,10 @@ tok/s · 输出 {0}	tok/s · output {0}
 更新电脑端 helper 后重新连接。	Update the helper on the computer, then reconnect.
 更新结果待核对	Update result to be checked
 更新结果待核对，请刷新；不会自动重试	The update result is to be checked. Refresh; it will not be retried automatically
-更新下一步	Update next step
 更新聊天归档状态	Update the chat's archive state
 更新聊天置顶状态	Update the chat's pinned state
 更新聊天阅读状态	Update the chat's read state
+更新说明	Release notes
 更新说明可在发布页查看	Release notes are on the release page
 更新请求过于频繁，GitHub 暂时限制了请求。请稍后再试，或打开发布页	Too many update requests; GitHub is limiting them for now. Try again later, or open the release page
 更新进展	Update progress
@@ -1368,6 +1407,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 未核验，按只读处理	Not verified, treated as read-only
 未知	Unknown
 未能保存，请重试。	Could not save. Try again.
+未能读取	Unavailable
 未能退出登录，请重试	Could not sign out. Try again
 未获得相机权限，可以从相册选择或手动粘贴	Camera permission was not granted. You can pick from the gallery or paste by hand
 未记录	Not recorded
@@ -1425,6 +1465,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 查看请求明细	View request details
 查看调用参数	View call arguments
 查看过程	View process
+查看进度	View progress
 查看连接状态与已配对设备	View connection status and paired devices
 查询失败，可稍后重试	The query failed. Try again later
 标为已完成	Mark as done
@@ -1445,6 +1486,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 检查中	Checking
 检查主机	Check host
 检查应用更新	Check for app updates
+检查引擎更新	Check for engine updates
 检查更新	Check for updates
 检查更新未完成，请稍后再试，或打开发布页	The update check did not finish. Try again later, or open the release page
 检查更新超时，请稍后再试，或打开发布页	The update check timed out. Try again later, or open the release page
@@ -1472,6 +1514,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 正在{0}{1}	{0}{1}…
 正在上传附件	Uploading attachments
 正在下载 {0}	Downloading {0}
+正在下载引擎 · {0}%	Downloading engine · {0}%
 正在下载手机运行环境	Downloading the phone's runtime
 正在使用 {0}	Using {0}
 正在使用「{0}」，对话会发往 {1}。	Using "{0}"; conversations go to {1}.
@@ -1542,6 +1585,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 正在核对结果	Checking the result
 正在核验，当前按只读处理	Verifying; treated as read-only for now
 正在检查会话	Checking the conversation
+正在检查引擎更新	Checking for engine updates
 正在检查连接	Checking the connection
 正在测试…	Testing…
 正在看	Looking
@@ -1578,6 +1622,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 正在读取附件…	Reading attachments…
 正在运行	Running
 正在运行 {0}	Running {0}
+正在进行	In progress
 正在连接	Connecting
 正在连接 Codex CLI	Connecting to the Codex CLI
 正在连接 · 保留上次记录	Connecting · last record kept
@@ -1592,6 +1637,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 正在释放 CLI	Releasing the CLI
 正在重新核验会话归属…	Verifying conversation ownership again…
 正在重新连接{0}	Reconnecting{0}
+正在验证引擎和助手	Verifying engine and helper
 正在验证电脑身份	Verifying the computer's identity
 正在验证身份	Verifying identity
 正在验证配对内容	Verifying the pairing content
@@ -1636,6 +1682,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 此消息包含当前无法保留的引用类型	This message contains a kind of reference that cannot be kept for now
 此消息是回合内插话，原生协议不能独立撤回	This message was added mid-turn; the native protocol cannot withdraw it on its own
 此版本不支持在手机上审批	This version does not support approving on the phone
+此版本与手机环境不兼容	This version is incompatible with the phone environment.
 此电脑上的 Codex	Codex on this computer
 此目录没有可显示的文件	No files to show in this folder
 此链接的来源电脑与当前配对不一致，请切回原电脑	This link comes from a computer other than the one paired now. Switch back to that computer
@@ -1661,6 +1708,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 没有匹配的模型	No matching models
 没有匹配的项目	No matching projects
 没有可打开此链接的应用	No app can open this link
+没有可用的引擎更新	No engine updates available
 没有在运行的终端	No terminals running
 没有录到声音	No sound was recorded
 没有待处理工作	No pending work
@@ -1675,6 +1723,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 沿用电脑默认 · 首次使用为 Pocket 专用目录	Follows the computer's default · Pocket's own folder on first use
 沿用电脑默认目录	Follow the computer's default folder
 注册未完成，可重新尝试	Registration did not finish. You can try again
+浅色	Light
 浅色、深色或跟随系统，液态玻璃可以关掉	Light, dark or following the system; the liquid glass can be turned off
 测试这个模型	Test this model
 浏览	Browse
@@ -1690,6 +1739,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 消息状态未能保存	The message's state could not be saved
 润色	Polish
 润色选中的文字	Polish the selected text
+深色	Dark
 添加	Add
 添加 SSH 主机	Add an SSH host
 添加到桌面	Add to home screen
@@ -1709,6 +1759,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 清除搜索	Clear search
 清除目标	Clear goal
 清除筛选	Clear filters
+渐显时长	Fade duration
 源码	Source
 源码 {0}	Source {0}
 灵感	Ideas
@@ -1821,6 +1872,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 电脑返回的状态不完整，请刷新后重试	The state the computer returned is incomplete. Refresh and try again
 电脑连接	Computer
 电脑：扫码配对的那台电脑	Computer: the one you paired by scanning
+画面未对齐，已并排显示	Views differ. Showing side by side.
 界面文字的语言。对话内容、项目名和文件名保持原样。	The language of the app's own words. Conversations, project names and file names stay as they are.
 留空使用 Codex 默认模型	Leave blank to use Codex's default model
 留空使用默认目录	Leave blank to use the default folder
@@ -1855,6 +1907,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 确认合入	Confirm merge
 确认后交给电脑处理，收到回执后列表才会更新。	Once confirmed it is handed to the computer; the list updates only when the receipt arrives.
 确认后它继续，改好的页面会自己刷新	Once confirmed it goes on, and the changed page refreshes by itself
+确认完成	Accept
 确认已结束	Confirm it has ended
 确认操作	Confirm action
 确认电脑名称，再给手机起个名字，方便认出它	Confirm the computer's name, then give the phone a name so it is easy to recognize
@@ -1897,6 +1950,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 等待 Codex 就绪	Waiting for Codex to be ready
 等待{0}	Waiting for {0}
 等待{0}{1}	Waiting for {0}{1}
+等待下次空闲启动	Waiting for the next idle start
 等待中	Waiting
 等待会话释放	Waiting for the conversation to be released
 等待你在浏览器中完成登录	Waiting for you to finish signing in in the browser
@@ -1909,7 +1963,9 @@ tok/s · 输出 {0}	tok/s · output {0}
 等待原生答案确认 · 回答已保留	Waiting for the native answer to be confirmed · your answer was kept
 等待原运行时释放	Waiting for the original runtime to release it
 等待同一配置档案的 Codex 就绪	Waiting for Codex of the same profile to be ready
+等待回答	Waiting for an answer
 等待回答 · 完成后提交全部答案	Waiting for answers · all answers are submitted once finished
+等待审批	Waiting for approval
 等待当前任务结束	Waiting for the current task to end
 等待当前操作完成	Waiting for the current action to finish
 等待恢复结果	Waiting for the recovery result
@@ -1925,6 +1981,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 等待运行	Waiting to run
 等待运行端确认	Waiting for the runtime to confirm
 等待额度数据	Waiting for quota data
+等待验收	Ready for review
 等电脑上的 AI 处理	Waiting for AI on the computer
 筛选	Filter
 筛选 · {0}	Filter · {0}
@@ -1977,6 +2034,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 编辑稿已恢复，请核对原生记录后继续	Your edit was restored. Check the native record before going on
 缩小子代理阅读	Shrink subagent reader
 缩小日期范围或检查筛选条件后刷新。	Narrow the date range or check the filters, then refresh.
+缩放	Zoom
 缺少任务标识	Task ID missing
 缺少原操作标识	Original action ID missing
 缺少定时事项标识	Scheduled item ID missing
@@ -2091,6 +2149,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 请填写有效的接口地址；HTTP 地址只能使用数字 IP。	Enter a valid API address; HTTP addresses can only use a numeric IP.
 请填写项目目录	Enter the project folder
 请查看附件。	See the attachments.
+请检查两张图片是否可读	Check that both images are readable
 请检查地址、端口和认证信息。	Check the address, port and credentials.
 请检查日期、时区与筛选值。日期最多 31 天，标识最多 256 字节。	Check the dates, time zone and filter values. Dates span at most 31 days, IDs at most 256 bytes.
 请检查日期和时区	Check the date and time zone
@@ -2145,6 +2204,9 @@ tok/s · 输出 {0}	tok/s · output {0}
 费用未记录	Cost not recorded
 费用缺失	Cost missing
 趋势	Trend
+跟进中	Following
+跟进这件事	Follow this request
+跟随主题	Match theme
 跟随对话	Follow the conversation
 跟随工作	Follow work
 跟随工作设置	Follow the work settings
@@ -2273,6 +2335,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 选个时间	Pick a time
 选中的文字已经变了，没有替换	The selected text has changed, so nothing was replaced
 选择	Choose
+选择两张截图	Select two screenshots
 选择其他目录	Choose another folder
 选择工作区文件或原生引用	Choose a workspace file or a native reference
 选择模型	Choose a model
@@ -2299,15 +2362,18 @@ tok/s · 输出 {0}	tok/s · output {0}
 配对内容待验证	Pairing content to be verified
 配对完成	Pairing complete
 配对码已过期，请在电脑上生成新的配对码	The pairing code has expired. Generate a new one on the computer
+采用	Use this
 重发会撤回此回合及后续会话，不会撤销文件修改。	Sending again withdraws this turn and what followed; file changes are not undone.
 重命名	Rename
 重命名聊天	Rename chat
 重复方式	Repeat
 重新加载此子代理	Load this subagent again
 重新发送	Send again
+重新打开	Reopen
 重新扫描	Scan again
 重新扫码配对	Scan to pair again
 重新提交	Submit again
+重新播放	Replay
 重新核验	Verify again
 重新核验项目权限	Verify project permissions again
 重新检查	Check again
@@ -2318,6 +2384,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 重新读取目录	Read the folder again
 重新连接	Reconnect
 重新连接后可在原会话继续。	You can go on in the original conversation after reconnecting.
+重置	Reset
 重置 {0}	Reset {0}
 重试	Retry
 重试准备	Prepare again

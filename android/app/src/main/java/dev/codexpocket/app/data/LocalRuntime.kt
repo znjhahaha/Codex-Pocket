@@ -33,9 +33,16 @@ internal sealed interface LocalAccount {
 internal class LocalRuntimeLayout(val libraries: File, val root: File) {
     var runtime: File = libraries
         private set
-    fun useRuntime(directory: File) { runtime = directory }
-    val agent get() = File(runtime, "libpocket-agent.so")
-    val codex get() = File(runtime, "libcodex.so")
+    // The managed Host records the guest's original CLI path as part of its ownership.
+    // Switching a signed slot must not change that path or discard its recovery journal.
+    var guestRuntime: File = libraries
+        private set
+    fun useRuntime(directory: File, mountedAt: File = directory) {
+        runtime = directory
+        guestRuntime = mountedAt
+    }
+    val agent get() = File(guestRuntime, "libpocket-agent.so")
+    val codex get() = File(guestRuntime, "libcodex.so")
     val home = File(root, "home")
     val codexHome = File(home, ".codex")
     val projects = File(home, "projects")
@@ -130,6 +137,14 @@ internal class LocalRuntime(private val context: Context,
     private val linux: PhoneLinuxEnvironment by lazy { PhoneLinuxEnvironment(layout, context.assets) { environmentProgress.value = it?.copy(required = nothingToRun) } }
     private val environmentProgress: MutableStateFlow<PhoneLinuxProgress?> = MutableStateFlow(linux.preview())
     val preparation = environmentProgress.asStateFlow()
+    val engine by lazy { PhoneEngineUpdates(layout, context.assets, scope, linux, this, ::engineIdle) }
+    private fun engineIdle(): Boolean {
+        if (agent?.isAlive == true || loginJob?.isActive == true || signInCodex?.isAlive == true ||
+            applyingState.value || projectState.value.busy) return false
+        if (!File(layout.state, "config.json").isFile) return true
+        val port = layout.backendPort.takeIf { it.isFile }?.readText()?.trim()?.toIntOrNull()?.takeIf { it in 1..65535 } ?: return false
+        return !listening(port) && !healthy()
+    }
     val available: Boolean get() = layout.available || (layout.bootstrapAvailable && linux.downloadable)
     /** The saved model services and which one is in use; none in use means OpenAI's own sign-in. */
     val access = providers.access
@@ -165,9 +180,10 @@ internal class LocalRuntime(private val context: Context,
     }
     private fun command(executable: File, vararg arguments: String) = ProcessBuilder(phoneLinuxCommand(layout, executable, arguments.toList()))
         .directory(layout.home).apply { environment().putAll(this@LocalRuntime.environment()) }
-    private fun prepareEnvironment(allowDownload: Boolean = false) {
+    private fun prepareEnvironment(allowDownload: Boolean = false, starting: Boolean = false) {
         try {
             linux.prepare(allowDownload)
+            if (!starting) engine.applyCurrent()
             nothingToRun = false
             layout.prepare(LocalRuntimeLayout.pem(systemTrustRoots()), providers.active())
         }
@@ -217,7 +233,14 @@ internal class LocalRuntime(private val context: Context,
         // Reentry reuses this owned process; the normal authenticated connection
         // still verifies protocol readiness. Do not spawn a health CLI per reconnect.
         if (agent?.isAlive == true && savedPort != null && listening(savedPort)) return savedPort
-        prepareEnvironment(download)
+        prepareEnvironment(download, starting = true)
+        return engine.start(layout.runtime, recover = {
+            agent?.let(PhoneEngineProbe::stopTrial)
+            agent = null
+        }, run = ::launchPrepared)
+    }
+
+    private fun launchPrepared(trial: Boolean): Int {
         sandboxVerified = PhoneSandbox.verify(layout)
         if (!File(layout.state, "config.json").isFile) {
             val port = ServerSocket(0, 1, java.net.InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))).use { it.localPort }
@@ -228,10 +251,21 @@ internal class LocalRuntime(private val context: Context,
         val port = layout.backendPort.takeIf { it.isFile }?.readText()?.trim()?.toIntOrNull()?.takeIf { it in 1..65535 }
             ?: throw WireException("local_runtime_unavailable", "Local backend port is unknown")
         if (agent?.isAlive != true && !healthy()) {
-            agent = command(layout.agent, "run", "--state", layout.state.path)
-                .redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.appendTo(File(layout.state, "host.log")))
-                .redirectInput(ProcessBuilder.Redirect.from(File("/dev/null"))).start()
+            val builder = if (trial) PhoneEngineProbe.trialBackend(layout).apply {
+                environment().putAll(this@LocalRuntime.environment())
+            } else command(layout.agent, "run", "--state", layout.state.path)
+                .redirectInput(ProcessBuilder.Redirect.from(File("/dev/null")))
+            agent = builder.redirectErrorStream(true)
+                .redirectOutput(ProcessBuilder.Redirect.appendTo(File(layout.state, "host.log"))).start()
             LocalRuntimeService.start(context)
+        }
+        if (trial) {
+            PhoneEngineProbe.awaitReady(checkNotNull(agent)) {
+                val (exit, report) = agentCommand("health", "--json", seconds = 10)
+                report.takeIf { exit == 0 }
+            }
+            check(listening(port))
+            return port
         }
         repeat(150) {
             if (listening(port)) return port
@@ -262,7 +296,8 @@ internal class LocalRuntime(private val context: Context,
     private fun cancelRestart() { restartJob?.cancel(); restartJob = null; applyingState.value = false }
     private fun endProcesses() {
         agent?.destroy(); agent = null
-        val prefixes = listOf(layout.libraries.path + "/", File(layout.root, "linux/runtimes").path + "/")
+        val prefixes = listOf(layout.libraries.path + "/", File(layout.root, "linux/runtimes").path + "/",
+            File(layout.root, "linux/engines").path + "/")
         File("/proc").listFiles { file -> file.name.all(Char::isDigit) }.orEmpty().forEach { entry ->
             val pid = entry.name.toIntOrNull() ?: return@forEach
             val executable = runCatching { File(entry, "cmdline").readText().substringBefore('\u0000') }.getOrDefault("")

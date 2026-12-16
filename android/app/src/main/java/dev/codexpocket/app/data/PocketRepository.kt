@@ -141,7 +141,21 @@ class PocketRepository(
     private val backgroundRetentionMillis: Long = 30_000,
     private val sendAckTimeoutMillis: Long = 15_000,
     private val phoneProjects: File? = null,
+    taskLocation: String = "local",
 ) {
+    internal val projects by lazy { ProjectTasks(context, taskLocation) }
+    internal fun taskTimeline(key: ThreadKey) = cachedTimelineBase(key)
+    internal suspend fun summarize(task: Follow): String {
+        val s = _state.value
+        require(s.online && "tasks.summary.v1" in s.capabilities && task.thread.computerId == s.computerId)
+        val runtime = s.chats.first { it.key == task.thread }.runtimeId
+        val transport = checkNotNull(client)
+        val excerpts = task.evidence(timelineBase(task.thread))
+        require(transport === client && projects.tasks.value[task.id] == task)
+        return transport.request("tasks/summary", buildJsonObject {
+            put("runtimeId", runtime); put("excerpts", excerpts)
+        }, timeoutMillis = 180_000).asObject().string("summary").also { require(it.isNotBlank()) }
+    }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val dao = db.dao()
     private val preferences = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
@@ -1690,6 +1704,7 @@ class PocketRepository(
     }
 
     fun forget() = action {
+        projects.forget(_state.value.computerId)
         routeDiscovery?.cancel(); routeDiscovery = null; discoveryComputer = null
         disconnect(); pairStore.forget(); pair = null; cursors.clear(); timelines.clear(); conversationWindows.clear(); snapshotCursors.clear()
         _state.update { PocketState(initialized = true, theme = it.theme) }
@@ -4272,9 +4287,14 @@ class PocketRepository(
         } else send(dao.command(message.commandId)?.method == "turn/steer", message).join()
     }
 
-    private fun send(steer: Boolean, retry: OutgoingUserMessage?): Job {
+    internal fun continueTask(task: Follow): Job {
+        if (task.thread != _state.value.selected?.key || projects.tasks.value[task.id] != task) return scope.launch {}
+        return send(false, null, task)
+    }
+    private fun send(steer: Boolean, retry: OutgoingUserMessage?, task: Follow? = null): Job {
         val s = _state.value
         var chat = s.selected ?: return scope.launch {}
+        if (task != null && (task.thread != chat.key || s.timeline.activeTurn != null)) return scope.launch {}
         if (s.uncertainSend || (retry == null && s.draft?.text.isNullOrBlank() && s.attachments.isEmpty())) return scope.launch {}
         if (retry != null && (retry.chatKey != chat.key || outgoingMessages[chat.key]?.firstOrNull { it.clientId == retry.clientId }?.phase != "rejected")) return scope.launch {}
         val clickedPair = pair ?: return scope.launch {}
@@ -4353,6 +4373,7 @@ class PocketRepository(
         val running = timelineBase(chat.key).activeTurn
         require(!steer || running != null) { "The turn has finished; send a new message instead" }
         val method = when { steer -> "turn/steer"; running != null -> "thread/queue/add"; else -> "turn/start" }
+        require(task == null || method == "turn/start") { "Wait for this turn to finish" }
         require(_state.value.supports(method, _state.value.runtimes.firstOrNull { it.id == chat.runtimeId })) { "This runtime does not support this action" }
         val result = native(chat.runtimeId, method, buildJsonObject {
             put("threadId", chat.key.nativeId); put("input", JsonArray(input))
@@ -4367,6 +4388,7 @@ class PocketRepository(
         if (method == "thread/queue/add") scope.launch { runCatching { loadQueue(chat, selectionGeneration.get()) } }
         val turnId = result.obj("turn").string("id").ifBlank { result.string("turnId") }.ifBlank { if (steer) running.orEmpty() else "" }
         if (turnId.isNotBlank()) eventLock.withLock {
+            if (task != null) projects.link(task.id, chat.key, turnId)
             val old = applyOutgoingReceiptItems(timelineBase(chat.key), result)
             val related = if (steer && running != null) old.withConfirmedSteer(running, turnId) else old
             val next = if (turnId in related.completedTurns || related.activeTurn != null) related else related.copy(activeTurn = turnId, status = "inProgress")
@@ -5122,6 +5144,7 @@ class PocketRepository(
             associateOutgoingLocked(key, timeline)
         }
         timelines[key] = withOutgoing(key, timeline)
+        projects.observe(key, timeline)
     }
     fun older(): Job {
         val s = _state.value
@@ -5228,8 +5251,11 @@ class PocketRepository(
         val key = _state.value.selected?.key
         return action(lock = null, globalBusy = false) {
             requireNotNull(key)
-            val existing = (drafts[key] ?: dao.draft(key))?.text.orEmpty()
-            editDraft(listOf(existing.trimEnd(), text.trim()).filter(String::isNotBlank).joinToString(BLANK_LINE).take(120_000))
+            updateDraft(key) { draft ->
+                val next = listOf(draft.text.trimEnd(), text.trim()).filter(String::isNotBlank).joinToString(BLANK_LINE).take(120_000)
+                val spans = restoreReferenceDraft(draft.text, draft.references).spans
+                draft.copy(text = next, references = encodeReferenceSpans(rebaseReferenceSpans(draft.text, next, spans)))
+            }
             val kept = pictures.filter { it.size in 4..(8 * 1024 * 1024) }.take(PreviewReport.MAX_SHOTS)
             if (kept.isNotEmpty()) {
                 val added = kept.mapIndexed { index, picture ->

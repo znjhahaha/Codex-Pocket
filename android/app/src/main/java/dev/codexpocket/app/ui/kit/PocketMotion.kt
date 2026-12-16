@@ -31,6 +31,12 @@ internal object PocketMotion {
     const val EnterMillis = 220
     const val ExitMillis = 140
     const val ColorMillis = 140
+    const val InkMillis = 300
+    const val InkSpreadMillis = 72
+    fun inkOpacity(age: Long, duration: Int = InkMillis): Float {
+        val t = (age.toFloat() / duration).coerceIn(0f, 1f)
+        return .04f + .96f * t * t * (3f - 2f * t)
+    }
     const val EnterOffsetDp = 12
 
     fun <T> press(): FiniteAnimationSpec<T> = spring(dampingRatio = .82f, stiffness = 900f)

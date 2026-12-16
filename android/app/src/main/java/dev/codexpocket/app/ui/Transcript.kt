@@ -38,6 +38,30 @@ internal fun TranscriptRowView(row: TranscriptRow, messageScope: String, expande
     sendLaunch: androidx.compose.ui.geometry.Rect? = null, sendFlight: PSendFlight? = null,
     onRetrySend: (String) -> Unit = {}, onCheckSend: () -> Unit = {}) {
     val item = row.items.first()
+    val owner = LocalTaskChat.current?.takeIf { it.key.encoded == messageScope }
+    val tasks = LocalTasks.current?.takeIf { owner != null }
+    var options by remember(messageScope, item.key) { mutableStateOf(false) }
+    var sharing by remember(messageScope, item.key) { mutableStateOf(false) }
+    var comparing by remember(messageScope, item.key) { mutableStateOf(false) }
+    val tools = if (tasks != null && !item.raw.flag("_pocketOptimistic"))
+        Modifier.combinedClickable(onClick = {}, onLongClick = { options = true }) else Modifier
+    if (tasks != null && options) PSheet("消息", { options = false }) {
+        if (row.kind == TranscriptKind.User) PRow("跟进这件事", {
+            val state = tasks.repo.state.value
+            state.selected?.takeIf { it.key.encoded == messageScope }?.let {
+                tasks.repo.projects.follow(it, item, UserMessageParsing.parse(item.text).request.trim(), state.timeline)
+                options = false
+                tasks.show = true
+            }
+        }, icon = PocketIcons.Checklist)
+        PRow("分享为图片", { options = false; sharing = true }, icon = PocketIcons.Share)
+        PRow("前后对比", { options = false; comparing = true }, icon = PocketIcons.Marquee)
+    }
+    if (tasks != null && comparing) ComparePicker(null, { comparing = false }) { note, pictures ->
+        if (tasks.repo.state.value.selected?.key?.encoded == messageScope) tasks.repo.previewToDraft(note, pictures)
+    }
+    if (tasks != null && sharing && timeline != null && owner != null)
+        ShareMessages(tasks.repo.projects.location, timeline, item, { sharing = false }, owner)
     val clipboard = LocalClipboardManager.current
     when (row.kind) {
         TranscriptKind.Process -> Column(Modifier.fillMaxWidth()) {
@@ -76,7 +100,7 @@ internal fun TranscriptRowView(row: TranscriptRow, messageScope: String, expande
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.End) {
             outgoing?.let { OutgoingMessageStatus(it, online, { onRetrySend(it.clientId) }, onCheckSend) }
             if (prose.isNotBlank() || hasImages) PSurface(shape = RoundedCornerShape(22.dp), color = Pocket.colors.fillStrong,
-                modifier = Modifier.weight(1f, fill = false).widthIn(max = 560.dp).pocketSendLanding(sendLaunch, sendFlight)) {
+                modifier = Modifier.weight(1f, fill = false).widthIn(max = 560.dp).pocketSendLanding(sendLaunch, sendFlight).then(tools)) {
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 11.dp)) {
                     val implementation = remember(item, timeline) { timeline?.let { PlanPresentation.implementedProposal(item, it) } }
                     if (implementation != null) {
@@ -104,6 +128,7 @@ internal fun TranscriptRowView(row: TranscriptRow, messageScope: String, expande
                         style = Pocket.type.caption, color = Pocket.colors.inkMuted)
                 }
                 CopyAction(prose) { clipboard.setText(AnnotatedString(prose)) }
+                if (tasks != null && !item.raw.flag("_pocketOptimistic")) QuietAction(PocketIcons.MoreHoriz, "消息") { options = true }
                 if (onEdit != null && !item.raw.flag("_pocketOptimistic")) QuietAction(PocketIcons.Edit, "编辑此消息") { onEdit(item) }
             }
         }
@@ -111,7 +136,10 @@ internal fun TranscriptRowView(row: TranscriptRow, messageScope: String, expande
             // What arrives while this reply is on screen is let out evenly, however unevenly it reached the phone.
             val text = rememberStreamedText(messageScope + item.key, item.text, streaming = !item.complete)
             val answer = remember(text) { AnswerDirectives.parse(text) }
-            MarkdownText(text, messageScope + item.key, answer = answer)
+            val artifact = remember(tasks, messageScope, item.key) { tasks?.let { WidgetOwner(it.repo, ThreadKey.decode(messageScope), item.key) } }
+            Column(if (item.complete) tools else Modifier) {
+                MarkdownText(text, messageScope + item.key, answer = answer, writing = !item.complete, widget = artifact)
+            }
             val (citedImages, citedFiles) = remember(answer.files) { answer.files.partition(::looksLikeImage) }
             if (citedImages.isNotEmpty()) ImageGrid(citedImages, alignEnd = false, modifier = Modifier.padding(top = 8.dp))
             if (citedFiles.isNotEmpty()) Box(Modifier.padding(top = 6.dp)) { AttachmentChips(item.key + "/cited", citedFiles, alignEnd = false) }
@@ -119,6 +147,7 @@ internal fun TranscriptRowView(row: TranscriptRow, messageScope: String, expande
             if (row.kind == TranscriptKind.Answer && item.complete) Row(Modifier.padding(top = 2.dp).offset(x = (-8).dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                 // The whole reply, whatever part of its last line is still on its way onto the screen.
                 CopyAction(item.text) { clipboard.setText(AnnotatedString(AnswerDirectives.parse(item.text).text)) }
+                if (tasks != null) QuietAction(PocketIcons.MoreHoriz, "消息") { options = true }
                 if (canFork) QuietAction(PocketIcons.CallSplit, stringResource(R.string.v02_sidechat)) { onSideChat(item) }
             }
         }

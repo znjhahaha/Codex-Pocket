@@ -45,6 +45,19 @@ internal fun ExecutionLocationsRoot(locations: ExecutionLocations) {
     val repository = current.repository
     // A collector belongs to one repository; a new source must start with its own current value.
     val state by key(repository) { repository.state.collectAsStateWithLifecycle() }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val latest by rememberUpdatedState(state)
+    DisposableEffect(repository) {
+        onDispose {
+            val last = latest
+            if (last.paired && last.directoryUpdatedAt > 0L) {
+                val rows = taskRows(last, repository.projects.tasks.value.values, repository::taskTimeline)
+                context.getSharedPreferences("pocket-last-work", 0).edit()
+                    .putLong(target.id, last.directoryUpdatedAt)
+                    .putString("work:" + target.id, rows.firstOrNull { it.lane != Lane.Done }?.title.orEmpty()).apply()
+            }
+        }
+    }
     val shownCatalog = catalog.copy(selectedId = target.id.takeIf { id -> catalog.targets.any { it.id == id } })
     // Shown once after installing, and again whenever it is asked for from settings.
     val tutorial = rememberPocketTutorial()
@@ -55,7 +68,9 @@ internal fun ExecutionLocationsRoot(locations: ExecutionLocations) {
         CompositionLocalProvider(LocalExecutionLocationPicker provides { choosing = true }, LocalExecutionLocation provides target,
             LocalPhoneProjectDirectory provides (if (target.kind == ExecutionTargetKind.ThisPhone) locations.thisPhone.layout.projects else null),
             LocalPocketTutorial provides tutorial, LocalThisPhoneSetup provides (if (phoneNeedsSetup) ({ thisPhone = true }) else null)) {
-            pages.SaveableStateProvider(target.id) { PocketRoot(state, repository) }
+            CompositionLocalProvider(LocalTaskLocations provides locations) {
+                pages.SaveableStateProvider(target.id) { PocketRoot(state, repository) }
+            }
         }
         // A newer version that was fetched in the background is offered here, whatever page is open.
         (androidx.compose.ui.platform.LocalContext.current.applicationContext as? dev.codexpocket.app.PocketApplication)?.let { AppUpdatePrompt(it.updater) }

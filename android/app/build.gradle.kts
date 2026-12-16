@@ -39,6 +39,8 @@ val generateHuaweiManifest = tasks.register("generatePocketHuaweiManifest") {
         huaweiManifest.get().asFile.apply { parentFile.mkdirs(); writeText(source.replace("</application>", "$overlay</application>")) }
     }
 }
+val pocketDemo = providers.gradleProperty("pocketDemo").orNull == "true"
+androidComponents.beforeVariants { if (pocketDemo && it.buildType != "debug") it.enable = false }
 android {
     namespace = "dev.codexpocket.app"
     testBuildType = providers.gradleProperty("pocketTestBuildType").orElse("debug").get().also {
@@ -75,6 +77,12 @@ android {
         }
     }
     buildFeatures { compose = true; buildConfig = true }
+    if (pocketDemo) {
+        require(huaweiAppId.isEmpty() && defaultConfig.applicationId == "dev.codexpocket.app")
+        buildTypes.getByName("debug").applicationIdSuffix = ".demo"
+        sourceSets.getByName("main").manifest.srcFile("src/demo/AndroidManifest.xml")
+        sourceSets.getByName("debug").java.srcDir("src/demo/java")
+    }
     // Built from locked sources by scripts/build-p2p-product.ps1. Never load from downloads.
     sourceSets.getByName("main").jniLibs.srcDir(rootProject.file("../.local/p2p/product-libs"))
     // A local SSH runtime build must not silently enter ordinary APKs. Phone Linux uses the on-demand bootstrap below.

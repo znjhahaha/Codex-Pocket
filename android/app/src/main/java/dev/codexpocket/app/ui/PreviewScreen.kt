@@ -80,7 +80,7 @@ import kotlin.math.roundToInt
 internal enum class PreviewMode { Browse, Tap, Box }
 
 /** What one preview is showing and what its page has said. It lives as long as the preview is on screen. */
-internal class PreviewSession(val port: Int) {
+internal class PreviewSession(val port: Int, private val baseline: MutableState<Pair<Int,PageShot>?> = mutableStateOf(null)) {
     var proxy by mutableStateOf<PreviewProxy?>(null)
     var failure by mutableStateOf<String?>(null)
     var attempt by mutableIntStateOf(0)
@@ -104,6 +104,10 @@ internal class PreviewSession(val port: Int) {
     /** How much of the page's height nothing of ours covers; what is pointed out is brought into that part. */
     var room = 1f
     var web: WebView? = null
+    var before: PageShot?
+        get() = baseline.value?.takeIf { it.first == port }?.second
+        set(value) { baseline.value = value?.let { port to it } }
+    var comparing by mutableStateOf(false)
     private var numbered = 0
     /** Which of the two lists is open: what the reader pointed at, or what Codex found. */
     enum class Panel { Pins, Review }
@@ -204,6 +208,7 @@ internal class PreviewLink(
     val saved: PreviewModelChoice = choice,
     val conversation: String? = null,
     val code: Boolean = false,
+    val baseline: MutableState<Pair<Int,PageShot>?> = mutableStateOf(null),
 )
 
 /** What the page can measure of itself, asked of the inspector. Null from a page that does not answer in time. */
@@ -373,7 +378,7 @@ internal fun PreviewScreen(port: Int, open: suspend (Int) -> PreviewProxy, onClo
     path: String? = null,
     content: @Composable (PreviewSession, PreviewProxy) -> Unit) {
     val c = Pocket.colors
-    val session = remember(port) { PreviewSession(port) }
+    val session = remember(port) { PreviewSession(port,link.baseline) }
     val scope = rememberCoroutineScope()
     var problems by remember { mutableStateOf(false) }
     var asking by remember { mutableStateOf(false) }
@@ -423,6 +428,9 @@ internal fun PreviewScreen(port: Int, open: suspend (Int) -> PreviewProxy, onClo
         link.onDraft(text, pictures)
         onClose()
         return false
+    }
+    if (session.comparing) ComparePicker(session, { session.comparing = false }) { text, pictures ->
+        handOver(text, pictures, false)
     }
     fun evaluate() {
         val run = link.evaluate ?: return
@@ -714,6 +722,7 @@ private fun PreviewTools(session: PreviewSession, link: PreviewLink) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 PSegmented(listOf("浏览", "点选", "框选"), session.mode.ordinal, { session.annotate(PreviewMode.entries[it]) }, Modifier.weight(1f).testTag("preview-mode"),
                     icons = if (roomy) listOf(PocketIcons.Globe, PocketIcons.PointerFrame, PocketIcons.Marquee) else null)
+                PIconButton(PocketIcons.Marquee, "前后对比", { session.comparing = true })
                 if (link.evaluate != null) {
                     val reviewShown = session.panel == PreviewSession.Panel.Review
                     PPill(when {

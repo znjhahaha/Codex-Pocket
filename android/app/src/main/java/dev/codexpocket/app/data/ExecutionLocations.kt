@@ -99,7 +99,7 @@ internal class ExecutionLocations(private val context: Context,
             ExecutionTargetKind.ThisPhone -> { { LoopbackPocketConnection { withContext(Dispatchers.IO) { thisPhone.start() } } } }
         }
         // Commands cut off by the last process end are marked once, by the first location to open.
-        return PocketRepository(context, connectionFactory = connector, pairStore = store.pairing(target.id),
+        return PocketRepository(context, connectionFactory = connector, pairStore = store.pairing(target.id), taskLocation = target.id,
             db = db, recoverInterruptedCommands = !recovered,
             phoneProjects = if (target.kind == ExecutionTargetKind.ThisPhone) thisPhone.layout.projects else null,
             modelCatalogOverride = if (target.kind == ExecutionTargetKind.ThisPhone) thisPhone::modelCatalog else ({ null }))

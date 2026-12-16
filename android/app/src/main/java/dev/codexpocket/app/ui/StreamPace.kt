@@ -2,6 +2,7 @@ package dev.codexpocket.app.ui
 
 import androidx.compose.runtime.*
 import dev.codexpocket.app.ui.kit.rememberPocketMotion
+import dev.codexpocket.app.ui.kit.PocketMotion
 import kotlin.math.exp
 import kotlinx.coroutines.flow.first
 
@@ -46,6 +47,59 @@ internal class StreamPace(shown: Int = 0) {
         private const val FALL = .18
         /** A frame that came late does not let a second's worth out at once. */
         private const val MAX_STEP = .05
+    }
+}
+
+internal enum class InkStyle(val millis: Int) {
+    Previous(180), Soft(PocketMotion.InkMillis)
+}
+
+internal val LocalInkStyle = staticCompositionLocalOf { InkStyle.Soft }
+
+/** Keep only still-wet runs. Offsets belong to the rendered text, not to its Markdown source. */
+internal class WetInk(private val style: InkStyle = InkStyle.Soft) {
+    data class Run(val start: Int, val end: Int, val time: Long)
+    val runs = ArrayDeque<Run>()
+    private val characters by lazy { java.text.BreakIterator.getCharacterInstance() }
+
+    fun change(old: CharSequence, next: CharSequence, now: Long, enabled: Boolean) {
+        if (!enabled || !next.startsWith(old)) runs.clear()
+        else if (next.length > old.length) {
+            val length = next.length - old.length
+            if (style == InkStyle.Previous || length == 1) runs.addLast(Run(old.length, next.length, now))
+            else appendBatch(next, old.length, length, now)
+        }
+        expire(now)
+    }
+
+    // Render passes may coalesce multiple frames. Spread their ink over the elapsed
+    // interval, without delaying the last letter or painting a newer one first.
+    private fun appendBatch(text: CharSequence, offset: Int, length: Int, now: Long) {
+        val groups = minOf(length, 8)
+        val span = minOf(PocketMotion.InkSpreadMillis.toLong(), (groups - 1) * 20L)
+        val first = maxOf(now - span, runs.lastOrNull()?.time ?: Long.MIN_VALUE)
+        if (first >= now) {
+            runs.addLast(Run(offset, text.length, now))
+            return
+        }
+        characters.setText(text.subSequence(offset, text.length).toString())
+        var start = 0
+        for (i in 1..groups) {
+            val end = if (i == groups) length else characters.following(i * length / groups - 1)
+            if (start >= end) continue
+            val time = if (end == length) now else first + (now - first) * (i - 1) / (groups - 1)
+            runs.addLast(Run(offset + start, offset + end, time))
+            start = end
+        }
+    }
+
+    fun expire(now: Long) {
+        while (runs.isNotEmpty() && now - runs.first().time >= style.millis) runs.removeFirst()
+    }
+    fun opacity(age: Long): Float {
+        if (style == InkStyle.Soft) return PocketMotion.inkOpacity(age)
+        val left = 1f - (age.toFloat() / style.millis).coerceIn(0f, 1f)
+        return 1f - .85f * left * left
     }
 }
 

@@ -82,6 +82,7 @@ internal class PhoneLinuxEnvironment(private val layout: LocalRuntimeLayout,
     }
 
     private fun prepareLegacy(): File {
+        layout.useRuntime(layout.libraries)
         val root = File(layout.root, "linux")
         root.mkdirs()
         val image = File(root, "rootfs")
@@ -132,6 +133,15 @@ internal class PhoneLinuxEnvironment(private val layout: LocalRuntimeLayout,
             PhoneLinuxDependencies.merge(stage, image, packaged) { target, link -> Os.symlink(target, link.path) }
             marker.writeText(packaged.revision)
         } finally { stage.deleteRecursively(); progress(null) }
+    }
+    fun installedBase(): File? {
+        val selected = abi ?: return null
+        val image = File(layout.root, "linux/rootfs/.pocket-environment.json")
+        if (!image.isFile) return null
+        if (!downloadable) return layout.libraries.takeIf { layout.available }
+        val bundled = assets.open("phone-linux/$selected/manifest.json").bufferedReader().use { PhoneLinuxManifest.parse(it.readText()) }
+        val copy = LocalRuntimeLayout(layout.libraries, layout.root)
+        return if (PhoneEnvironmentStore(copy, bundled) { _, _ -> error("Read only") }.reuseCurrent(true)) copy.runtime else null
     }
     private fun mountPoints(image: File) {
         for (path in listOf("dev", "proc", "sys", "system", "apex", "tmp", "root", "run", "mnt",
@@ -295,11 +305,19 @@ internal object PhoneLinuxInstaller {
     }
 }
 
-internal fun phoneLinuxCommand(layout: LocalRuntimeLayout, executable: File, arguments: List<String>): List<String> =
-    listOf(File(layout.libraries, "libproot.so").path, "--kill-on-exit", "-0", "-r", File(layout.root, "linux/rootfs").path,
+internal fun phoneLinuxCommand(layout: LocalRuntimeLayout, executable: File, arguments: List<String>,
+    image: File = File(layout.root, "linux/rootfs")): List<String> =
+    listOf(File(layout.libraries, "libproot.so").path, "--kill-on-exit", "-0", "-r", image.path,
         "-b", "/dev", "-b", "/proc", "-b", "/sys", "-b", "/system", "-b", "/apex",
-        "-b", layout.libraries.path,
+        "-b", layout.libraries.path) +
+        listOf("-b", layout.root.path) +
+        (when {
+            layout.runtime != layout.guestRuntime -> listOf("-b", "${layout.runtime}:${layout.guestRuntime}")
+            layout.runtime != layout.libraries && !layout.runtime.toPath().startsWith(layout.root.toPath()) ->
+                listOf("-b", layout.runtime.path)
+            else -> emptyList()
+        }) + listOf(
         // The unmodified Linux Codex resolves its helper beside itself by this filename.
         // Android installs only lib*.so files; PRoot supplies the Linux name without copying it.
-        "-b", "${File(layout.runtime, "libcodex-code-mode-host.so").path}:${File(layout.runtime, "codex-code-mode-host").path}",
-        "-b", layout.root.path, "-w", layout.home.path, executable.path) + arguments
+        "-b", "${File(layout.runtime, "libcodex-code-mode-host.so").path}:${File(layout.guestRuntime, "codex-code-mode-host").path}",
+        "-w", layout.home.path, executable.path) + arguments

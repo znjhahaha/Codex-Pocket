@@ -263,7 +263,12 @@ internal fun ProvideMarkdownRendering(threadLinks: ThreadLinkBinding? = LocalThr
     CompositionLocalProvider(LocalMarkdownCache provides renderer, LocalThreadLinkBinding provides threadLinks, content = content)
 }
 
-private class MarkdownView(context: Context) : TextView(context) {
+private class MarkdownView(context: Context, inkStyle: InkStyle) : TextView(context) {
+    val ink = WetInk(inkStyle)
+    private val mask = android.graphics.Paint().apply {
+        xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.DST_OUT)
+    }
+    private val selection = android.graphics.Path()
     var onLink: ((String) -> Unit)? = null
     var codeBackground: Int = 0
     // Selection can request an internal scroll before Compose finishes measuring the prose.
@@ -285,12 +290,32 @@ private class MarkdownView(context: Context) : TextView(context) {
             drawRoundedCode(canvas, measured, spans, codeBackground, resources.displayMetrics.density)
             canvas.restore()
         }
+        val now = android.os.SystemClock.uptimeMillis()
+        ink.expire(now)
+        if (ink.runs.isEmpty() || measured == null || hasSelection()) {
+            super.onDraw(canvas)
+            return
+        }
+        // The canvas clip bounds the offscreen layer even for a very long reply.
+        val layer = canvas.saveLayer(null, null)
         super.onDraw(canvas)
+        canvas.translate(totalPaddingLeft.toFloat(), totalPaddingTop.toFloat())
+        for (run in ink.runs) {
+            if (run.end > measured.text.length) continue
+            measured.getSelectionPath(run.start, run.end, selection)
+            mask.alpha = ((1 - ink.opacity(now - run.time)) * 255).toInt()
+            canvas.drawPath(selection, mask)
+        }
+        canvas.restoreToCount(layer)
+        postInvalidateOnAnimation()
     }
 }
 
 @Composable
-internal fun MarkdownText(text: String, messageKey: String, assistantReferences: Boolean = false, answer: AnswerContent? = null) {
+internal fun MarkdownText(text: String, messageKey: String, assistantReferences: Boolean = false, answer: AnswerContent? = null, writing: Boolean = false, widget: WidgetOwner? = null) {
+    val ink = remember(messageKey) { mutableStateOf(writing) }
+    if (writing && !ink.value) SideEffect { ink.value = true }
+    val fading = ink.value && dev.codexpocket.app.ui.kit.rememberPocketMotion()
     val context = LocalContext.current
     val renderer = checkNotNull(LocalMarkdownCache.current)
     val color = Pocket.colors.ink.toArgb()
@@ -319,6 +344,13 @@ internal fun MarkdownText(text: String, messageKey: String, assistantReferences:
         key(messageKey, index) {
             if (part.comments != null) CodeCommentGroup(part.comments)
             else if (part.table != null) MarkdownTable(part.table)
+            else if (part.code != null && part.language == "pocket_ui" && widget != null) {
+                val spec = remember(part.code) { parseWidget(part.code) }
+                val closed = current?.source.orEmpty().contains(part.code + "```")
+                if (closed && spec != null) PocketWidget(widget, parts.take(index).count { it.language == "pocket_ui" }, spec)
+                else if (closed || !writing) CodeBlock(part.code, part.language)
+                else PSpinner()
+            }
             else if (part.code != null) CodeBlock(part.code, part.language)
             else if (part.math && part.spans != null && part.spans.mathSpans().isNotEmpty()) {
                 val density = LocalDensity.current
@@ -329,7 +361,7 @@ internal fun MarkdownText(text: String, messageKey: String, assistantReferences:
                     }
                 }
             }
-            else MarkdownSpans(part.spans ?: SpannedString(""), renderer, color, link, tableColumns = part.tableColumns)
+            else MarkdownSpans(part.spans ?: SpannedString(""), renderer, color, link, tableColumns = part.tableColumns, fading = fading)
         }
     }
     current?.images?.forEach { source -> RemoteTranscriptImage(source) }
@@ -350,7 +382,7 @@ internal fun MarkdownText(text: String, messageKey: String, assistantReferences:
 }
 
 @Composable
-internal fun MarkdownSpans(spans: Spanned, renderer: MarkdownRenderCache, color: Int, link: Int, tableColumns: Int = 0, mathFitted: Boolean = false, onLink: ((String) -> Unit)? = null) {
+internal fun MarkdownSpans(spans: Spanned, renderer: MarkdownRenderCache, color: Int, link: Int, tableColumns: Int = 0, mathFitted: Boolean = false, fading: Boolean = false, onLink: ((String) -> Unit)? = null) {
     val linkHandler = rememberMarkdownLinkHandler(onLink)
     if (tableColumns > 0) {
         BoxWithConstraints(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
@@ -371,8 +403,9 @@ internal fun MarkdownSpans(spans: Spanned, renderer: MarkdownRenderCache, color:
         return
     }
     val codeBackground = Pocket.colors.fillStrong.toArgb()
+    val inkStyle = LocalInkStyle.current
     AndroidView(
-        factory = { MarkdownView(it).apply {
+        factory = { MarkdownView(it, inkStyle).apply {
             typeface = ReadingTypography.typeface(it)
             textSize = ReadingTypography.bodySp
             includeFontPadding = false
@@ -389,7 +422,12 @@ internal fun MarkdownSpans(spans: Spanned, renderer: MarkdownRenderCache, color:
             view.setPadding(padding, padding, padding, padding)
             view.setTextColor(color)
             view.setLinkTextColor(link)
-            if (view.tag !== spans) { renderer.markwon.setParsedMarkdown(view, spans); view.tag = spans }
+            if (!fading && view.ink.runs.isNotEmpty()) { view.ink.runs.clear(); view.invalidate() }
+            if (view.tag !== spans) {
+                view.ink.change(view.text, spans, android.os.SystemClock.uptimeMillis(), fading && view.tag != null)
+                renderer.markwon.setParsedMarkdown(view, spans)
+                view.tag = spans
+            }
         },
         modifier = Modifier.fillMaxWidth(),
     )
