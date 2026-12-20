@@ -163,6 +163,8 @@ private fun PocketContent(s: PocketState, repo: PocketRepository) {
     val homeContent = if (s.online && ContentSearch.CAPABILITY in s.capabilities) remember(repo, contentState) {
         HomeContentSearch(contentState, repo.contentSearch::search, repo.contentSearch::more) { match, hit -> repo.openContentMatch(match, hit) }
     } else null
+    // The find bar of the open conversation: its menu opens it, its page shows it.
+    val conversationFind = remember(s.selected?.key) { ConversationFindState() }
     val openSettings: () -> Unit = { settings = true }
     val closeSettings: () -> Unit = { settings = false }
     val holder = rememberSaveableStateHolder()
@@ -340,7 +342,7 @@ private fun PocketContent(s: PocketState, repo: PocketRepository) {
                                 ), LocalNativeAgentNames provides s.agentChats.associate { it.key.nativeId to it.title }, LocalNativeAgentReader provides openAgent,
                                     LocalInlineDiffComment provides draftComment, LocalAttachmentFilePreview provides openSource,
                                     LocalCodeCommentFileOpen provides openReviewFile) {
-                                    ChatScreen(s, repo, { modelSheet = true }, { detail = it }, { referenceSheet = true }, onReadingHistory = { readingHistory = it }, onAgent = openAgent,
+                                    ChatScreen(s, repo, { modelSheet = true }, { detail = it }, { referenceSheet = true }, onReadingHistory = { readingHistory = it }, onAgent = openAgent, find = conversationFind,
                                         onComposerAction = { action -> when(action) {
                                             ComposerAction.Goal, ComposerAction.Rename -> {
                                                 conversationInitialEditor = if (action == ComposerAction.Goal) ConversationEditor.Goal else ConversationEditor.Rename
@@ -459,7 +461,7 @@ private fun PocketContent(s: PocketState, repo: PocketRepository) {
         onFiles = if (canListFiles) ({ projectFiles = true; repo.browseProjectFiles() }) else null, initialEditor = conversationInitialEditor,
         onStash = if (stash == null) null else ({ s.selected?.let { chat -> stashScope.launch {
             stashOpen = stash.store.draft(project = chat.cwd.takeIf(String::isNotBlank), sourceChat = chat.key.encoded, sourceTitle = chat.title.ifBlank { null })
-        } } }), pages = keptPages.size, onPages = { pageTimeline = true })
+        } } }), pages = keptPages.size, onPages = { pageTimeline = true }, onFind = conversationFind::open)
     if (pageTimeline) s.selected?.let { chat ->
         ComparePicker(null, { pageTimeline = false }, PageTimelineLink(captures = keptPages,
             picture = { capture, side -> readPagePicture(repo.pages.file(chat.key, capture), side) }), opened = true) { note, pictures ->

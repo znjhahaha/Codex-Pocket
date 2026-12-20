@@ -86,6 +86,8 @@ class PageTimelineUiTest {
         loaded()
         pass()
         assertEquals("no turn has changed anything: nothing to keep a picture of", 0, shots)
+        // The wait is counted in frames: a clock that runs by itself runs the whole of it out in the first waitForIdle.
+        compose.mainClock.autoAdvance = false
         compose.runOnIdle { due = PageTurn("t1", 500) }
         pass(PageTimelines.SETTLE_MILLIS - 400)
         assertEquals("the page is left alone a moment first", 0, shots)
@@ -180,7 +182,8 @@ class PageTimelineUiTest {
         // A picture taken at a later opening of the page says so, on the strip and under the picture itself.
         compose.onNodeWithTag("page-thumb:t2").assert(hasContentDescription("1/6 18:05 · 补拍"))
         assertTrue("the latest is shown large until another is tapped", exists("page-large:t3"))
-        compose.onNodeWithText("点两张来对比").assertIsDisplayed()
+        // Under a picture as tall as a phone's page, with the button it speaks for: the sheet is scrolled to it.
+        compose.onNodeWithText("点两张来对比").performScrollTo().assertIsDisplayed()
         compose.onNodeWithTag("page-timeline-compare").assertIsNotEnabled()
         compose.onNodeWithTag("page-thumb:t2").performClick()
         pass(600)

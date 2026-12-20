@@ -51,7 +51,7 @@ import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
 
 @Composable
-internal fun ChatScreen(s: PocketState, repo: PocketRepository, onModels: () -> Unit, onDetail: (TimelineItem) -> Unit, onReferences: () -> Unit, onReadingHistory: (Boolean) -> Unit = {}, onAgent: (String) -> Unit = {}, onComposerAction: (ComposerAction) -> Unit = {}, header: @Composable () -> Unit = {}) {
+internal fun ChatScreen(s: PocketState, repo: PocketRepository, onModels: () -> Unit, onDetail: (TimelineItem) -> Unit, onReferences: () -> Unit, onReadingHistory: (Boolean) -> Unit = {}, onAgent: (String) -> Unit = {}, onComposerAction: (ComposerAction) -> Unit = {}, find: ConversationFindState? = null, header: @Composable () -> Unit = {}) {
     val context = LocalContext.current
     val locationKind = LocalExecutionLocation.current?.kind
     val chat = s.selected ?: return
@@ -249,6 +249,24 @@ internal fun ChatScreen(s: PocketState, repo: PocketRepository, onModels: () -> 
         val recap = rememberConversationRecap(chat.key, s.timeline,
             s.online && s.conversationLoadState == ConversationLoadState.Ready && !read.refreshing && !s.busy, repo::recap, repo::keepRecap)
         val recapRow = remember(rows, recap.summary) { recap.summary?.let { ConversationRecaps.row(rows, it) } }
+        val finding = find ?: remember { ConversationFindState() }
+        val mark = remember { TranscriptMark() }
+        val markTint = Pocket.colors.accentSoft
+        // The one way to a row a search or a find names: the end is no longer followed, the row is brought to the head
+        // of the transcript unless all of it is in view already, and it is marked for a moment.
+        val goToRow: (String) -> Unit = { row ->
+            val index = keys.indexOf(row)
+            if (index >= 0) {
+                transcriptGesture.cancelResume(); pauseFollowing()
+                jumpJob = scope.launch {
+                    val shown = list.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }
+                    if (shown == null || shown.offset < 0 || shown.offset + shown.size > list.layoutInfo.viewportEndOffset - list.layoutInfo.afterContentPadding)
+                        list.scrollToItem(index)
+                    mark.show(row)
+                }
+            }
+        }
+        val olderPages = rows.isNotEmpty() && s.online && (s.supports("thread/turns/list") || s.conversationReadSource == "persisted") && !s.historyExhausted
         val background = Pocket.colors.bg
         val transcriptBackdrop = rememberLayerBackdrop { drawRect(background); drawContent() }
         val density = LocalDensity.current
@@ -350,13 +368,14 @@ internal fun ChatScreen(s: PocketState, repo: PocketRepository, onModels: () -> 
                     PocketMotion.state<Float>().orSnap(rememberPocketMotion()), label = "edit-aside")
                 CompositionLocalProvider(LocalMessageEdit provides messageEdit,
                     LocalPreviewOpen provides (if (canPreview) ({ port: Int, path: String -> previewPath = path; previewPort = port }) else null)) {
+                val findInset = rememberFindInset(finding, list)
                 // Only transcript is captured: the glass composer is a sibling, never its own source.
                 LazyColumn(state = list, modifier = Modifier.fillMaxSize().padding(start = gutter, top = statusInset).testTag("chat-transcript")
                     .previewPull(previewPull, pullPort != null && previewPort == null) { pullPort?.let { previewPath = null; previewPort = it } }
                     .transcriptUserGesture(list, transcriptGesture, pauseFollowing, { transcriptContact = it; if (it) jumpJob?.cancel() })
-                    .layerBackdrop(transcriptBackdrop), contentPadding = PaddingValues(start = transcriptInset, end = transcriptInset, top = topInset - statusInset + 12.dp, bottom = bottomInset + 20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    .layerBackdrop(transcriptBackdrop), contentPadding = PaddingValues(start = transcriptInset, end = transcriptInset, top = topInset - statusInset + 12.dp + findInset, bottom = bottomInset + 20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     item(key = "history-control") {
-                        if (rows.isNotEmpty() && s.online && (s.supports("thread/turns/list") || s.conversationReadSource == "persisted") && !s.historyExhausted) Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        if (olderPages) Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                             PocketTextButton(onClick = { transcriptGesture.cancelResume(); pauseFollowing(); repo.older() }, enabled = !s.historyLoading) {
                                 PText(stringResource(if (s.historyLoading) R.string.delivery_history_loading else R.string.earlier_messages), style = Pocket.type.labelSmall, color = Pocket.colors.inkMuted)
                             }
@@ -374,7 +393,7 @@ internal fun ChatScreen(s: PocketState, repo: PocketRepository, onModels: () -> 
                             TranscriptKind.User -> 16.dp
                             TranscriptKind.Answer -> 10.dp
                             else -> 2.dp
-                        })) {
+                        }).transcriptMark(mark, row.key, markTint)) {
                             TranscriptRowView(row, chat.key.encoded, row.kind == TranscriptKind.User || row.key in expansions,
                                 { if (row.kind == TranscriptKind.Process) { folding = true; folds++ }; repo.toggleExpansion(row.key) }, onDetail,
                                 // No one-tap fork under answers: it silently moved the chat to a new desktop thread.
@@ -424,12 +443,18 @@ internal fun ChatScreen(s: PocketState, repo: PocketRepository, onModels: () -> 
                 // A layer over the head of the transcript, like the rail and the preview's tab: no row is added, moved or
                 // resized for it, and its place does not depend on where the reader is or on what is folded.
                 RecapReadThrough(list, keys, recapRow, { transcriptContact || !following }, recap.dismiss)
-                ConversationRecapCard(recap.summary.takeIf { settled }, pending.size + s.advanced.asyncQuestions.size,
+                ConversationRecapCard(recap.summary.takeIf { settled && !finding.open }, pending.size + s.advanced.asyncQuestions.size,
                     onJump = recapRow?.let { row -> {
                         val index = keys.indexOf(row)
                         if (index >= 0) { transcriptGesture.cancelResume(); pauseFollowing(); jumpJob = scope.launch { list.scrollToItem(index) } }
                         recap.dismiss()
                     } }, onDismiss = recap.dismiss,
+                    modifier = Modifier.align(Alignment.TopCenter).padding(start = gutter + transcriptInset, end = transcriptInset, top = topInset + 8.dp).widthIn(max = 720.dp))
+                TranscriptMarkEffect(mark)
+                // A conversation with nothing to show has no rows to wait for: the search is then told so at once.
+                ConversationJumpEffect(repo, chat.key, settled, rows.isEmpty() && !projecting && (read.empty || read.failed), rows, goToRow)
+                // Where the recap lies when there is one: the two are never there together.
+                ConversationFindBar(finding, rows, keys, list, olderPages, s.historyLoading, s.historyExhausted, onOlder = { repo.older() }, onGo = goToRow,
                     modifier = Modifier.align(Alignment.TopCenter).padding(start = gutter + transcriptInset, end = transcriptInset, top = topInset + 8.dp).widthIn(max = 720.dp))
             CompositionLocalProvider(LocalPocketBackdrop provides transcriptBackdrop, LocalPSendFlight provides flight) {
             Column(Modifier.align(Alignment.TopCenter).fillMaxWidth().onSizeChanged { headerHeight = it.height }) {

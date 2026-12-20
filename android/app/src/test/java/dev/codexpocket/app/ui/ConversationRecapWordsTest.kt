@@ -1,5 +1,6 @@
 package dev.codexpocket.app.ui
 
+import dev.codexpocket.app.PocketStrings
 import dev.codexpocket.app.data.RecapSummary
 import dev.codexpocket.app.data.RecapTurn
 import org.junit.Assert.assertEquals
@@ -32,5 +33,28 @@ class ConversationRecapWordsTest {
         // Files have a line of their own, opened to their paths; with nothing else to say the new rows are counted.
         assertEquals(emptyList<String>(), recapLines(summary(files = 2), 0))
         assertEquals(listOf("新增 3 条记录"), recapLines(summary(items = 3), 0))
+    }
+
+    /** The same words as the English catalogue reads them: each count in its own form, and the time away read inside its sentence. */
+    @Test fun inEnglishACountTakesItsFormAndTheTimeAwayIsReadInsideTheTitle() {
+        PocketStrings.load("en", java.io.File("src/main/assets/strings/en.tsv").readLines().asSequence())
+        try {
+            fun en(text: String) = PocketStrings.translate(text, "en")
+            assertEquals("Away for 42 min", en("你离开的 ${recapAway(42 * minute)}"))
+            assertEquals("Away for 1 h", en("你离开的 ${recapAway(60 * minute)}"))
+            assertEquals("Away for 2 h 5 min", en("你离开的 ${recapAway(125 * minute)}"))
+            assertEquals("Away for 1 day", en("你离开的 ${recapAway(24 * 60 * minute)}"))
+            assertEquals("Away for 3 days 4 h", en("你离开的 ${recapAway((3 * 24 + 4) * 60 * minute)}"))
+            assertEquals(listOf("12 commands run, 1 failed", "2 turns finished, the last still running", "1 thing needs you"),
+                recapLines(summary(files = 7, commands = 12, failed = 1, turns = 2, last = RecapTurn.Running), waiting = 1).map(::en))
+            assertEquals(listOf("1 command run", "1 turn finished", "3 things need you"), recapLines(summary(commands = 1, turns = 1, last = RecapTurn.Finished), 3).map(::en))
+            assertEquals(listOf("1 turn finished, the last failed"), recapLines(summary(turns = 1, last = RecapTurn.Failed), 0).map(::en))
+            assertEquals(listOf("2 turns finished, the last interrupted"), recapLines(summary(turns = 2, last = RecapTurn.Interrupted), 0).map(::en))
+            assertEquals(listOf("This turn is still running"), recapLines(summary(last = RecapTurn.Running), 0).map(::en))
+            assertEquals(listOf("3 new entries"), recapLines(summary(items = 3), 0).map(::en))
+            assertEquals(listOf("1 new entry"), recapLines(summary(items = 1), 0).map(::en))
+            assertEquals("1 file changed", en("改了 1 个文件"))
+            assertEquals("7 files changed", en("改了 7 个文件"))
+        } finally { PocketStrings.load("en", null) }
     }
 }
