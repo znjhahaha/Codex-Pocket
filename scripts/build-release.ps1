@@ -296,7 +296,7 @@ function Invoke-PocketReleaseBuild {
         & (Join-Path $Root 'scripts\fetch-cloudflared.ps1')
         & (Join-Path $Root 'scripts\build-p2p-product.ps1')
         $target = 'x86_64-pc-windows-msvc'
-        & cargo build --release --locked --target $target --target-dir $TargetDirectory -p pocket-agent -p pocket-bridge
+        & cargo build --release --locked --target $target --target-dir $TargetDirectory -p pocket-agent -p pocket-bridge -p pocket-acp-adapter
         if ($LASTEXITCODE -ne 0) { throw 'Windows Release build failed; no package published.' }
         & cargo build --release --locked --manifest-path (Join-Path $Root 'crates/runtime-host/Cargo.toml') --target $target --target-dir $TargetDirectory --bin pocket-runtime-host
         if ($LASTEXITCODE -ne 0) { throw 'Runtime Host Release build failed; no package published.' }

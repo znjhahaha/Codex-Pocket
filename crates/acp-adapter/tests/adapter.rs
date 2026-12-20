@@ -800,3 +800,157 @@ async fn a_step_is_said_once_it_can_be_told_what_it_is() {
     assert_eq!(error["code"], -32602);
     assert!(rig.helper.refused("turn/start", json!({"threadId":thread,"input":[]})).await["message"].is_string());
 }
+
+/// The modes Claude Code offers, the older way of saying them.
+fn modes(current: &str) -> Value {
+    json!({"currentModeId":current,"availableModes":[
+        {"id":"default","name":"Manual","description":"Always ask before making changes"},
+        {"id":"plan","name":"Plan","description":"Create a plan before making changes"},
+        {"id":"bypassPermissions","name":"Bypass permissions","description":"Accepts all permissions"}]})
+}
+
+/// The same modes as a config option, which does not describe them.
+fn mode_option(current: &str) -> Value {
+    json!({"id":"mode","name":"Mode","category":"mode","type":"select","currentValue":current,"options":[
+        {"value":"default","name":"Manual"},{"value":"plan","name":"Plan"},{"value":"bypassPermissions","name":"Bypass permissions"}]})
+}
+
+fn offered(current: &str) -> Value {
+    json!({"current":current,"available":[
+        {"id":"default","name":"Manual","description":"Always ask before making changes"},
+        {"id":"plan","name":"Plan","description":"Create a plan before making changes"},
+        {"id":"bypassPermissions","name":"Bypass permissions","description":"Accepts all permissions"}]})
+}
+
+const MODE_UPDATED: &str = "thread/agentMode/updated";
+
+#[tokio::test]
+async fn a_threads_mode_is_read_set_and_kept_for_its_next_session() {
+    let home = tempfile::tempdir().unwrap();
+    let mut rig = Rig::open(home.path());
+    let (thread, mut agent) = rig.start(json!({}), json!({"sessionId":"s1","modes":modes("bypassPermissions")})).await;
+    let read = rig.helper.call("thread/read", json!({"threadId":thread,"includeTurns":false})).await;
+    assert_eq!(read["thread"]["agentModes"], offered("bypassPermissions"));
+    assert_eq!(rig.helper.call("thread/list", json!({})).await["data"][0]["agentModes"]["current"], "bypassPermissions");
+
+    // The reader chooses to be asked: the agent is told, and the change is said.
+    let mark = rig.helper.log.len();
+    let id = rig.helper.send("thread/settings/update", json!({"threadId":thread,"agentMode":"default"})).await;
+    let set = agent.expect("session/set_mode").await;
+    assert_eq!(set["params"], json!({"sessionId":"s1","modeId":"default"}));
+    agent.reply(&set, json!({})).await;
+    assert_eq!(rig.helper.reply(id).await["result"], json!({}));
+    assert_eq!(rig.helper.said(mark, MODE_UPDATED), [json!({"threadId":thread,"agentModes":offered("default")})]);
+
+    // The mode it is in asks the agent nothing; one it does not offer, or none, is refused.
+    rig.helper.call("thread/settings/update", json!({"threadId":thread,"agentMode":"default"})).await;
+    let error = rig.helper.refused("thread/settings/update", json!({"threadId":thread,"agentMode":"yolo"})).await;
+    assert_eq!(error["code"], -32602);
+    assert!(error["message"].as_str().unwrap().contains("yolo"));
+    assert_eq!(rig.helper.refused("thread/settings/update", json!({"threadId":thread})).await["code"], -32602);
+    assert_eq!(rig.helper.said(mark, MODE_UPDATED).len(), 1);
+
+    // The agent changing its own mode is said too.
+    let mark = rig.helper.log.len();
+    agent.update(json!({"sessionUpdate":"current_mode_update","currentModeId":"plan"})).await;
+    agent.settle().await;
+    rig.helper.settle().await;
+    assert_eq!(rig.helper.said(mark, MODE_UPDATED), [json!({"threadId":thread,"agentModes":offered("plan")})]);
+
+    // A mode the agent will not change to stays what it was, and the reader is told why.
+    let id = rig.helper.send("thread/settings/update", json!({"threadId":thread,"agentMode":"bypassPermissions"})).await;
+    let set = agent.expect("session/set_mode").await;
+    agent.fail(&set, -32603, "Not allowed here").await;
+    let refused = rig.helper.reply(id).await["error"].clone();
+    assert_eq!(refused["code"], -32001);
+    assert!(refused["message"].as_str().unwrap().contains("Not allowed here"));
+    let read = rig.helper.call("thread/read", json!({"threadId":thread,"includeTurns":false})).await;
+    assert_eq!(read["thread"]["agentModes"]["current"], "plan");
+    drop(rig);
+
+    // The next process knows the thread's mode and the agent's modes before any session, and
+    // takes a new choice for the session the thread gets.
+    let mut rig = Rig::open(home.path());
+    let read = rig.helper.call("thread/read", json!({"threadId":thread,"includeTurns":false})).await;
+    assert_eq!(read["thread"]["agentModes"], offered("plan"));
+    let mark = rig.helper.log.len();
+    rig.helper.call("thread/settings/update", json!({"threadId":thread,"agentMode":"default"})).await;
+    assert_eq!(rig.helper.said(mark, MODE_UPDATED), [json!({"threadId":thread,"agentModes":offered("default")})]);
+    assert_eq!(rig.helper.refused("thread/settings/update", json!({"threadId":thread,"agentMode":"yolo"})).await["code"], -32602);
+    assert!(rig.no_agent());
+
+    // A new session opens in the agent's default: it is put in the thread's mode before anything is asked of it.
+    let id = rig.helper.send("thread/resume", json!({"threadId":thread})).await;
+    let mut agent = rig.agent().await;
+    agent.greet(json!({})).await;
+    let new = agent.expect("session/new").await;
+    agent.session = "s2".into();
+    agent.reply(&new, json!({"sessionId":"s2","modes":modes("bypassPermissions")})).await;
+    let set = agent.expect("session/set_mode").await;
+    assert_eq!(set["params"], json!({"sessionId":"s2","modeId":"default"}));
+    agent.reply(&set, json!({})).await;
+    let resumed = rig.helper.reply(id).await["result"].clone();
+    assert_eq!(resumed["thread"]["agentModes"], offered("default"));
+}
+
+#[tokio::test]
+async fn a_mode_said_as_a_config_option_is_set_through_it_and_a_plan_preset_gives_the_mode_back() {
+    let home = tempfile::tempdir().unwrap();
+    let mut rig = Rig::open(home.path());
+    // Claude Code says its modes both ways; the option sets them, the older list describes them.
+    let opened = json!({"sessionId":"s1","configOptions":[mode_option("bypassPermissions")],"modes":modes("bypassPermissions")});
+    let id = rig.helper.send("thread/start", json!({"cwd":rig.cwd})).await;
+    let mut agent = rig.agent().await;
+    agent.greet(json!({})).await;
+    let new = agent.expect("session/new").await;
+    agent.reply(&new, opened).await;
+    let started = rig.helper.reply(id).await["result"].clone();
+    let thread = started["thread"]["id"].as_str().unwrap().to_owned();
+    assert_eq!(started["thread"]["agentModes"], offered("bypassPermissions"));
+
+    let mark = rig.helper.log.len();
+    let id = rig.helper.send("thread/settings/update", json!({"threadId":thread,"agentMode":"default"})).await;
+    let set = agent.expect("session/set_config_option").await;
+    assert_eq!(set["params"], json!({"sessionId":"s1","configId":"mode","value":"default"}));
+    agent.reply(&set, json!({"configOptions":[mode_option("default")]})).await;
+    assert_eq!(rig.helper.reply(id).await["result"], json!({}));
+    // The agent then says the same change the older way: it is one change, said once.
+    agent.update(json!({"sessionUpdate":"current_mode_update","currentModeId":"default"})).await;
+    agent.settle().await;
+    rig.helper.settle().await;
+    assert_eq!(rig.helper.said(mark, MODE_UPDATED), [json!({"threadId":thread,"agentModes":offered("default")})]);
+
+    // A plan preset puts the session in the agent's plan mode for that turn...
+    let input = json!([{"type":"text","text":"plan it"}]);
+    let preset = |mode: &str| json!({"mode":mode,"settings":{"model":"default","reasoning_effort":null,"developer_instructions":null}});
+    let id = rig.helper.send("turn/start", json!({"threadId":thread,"input":input,"collaborationMode":preset("plan")})).await;
+    let set = agent.expect("session/set_config_option").await;
+    assert_eq!(set["params"]["value"], "plan");
+    agent.reply(&set, json!({"configOptions":[mode_option("plan")]})).await;
+    let prompt = agent.expect("session/prompt").await;
+    rig.helper.reply(id).await;
+    agent.reply(&prompt, json!({"stopReason":"end_turn"})).await;
+    rig.helper.event("turn/completed").await;
+    // ...and the next turn without one puts it back where the reader had it.
+    let id = rig.helper.send("turn/start", json!({"threadId":thread,"input":input,"collaborationMode":preset("default")})).await;
+    let set = agent.expect("session/set_config_option").await;
+    assert_eq!(set["params"]["value"], "default");
+    agent.reply(&set, json!({"configOptions":[mode_option("default")]})).await;
+    let prompt = agent.expect("session/prompt").await;
+    rig.helper.reply(id).await;
+    agent.reply(&prompt, json!({"stopReason":"end_turn"})).await;
+    rig.helper.event("turn/completed").await;
+
+    // Plan chosen by the reader is the thread's mode: a turn without a preset leaves it.
+    let id = rig.helper.send("thread/settings/update", json!({"threadId":thread,"agentMode":"plan"})).await;
+    let set = agent.expect("session/set_config_option").await;
+    agent.reply(&set, json!({"configOptions":[mode_option("plan")]})).await;
+    rig.helper.reply(id).await;
+    let id = rig.helper.send("turn/start", json!({"threadId":thread,"input":input,"collaborationMode":preset("default")})).await;
+    let prompt = agent.expect("session/prompt").await;
+    rig.helper.reply(id).await;
+    agent.reply(&prompt, json!({"stopReason":"end_turn"})).await;
+    rig.helper.event("turn/completed").await;
+    let read = rig.helper.call("thread/read", json!({"threadId":thread,"includeTurns":false})).await;
+    assert_eq!(read["thread"]["agentModes"]["current"], "plan");
+}

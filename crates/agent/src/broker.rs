@@ -2403,8 +2403,6 @@ impl Broker {
                 crate::chunks::BINARY_CAPABILITY,
                 crate::preview::CAPABILITY,
                 crate::mcp_consent::CAPABILITY,
-                crate::agents::CAPABILITY,
-                "agents/list",
                 "approvals/respond",
                 "attachment/upload",
                 "devices/revoke",
@@ -2486,6 +2484,10 @@ impl Broker {
             .into_iter()
             .map(str::to_owned),
         );
+        // Other agents are spoken of only by an installation that has the adapter they run through.
+        if cfg!(test) || Self::agent_adapter().is_some() {
+            capabilities.extend([crate::agents::CAPABILITY, "agents/list"].into_iter().map(str::to_owned));
+        }
         #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
         capabilities.insert("runtime.ensure.cli".to_owned());
         // macOS keeps the desktop choice even when private follower IPC is gated.
@@ -4824,7 +4826,8 @@ impl Broker {
             }
         };
         let native_started = std::time::Instant::now();
-        let result = crate::native_history_compat::call(&rpc, method, params, &history_cursor).await?;
+        let result = crate::native_history_compat::call(&rpc, method, params, &history_cursor).await
+            .map_err(|error| self.agent_refusal(runtime, error))?;
         stage("native", native_started);
         if matches!(method,"thread/read"|"thread/resume"|"thread/turns/list") {
             if let Some(thread)=watched_thread.as_deref() { self.watch_cli(runtime,thread).await; }

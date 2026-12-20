@@ -277,7 +277,7 @@ function Get-PocketWindowsFiles([switch]$IncludeUpdateTrust) {
         'windows-launch-desktop.ps1','windows-tray.ps1','windows-verify-release.ps1',
         'cli-install.ps1','cli-wrapper.mjs','windows-user-guide.md','cli-install-implementation.md',
         'resume-windows-report.md','cli-native-probe-result.md','V02-WINDOWS-INSTALL.md',
-        'pocket-runtime-host.exe','pocket-p2p.dll','datachannel.dll','P2P-THIRD-PARTY.txt')
+        'pocket-runtime-host.exe','pocket-p2p.dll','datachannel.dll','P2P-THIRD-PARTY.txt','pocket-acp-adapter.exe')
 }
 function Get-PocketInventory([string]$Root, [string[]]$Names) {
     return @($Names | Sort-Object | ForEach-Object {
@@ -324,6 +324,8 @@ function Test-PocketWindowsDirectory([string]$Directory) {
     if($present.Count -ne 0 -and $present.Count -ne $optional.Count){throw 'Incomplete runtime/transport delivery inventory.'}
     $expected=if($present.Count){Get-PocketWindowsFiles}else{@(Get-PocketWindowsFiles | Where-Object {$_ -notin $optional})}
     if(-not @($manifest.files | Where-Object {$_.path -eq 'pocket-native-proxy.exe'}).Count){$expected=@($expected | Where-Object {$_ -ne 'pocket-native-proxy.exe'})}
+    # An installation from before other agents could be hosted has no adapter for them.
+    if(-not @($manifest.files | Where-Object {$_.path -eq 'pocket-acp-adapter.exe'}).Count){$expected=@($expected | Where-Object {$_ -ne 'pocket-acp-adapter.exe'})}
     if(@($manifest.files | Where-Object {$_.path -eq 'windows-update-trust.json'}).Count -gt 0){$expected=@($expected)+@('windows-update-trust.json')}
     Test-PocketInventory $Directory $manifest $expected 'windows-manifest.json'
     return $manifest

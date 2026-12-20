@@ -69,7 +69,8 @@ pub fn validate(method: &str, params: &Value) -> Result<bool, AccessError> {
         ),
         "thread/goal/clear" => (&["threadId", "origin"], true),
         "thread/compact/start" => (&["threadId"], true),
-        "thread/settings/update" => (&["threadId", "serviceTier"], true),
+        // The Fast tier of a Codex conversation, or the mode of another agent's: one or the other.
+        "thread/settings/update" => (&["threadId", "serviceTier", "agentMode"], true),
         // Cwds/catalog flags are injected by the broker from native thread proof.
         "skills/list" | "plugin/list" => (&[], false),
         "thread/turns/list" => (
@@ -224,7 +225,16 @@ pub fn validate(method: &str, params: &Value) -> Result<bool, AccessError> {
             }
         }
         "thread/settings/update" => {
-            if !object.contains_key("serviceTier")
+            if let Some(mode) = object.get("agentMode") {
+                // The agent's own name for one of its modes; whether it has that mode is the agent's to say.
+                if object.contains_key("serviceTier")
+                    || mode.as_str().is_none_or(|mode| {
+                        mode.is_empty() || mode.len() > 64 || mode.chars().any(char::is_control)
+                    })
+                {
+                    return Err("Invalid agent mode".into());
+                }
+            } else if !object.contains_key("serviceTier")
                 || !(params["serviceTier"].is_null() || params["serviceTier"] == "fast")
             {
                 return Err("Only fast service tier or null is allowed".into());
@@ -434,6 +444,10 @@ mod tests {
                 json!({"threadId":"t","serviceTier":"fast"}),
             ),
             (
+                "thread/settings/update",
+                json!({"threadId":"t","agentMode":"acceptEdits"}),
+            ),
+            (
                 "turn/start",
                 json!({"threadId":"t","input":[{"type":"skill","name":"review","path":"C:/skills/review/SKILL.md"}]}),
             ),
@@ -472,6 +486,22 @@ mod tests {
             (
                 "thread/settings/update",
                 json!({"threadId":"t","sandboxPolicy":{}}),
+            ),
+            (
+                "thread/settings/update",
+                json!({"threadId":"t","agentMode":"default","serviceTier":"fast"}),
+            ),
+            (
+                "thread/settings/update",
+                json!({"threadId":"t","agentMode":""}),
+            ),
+            (
+                "thread/settings/update",
+                json!({"threadId":"t","agentMode":7}),
+            ),
+            (
+                "thread/settings/update",
+                json!({"agentMode":"default"}),
             ),
             (
                 "turn/start",

@@ -35,6 +35,19 @@ fn complete_inventory_allows_independent_reconciling_host_and_offline_claim() {
 }
 
 #[test]
+fn another_agents_host_is_retained_like_the_assistants() {
+    let home=tempfile::tempdir().unwrap();let (mut h,claims,host)=fixture(home.path());
+    h["runtimes"][0]["role"]=json!({"kind":"agentHost","generation":"run","reconciliationRequired":false,"agent":"claude","name":"Claude Code"});
+    h["runtimes"][0]["agent"]=json!("claude");
+    inventory(&h,&claims,&[host.clone()],&[],[&process(1),&process(2)]).unwrap();
+    // Still a Host of this generation and nothing else.
+    h["runtimes"][0]["role"]["generation"]=json!("other");
+    assert_eq!(inventory(&h,&claims,&[host.clone()],&[],[&process(1),&process(2)]).unwrap_err().to_string(),"preservation_runtime_changed");
+    h["runtimes"][0]["role"]=json!({"kind":"cliDaemon"});
+    assert_eq!(inventory(&h,&claims,&[host],&[],[&process(1),&process(2)]).unwrap_err().to_string(),"preservation_runtime_changed");
+}
+
+#[test]
 fn independently_authenticated_host_survives_lost_broker_subscription() {
     let home=tempfile::tempdir().unwrap();let (mut h,mut claims,host)=fixture(home.path());
     h["runtimes"][0]["online"]=json!(false);

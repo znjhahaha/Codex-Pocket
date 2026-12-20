@@ -266,7 +266,7 @@ fn snapshot(c:&Context)->Value{
     let assistant=if authoritative{process::local_control(&c.state,"assistant/status",json!({})).unwrap_or(Value::Null)}else{Value::Null};
     let available=authoritative&&desired.enabled&&supervisor["phase"]=="running"&&!readiness.ready_ids.is_empty();
     let phase=connection::phase(&desired,consistent,&supervisor,&status,storage::now());
-    let processes:Vec<_>=status["runtimes"].as_array().unwrap_or(&vec![]).iter().map(|r|json!({"name":r["source"].as_str().unwrap_or("Codex"),"role":r["role"]["kind"],"state":if authoritative&&r["online"]==true{"在线"}else{"未核验"},"version":r["version"],"bridgeVersion":r["bridgeVersion"],"helperVersion":r["helperVersion"],"bridgeUpdatePending":r["bridgeUpdatePending"]})).collect();
+    let processes:Vec<_>=status["runtimes"].as_array().unwrap_or(&vec![]).iter().map(|r|json!({"name":r["source"].as_str().unwrap_or("Codex"),"role":r["role"]["kind"],"agentName":r["agentName"],"state":if authoritative&&r["online"]==true{"在线"}else{"未核验"},"version":r["version"],"bridgeVersion":r["bridgeVersion"],"helperVersion":r["helperVersion"],"bridgeUpdatePending":r["bridgeUpdatePending"]})).collect();
     let relay=config["relayUrl"].as_str().or(config["relay_url"].as_str()).unwrap_or("");
     let host=relay.split("://").nth(1).unwrap_or("").split('/').next().unwrap_or("").split('@').next_back().unwrap_or("").split('?').next().unwrap_or("");
     json!({"platform":std::env::consts::OS,"computerName":config["computerName"].as_str().or(config["computer_name"].as_str()).unwrap_or("此电脑"),"desired":desired.enabled,"supervisor":supervisor,"startupStatus":if consistent{startup_cache_status(c)}else{"unknown"},

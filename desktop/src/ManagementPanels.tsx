@@ -3,7 +3,7 @@ import {Computer,ShieldCheck,RefreshCw,ArrowDownToLine,Command} from './PocketIc
 import {type RuntimeReadiness,type UpdateState} from './domain';
 import {installerCoordinatorNotice} from './upgradeRecovery';
 import {useRestartNoticeReceipt} from './useRestartNoticeReceipt';
-const roles:Record<string,string>={desktop:'Codex 桌面',auxiliary:'辅助运行时',managedHost:'电脑助理',cli:'Codex CLI',cliDaemon:'Codex CLI'};
+const roles:Record<string,string>={desktop:'Codex 桌面',auxiliary:'辅助运行时',managedHost:'电脑助理',agentHost:'其他 Agent',cli:'Codex CLI',cliDaemon:'Codex CLI'};
 export function assistantPreparationMessage(status?:{ready?:boolean;error?:string}) {
  if(status?.ready)return '助理已通过本机认证核验';
  switch(status?.error){
@@ -25,7 +25,7 @@ export function RuntimeReadinessPanel({readiness,now}:{readiness?:RuntimeReadine
   {detectedDesktop&&<p className="panel-intro">官方桌面正在运行{desktopVersion?` · ${desktopVersion}`:''}{!desktopControl?' · 实时控制未核验。':''}</p>}
   {cli&&<p className="panel-intro">CLI 正在运行 · {cliControl?'共享服务已连接。':'未连接共享服务。'}</p>}
   {readiness?.runtimes.length?<div className="readiness-list">{readiness.runtimes.map((r,i)=><article className="readiness-runtime" key={r.id||i}>
-   <div className="runtime-title"><Command size={18}/><strong>{roles[r.role]||'其他运行时'}</strong><span>{current&&r.online?'已连接':'等待连接'}</span></div>
+   <div className="runtime-title"><Command size={18}/><strong>{r.role==='agentHost'&&r.agentName||roles[r.role]||'其他运行时'}</strong><span>{current&&r.online?'已连接':'等待连接'}</span></div>
    <div className="readiness-stages">{[{label:'原生初始化',ready:r.initialized===true,pending:'等待初始化'},{label:'接口能力',ready:r.schemaReady,pending:'等待接口'},{label:'会话目录',ready:r.inventoryReady,pending:'等待目录'}].map(stage=><div key={stage.label} className={current&&stage.ready?'verified':''}><i/><span>{stage.label}</span><small>{current&&stage.ready?'已核验':stage.pending}</small></div>)}</div>
   </article>)}</div>:!detected&&<div className="empty-line">打开 Codex 后，此处显示已认证的运行时与准备阶段。</div>}
  </section>

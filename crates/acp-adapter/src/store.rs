@@ -29,6 +29,9 @@ pub struct Meta {
     pub session_id: Option<String>,
     pub model: Option<String>,
     pub effort: Option<String>,
+    /// The agent's mode the thread was last in (how far it acts without asking, or that it
+    /// only plans): what a new session for it is put back in.
+    pub mode: Option<String>,
     pub usage: Option<Usage>,
 }
 
@@ -67,8 +70,8 @@ pub struct Choice {
     pub description: String,
 }
 
-/// The models and reasoning efforts an agent last offered, kept so that they can be listed
-/// before any session exists.
+/// The models, reasoning efforts and modes an agent last offered, kept so that they can be
+/// listed before any session exists.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Catalog {
@@ -77,6 +80,8 @@ pub struct Catalog {
     pub default_model: Option<String>,
     pub efforts: Vec<Choice>,
     pub default_effort: Option<String>,
+    pub modes: Vec<Choice>,
+    pub default_mode: Option<String>,
     pub image: bool,
     pub agent_name: Option<String>,
     pub agent_version: Option<String>,

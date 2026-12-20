@@ -27,6 +27,8 @@ pub const METHODS: &[(&str, &[&str])] = &[
     ("thread/resume", &["threadId", "excludeTurns"]),
     ("thread/unsubscribe", &["threadId"]),
     ("thread/name/set", &["threadId", "name"]),
+    // Codex's request for a thread's settings carries the one setting an agent has: its mode.
+    ("thread/settings/update", &["threadId", "agentMode"]),
     ("thread/archive", &["threadId"]),
     ("thread/unarchive", &["threadId"]),
     (
@@ -39,7 +41,7 @@ pub const METHODS: &[(&str, &[&str])] = &[
 
 fn field(name: &str) -> Value {
     match name {
-        "threadId" | "turnId" | "name" | "clientUserMessageId" | "sortKey" | "sortDirection" => {
+        "threadId" | "turnId" | "name" | "clientUserMessageId" | "sortKey" | "sortDirection" | "agentMode" => {
             json!({"type":"string"})
         }
         "cursor" | "searchTerm" | "model" | "effort" => json!({"type":["string","null"]}),

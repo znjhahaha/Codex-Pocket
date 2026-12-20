@@ -94,6 +94,7 @@ On helper reconnect, authenticated `pocket/approvals/list` recovers still-open s
 | `unauthorized`, `revoked`, `expired`, `protocol_mismatch` | Authentication/pairing/protocol refusal; reconnect or pair as appropriate. |
 | `unsupported`, `invalid_params`, `busy`, `rejected` | Definite refusal before dispatch or explicit native rejection. Show the fixed safe message. |
 | `agent_not_installed`, `agent_adapter_missing`, `agent_start_failed` | `runtime/ensure` with `agent` started nothing; see Other agents. |
+| `agent_auth_required`, `agent_start_failed` from `codex/request` | The agent's Host is running, but nobody is signed in to the agent on the computer, or the agent's own program could not be run or stopped. Nothing was begun. |
 | `unknown` | Dispatch/completion is uncertain. Preserve the journal and draft; never replay automatically. |
 | `not_found` from commands/status | No retained record. This is not evidence that a previous command never ran. |
 
@@ -271,11 +272,13 @@ are the WebView's own business: only the previewed port is tunnelled.
 
 ## Other agents (2026-12-20)
 
-Helpers advertising `agents.v1` can host coding agents other than Codex (Claude Code, Gemini CLI, OpenCode, ...).
+Helpers advertising `agents.v1` can host coding agents other than Codex (Claude Code, Gemini CLI, OpenCode, ...). It
+is advertised only by an installation that has the adapter (`pocket-acp-adapter`); the Windows package has it.
 Each runs behind a Runtime Host in a home of its own, through `pocket-acp-adapter`, which answers the Codex
 app-server subset `thread/start`, `thread/read`, `thread/list`, `thread/loaded/list`, `thread/resume`,
-`thread/unsubscribe`, `thread/name/set`, `thread/archive`, `thread/unarchive`, `turn/start`, `turn/interrupt`,
-`model/list`, and asks with `item/commandExecution/requestApproval` and `item/fileChange/requestApproval`.
+`thread/unsubscribe`, `thread/name/set`, `thread/settings/update` (its mode only, see below), `thread/archive`,
+`thread/unarchive`, `turn/start`, `turn/interrupt`, `model/list`, and asks with
+`item/commandExecution/requestApproval` and `item/fileChange/requestApproval`.
 
 A connection is told of agents only if its own `hello.params.capabilities` contains `"agents.v1"`
 (`hello {protocol:1,deviceId,deviceSecret,capabilities:[...,"agents.v1"]}`). To any other connection an agent's
@@ -314,6 +317,27 @@ devices whose last hello declared it. The top-level `hello.capabilities` are tho
   `extensions/*`, `quota/*`, `preview/evaluate`, `tasks/summary`, `stash/ai`, every `assistant/*`,
   `thread/access/update` with `mode:"desktop"`, `threads/takeover`, `threads/takeover/status`, `threads/control/read`,
   `threads/history/read`, `threads/settings/read`, `threads/catalog/read`, and any read through `history:<store>`.
+
+### An agent's mode
+
+An agent may have modes of its own that say how far it acts without asking, or that it only plans (Claude Code:
+`default` asks before making changes, `acceptEdits`, `plan`, `auto`, `bypassPermissions`). Which one a session opens
+in is the agent's own configuration on the computer: with `bypassPermissions` no approval ever reaches a phone.
+
+- A runtime whose agent has modes lists `agentMode` in `capabilityFields["thread/settings/update"]`.
+- The `thread` of `thread/start`, `thread/resume`, `thread/read` and each row of the native `thread/list` carries
+  `agentModes: {current: string|null, available: [{id, name, description}]}`; the member is absent where the agent
+  offers none. For a conversation without a session it is what the agent last offered and the mode the conversation
+  was last in. Names and descriptions are the agent's own words.
+- `codex/request {runtimeId, commandId, method:"thread/settings/update", params:{threadId, agentMode}}` -> `{}`. It
+  is a write to a loaded conversation like `turn/start` (resume an inactive one first). `agentMode` is a string of 1
+  to 64 characters and never comes with `serviceTier` (`invalid_params`); a runtime that does not list the field is
+  `unsupported`, which is every Codex runtime; a mode the agent does not offer, or will not change to, is the
+  native error. The mode is kept with the conversation: a later session of it is put back in it.
+- `codex/event` with `{method:"thread/agentMode/updated", params:{threadId, agentModes}}` follows every change,
+  whoever made it (the agent leaves its plan mode by itself), and a change of the modes offered.
+- `collaborationMode.mode:"plan"` on `turn/start` puts the session in the agent's `plan` mode, and the next turn
+  without it puts the session back in the mode it was taken out of. A mode chosen with `agentMode` is left alone.
 
 A person's own agents are a list in `agents.json` in the helper's state directory:
 `[{"id","name"?,"command","args"?,"env"?}]`, `command` an absolute path or a program name. An entry with the id

@@ -11,7 +11,7 @@ pub fn readiness(health: &Value, now: u64) -> Value {
         let inventory=r["inventoryReady"]==true || stage==Some("ready");
         let schema=r["schemaState"]=="ready" || r["readiness"]["schemaState"]=="ready";
         let ready=current && r["online"]==true && initialized==Some(true) && inventory && schema;
-        json!({"id":r["id"],"source":r["source"],"role":role,"online":current&&r["online"]==true,
+        json!({"id":r["id"],"source":r["source"],"role":role,"agentName":r["agentName"],"online":current&&r["online"]==true,
             "initialized":initialized,"schemaReady":schema,"inventoryReady":inventory,"ready":ready,
             "reason":if !current{"evidence_stale"}else if r["online"]!=true{"offline"}else if initialized!=Some(true){"native_initialization_pending"}else if !schema{"schema_pending"}else if !inventory{"inventory_pending"}else{"ready"}})
     }).chain(health["auxiliaryRuntimes"].as_array().map(Vec::as_slice).unwrap_or(&[]).iter().take(128).map(|r|json!({

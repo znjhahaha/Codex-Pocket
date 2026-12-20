@@ -22,7 +22,9 @@ struct Known {
     programs: &'static [&'static str],
     args: &'static [&'static str],
 }
-/// How each agent is started in ACP mode. A later program is an older name of the same one.
+/// How each agent is started in ACP mode, as the ACP registry
+/// (cdn.agentclientprotocol.com/registry/v1/latest/registry.json, read 2026-12-20) starts it.
+/// A later program is another name of the same one.
 const KNOWN: &[Known] = &[
     Known { id: "claude", name: "Claude Code", programs: &["claude-agent-acp", "claude-code-acp"], args: &[] },
     Known { id: "gemini", name: "Gemini CLI", programs: &["gemini"], args: &["--acp"] },
@@ -32,10 +34,21 @@ const KNOWN: &[Known] = &[
     Known { id: "cursor", name: "Cursor Agent", programs: &["cursor-agent"], args: &["acp"] },
     Known { id: "goose", name: "Goose", programs: &["goose"], args: &["acp"] },
     Known { id: "kiro", name: "Kiro", programs: &["kiro-cli"], args: &["acp"] },
-    Known { id: "antigravity", name: "Antigravity", programs: &["agy"], args: &["acp"] },
+    Known { id: "antigravity", name: "Antigravity", programs: &["agy", "antigravity"], args: &["acp"] },
     Known { id: "kimi", name: "Kimi", programs: &["kimi"], args: &["acp"] },
     Known { id: "cline", name: "Cline", programs: &["cline"], args: &["--acp"] },
     Known { id: "auggie", name: "Auggie", programs: &["auggie"], args: &["--acp"] },
+    Known { id: "amp", name: "Amp", programs: &["amp-acp"], args: &[] },
+    Known { id: "droid", name: "Factory Droid", programs: &["droid"], args: &["exec", "--output-format", "acp-daemon"] },
+    Known { id: "grok", name: "Grok Build", programs: &["grok"], args: &["agent", "stdio"] },
+    Known { id: "junie", name: "Junie", programs: &["junie"], args: &["--acp=true"] },
+    Known { id: "kilo", name: "Kilo", programs: &["kilo", "kilocode"], args: &["acp"] },
+    Known { id: "codebuddy", name: "CodeBuddy Code", programs: &["codebuddy"], args: &["--acp"] },
+    Known { id: "qoder", name: "Qoder CLI", programs: &["qodercli"], args: &["--acp"] },
+    Known { id: "vibe", name: "Mistral Vibe", programs: &["vibe-acp"], args: &[] },
+    Known { id: "devin", name: "Devin", programs: &["devin"], args: &["acp"] },
+    Known { id: "duo", name: "GitLab Duo", programs: &["duo"], args: &["acp"] },
+    Known { id: "pi", name: "pi", programs: &["pi-acp"], args: &[] },
 ];
 
 /// One agent of the catalogue. `command` is where it was found, absent when it is not installed.
@@ -291,7 +304,8 @@ mod tests {
         std::fs::create_dir(first.join(if cfg!(windows) { "goose.cmd" } else { "goose" })).unwrap();
         let agents = catalogue(dir.path(), &search(&[&first, &second]));
         assert_eq!(agents.iter().map(|agent| agent.id.as_str()).collect::<Vec<_>>(),
-            ["claude", "gemini", "opencode", "qwen", "copilot", "cursor", "goose", "kiro", "antigravity", "kimi", "cline", "auggie"]);
+            ["claude", "gemini", "opencode", "qwen", "copilot", "cursor", "goose", "kiro", "antigravity", "kimi", "cline", "auggie",
+             "amp", "droid", "grok", "junie", "kilo", "codebuddy", "qoder", "vibe", "devin", "duo", "pi"]);
         assert_eq!(found(&agents, "gemini").command.as_deref(), Some(gemini.as_path()));
         assert_eq!(found(&agents, "gemini").args, ["--acp"]);
         assert_eq!(found(&agents, "gemini").name, "Gemini CLI");

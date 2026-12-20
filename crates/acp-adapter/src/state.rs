@@ -21,10 +21,15 @@ const READ_BUDGET: usize = crate::MAX_FRAME - 512 * 1024;
 pub(crate) enum What {
     Model,
     Effort,
+    /// How far the agent acts without asking, or that it only plans.
+    Mode,
 }
 
+/// Said upward when a thread's mode, or the modes it can be put in, change.
+pub(crate) const MODE_UPDATED: &str = "thread/agentMode/updated";
+
 /// A choice a session offers: what it is set to, what it can be set to, and the config option
-/// that sets it (none for the older `session/set_model`).
+/// that sets it (none for the older `session/set_model` and `session/set_mode`).
 pub(crate) struct Selector {
     pub config: Option<String>,
     pub current: Option<String>,
@@ -37,8 +42,8 @@ pub(crate) struct Session {
     options: Vec<Value>,
     models: Value,
     modes: Value,
-    /// The mode the session opened in: where leaving plan mode returns to.
-    pub first_mode: Option<String>,
+    /// The mode a plan preset took the session out of: where the next turn without one puts it back.
+    pub plan_from: Option<String>,
 }
 
 fn choices(options: &Value) -> Vec<Choice> {
@@ -65,9 +70,8 @@ fn choices(options: &Value) -> Vec<Choice> {
 impl Session {
     pub fn new(id: &str, opened: &Value) -> Self {
         let mut session =
-            Self { id: id.to_owned(), options: Vec::new(), models: Value::Null, modes: Value::Null, first_mode: None };
+            Self { id: id.to_owned(), options: Vec::new(), models: Value::Null, modes: Value::Null, plan_from: None };
         session.absorb(opened);
-        session.first_mode = session.mode().map(str::to_owned);
         session
     }
 
@@ -86,6 +90,7 @@ impl Session {
         let (category, names): (&str, &[&str]) = match what {
             What::Model => ("model", &["model"]),
             What::Effort => ("thought_level", &["thought_level", "reasoning_effort", "effort"]),
+            What::Mode => ("mode", &["mode"]),
         };
         let named = |option: &&Value| {
             option["category"].is_null() && option["id"].as_str().is_some_and(|id| names.contains(&id))
@@ -96,60 +101,74 @@ impl Session {
             .find(|option| option["category"] == category)
             .or_else(|| self.options.iter().find(named))
             .filter(|option| option["options"].is_array());
+        // The older shape: a list of its own, set by a request of its own.
+        let (list, current, key) = match what {
+            What::Model => (&self.models["availableModels"], &self.models["currentModelId"], "modelId"),
+            What::Mode => (&self.modes["availableModes"], &self.modes["currentModeId"], "id"),
+            What::Effort => (&Value::Null, &Value::Null, ""),
+        };
+        let listed: Vec<Choice> = list
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|entry| {
+                let id = entry[key].as_str()?;
+                Some(Choice {
+                    id: id.to_owned(),
+                    name: entry["name"].as_str().unwrap_or(id).to_owned(),
+                    description: entry["description"].as_str().unwrap_or("").to_owned(),
+                })
+            })
+            .collect();
         if let Some(option) = option {
+            let mut choices = choices(&option["options"]);
+            // An agent that says its modes both ways describes them in the older list.
+            for choice in choices.iter_mut().filter(|choice| choice.description.is_empty()) {
+                if let Some(known) = listed.iter().find(|known| known.id == choice.id) {
+                    choice.description = known.description.clone();
+                    if choice.name == choice.id {
+                        choice.name = known.name.clone();
+                    }
+                }
+            }
             return Some(Selector {
                 config: option["id"].as_str().map(str::to_owned),
                 current: option["currentValue"].as_str().map(str::to_owned),
-                choices: choices(&option["options"]),
+                choices,
             });
         }
-        let models = self.models["availableModels"].as_array().filter(|_| what == What::Model)?;
-        Some(Selector {
-            config: None,
-            current: self.models["currentModelId"].as_str().map(str::to_owned),
-            choices: models
-                .iter()
-                .filter_map(|model| {
-                    let id = model["modelId"].as_str()?;
-                    Some(Choice {
-                        id: id.to_owned(),
-                        name: model["name"].as_str().unwrap_or(id).to_owned(),
-                        description: model["description"].as_str().unwrap_or("").to_owned(),
-                    })
-                })
-                .collect(),
-        })
+        list.is_array().then(|| Selector { config: None, current: current.as_str().map(str::to_owned), choices: listed })
     }
 
     /// The agent accepted `value`. Its answer may list every option afresh (a model changes
     /// which efforts there are); where it does not, only the one value is known to have changed.
     pub fn chosen(&mut self, what: What, value: &str, answer: &Value) {
         if answer["configOptions"].is_array() {
-            return self.absorb(answer);
-        }
-        match self.selector(what).and_then(|selector| selector.config) {
-            Some(config) => {
-                for option in self.options.iter_mut().filter(|option| option["id"] == config.as_str()) {
-                    option["currentValue"] = json!(value);
-                }
+            self.absorb(answer);
+        } else if let Some(config) = self.selector(what).and_then(|selector| selector.config) {
+            for option in self.options.iter_mut().filter(|option| option["id"] == config.as_str()) {
+                option["currentValue"] = json!(value);
             }
-            None if self.models.is_object() => self.models["currentModelId"] = json!(value),
-            None => {}
+        } else if what == What::Model && self.models.is_object() {
+            self.models["currentModelId"] = json!(value);
+        }
+        // An agent that says its modes both ways is in one mode, not two.
+        if what == What::Mode && self.modes.is_object() {
+            self.modes["currentModeId"] = json!(value);
         }
     }
 
-    pub fn mode(&self) -> Option<&str> {
-        self.modes["currentModeId"].as_str()
+    pub fn mode(&self) -> Option<String> {
+        self.selector(What::Mode).and_then(|modes| modes.current)
     }
 
     pub fn offers_mode(&self, id: &str) -> bool {
-        self.modes["availableModes"].as_array().is_some_and(|modes| modes.iter().any(|mode| mode["id"] == id))
+        self.selector(What::Mode).is_some_and(|modes| modes.choices.iter().any(|mode| mode.id == id))
     }
 
+    /// The agent says the session is in this mode now, by its own doing or as it was asked.
     pub fn set_mode(&mut self, id: &str) {
-        if self.modes.is_object() {
-            self.modes["currentModeId"] = json!(id);
-        }
+        self.chosen(What::Mode, id, &Value::Null);
     }
 
     /// The model a thread is said to use. An agent that offers no choice still has one model.
@@ -177,6 +196,7 @@ fn learn(known: &mut Catalog, capabilities: &Value, home: &std::path::Path, sess
     for (what, list, default) in [
         (What::Model, &mut catalog.models, &mut catalog.default_model),
         (What::Effort, &mut catalog.efforts, &mut catalog.default_effort),
+        (What::Mode, &mut catalog.modes, &mut catalog.default_mode),
     ] {
         match session.selector(what) {
             Some(selector) => {
@@ -266,17 +286,54 @@ impl State {
         self.emit("thread/status/changed", json!({"threadId":thread,"status":self.status(thread)}));
     }
 
-    /// Codex's `Thread`. The caller has checked that the thread exists.
+    /// The modes a thread can be put in and the one it is in: its session's where it has one,
+    /// else what the agent last offered and what the thread was last in. Null where there are none.
+    pub fn modes(&self, thread: &str) -> Value {
+        let (current, available) = match self.live.get(thread) {
+            Some(live) => match live.session.selector(What::Mode) {
+                Some(modes) => (modes.current, modes.choices),
+                None => return Value::Null,
+            },
+            None => (self.store.metas.get(thread).and_then(|meta| meta.mode.clone()), self.catalog.modes.clone()),
+        };
+        if available.is_empty() {
+            return Value::Null;
+        }
+        let current = current.filter(|id| available.iter().any(|mode| mode.id == *id));
+        json!({"current":current,"available":available})
+    }
+
+    /// The mode for a thread that has no session: kept for the one it gets. False when the
+    /// agent is not known to offer it.
+    pub fn keep_mode(&mut self, thread: &str, mode: &str) -> bool {
+        if !self.catalog.modes.iter().any(|known| known.id == mode) {
+            return false;
+        }
+        let kept = self.store.metas.get(thread).filter(|meta| meta.mode.as_deref() != Some(mode)).cloned();
+        if let Some(meta) = kept {
+            self.record(Meta { mode: Some(mode.to_owned()), ..meta });
+            self.store.save_index();
+            self.emit(MODE_UPDATED, json!({"threadId":thread,"agentModes":self.modes(thread)}));
+        }
+        true
+    }
+
+    /// Codex's `Thread`, and beside it the agent's modes. The caller has checked that the thread exists.
     pub fn thread(&self, id: &str, turns: Vec<Value>) -> Value {
         let Some(meta) = self.store.metas.get(id) else { return Value::Null };
-        json!({
+        let mut thread = json!({
             "id":meta.id,"preview":meta.preview,"ephemeral":false,"modelProvider":self.agent_id,
             "createdAt":meta.created_at,"updatedAt":meta.updated_at,"status":self.status(id),
             "path":null,"cwd":meta.cwd,"cliVersion":crate::VERSION,"source":"appServer",
             "agentNickname":null,"agentRole":null,"gitInfo":null,"name":meta.name,
             "model":meta.model,"reasoningEffort":meta.effort,
             "tokenUsage":meta.usage.as_ref().map(Usage::token_usage),"turns":turns
-        })
+        });
+        let modes = self.modes(id);
+        if !modes.is_null() {
+            thread["agentModes"] = modes;
+        }
+        thread
     }
 
     /// What `thread/start` and `thread/resume` answer: the thread and the settings in force.
@@ -329,6 +386,7 @@ impl State {
             session_id: Some(session.id.clone()),
             model: Some(session.model()),
             effort: session.effort(),
+            mode: session.mode(),
             ..Meta::default()
         })?;
         self.store.save_index();
@@ -371,18 +429,27 @@ impl State {
         }
     }
 
-    /// Brings the thread's recorded model and effort in line with its session's, and says so.
+    /// Brings the thread's recorded model, effort and mode in line with its session's, and says
+    /// what changed.
     pub fn settle(&mut self, thread: &str) {
         let Self { live, catalog, capabilities, home, .. } = self;
         let Some(live) = live.get(thread) else { return };
-        let (model, effort) = (Some(live.session.model()), live.session.effort());
-        learn(catalog, capabilities, home, &live.session, false);
-        let Some(meta) = self.store.metas.get(thread).filter(|meta| meta.model != model || meta.effort != effort)
-        else {
-            return;
-        };
-        self.record(Meta { model: model.clone(), effort: effort.clone(), ..meta.clone() });
-        self.emit("thread/settings/updated", json!({"threadId":thread,"threadSettings":{"model":model,"effort":effort}}));
+        let session = &live.session;
+        let (model, effort, mode) = (Some(session.model()), session.effort(), session.mode());
+        let offered = catalog.modes.clone();
+        learn(catalog, capabilities, home, session, false);
+        let relisted = offered != catalog.modes;
+        let Some(meta) = self.store.metas.get(thread).cloned() else { return };
+        let (set, moved) = (meta.model != model || meta.effort != effort, meta.mode != mode);
+        if set || moved {
+            self.record(Meta { model: model.clone(), effort: effort.clone(), mode, ..meta });
+        }
+        if set {
+            self.emit("thread/settings/updated", json!({"threadId":thread,"threadSettings":{"model":model,"effort":effort}}));
+        }
+        if moved || relisted {
+            self.emit(MODE_UPDATED, json!({"threadId":thread,"agentModes":self.modes(thread)}));
+        }
     }
 
     /// `model/list`: one row per model the agent offers, each with the efforts it offers now.
@@ -465,6 +532,7 @@ impl State {
             "current_mode_update" => {
                 if let (Some(live), Some(mode)) = (self.live.get_mut(thread), update["currentModeId"].as_str()) {
                     live.session.set_mode(mode);
+                    self.settle(thread);
                 }
             }
             // `user_message_chunk` (ours, said back), `available_commands_update`, and whatever a

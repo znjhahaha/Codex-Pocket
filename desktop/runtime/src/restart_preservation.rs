@@ -155,7 +155,8 @@ fn inventory(h: &Value, ownership: &Value, hosts: &[HostProof], external: &[Exte
             let id=r["id"].as_str().context("preservation_runtime_unknown")?;
             ensure!(registered.insert(id),"preservation_runtime_changed");
             if let Some(host)=by_id.get(id) {
-                ensure!(r["role"]["kind"]=="managedHost" && r["role"]["generation"]==host.generation,
+                // The assistant's Codex or another agent's adapter: either is a native behind an independent Host.
+                ensure!(matches!(r["role"]["kind"].as_str(),Some("managedHost"|"agentHost")) && r["role"]["generation"]==host.generation,
                     "preservation_runtime_changed");
             } else {
                 let e=external_by_id.get(id).context("preservation_runtime_unknown")?;

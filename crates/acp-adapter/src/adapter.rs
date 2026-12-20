@@ -190,6 +190,7 @@ impl Adapter {
             "thread/resume" => self.thread_resume(&params).await,
             "thread/unsubscribe" => self.unsubscribe(&params),
             "thread/name/set" => self.name_set(&params),
+            "thread/settings/update" => self.settings_update(&params).await,
             "thread/archive" => self.archive(&params, true),
             "thread/unarchive" => self.archive(&params, false),
             "turn/interrupt" => self.turn_interrupt(&params),
@@ -316,13 +317,13 @@ impl Adapter {
     /// is not wanted: the transcript is here), or failing both a new one, which knows nothing of
     /// the conversation so far. The caller holds the thread's gate.
     async fn ensure_session(&self, thread: &str) -> Result<Arc<Acp>, RpcError> {
-        let (cwd, session, model, effort) = {
+        let (cwd, session, model, effort, mode) = {
             let state = self.state();
             if let Some(live) = state.live.get(thread) {
                 return Ok(live.acp.clone());
             }
             let meta = state.store.metas.get(thread).ok_or_else(|| RpcError::request("thread not found"))?;
-            (meta.cwd.clone(), meta.session_id.clone(), meta.model.clone(), meta.effort.clone())
+            (meta.cwd.clone(), meta.session_id.clone(), meta.model.clone(), meta.effort.clone(), meta.mode.clone())
         };
         let acp = self.agent().await?;
         let capabilities = self.state().capabilities.clone();
@@ -368,21 +369,25 @@ impl Adapter {
         self.state().attach(thread, session, acp.clone(), fresh);
         if fresh {
             // A new session starts on the agent's defaults; the thread keeps what it was set to.
+            if let Some(mode) = &mode {
+                let _ = self.set_mode(thread, mode).await;
+            }
             let _ = self.select(thread, model.as_deref(), effort.as_deref(), None).await;
             self.state().settle(thread);
         }
         Ok(acp)
     }
 
-    /// Sets the session's model, reasoning effort and mode to what is asked, where they differ.
-    /// A model the agent does not offer is an error; an effort it does not offer is passed over,
-    /// since which efforts there are changes with the model.
+    /// Sets the session's model and reasoning effort to what is asked, where they differ. A
+    /// model the agent does not offer is an error; an effort it does not offer is passed over,
+    /// since which efforts there are changes with the model. `preset` is Codex's collaboration
+    /// mode: "plan" puts the session in the agent's plan mode for as long as turns ask for it.
     async fn select(
         &self,
         thread: &str,
         model: Option<&str>,
         effort: Option<&str>,
-        mode: Option<&str>,
+        preset: Option<&str>,
     ) -> Result<(), RpcError> {
         for (what, wanted) in [(What::Model, model), (What::Effort, effort)] {
             let Some(wanted) = wanted else { continue };
@@ -421,27 +426,79 @@ impl Adapter {
                 Err(_) => {}
             }
         }
-        if let Some(mode) = mode {
-            let target = {
-                let state = self.state();
-                state.live.get(thread).and_then(|live| {
-                    let session = &live.session;
-                    let target = if mode == "plan" { Some("plan".to_owned()) } else { session.first_mode.clone() }?;
-                    (session.offers_mode(&target) && session.mode() != Some(target.as_str()))
-                        .then(|| (live.acp.clone(), session.id.clone(), target))
-                })
-            };
-            if let Some((acp, session, target)) = target {
-                let params = json!({"sessionId":session,"modeId":target});
-                if acp.request("session/set_mode", params, Some(SETTING)).await.is_ok()
-                    && let Some(live) = self.state().live.get_mut(thread)
-                {
-                    live.session.set_mode(&target);
+        if let Some(preset) = preset {
+            // A mode the reader chose is left alone: only a session a plan preset took out of
+            // its mode is put back in it.
+            let target = self.state().live.get_mut(thread).and_then(|live| {
+                let session = &mut live.session;
+                let current = session.mode();
+                if preset == "plan" {
+                    (current.as_deref() != Some("plan") && session.offers_mode("plan")).then(|| {
+                        session.plan_from = current;
+                        "plan".to_owned()
+                    })
+                } else {
+                    session.plan_from.take().filter(|_| current.as_deref() == Some("plan"))
                 }
+            });
+            if let Some(target) = target {
+                let _ = self.set_mode(thread, &target).await;
             }
         }
         self.state().settle(thread);
         Ok(())
+    }
+
+    /// Puts the thread's session in the mode `wanted`. An error when the session offers no such
+    /// mode or the agent will not change to it; nothing happens when the thread has no session.
+    async fn set_mode(&self, thread: &str, wanted: &str) -> Result<(), RpcError> {
+        let (acp, session, config) = {
+            let state = self.state();
+            let Some(live) = state.live.get(thread) else { return Ok(()) };
+            let modes = live.session.selector(What::Mode).filter(|modes| modes.choices.iter().any(|mode| mode.id == wanted));
+            let modes = modes.ok_or_else(|| RpcError::invalid(format!("{} has no mode named {wanted}", self.name())))?;
+            if modes.current.as_deref() == Some(wanted) {
+                return Ok(());
+            }
+            (live.acp.clone(), live.session.id.clone(), modes.config)
+        };
+        let asked = match &config {
+            Some(config) => {
+                let params = json!({"sessionId":session,"configId":config,"value":wanted});
+                acp.request("session/set_config_option", params, Some(SETTING)).await
+            }
+            None => acp.request("session/set_mode", json!({"sessionId":session,"modeId":wanted}), Some(SETTING)).await,
+        };
+        match asked {
+            Ok(answer) => {
+                if let Some(live) = self.state().live.get_mut(thread) {
+                    live.session.chosen(What::Mode, wanted, &answer);
+                }
+                Ok(())
+            }
+            Err(error) => Err(self.explain(&error, &acp).await),
+        }
+    }
+
+    /// The one setting a reader changes outside a turn: the agent's mode for this thread. A
+    /// thread with no session keeps it for the session it gets.
+    async fn settings_update(&self, params: &Value) -> Result<Value, RpcError> {
+        let thread = self.known(params)?;
+        let mode = text(params, "agentMode").ok_or_else(|| RpcError::invalid("agentMode is required"))?;
+        let gate = self.gate(&thread);
+        let _held = gate.lock().await;
+        if self.state().live.contains_key(&thread) {
+            self.set_mode(&thread, mode).await?;
+            let mut state = self.state();
+            if let Some(live) = state.live.get_mut(&thread) {
+                live.session.plan_from = None;
+            }
+            state.settle(&thread);
+            state.store.save_index();
+        } else if !self.state().keep_mode(&thread, mode) {
+            return Err(RpcError::invalid(format!("{} has no mode named {mode}", self.name())));
+        }
+        Ok(json!({}))
     }
 
     async fn thread_start(&self, params: &Value) -> Result<Value, RpcError> {

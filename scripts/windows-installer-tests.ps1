@@ -93,6 +93,7 @@ $script:fakePackage = [pscustomobject]@{InstallLocation=$native;PackageFamilyNam
 $binarySource = Join-Path $testRoot 'binaries'
 Put (Join-Path $binarySource 'pocket-agent.exe') 'agent fixture; never execute'
 Put (Join-Path $binarySource 'pocket-bridge.exe') 'bridge fixture; never execute'
+Put (Join-Path $binarySource 'pocket-acp-adapter.exe') 'adapter fixture; never execute'
 foreach($name in @('pocket-desktop.exe','pocket-supervisor.exe','pocket-launcher.exe','pocket-upgrade.exe','pocket-runtime-host.exe','pocket-p2p.dll','datachannel.dll')) { Put (Join-Path $binarySource $name) ($name+' fixture; never execute') }
 Put (Join-Path $binarySource 'private-key.der') 'must never ship'
 $apk = Join-Path $testRoot 'synthetic.apk'

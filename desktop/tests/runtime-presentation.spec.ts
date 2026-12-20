@@ -28,6 +28,20 @@ test('managed assistant reports its independent host instead of an absent bridge
   await row.screenshot({path:testInfo.outputPath('managed-assistant.png')});
 });
 
+test('another agent is named as itself, never as a Codex CLI', async ({page}) => {
+  await dashboard(page, [
+    {name:'cli', role:'agentHost', agentName:'Claude Code', state:'在线', version:'unknown', helperVersion:'helper-fixture'},
+    {name:'cli', role:'agentHost', state:'在线', version:'unknown', helperVersion:'helper-fixture'},
+    {name:'cli', role:'cliDaemon', state:'在线', bridgeVersion:'1.0.10', helperVersion:'helper-fixture'},
+  ]);
+  const rows = page.locator('.runtime-list .runtime');
+  await expect(rows.nth(0).locator('strong')).toHaveText('Claude Code');
+  await expect(rows.nth(0).locator('p')).toHaveText('手机发起的对话 · 独立宿主连接 · Helper helper-fixture');
+  await expect(rows.nth(0)).not.toContainText('Bridge');
+  await expect(rows.nth(1).locator('strong')).toHaveText('其他 Agent');
+  await expect(rows.nth(2).locator('strong')).toHaveText('Codex CLI');
+});
+
 test('real CLI and desktop keep distinct instances and unavailable bridge versions', async ({page}, testInfo) => {
   await dashboard(page, [
     {name:'cli', role:'managedHost', state:'在线', helperVersion:'helper-fixture'},

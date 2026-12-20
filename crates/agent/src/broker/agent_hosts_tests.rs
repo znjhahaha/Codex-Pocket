@@ -18,6 +18,8 @@ async fn agent_peer(b: &Broker, id: &str, agent: &str) -> (Peer, String) {
     let store = storage::config_store(&home).unwrap();
     let (mut connected, native) = test_peer::connect(id, "cli", &home, b.native_events.clone()).await;
     connected.capabilities.0.retain(|method, _| SERVED.contains(&method.as_str()));
+    // Codex's request for a thread's settings, with the one field the adapter gives it.
+    connected.capabilities.0.insert("thread/settings/update".into(), ["threadId", "agentMode"].into_iter().map(str::to_owned).collect());
     connected.role = NativeRole::ManagedHost { generation: "g".into(), reconciliation_required: false }.for_agent(agent, "Claude Code");
     b.agents.known(Some(id), &store, agent);
     b.add_runtime(connected).await.unwrap();
@@ -39,7 +41,11 @@ impl Served {
         self.task.await.unwrap()
     }
 }
-fn serve(mut native: Peer, threads: Value) -> Served {
+fn serve(native: Peer, threads: Value) -> Served {
+    serve_loaded(native, threads, json!([]))
+}
+/// The same, with these threads loaded: what a write to one of them needs.
+fn serve_loaded(mut native: Peer, threads: Value, loaded: Value) -> Served {
     let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
     let seen = asked.clone();
     let (stop, mut stopped) = tokio::sync::oneshot::channel();
@@ -48,7 +54,7 @@ fn serve(mut native: Peer, threads: Value) -> Served {
             let request = tokio::select! { _ = &mut stopped => return native, request = native.recv() => request };
             seen.lock().unwrap().push(request.clone());
             let result = match request["method"].as_str() {
-                Some("thread/loaded/list") => json!({"data":[],"nextCursor":null}),
+                Some("thread/loaded/list") => json!({"data":loaded,"nextCursor":null}),
                 Some("thread/list") => json!({"data":threads,"nextCursor":null}),
                 Some("thread/read") => json!({"thread":{"id":request["params"]["threadId"],"cwd":"C:/work","status":{"type":"idle"}}}),
                 _ => json!({}),
@@ -269,7 +275,8 @@ async fn the_catalogue_says_which_agents_can_be_started_and_which_are_running() 
     }
     let listed = b.request_as("phone", "agents/list", json!({}), true).await.unwrap();
     let rows = listed["data"].as_array().unwrap();
-    assert_eq!(ids(&listed["data"]), ["claude", "gemini", "opencode", "qwen", "copilot", "cursor", "goose", "kiro", "antigravity", "kimi", "cline", "auggie"]);
+    assert_eq!(ids(&listed["data"])[..12], ["claude", "gemini", "opencode", "qwen", "copilot", "cursor", "goose", "kiro", "antigravity", "kimi", "cline", "auggie"]);
+    assert!(rows.len() > 12 && rows[12..].iter().all(|row| row["installed"] == false && row["reason"] == "not_installed"));
     assert_eq!(rows[0], json!({"id":"claude","name":"Claude Code","installed":false,"online":true,"runtimeId":"agent-host","configStoreId":store,"reason":null}));
     // Installed, but this build has no adapter beside it to run an agent through.
     assert_eq!(rows[1], json!({"id":"gemini","name":"Gemini CLI","installed":true,"online":false,"runtimeId":null,"configStoreId":null,"reason":"adapter_missing"}));
@@ -277,9 +284,9 @@ async fn the_catalogue_says_which_agents_can_be_started_and_which_are_running() 
     assert!(!listed.to_string().contains("programs"), "where a program is stays on the computer");
     // Found once and kept; asked to look again, a program installed since is seen.
     std::fs::write(dir.path().join("agents.json"), json!([{"id":"mine","name":"Mine","command":programs.join(if cfg!(windows) { "gemini.cmd" } else { "gemini" })}]).to_string()).unwrap();
-    assert_eq!(b.request_as("phone", "agents/list", json!({}), true).await.unwrap()["data"].as_array().unwrap().len(), 12);
+    assert_eq!(b.request_as("phone", "agents/list", json!({}), true).await.unwrap()["data"].as_array().unwrap().len(), rows.len());
     let refreshed = b.request_as("phone", "agents/list", json!({"refresh":true}), true).await.unwrap();
-    assert_eq!(refreshed["data"][12], json!({"id":"mine","name":"Mine","installed":true,"online":false,"runtimeId":null,"configStoreId":null,"reason":"adapter_missing"}));
+    assert_eq!(refreshed["data"][rows.len()], json!({"id":"mine","name":"Mine","installed":true,"online":false,"runtimeId":null,"configStoreId":null,"reason":"adapter_missing"}));
 }
 
 #[tokio::test]
@@ -455,4 +462,80 @@ async fn an_agent_runs_behind_one_host_that_a_helper_starting_again_takes_up() {
     tokio::time::timeout(Duration::from_secs(10), async { while rpc.online() || !replaced.as_ref().unwrap().terminated() { tokio::time::sleep(Duration::from_millis(20)).await; } }).await.unwrap();
     ended(&pocket_runtime_ipc::load_descriptor(&f.registry.profile_directory(&SelectedProfile::component(&home, &moved).unwrap()).unwrap().join("descriptor.json"), &home).unwrap()).await;
     events.abort();
+}
+
+#[tokio::test]
+async fn an_agents_mode_is_set_through_its_own_runtime_and_is_no_setting_of_codex() {
+    let (_dir, b) = fixture().await;
+    let codex = peer(&b, "codex-cli", "cli").await;
+    let (agent, _store) = agent_peer(&b, "agent-host", "claude").await;
+    let codex = serve_loaded(codex, json!([{"id":"codex-thread","name":"Codex","updatedAt":1}]), json!(["codex-thread"]));
+    let agent = serve_loaded(agent, json!([{"id":"agent-thread","name":"Claude","updatedAt":2,"cwd":"C:/work"}]), json!(["agent-thread"]));
+    let rows = b.request_as("phone", "runtimes/list", json!({}), true).await.unwrap();
+    assert_eq!(rows["data"][0]["capabilityFields"]["thread/settings/update"], json!(["agentMode", "threadId"]));
+    assert!(!rows["data"][1]["capabilityFields"]["thread/settings/update"].as_array().unwrap().contains(&json!("agentMode")));
+
+    let update = |runtime: &str, command: &str, params: Value| json!({"runtimeId":runtime,"commandId":command,"method":"thread/settings/update","params":params});
+    let mode = json!({"threadId":"agent-thread","agentMode":"default"});
+    b.request_as("phone", "codex/request", update("agent-host", "mode-1", mode.clone()), true).await.unwrap();
+    assert_eq!(agent.asked("thread/settings/update"), [mode.clone()]);
+    // Codex has no such setting, and an agent has no service tier.
+    assert_eq!(code(b.request_as("phone", "codex/request", update("codex-cli", "mode-2", json!({"threadId":"codex-thread","agentMode":"default"})), true).await), "unsupported");
+    assert_eq!(code(b.request_as("phone", "codex/request", update("agent-host", "mode-3", json!({"threadId":"agent-thread","serviceTier":"fast"})), true).await), "unsupported");
+    for (command, bad) in [("bad-1", json!({"threadId":"agent-thread","agentMode":"default","serviceTier":"fast"})),
+        ("bad-2", json!({"threadId":"agent-thread","agentMode":""})), ("bad-3", json!({"threadId":"agent-thread","agentMode":7}))] {
+        assert_eq!(code(b.request_as("phone", "codex/request", update("agent-host", command, bad), true).await), "invalid_params", "{command}");
+    }
+    assert_eq!(code(b.request("phone", "codex/request", update("agent-host", "mode-4", mode.clone())).await), "unsupported");
+    assert_eq!(agent.asked("thread/settings/update").len(), 1);
+    assert!(codex.asked("thread/settings/update").is_empty());
+
+    // What the adapter says of a thread's mode reaches a phone that was told of the agent, whole.
+    let mut events = b.subscribe();
+    let mut direct = agent.stop().await;
+    let modes = json!({"current":"default","available":[{"id":"default","name":"Manual","description":"Always ask before making changes"}]});
+    direct.send(json!({"method":"thread/agentMode/updated","params":{"threadId":"agent-thread","agentModes":modes}})).await;
+    let event = loop {
+        let event = events.recv().await.unwrap();
+        if event["method"] == "codex/event" { break event; }
+    };
+    assert_eq!(event["params"]["runtimeId"], "agent-host");
+    assert_eq!(event["params"]["event"], json!({"method":"thread/agentMode/updated","params":{"threadId":"agent-thread","agentModes":modes}}));
+    assert!(b.notification_for(event, false).is_none());
+    codex.stop().await;
+}
+
+#[tokio::test]
+async fn an_agent_nobody_is_signed_in_to_is_said_as_that_and_in_no_words_of_its_own() {
+    let (_dir, b) = fixture().await;
+    let codex = peer(&b, "codex-cli", "cli").await;
+    let (agent, _store) = agent_peer(&b, "agent-host", "claude").await;
+    // Each runtime refuses to start a conversation, the way an adapter does.
+    let refusing = |mut native: Peer, refusal: Value| tokio::spawn(async move {
+        loop {
+            let request = native.recv().await;
+            let reply = match request["method"].as_str() {
+                Some("thread/start") => json!({"id":request["id"],"error":refusal}),
+                _ => json!({"id":request["id"],"result":{"data":[],"nextCursor":null}}),
+            };
+            native.send(reply).await;
+        }
+    });
+    let start = |runtime: &str, command: &str| json!({"runtimeId":runtime,"commandId":command,"method":"thread/start","params":{"cwd":"C:/work"}});
+    let signed_out = json!({"code":-32000,"message":"Claude Code is not signed in on this computer: token sk-secret","data":{"reason":"auth_required"}});
+    let agent = refusing(agent, signed_out.clone());
+    let codex = refusing(codex, signed_out);
+    let refused = b.request_as("phone", "codex/request", start("agent-host", "start-1"), true).await.unwrap_err();
+    assert_eq!(crate::error::code(&refused).as_str(), "agent_auth_required");
+    assert!(!crate::session::reply(json!(1), Err(refused)).to_string().contains("sk-secret"));
+    // The same words from Codex are Codex's own refusal and nothing more.
+    assert_eq!(code(b.request_as("phone", "codex/request", start("codex-cli", "start-2"), true).await), "rejected");
+    agent.abort();
+    codex.abort();
+
+    let (_dir, b) = fixture().await;
+    let (agent, _store) = agent_peer(&b, "agent-host", "claude").await;
+    let agent = refusing(agent, json!({"code":-32001,"message":"Claude Code could not be started","data":{"reason":"agent_unavailable"}}));
+    assert_eq!(code(b.request_as("phone", "codex/request", start("agent-host", "start-3"), true).await), "agent_start_failed");
+    agent.abort();
 }

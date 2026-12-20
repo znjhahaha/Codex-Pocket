@@ -125,6 +125,19 @@ impl Broker {
         };
         if agents && served { Ok(()) } else { unsupported() }
     }
+    /// Why an agent's adapter refused, where it says: nobody is signed in to the agent, or the
+    /// agent itself could not be run. Only the kind is passed on, never the agent's own words.
+    pub(super) fn agent_refusal(&self, runtime: &str, error: anyhow::Error) -> anyhow::Error {
+        let reason = match error.downcast_ref::<RpcFailure>() {
+            Some(RpcFailure::Native(refused)) if self.agents.runtime(runtime) => refused["data"]["reason"].as_str(),
+            _ => None,
+        };
+        match reason {
+            Some("auth_required") => classify(error, Code::AgentAuthRequired),
+            Some("agent_unavailable") => classify(error, Code::AgentStartFailed),
+            _ => error,
+        }
+    }
     fn agent_search(&self) -> agents::Search {
         #[cfg(test)]
         if let Some(directory) = held(&self.agents.path).clone() {
@@ -176,7 +189,7 @@ impl Broker {
         }).collect();
         Ok(json!({"data":data}))
     }
-    fn agent_adapter() -> Option<PathBuf> {
+    pub(super) fn agent_adapter() -> Option<PathBuf> {
         let adapter = std::env::current_exe().ok()?.parent()?.join(adapter_filename());
         adapter.is_file().then_some(adapter)
     }
