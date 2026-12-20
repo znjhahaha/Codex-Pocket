@@ -1076,6 +1076,8 @@ class PocketRepository(
     private val planResolutionGate = Any()
     private val fastUpdates = ConcurrentHashMap.newKeySet<ThreadKey>()
     private val agentModeUpdates = ConcurrentHashMap.newKeySet<ThreadKey>()
+    /** Agents the computer said nobody is signed in to, on this connection. Its own list knows only that their Host runs. */
+    private val signedOutAgents = ConcurrentHashMap.newKeySet<String>()
     private val verifiedHistoryLinks = BoundedCache<ThreadKey, Long>(24)
     private val historyVerificationEpoch = AtomicLong()
     private val drafts = ConcurrentHashMap<ThreadKey, DraftEntity>()
@@ -1442,6 +1444,7 @@ class PocketRepository(
                         agents = if (AgentsCapability in helperCapabilities) it.agents else emptyList()) }
                     resolvedApprovalKeys.clear()
                     resyncRequested = false; resyncCount = 0
+                    signedOutAgents.clear()
                     _state.update { it.copy(agentStatuses = emptyMap(), resolvedRequests = emptyMap(), agentModes = emptyMap()) }
                     coroutineScope {
                         val buffered = Channel<JsonObject>(512)
@@ -1978,10 +1981,18 @@ class PocketRepository(
         val ticket = agentsReadGeneration.incrementAndGet()
         try {
             val rows = transport.request("agents/list").asObject().array("data")
-            val agents = rows.mapNotNull { (it as? JsonObject)?.let(AgentInfo::from) }.distinctBy { it.id }
+            val agents = rows.mapNotNull { (it as? JsonObject)?.let(AgentInfo::from) }.distinctBy { it.id }.map(::withSignIn)
             _state.update { if (client === transport && connectionGeneration.get() == link && agentsReadGeneration.get() == ticket && it.hostsAgents) it.copy(agents = agents) else it }
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (failure: Exception) { connectionDiagnostics.record(link, "agents", (failure as? WireException)?.code ?: "unknown", failure) }
+    }
+    /** [agent] as the computer lists it, said to want signing in where a start of it was refused for that and none has gone through since. */
+    private fun withSignIn(agent: AgentInfo): AgentInfo =
+        if (agent.id in signedOutAgents && agent.reason == null) agent.copy(reason = AgentUnavailableException.AuthRequired) else agent
+    private fun signedOut(agent: String, out: Boolean) {
+        if (out) { if (signedOutAgents.add(agent)) _state.update { it.copy(agents = it.agents.map(::withSignIn)) } }
+        // What the computer says of it now is read again: only what this phone added is taken back.
+        else if (signedOutAgents.remove(agent)) refreshAgents()
     }
     private fun acceptInternalThreads(raw: JsonObject, computer: String, runtimes: List<RuntimeInfo>) {
         val current=_state.value
@@ -3199,8 +3210,12 @@ class PocketRepository(
     fun createWithAgent(agent: String, cwd: String) = action(statusKey = "create", globalBusy = false) {
         val runtime = prepareAgentRuntime(agent)
         // The Host can be running while its agent is not signed in: the thread is what finds that out.
-        try { startConversation(runtime, cwd, linkProject = false, createDirectory = false) }
-        catch (refused: WireException) { throw AgentUnavailableException.from(_state.value.agentName(agent), refused) ?: refused }
+        try { startConversation(runtime, cwd, linkProject = false, createDirectory = false); signedOut(agent, false) }
+        catch (refused: WireException) {
+            val said = AgentUnavailableException.from(_state.value.agentName(agent), refused) ?: throw refused
+            if (said.reason == AgentUnavailableException.AuthRequired) signedOut(agent, true)
+            throw said
+        }
     }
 
     private suspend fun startConversation(runtime: RuntimeInfo, cwd: String, linkProject: Boolean, createDirectory: Boolean) {

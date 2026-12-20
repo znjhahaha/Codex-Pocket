@@ -116,6 +116,7 @@ internal fun creationAgents(agents: List<AgentInfo>): CreationAgents =
 internal fun creationAgentNote(agent: AgentInfo): String? = when {
     agent.reason == AgentUnavailableException.AdapterMissing -> "电脑端 Pocket 需要更新"
     agent.reason == AgentUnavailableException.StartFailed -> "上次没有启动起来"
+    agent.reason == AgentUnavailableException.AuthRequired -> "电脑上未登录"
     !agent.installed -> "电脑上未安装"
     agent.online -> "运行中"
     else -> null

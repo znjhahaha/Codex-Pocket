@@ -318,8 +318,8 @@ class PocketClient internal constructor(private val connector: TransportConnecto
         val DEFINITE_REJECTIONS = setOf("rejected", "unauthorized", "forbidden", "invalid_request", "invalid_params", "unsupported",
             "revoked", "expired", "conflict", "busy", "offline", "protocol_mismatch", "already_paired", "device_revoked", "authentication_failed", "unsupported_method", "method_not_found", "-32601",
             "runtime_offline", "runtime_unavailable", "thread_owned_elsewhere", "version_conflict", "operation_in_progress",
-            // Another agent that was not started: nothing was begun that a later read could find.
-            "agent_not_installed", "agent_adapter_missing", "agent_start_failed")
+            // Another agent that was not started, or that nobody is signed in to: nothing was begun that a later read could find.
+            "agent_not_installed", "agent_adapter_missing", "agent_start_failed", "agent_auth_required")
         /** What a hello says of this transport; what the application declares is added to it. */
         val TRANSPORT_CAPABILITIES = setOf(ReplyChunks.CAPABILITY, ReplyChunks.ZLIB_CAPABILITY, ReplyChunks.BINARY_CAPABILITY, P2pCandidate.CAPABILITY)
         val SAFE_ERROR_CODES = DEFINITE_REJECTIONS + setOf("native_history_unavailable", "request_timeout", "payload_too_large", "unknown", "rejected", "not_found", "unauthorized", "forbidden", "invalid_request", "invalid_params", "unsupported",

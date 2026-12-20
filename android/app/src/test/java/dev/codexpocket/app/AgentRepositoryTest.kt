@@ -158,6 +158,16 @@ class AgentRepositoryTest {
         assertEquals("电脑上的 Claude Code 还没有登录。请先在电脑上登录，再回来重试", repo.state.value.actionStatus["create"]?.error)
         assertNull("no conversation was made", repo.state.value.selected)
         assertEquals(1, server.calls.count { it.method == "runtime/ensure" }); assertEquals(1, nativeCalls("thread/start").size)
+        // The computer's list knows only that the Host runs: the phone remembers what it was told, for the page that offers the agent.
+        assertEquals(AgentUnavailableException.AuthRequired, await { it.agents.first().reason != null }.agents.first().reason)
+        repo.refreshAgents().join()
+        assertEquals(AgentUnavailableException.AuthRequired, repo.state.value.agents.first().reason)
+        // Signed in on the computer since: the next start goes through, and nothing is said against the agent any more.
+        server.signedOut = false
+        withTimeout(10_000) { repo.createWithAgent("claude", "D:/work").join() }
+        assertNull(repo.state.value.actionStatus["create"]?.error)
+        assertNull(await { it.agents.first().reason == null }.agents.first().reason)
+        assertEquals("claude", await { it.selected != null }.selected?.agent)
     }
 
     @Test fun aConversationInFrontWhoseAgentWasSignedOutSaysSoWithItsAgentsName() = runBlocking<Unit> {

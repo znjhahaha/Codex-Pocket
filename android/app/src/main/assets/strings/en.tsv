@@ -1861,6 +1861,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 电脑上已有目录的完整路径	Full path of a folder on the computer
 电脑上找不到这条会话的记录文件，无法继续执行。	This conversation's record file was not found on the computer, so it cannot go on running.
 电脑上未安装	Not installed on the computer
+电脑上未登录	Not signed in on the computer
 电脑上没有可用的 Codex。	No Codex is available on the computer.
 电脑上的 Codex 不提供这个模型或推理强度，请刷新模型列表后重选	Codex on the computer does not offer this model or reasoning effort. Refresh the model list and choose again
 电脑上的 Codex 继续干活，你在手机上接着聊、看进度、点确认。之后可在「设置 › 应用设置 › 使用教程」重看。	Codex on the computer keeps working while you carry on chatting, watch progress and confirm from the phone. You can see this again under Settings › App settings › Tutorial.

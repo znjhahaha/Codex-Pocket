@@ -85,6 +85,17 @@ class PocketClientTest {
             assertEquals("agent_start_failed", (failure as WireException).code)
         } }
     }
+    @Test fun everyRefusalTheComputerGivesOfAnAgentKeepsItsCodeOnACommand() = runBlocking {
+        // docs/WIRE.md, Other agents: each of these says nothing was begun. One the client does not know would reach
+        // the app as an unknown outcome, and the reader would be told to wait for a result that is never coming.
+        for (code in listOf("agent_not_installed", "agent_adapter_missing", "agent_start_failed", "agent_auth_required")) {
+            Relay(errorCode = code).use { relay -> PocketClient(relay).use { client ->
+                client.connect(relay.config)
+                val failure = runCatching { client.request("codex/request", buildJsonObject { put("method", "thread/start") }, commandId = "command") }.exceptionOrNull()
+                assertEquals(code, (failure as? WireException)?.code)
+            } }
+        }
+    }
     @Test fun zlibWithoutServerNegotiationFailsClosed() = runBlocking {
         Relay(chunkReplies = true, zlibReplies = true, advertiseZlib = false).use { relay -> PocketClient(relay).use { client ->
             client.connect(relay.config)

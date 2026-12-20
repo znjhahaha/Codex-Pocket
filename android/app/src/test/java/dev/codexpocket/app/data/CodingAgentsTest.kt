@@ -86,7 +86,7 @@ class CodingAgentsTest {
         assertFalse(s.offers("thread/fork", theirs)); assertTrue(s.offers("turn/start", theirs))
     }
 
-    @Test fun theComputersRefusalOfAStartIsOneOfThreeReasons() {
+    @Test fun theComputersRefusalOfAnAgentIsOneOfFourReasons() {
         fun from(code: String) = AgentUnavailableException.from("Claude Code", WireException(code, "refused"))
         assertEquals(AgentUnavailableException.NotInstalled, from("agent_not_installed")?.reason)
         assertEquals(AgentUnavailableException.AdapterMissing, from("agent_adapter_missing")?.reason)

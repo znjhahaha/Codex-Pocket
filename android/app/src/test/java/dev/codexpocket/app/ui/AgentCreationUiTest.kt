@@ -116,6 +116,10 @@ class AgentCreationUiTest {
         assertEquals(CreationAgents(listOf(claude, gemini, failed), listOf(absent, outdated)), creationAgents(listOf(claude, gemini, failed, absent, outdated)))
         assertEquals(listOf("运行中", null, "上次没有启动起来", "电脑上未安装", "电脑端 Pocket 需要更新"),
             listOf(claude, gemini, failed, absent, outdated).map(::creationAgentNote))
+        // Its Host runs and nobody is signed in to it: that is what is said, and it can still be chosen once someone is.
+        val signedOut = claude.copy(reason = AgentUnavailableException.AuthRequired)
+        assertEquals("电脑上未登录", creationAgentNote(signedOut))
+        assertEquals(listOf(signedOut), creationAgents(listOf(signedOut)).offered)
     }
 
     @Test fun choosingAnAgentFoldsAwayWhatIsCodexsAloneAndSubmitsThroughTheAgent() {
