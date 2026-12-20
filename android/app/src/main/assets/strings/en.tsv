@@ -93,12 +93,12 @@ tok/s · 输出 {0}	tok/s · output {0}
 {0} 在等你确认	{0} is waiting for you
 {0} 在等你确认 {1} 项	{0} is waiting for you on {1} [item|items]
 {0} 天	{0} [day|days]
-{0} 天 {1} 小时	{0} [day|days] {1} [hour|hours]
+{0} 天 {1} 小时	{0} [day|days] {1} h
 {0} 天前	{0} [day|days] ago
 {0} 子代理	{0} [subagent|subagents]
-{0} 小时	{0} [hour|hours]
+{0} 小时	{0} h
 {0} 小时 {1} 分	{0} h {1} min
-{0} 小时 {1} 分钟	{0} [hour|hours] {1} min
+{0} 小时 {1} 分钟	{0} h {1} min
 {0} 已下载好，点一下安装	{0} is downloaded. Tap to install
 {0} 改完了 · 点这里刷新	{0} has finished · tap here to refresh
 {0} 未完成。请重新核验，或打开电脑上的“总览”查看恢复操作。	{0} did not finish. Verify again, or open Overview on the computer for ways to recover.
@@ -163,6 +163,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 一次事项需在未来400天的覆盖范围内	A one-time item must fall within the next 400 days
 一般	Normal
 上 {0} 条消息	{0} earlier [message|messages]
+上一个	Previous
 上一个匹配行	Previous matching line
 上一个文件	Previous file
 上一处变更	Previous change
@@ -196,6 +197,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 上游连接超时 · HTTP {0}	Upstream connection timed out · HTTP {0}
 上游：{0}	Upstream: {0}
 上移	Move up
+下一个	Next
 下一个匹配行	Next matching line
 下一个文件	Next file
 下一处变更	Next change
@@ -330,7 +332,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 你	You
 你的回答	Your answer
 你的新项目	Your new project
-你离开的 {0}	While you were away: {0}
+你离开的 {0}	Away for {0}
 使用手机时区 · {0}	Use the phone's time zone · {0}
 使用教程	Tutorial
 使用此目录	Use this folder
@@ -425,7 +427,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 其他设备	Other devices
 内存	Memory
 内容	Content
-内容匹配	Matches in content
+内容匹配	Found in messages
 内容按编号顺序并入 #{0}，图片和关联的会话一起带过去，其余几条随后删除。	Their content is merged into #{0} in numbered order, with images and linked conversations; the others are then deleted.
 再显示 {0} 个文件	Show {0} more [file|files]
 再显示 {0} 条评论	Show {0} more [comment|comments]
@@ -596,7 +598,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 口癖最多 1024 UTF-8 字节，不能包含空字符	A catchphrase is at most 1024 UTF-8 bytes and cannot contain null characters
 口癖（可选）	Catchphrase (optional)
 口袋助理	Pocket Assistant
-另有 {0} 条消息匹配	{0} more matching [message|messages]
+另有 {0} 条消息匹配	{0} more [message matches|messages match]
 只保存在这台手机上	Saved on this phone only
 只显示符合筛选的灵感	Showing only ideas that match the filter
 只用于“让 Codex 看看”，不改变对话用的模型	Used only for Let Codex take a look; the conversation's model is not changed
@@ -681,6 +683,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 在「{0}」上运行	Running on {0}
 在下面写一句，发出去就存好了，不用起标题，也不用想放哪里。之后可以让电脑上的 Codex 帮你说清楚，再交给某个项目去做。	Write a line below and send it: it is saved. No title needed, no need to decide where it goes. Later you can have Codex on the computer spell it out and hand it to a project.
 在助理设置中恢复，已暂停的任务可逐个恢复。	Resume it in the assistant's settings. Paused tasks can be resumed one by one.
+在对话中查找	Find in conversation
 在应用私有目录中使用 Bash、Git、Python 和 Node。工具遵循会话中选择的权限；支持的隔离模式会在启动时验证，可在对话的权限菜单中查看。	Use Bash, Git, Python and Node in the app's private folder. Tools follow the permissions chosen in the conversation; supported isolation modes are verified at start and can be seen in the conversation's permission menu.
 在手机上继续 SSH 主机里的对话。	Carry on conversations on the SSH host from your phone.
 在此手机上开始或继续对话。	Start or continue a conversation on this phone.
@@ -755,10 +758,10 @@ tok/s · 输出 {0}	tok/s · output {0}
 安装由系统完成，配对和数据都会留着。	The system does the installing. Pairing and data are kept.
 完全访问	Full access
 完成	Done
-完成 {0} 轮	Finished {0} [turn|turns]
-完成 {0} 轮，最后一轮仍在进行	Finished {0} [turn|turns], the last still running
-完成 {0} 轮，最后一轮失败	Finished {0} [turn|turns], the last failed
-完成 {0} 轮，最后一轮已中断	Finished {0} [turn|turns], the last interrupted
+完成 {0} 轮	{0} [turn|turns] finished
+完成 {0} 轮，最后一轮仍在进行	{0} [turn|turns] finished, the last still running
+完成 {0} 轮，最后一轮失败	{0} [turn|turns] finished, the last failed
+完成 {0} 轮，最后一轮已中断	{0} [turn|turns] finished, the last interrupted
 完成听写	Finish dictation
 完整结果	Full result
 官网	Website
@@ -901,6 +904,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 已有成果 · {0} 项	Results so far · {0}
 已有目录	Existing folder
 已有资料目录	Existing files folder
+已查到最早的记录	Searched back to the start
 已标 {0} 处	{0} marked
 已核对撤回成功，请确认后再发送	The withdrawal was checked and succeeded. Confirm before sending
 已核对撤回成功；可主动发送编辑稿	The withdrawal was checked and succeeded; you can send your edit yourself
@@ -1175,7 +1179,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 插件	Plugins
 插件引用	Plugin reference
 搜索	Search
-搜索不完整，继续搜索	Search incomplete, keep searching
+搜索不完整，继续搜索	Search incomplete. Continue
 搜索会话标题，会话按项目归组	Search conversation titles; conversations are grouped by project
 搜索名称或路径	Search by name or path
 搜索已加载源码	Search loaded source
@@ -1226,7 +1230,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 收起项目与附件	Collapse project and attachments
 收起高级选项	Fewer options
 收集	Collected
-改了 {0} 个文件	Changed {0} [file|files]
+改了 {0} 个文件	{0} [file|files] changed
 改完了，左滑看看	Finished. Swipe left to look
 放入草稿	Put in draft
 放大子代理阅读	Enlarge subagent reader
@@ -1294,6 +1298,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 无法读取这张图片。电脑助手需要更新到 0.5 才能预览电脑上的图片。	Could not read this image. The helper on the computer needs to be 0.5 or later to preview images on the computer.
 无法连接 SSH，请检查地址和端口。	Could not connect over SSH. Check the address and port.
 无法连接模型服务，请检查地址和网络后重试。	Could not reach the model service. Check the address and the network and try again.
+无结果	No results
 无项目	No project
 日期 · YYYY-MM-DD	Date · YYYY-MM-DD
 日期与筛选	Dates and filters
@@ -1407,7 +1412,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 最近获取：{0}	Last fetched: {0}
 最近请求	Recent requests
 最近项目 · {0}	Recent projects · {0}
-有 {0} 件事等你处理	{0} [thing|things] waiting for you
+有 {0} 件事等你处理	{0} [thing needs|things need] you
 有 {0} 步没成功	{0} [step|steps] did not succeed
 有一步没成功	One step did not succeed
 有一项操作需要恢复	One action needs recovering
@@ -1606,7 +1611,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 正在提交 · 等待电脑确认	Submitting · waiting for the computer to confirm
 正在提交修改	Submitting changes
 正在搜索	Searching
-正在搜索对话内容	Searching conversation content
+正在搜索对话内容	Searching messages
 正在撤回会话	Withdrawing the conversation
 正在整理回复	Putting the reply together
 正在更新会话权限 · 等待运行端确认	Updating conversation permissions · waiting for the runtime to confirm
@@ -1753,6 +1758,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 没有在运行的终端	No terminals running
 没有录到声音	No sound was recorded
 没有待处理工作	No pending work
+没有找到这条消息	Couldn't find that message
 没有测成，请重试。	The test did not go through. Try again.
 没有符合条件的灵感	No ideas match
 没有等你决定的事，也没有进行中的任务。	Nothing is waiting for your decision, and no task is in progress.
@@ -1992,6 +1998,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 稍等一下	One moment
 窗口 {0} tokens	Window {0} tokens
 端口	Port
+第 {0} 个，共 {1} 个	{0} of {1}
 第 {0} 处	Mark {0}
 第 {0} 行	Line {0}
 第 {0} 行，添加草稿评论	Line {0}, add a draft comment
@@ -2068,6 +2075,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 继续	Continue
 继续下载	Continue downloading
 继续任务	Continue task
+继续向前查找	Search further back
 继续左滑	Keep swiping left
 继续执行	Keep running
 缓存写	Cache write
@@ -2292,8 +2300,8 @@ tok/s · 输出 {0}	tok/s · output {0}
 运行中点停止键，可结束当前一轮	While it runs, the stop button ends the current turn
 运行中的电脑桥接需要更新，完成电脑任务后重新打开 Codex	The bridge running on the computer needs updating. Reopen Codex once the computer's tasks finish
 运行中的终端	Running terminals
-运行了 {0} 条命令	Ran {0} [command|commands]
-运行了 {0} 条命令，{1} 条失败	Ran {0} [command|commands], {1} failed
+运行了 {0} 条命令	{0} [command|commands] run
+运行了 {0} 条命令，{1} 条失败	{0} [command|commands] run, {1} failed
 运行入口尚未就绪	The runtime is not ready yet
 运行失败	Failed to run
 运行环境	Runtimes
@@ -2318,8 +2326,8 @@ tok/s · 输出 {0}	tok/s · output {0}
 这一轮仍在进行	This turn is still running
 这一轮失败了	This turn failed
 这一轮已中断	This turn was interrupted
-这一轮结束后页面没有重新加载，画面可能还是改动前的	The page did not reload after this turn, so the picture may be from before the changes
-这一轮结束时没开着预览，画面是 {0} 打开时补拍的	The preview was not open when this turn ended; the picture was taken when it was opened at {0}
+这一轮结束后页面没有重新加载，画面可能还是改动前的	The page was not reloaded after this turn, so it may still show what was there before
+这一轮结束时没开着预览，画面是 {0} 打开时补拍的	The preview was not open when this turn ended; this was taken when it was opened at {0}
 这个地址没有 Responses 接口（/responses），Codex 无法使用它。	This address has no Responses API (/responses), so Codex cannot use it.
 这个地址没有模型列表接口，可以继续手动填写模型。	This address has no model list API. You can go on filling in models by hand.
 这个安装包不包含手机本机运行环境。	This package does not include the runtime for the phone itself.

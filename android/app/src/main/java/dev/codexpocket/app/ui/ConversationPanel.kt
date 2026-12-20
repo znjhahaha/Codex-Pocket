@@ -124,7 +124,7 @@ internal enum class ConversationEditor { None, Rename, Goal, Fork, SideChat }
 
 @Composable
 internal fun ConversationPanel(s: PocketState, repo: PocketRepository, anchor: Rect?, onDismiss: () -> Unit, onFiles: (() -> Unit)?, initialEditor: ConversationEditor = ConversationEditor.None,
-    onStash: (() -> Unit)? = null, pages: Int = 0, onPages: (() -> Unit)? = null) {
+    onStash: (() -> Unit)? = null, pages: Int = 0, onPages: (() -> Unit)? = null, onFind: (() -> Unit)? = null) {
     var showAccess by rememberSaveable(s.selected?.key?.encoded) { mutableStateOf(false) }
     var editor by rememberSaveable(s.selected?.key?.encoded, initialEditor) { mutableStateOf(initialEditor) }
     var text by rememberSaveable(editor, s.selected?.key?.encoded) { mutableStateOf(when (editor) {
@@ -203,6 +203,8 @@ internal fun ConversationPanel(s: PocketState, repo: PocketRepository, anchor: R
                     android.widget.Toast.makeText(context, tr("已复制会话链接"), android.widget.Toast.LENGTH_SHORT).show()
                     onDismiss()
                 }
+                // What the phone holds of the conversation is looked through on the phone: it needs no connection.
+                if (onFind != null) PocketMenuItem("在对话中查找", PocketIcons.Search, { onDismiss(); onFind() }, Modifier.testTag("conversation-menu-find"))
                 PocketMenuItem("项目文件", PocketIcons.FolderOpen, { onDismiss(); onFiles?.invoke() }, enabled = onFiles != null)
                 // Only a conversation whose page has been photographed has this: it is not offered as something to set up.
                 if (pages > 0 && onPages != null) PocketMenuItem("界面变化 · $pages", PocketIcons.Marquee, { onDismiss(); onPages() },
