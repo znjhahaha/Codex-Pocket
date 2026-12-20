@@ -33,6 +33,31 @@ pub struct Meta {
     /// only plans): what a new session for it is put back in.
     pub mode: Option<String>,
     pub usage: Option<Usage>,
+    /// The conversation this one was forked from, and whether it is a side conversation of it.
+    pub forked_from: Option<String>,
+    pub side: bool,
+    /// The agent's session knows nothing of the conversation so far (a fork, a session the
+    /// agent lost, a compaction done here): the next prompt is led by what was said.
+    pub carry: bool,
+}
+
+/// A message waiting for the running turn to end. One that steers goes first, and goes
+/// however the turn ended.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Queued {
+    pub id: String,
+    pub input: Value,
+    pub client_id: Option<String>,
+    pub created_at: i64,
+    pub steer: bool,
+}
+
+impl Queued {
+    /// As `thread/queue/list` gives it.
+    pub fn row(&self) -> Value {
+        json!({"id":self.id,"input":self.input,"clientUserMessageId":self.client_id,"createdAt":self.created_at})
+    }
 }
 
 /// What an agent says of a session's tokens: the context in use and its limit (`usage_update`),
@@ -147,6 +172,8 @@ pub struct Store {
     home: PathBuf,
     root: PathBuf,
     pub metas: BTreeMap<String, Meta>,
+    /// What waits in each conversation, in the order it will be sent: `queue.json`.
+    pub queues: BTreeMap<String, Vec<Queued>>,
     /// Journals whose last record has been seen to be whole since this process started.
     whole: HashSet<String>,
 }
@@ -181,7 +208,40 @@ impl Store {
                 metas.insert(id.to_owned(), meta);
             }
         }
-        Ok(Self { home: home.to_path_buf(), root, metas, whole: HashSet::new() })
+        let mut queues: BTreeMap<String, Vec<Queued>> = fs::read(home.join("queue.json"))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default();
+        queues.retain(|thread, waiting| metas.contains_key(thread) && !waiting.is_empty());
+        Ok(Self { home: home.to_path_buf(), root, metas, queues, whole: HashSet::new() })
+    }
+
+    pub fn save_queues(&self) {
+        if let Ok(bytes) = serde_json::to_vec(&self.queues) {
+            let _ = write_atomic(&self.home.join("queue.json"), &bytes);
+        }
+    }
+
+    /// A new conversation that begins as `source` stood before the turn `before` (as it stands
+    /// now, where none is named): the same turns under a header of its own.
+    pub fn fork(&mut self, source: &str, meta: Meta, before: Option<&str>) -> Result<()> {
+        let mut records = Vec::new();
+        for mut turn in self.turns(source) {
+            if before.is_some_and(|before| turn["id"] == before) {
+                break;
+            }
+            let (id, items) = (turn["id"].clone(), turn["items"].take());
+            records.push(json!({"k":"turn","turn":{"id":id,"status":"inProgress","error":null,
+                "startedAt":turn["startedAt"],"completedAt":null,"durationMs":null}}));
+            for item in items.as_array().into_iter().flatten() {
+                records.push(json!({"k":"item","turnId":id,"item":item}));
+            }
+            records.push(json!({"k":"end","turnId":id,"status":turn["status"],"error":turn["error"],
+                "completedAt":turn["completedAt"],"durationMs":turn["durationMs"]}));
+        }
+        let id = meta.id.clone();
+        self.put(meta)?;
+        self.append(&id, &records)
     }
 
     fn path(&self, id: &str) -> PathBuf {
@@ -381,6 +441,35 @@ mod tests {
         assert_eq!(turns[0]["items"].as_array().unwrap().len(), 2, "the record after the torn one was kept");
         assert_eq!(turns[0]["status"], "completed");
         assert_eq!(turns[0]["durationMs"], 5);
+    }
+
+    #[test]
+    fn a_fork_begins_as_its_source_stood_and_what_waits_is_kept_across_a_restart() {
+        let home = tempfile::tempdir().unwrap();
+        let (source, fork, other) = (uuid::Uuid::new_v4().to_string(), uuid::Uuid::new_v4().to_string(), uuid::Uuid::new_v4().to_string());
+        let mut store = Store::open(home.path()).unwrap();
+        store.put(meta(&source)).unwrap();
+        for turn in ["t1", "t2", "t3"] {
+            store
+                .append(&source, &[
+                    json!({"k":"turn","turn":{"id":turn,"status":"inProgress","error":null,"startedAt":5}}),
+                    json!({"k":"item","turnId":turn,"item":{"id":format!("{turn}-said"),"type":"agentMessage","text":turn}}),
+                    json!({"k":"end","turnId":turn,"status":"completed","error":null,"completedAt":9,"durationMs":5}),
+                ])
+                .unwrap();
+        }
+        store.fork(&source, Meta { forked_from: Some(source.clone()), carry: true, ..meta(&fork) }, Some("t3")).unwrap();
+        store.fork(&source, meta(&other), None).unwrap();
+        assert_eq!(store.turns(&fork), store.turns(&source)[..2], "the turns before the one named, as they were");
+        assert_eq!(store.turns(&other), store.turns(&source));
+        store.queues.insert(fork.clone(), vec![Queued { id: "q1".into(), input: json!([{"type":"text","text":"next"}]), ..Queued::default() }]);
+        store.queues.insert("gone".into(), vec![Queued::default()]);
+        store.save_queues();
+
+        let store = Store::open(home.path()).unwrap();
+        assert!(store.metas[&fork].carry && store.metas[&fork].forked_from.as_deref() == Some(source.as_str()));
+        assert_eq!(store.queues.keys().collect::<Vec<_>>(), [&fork], "what waits for no conversation is dropped");
+        assert_eq!(store.queues[&fork][0].row(), json!({"id":"q1","input":[{"type":"text","text":"next"}],"clientUserMessageId":null,"createdAt":0}));
     }
 
     #[test]

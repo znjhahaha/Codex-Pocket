@@ -199,6 +199,11 @@ impl Launch for Pipes {
     }
 }
 
+/// A launcher whose agents are the far ends of pipes, handed to the test through `launched`.
+pub fn pipes(launched: mpsc::UnboundedSender<DuplexStream>) -> Arc<dyn Launch> {
+    Arc::new(Pipes(launched))
+}
+
 pub struct Rig {
     pub helper: Helper,
     launched: mpsc::UnboundedReceiver<DuplexStream>,

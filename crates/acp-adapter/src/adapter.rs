@@ -6,14 +6,16 @@ use crate::{
     config::AgentConfig,
     launch::{Launch, ProcessLauncher},
     state::{Session, State, What},
-    store::{Meta, Store},
+    store::{Meta, Queued, Store, now},
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
 use std::{
     cmp::Ordering as Order,
     collections::HashMap,
+    future::Future,
     path::PathBuf,
+    pin::Pin,
     sync::{
         Arc, Mutex, MutexGuard,
         atomic::{AtomicU64, Ordering},
@@ -129,6 +131,11 @@ fn mime(bytes: &[u8]) -> &'static str {
     }
 }
 
+/// What a request that begins a turn answers.
+fn begun(turn: &str) -> Value {
+    json!({"turn":{"id":turn,"items":[],"status":"inProgress","error":null}})
+}
+
 fn file_uri(path: &str) -> String {
     let path = path.replace('\\', "/").replace('%', "%25").replace(' ', "%20").replace('#', "%23").replace('?', "%3F");
     if path.starts_with('/') { format!("file://{path}") } else { format!("file:///{path}") }
@@ -171,12 +178,19 @@ impl Adapter {
     /// Answers one request. Requests are answered concurrently: a turn being started does not
     /// hold up a list being read.
     pub async fn call(&self, id: Value, method: &str, params: Value) {
-        if method == "turn/start" {
+        if matches!(method, "turn/start" | "thread/queue/start" | "thread/compact/start") {
             // As Codex does: the reply first, then the turn's events.
-            return match self.turn_start(&params).await {
+            let started = match method {
+                "turn/start" => self.turn_start(&params).await.map(|(result, prompt)| (result, Some(prompt))),
+                "thread/queue/start" => self.queue_start(&params).await.map(|(result, prompt)| (result, Some(prompt))),
+                _ => self.compact(&params).await,
+            };
+            return match started {
                 Ok((result, prompt)) => {
                     self.reply(&id, Ok(result));
-                    self.put(prompt);
+                    if let Some(prompt) = prompt {
+                        self.put(prompt);
+                    }
                 }
                 Err(error) => self.reply(&id, Err(error)),
             };
@@ -194,6 +208,11 @@ impl Adapter {
             "thread/archive" => self.archive(&params, true),
             "thread/unarchive" => self.archive(&params, false),
             "turn/interrupt" => self.turn_interrupt(&params),
+            "turn/steer" => self.turn_steer(&params).await,
+            "thread/queue/list" => self.queue_list(&params),
+            "thread/queue/add" => self.queue_add(&params).await,
+            "thread/queue/update" | "thread/queue/delete" | "thread/queue/reorder" => self.queue_edit(method, &params),
+            "thread/fork" => self.thread_fork(&params).await,
             "model/list" => self.model_list(&params).await,
             _ => Err(RpcError::new(-32601, format!("Method not found: {method}"))),
         };
@@ -302,6 +321,44 @@ impl Adapter {
         Ok(id.to_owned())
     }
 
+    /// The MCP servers a session of this thread is given: Pocket's own, where the helper offers
+    /// it, told which conversation is asking.
+    fn servers(&self, thread: &str) -> Value {
+        match self.0.config.collab.as_ref().filter(|collab| !collab.command.trim().is_empty()) {
+            Some(collab) => {
+                let mut args = collab.args.clone();
+                args.extend(["--agent", self.0.config.id.as_str(), "--thread", thread].map(str::to_owned));
+                json!([{"name":"pocket","command":collab.command,"args":args,"env":[]}])
+            }
+            None => json!([]),
+        }
+    }
+
+    /// A new session for the thread: one that knows nothing of the conversation so far.
+    async fn new_session(&self, thread: &str, cwd: &str, acp: &Arc<Acp>) -> Result<Session, RpcError> {
+        let params = json!({"cwd":cwd,"mcpServers":self.servers(thread)});
+        let opened = match acp.request("session/new", params, Some(SESSION)).await {
+            Ok(opened) => opened,
+            Err(error) => return Err(self.explain(&error, acp).await),
+        };
+        let id = opened["sessionId"]
+            .as_str()
+            .ok_or_else(|| RpcError::agent("agent_error", format!("{} did not open a session", self.name())))?;
+        Ok(Session::new(id, &opened))
+    }
+
+    /// A session just made for a thread that already was starts on the agent's defaults: it is
+    /// put in what the thread was set to, and its next prompt is led by what was said.
+    async fn restore(&self, thread: &str, mode: Option<&str>, model: Option<&str>, effort: Option<&str>) {
+        if let Some(mode) = mode {
+            let _ = self.set_mode(thread, mode).await;
+        }
+        let _ = self.select(thread, model, effort, None).await;
+        let mut state = self.state();
+        state.settle(thread);
+        state.carries(thread);
+    }
+
     fn initialize(&self) -> Value {
         let config = &self.0.config;
         json!({
@@ -330,7 +387,7 @@ impl Adapter {
         let can = |capability: &Value| !capability.is_null() && *capability != false;
         let mut restored = None;
         if let Some(session) = &session {
-            let params = json!({"sessionId":session,"cwd":cwd,"mcpServers":[]});
+            let params = json!({"sessionId":session,"cwd":cwd,"mcpServers":self.servers(thread)});
             let ways = [
                 ("session/resume", can(&capabilities["sessionCapabilities"]["resume"])),
                 ("session/load", can(&capabilities["loadSession"])),
@@ -351,29 +408,14 @@ impl Adapter {
         }
         let (session, fresh) = match (restored, session) {
             (Some(answer), Some(id)) => (Session::new(&id, &answer), false),
-            _ => {
-                let opened = acp.request("session/new", json!({"cwd":cwd,"mcpServers":[]}), Some(SESSION)).await;
-                let opened = match opened {
-                    Ok(opened) => opened,
-                    Err(error) => return Err(self.explain(&error, &acp).await),
-                };
-                let id = opened["sessionId"].as_str().ok_or_else(|| {
-                    RpcError::agent("agent_error", format!("{} did not open a session", self.name()))
-                })?;
-                (Session::new(id, &opened), true)
-            }
+            _ => (self.new_session(thread, &cwd, &acp).await?, true),
         };
         if acp.is_closed() {
             return Err(self.explain(&AcpError::Closed, &acp).await);
         }
         self.state().attach(thread, session, acp.clone(), fresh);
         if fresh {
-            // A new session starts on the agent's defaults; the thread keeps what it was set to.
-            if let Some(mode) = &mode {
-                let _ = self.set_mode(thread, mode).await;
-            }
-            let _ = self.select(thread, model.as_deref(), effort.as_deref(), None).await;
-            self.state().settle(thread);
+            self.restore(thread, mode.as_deref(), model.as_deref(), effort.as_deref()).await;
         }
         Ok(acp)
     }
@@ -515,16 +557,10 @@ impl Adapter {
         // The session is opened before the thread exists: an agent that is missing, will not
         // start or has nobody signed in is an error here, and leaves nothing behind.
         let acp = self.agent().await?;
-        let opened = match acp.request("session/new", json!({"cwd":cwd,"mcpServers":[]}), Some(SESSION)).await {
-            Ok(opened) => opened,
-            Err(error) => return Err(self.explain(&error, &acp).await),
-        };
-        let session = opened["sessionId"]
-            .as_str()
-            .ok_or_else(|| RpcError::agent("agent_error", format!("{} did not open a session", self.name())))?;
         let id = uuid::Uuid::new_v4().to_string();
+        let session = self.new_session(&id, &cwd, &acp).await?;
         self.state()
-            .create(&id, &cwd, Session::new(session, &opened), acp)
+            .create(&id, &cwd, session, acp)
             .map_err(|error| RpcError::new(-32603, format!("The conversation could not be recorded: {error:#}")))?;
         if let Some(model) = text(params, "model")
             && let Err(error) = self.select(&id, Some(model), None, None).await
@@ -686,27 +722,270 @@ impl Adapter {
 
     async fn turn_start(&self, params: &Value) -> Result<(Value, Prompt), RpcError> {
         let thread = self.known(params)?;
-        let input = params["input"].as_array().ok_or_else(|| RpcError::invalid("input is required"))?;
-        let busy = || RpcError::request("A turn is already running in this conversation");
+        if !params["input"].is_array() {
+            return Err(RpcError::invalid("input is required"));
+        }
         let gate = self.gate(&thread);
         let _held = gate.lock().await;
-        if self.state().live.get(&thread).is_some_and(|live| live.running.is_some()) {
-            return Err(busy());
-        }
-        let acp = self.ensure_session(&thread).await?;
         // A collaboration preset, where one is sent, names the model and effort ahead of the
         // plain fields, as it does for Codex.
         let preset = &params["collaborationMode"];
         let model = text(&preset["settings"], "model").or_else(|| text(params, "model"));
         let effort = text(&preset["settings"], "reasoning_effort").or_else(|| text(params, "effort"));
-        self.select(&thread, model, effort, text(preset, "mode")).await?;
-        let blocks = self.blocks(input).await?;
+        let client = text(params, "clientUserMessageId");
+        let prompt = self.begin(&thread, &params["input"], client, model, effort, text(preset, "mode")).await?;
+        Ok((begun(&prompt.turn), prompt))
+    }
+
+    /// Records a turn on the thread, which must be idle, and makes the prompt that is to be put
+    /// to the agent. A session that was not there for the conversation so far is told of it
+    /// first. The caller holds the thread's gate.
+    async fn begin(
+        &self,
+        thread: &str,
+        input: &Value,
+        client: Option<&str>,
+        model: Option<&str>,
+        effort: Option<&str>,
+        preset: Option<&str>,
+    ) -> Result<Prompt, RpcError> {
+        let busy = || RpcError::request("A turn is already running in this conversation");
+        if self.state().live.get(thread).is_some_and(|live| live.running.is_some()) {
+            return Err(busy());
+        }
+        let acp = self.ensure_session(thread).await?;
+        self.select(thread, model, effort, preset).await?;
+        let mut blocks = self.blocks(input.as_array().map(Vec::as_slice).unwrap_or_default()).await?;
         let mut state = self.state();
-        let session = state.live.get(&thread).map(|live| live.session.id.clone());
+        let session = state.live.get(thread).map(|live| live.session.id.clone());
         let session = session.ok_or_else(|| RpcError::agent("agent_unavailable", format!("{} stopped", self.name())))?;
-        let turn = state.begin(&thread, &params["input"], text(params, "clientUserMessageId")).ok_or_else(busy)?;
-        let result = json!({"turn":{"id":turn,"items":[],"status":"inProgress","error":null}});
-        Ok((result, Prompt { thread, turn, session, blocks, acp }))
+        let lead = state.carry(thread);
+        let turn = state.begin(thread, input, client, lead.is_some()).ok_or_else(busy)?;
+        if let Some(lead) = lead {
+            blocks.insert(0, json!({"type":"text","text":lead}));
+        }
+        Ok(Prompt { thread: thread.to_owned(), turn, session, blocks, acp })
+    }
+
+    /// Sends what waits in the thread, now that it is idle: the first message, or with
+    /// `steering` only one that steers. A turn that did not end well leaves what merely waits
+    /// where it is, until the reader says go or a later turn ends well.
+    fn drain(&self, thread: String, steering: bool) -> Pin<Box<dyn Future<Output = ()> + Send>> {
+        let adapter = self.clone();
+        Box::pin(async move {
+            let gate = adapter.gate(&thread);
+            let _held = gate.lock().await;
+            let next = {
+                let mut state = adapter.state();
+                if state.live.get(&thread).is_some_and(|live| live.running.is_some()) {
+                    return;
+                }
+                state.dequeue(&thread, None, steering)
+            };
+            let Some(next) = next else { return };
+            match adapter.begin(&thread, &next.input, next.client_id.as_deref(), None, None, None).await {
+                Ok(prompt) => adapter.put(prompt),
+                Err(error) => {
+                    // It waits again, in sight, rather than being lost.
+                    eprintln!("pocket-acp-adapter: a waiting message was not sent: {}", error.message);
+                    adapter.state().requeue(&thread, Queued { steer: false, ..next });
+                }
+            }
+        })
+    }
+
+    fn queue_list(&self, params: &Value) -> Result<Value, RpcError> {
+        let thread = self.known(params)?;
+        Ok(json!({"data":self.state().queued(&thread),"nextCursor":null}))
+    }
+
+    /// A message for after the running turn. With nothing running there is nothing to wait
+    /// for, and it is sent at once.
+    async fn queue_add(&self, params: &Value) -> Result<Value, RpcError> {
+        let thread = self.known(params)?;
+        let input = params["input"].as_array().ok_or_else(|| RpcError::invalid("input is required"))?;
+        // Refused now if it could not be sent later.
+        self.blocks(input).await?;
+        let (row, idle) = {
+            let mut state = self.state();
+            let row = state.enqueue(&thread, &params["input"], text(params, "clientUserMessageId"), false);
+            (row, state.live.get(&thread).is_none_or(|live| live.running.is_none()))
+        };
+        if idle {
+            self.drain(thread, false).await;
+        }
+        Ok(json!({"queuedSubmission":row}))
+    }
+
+    fn queue_edit(&self, method: &str, params: &Value) -> Result<Value, RpcError> {
+        let thread = self.known(params)?;
+        if !self.state().queue_edit(&thread, method, params) {
+            return Err(RpcError::invalid("The queue has changed"));
+        }
+        Ok(json!({}))
+    }
+
+    /// Sends a waiting message now: the one named, else the first.
+    async fn queue_start(&self, params: &Value) -> Result<(Value, Prompt), RpcError> {
+        let thread = self.known(params)?;
+        let gate = self.gate(&thread);
+        let _held = gate.lock().await;
+        let next = {
+            let mut state = self.state();
+            if state.live.get(&thread).is_some_and(|live| live.running.is_some()) {
+                return Err(RpcError::request("A turn is already running in this conversation"));
+            }
+            state.dequeue(&thread, text(params, "queuedSubmissionId"), false)
+        };
+        let next = next.ok_or_else(|| RpcError::invalid("Nothing is waiting under that id"))?;
+        match self.begin(&thread, &next.input, next.client_id.as_deref(), None, None, None).await {
+            Ok(prompt) => Ok((begun(&prompt.turn), prompt)),
+            Err(error) => {
+                self.state().requeue(&thread, next);
+                Err(error)
+            }
+        }
+    }
+
+    /// The Agent Client Protocol has no way to speak into a running turn. What steers is put
+    /// ahead of everything that waits and the turn is stopped: the message goes as soon as the
+    /// agent lets go, in a turn of its own, to a session that still holds all the stopped turn did.
+    async fn turn_steer(&self, params: &Value) -> Result<Value, RpcError> {
+        let thread = self.known(params)?;
+        let input = params["input"].as_array().ok_or_else(|| RpcError::invalid("input is required"))?;
+        self.blocks(input).await?;
+        let turn = {
+            let mut state = self.state();
+            let running = state.live.get(&thread).and_then(|live| live.running.as_ref()).filter(|run| !run.cancelled);
+            let running = running.map(|run| run.id.clone());
+            let Some(turn) = running.filter(|turn| text(params, "expectedTurnId").is_none_or(|asked| asked == turn)) else {
+                return Err(RpcError::request("No turn is running to steer"));
+            };
+            state.enqueue(&thread, &params["input"], text(params, "clientUserMessageId"), true);
+            state.cancel(&thread);
+            turn
+        };
+        self.give_up(thread, turn.clone());
+        Ok(json!({"turnId":turn}))
+    }
+
+    /// A turn told to stop is ended for the agent if the agent does not end it in time.
+    fn give_up(&self, thread: String, turn: String) {
+        let adapter = self.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(CANCEL_GRACE).await;
+            adapter.state().finish(&thread, &turn, "interrupted", None);
+            adapter.drain(thread, true).await;
+        });
+    }
+
+    /// A new conversation that begins as this one stood (before the turn named, where one is).
+    /// An agent that can fork its own session gives the fork everything the session held; for
+    /// any other, and for a fork from an earlier turn, the new session is told what was said.
+    async fn thread_fork(&self, params: &Value) -> Result<Value, RpcError> {
+        let source = self.known(params)?;
+        let before = text(params, "beforeTurnId");
+        let id = uuid::Uuid::new_v4().to_string();
+        let (cwd, session, forks) = {
+            let mut state = self.state();
+            let from = state.store.metas.get(&source).cloned().ok_or_else(|| RpcError::request("thread not found"))?;
+            if let Some(before) = before
+                && !state.store.turns(&source).iter().any(|turn| turn["id"] == before)
+            {
+                return Err(RpcError::invalid("beforeTurnId is not a turn of this conversation"));
+            }
+            let at = now();
+            let meta = Meta {
+                id: id.clone(),
+                created_at: at,
+                updated_at: at,
+                archived: false,
+                session_id: None,
+                usage: None,
+                forked_from: Some(source.clone()),
+                side: params["attachToSource"] == true,
+                carry: true,
+                ..from.clone()
+            };
+            state
+                .store
+                .fork(&source, meta, before)
+                .map_err(|error| RpcError::new(-32603, format!("The conversation could not be recorded: {error:#}")))?;
+            state.store.save_index();
+            let offered = &state.capabilities["sessionCapabilities"]["fork"];
+            let forks = !offered.is_null() && *offered != false;
+            // Only the conversation as it stands, at rest, is what the agent's session holds.
+            let live = state.live.get(&source).filter(|live| before.is_none() && live.running.is_none());
+            (from.cwd, live.map(|live| (live.session.id.clone(), live.acp.clone())), forks)
+        };
+        let mut own = false;
+        if forks && let Some((session, acp)) = session {
+            let asked = json!({"sessionId":session,"cwd":cwd,"mcpServers":self.servers(&id)});
+            if let Ok(answer) = acp.request("session/fork", asked, Some(SESSION)).await
+                && let Some(forked) = answer["sessionId"].as_str().filter(|forked| *forked != session)
+            {
+                let mut state = self.state();
+                state.attach(&id, Session::new(forked, &answer), acp.clone(), false);
+                state.carried(&id);
+                state.store.save_index();
+                own = true;
+            }
+        }
+        let state = self.state();
+        if !own {
+            state.emit("thread/started", json!({"thread":state.thread(&id, Vec::new())}));
+        }
+        let turns = if params["excludeTurns"] == true { Vec::new() } else { state.turns(&id) };
+        Ok(state.opened(&id, turns))
+    }
+
+    /// Makes room in the agent's context. An agent with a command for it (`/compact`,
+    /// `/compress`) does it itself, in a turn that is nothing else. For one that has none the
+    /// session is let go and a new one is told what was said, as a fork's is.
+    async fn compact(&self, params: &Value) -> Result<(Value, Option<Prompt>), RpcError> {
+        let thread = self.known(params)?;
+        let gate = self.gate(&thread);
+        let _held = gate.lock().await;
+        let busy = || RpcError::request("A turn is already running in this conversation");
+        if self.state().live.get(&thread).is_some_and(|live| live.running.is_some()) {
+            return Err(busy());
+        }
+        let acp = self.ensure_session(&thread).await?;
+        let (command, session, meta, closes) = {
+            let state = self.state();
+            let stopped = || RpcError::agent("agent_unavailable", format!("{} stopped", self.name()));
+            let live = state.live.get(&thread).ok_or_else(stopped)?;
+            let has = |name: &&str| live.commands.iter().any(|command| command["name"] == *name);
+            let command = ["compact", "compress", "summarize"].into_iter().find(has);
+            let meta = state.store.metas.get(&thread).cloned().ok_or_else(|| RpcError::request("thread not found"))?;
+            let offered = &state.capabilities["sessionCapabilities"]["close"];
+            (command, live.session.id.clone(), meta, !offered.is_null() && *offered != false)
+        };
+        if let Some(command) = command {
+            let turn = self.state().begin_compaction(&thread).ok_or_else(busy)?;
+            let blocks = vec![json!({"type":"text","text":format!("/{command}")})];
+            return Ok((json!({}), Some(Prompt { thread, turn, session, blocks, acp })));
+        }
+        if self.state().store.turns(&thread).is_empty() {
+            // Nothing has been said: there is nothing to make room in.
+            return Ok((json!({}), None));
+        }
+        let fresh = self.new_session(&thread, &meta.cwd, &acp).await?;
+        if closes {
+            // Nothing waits on the agent letting the old session go.
+            let closing = acp.clone();
+            tokio::spawn(async move {
+                let _ = closing.request("session/close", json!({"sessionId":session}), Some(SETTING)).await;
+            });
+        }
+        {
+            let mut state = self.state();
+            state.compacted(&thread);
+            state.attach(&thread, fresh, acp.clone(), true);
+        }
+        self.restore(&thread, meta.mode.as_deref(), meta.model.as_deref(), meta.effort.as_deref()).await;
+        self.state().store.save_index();
+        Ok((json!({}), None))
     }
 
     /// Announces the turn and puts it to the agent. However the prompt ends, the turn ends.
@@ -729,11 +1008,15 @@ impl Adapter {
                 },
                 Err(error) => ("failed", Some(adapter.explain(error, &acp).await.message)),
             };
-            let mut state = adapter.state();
-            if let Ok(done) = &asked {
-                state.spent(&thread, &done["usage"]);
+            {
+                let mut state = adapter.state();
+                if let Ok(done) = &asked {
+                    state.spent(&thread, &done["usage"]);
+                }
+                state.finish(&thread, &turn, status, error);
             }
-            state.finish(&thread, &turn, status, error);
+            // A turn that ended well is followed by what waits; any turn, by what steers.
+            adapter.drain(thread, status != "completed").await;
         });
     }
 
@@ -747,11 +1030,7 @@ impl Adapter {
         };
         state.cancel(&thread);
         drop(state);
-        let adapter = self.clone();
-        tokio::spawn(async move {
-            tokio::time::sleep(CANCEL_GRACE).await;
-            adapter.state().finish(&thread, &turn, "interrupted", None);
-        });
+        self.give_up(thread, turn);
         Ok(json!({}))
     }
 

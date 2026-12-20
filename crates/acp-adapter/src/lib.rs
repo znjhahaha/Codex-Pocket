@@ -4,6 +4,7 @@ pub mod acp;
 mod adapter;
 pub mod config;
 pub mod diff;
+pub mod digest;
 pub mod launch;
 pub mod schema;
 mod server;
@@ -12,7 +13,7 @@ pub mod store;
 mod turn;
 
 pub use adapter::{Adapter, Options, RpcError};
-pub use config::AgentConfig;
+pub use config::{AgentConfig, Collab};
 pub use launch::{AgentIo, Launch, ProcessLauncher};
 pub use server::serve;
 

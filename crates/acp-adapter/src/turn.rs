@@ -366,6 +366,10 @@ pub(crate) struct Running {
     pub items: Vec<Value>,
     /// The reader asked for the turn to stop; however the agent then ends it, it was interrupted.
     pub cancelled: bool,
+    /// Its prompt was led by what was said before the agent's session began.
+    pub carried: bool,
+    /// The turn compacts the conversation: the item that says so, open until the turn ends.
+    compaction: Option<usize>,
     /// The reply being written and the agent's own id for it, when it gives one.
     message: Option<(usize, Option<String>)>,
     reasoning: Option<usize>,
@@ -382,6 +386,8 @@ impl Running {
             clock: Instant::now(),
             items: Vec::new(),
             cancelled: false,
+            carried: false,
+            compaction: None,
             message: None,
             reasoning: None,
             tools: HashMap::new(),
@@ -393,6 +399,16 @@ impl Running {
     pub fn turn(&self) -> Value {
         json!({"id":self.id,"items":self.items,"status":"inProgress","error":null,
             "startedAt":self.started_at,"completedAt":null,"durationMs":null})
+    }
+
+    /// Makes this the turn in which the agent compacts the conversation: its first item says so.
+    pub fn compact(&mut self) {
+        self.items.push(json!({"type":"contextCompaction","id":new_id(),"startedAtMs":now_ms()}));
+        self.compaction = Some(self.items.len() - 1);
+    }
+
+    pub fn compacts(&self) -> bool {
+        self.compaction.is_some()
     }
 
     fn begin(&mut self, ctx: &Ctx, mut item: Value, announced: Value) -> usize {
@@ -625,6 +641,9 @@ impl Running {
 
     /// Ends everything still open, because the turn ended as `status`.
     pub fn close(&mut self, ctx: &mut Ctx, status: &str) {
+        if let Some(index) = self.compaction.take() {
+            self.complete(ctx, index);
+        }
         self.close_reasoning(ctx);
         self.close_message(ctx, (status == "completed").then_some("final_answer"));
         for call in self.order.clone() {

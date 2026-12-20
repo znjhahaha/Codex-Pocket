@@ -46,7 +46,7 @@ async fn initialize_names_the_home_the_adapter_and_the_agent() {
     let mut again = Rig::open(home.path());
     assert_eq!(again.helper.call("initialize", json!({})).await["agent"]["version"], "9.9.9");
 
-    let unknown = rig.helper.refused("thread/fork", json!({"threadId":"t"})).await;
+    let unknown = rig.helper.refused("thread/goal/set", json!({"threadId":"t"})).await;
     assert_eq!(unknown["code"], -32601);
 }
 
@@ -580,7 +580,6 @@ async fn what_the_adapter_does_not_know_is_passed_over() {
     agent.raw("npm warn this is not a message").await;
     agent.raw("").await;
     agent.update(json!({"sessionUpdate":"hologram_update","frames":[1, 2, 3]})).await;
-    agent.update(json!({"sessionUpdate":"available_commands_update","availableCommands":[{"name":"review","description":"Review"}]})).await;
     agent.says("user_message_chunk", "hello").await;
     agent.update(json!({"sessionUpdate":"current_mode_update","currentModeId":"plan"})).await;
     agent.update(json!({"sessionUpdate":"agent_message_chunk","content":{"type":"audio","data":"AAAA","mimeType":"audio/wav"}})).await;
@@ -661,9 +660,304 @@ async fn an_agent_that_dies_fails_its_turn_and_is_started_again_when_needed() {
     assert_eq!((&resumed["model"], &resumed["reasoningEffort"]), (&json!("sonnet"), &json!("medium")));
     assert_eq!(resumed["thread"]["turns"].as_array().unwrap().len(), 2, "a resume without excludeTurns carries the history");
     assert_eq!(rig.helper.call("thread/unsubscribe", json!({"threadId":thread})).await, json!({"status":"unsubscribed"}));
-    let (_, prompt) = rig.turn(&mut agent, &thread, "on the new session").await;
+    // The new session was not there for what was said: its first prompt is led by it, and only its first.
+    let id = rig.helper.send("turn/start", json!({"threadId":thread,"input":[{"type":"text","text":"on the new session"}],"clientUserMessageId":"c"})).await;
+    let prompt = agent.expect("session/prompt").await;
+    let blocks = prompt["params"]["prompt"].as_array().unwrap();
+    let lead = blocks[0]["text"].as_str().unwrap();
+    assert!(lead.starts_with("<pocket-context kind=\"history\">") && lead.ends_with("</pocket-context>"), "{lead}");
+    assert!(lead.contains("User: long work") && lead.contains("User: still there?"), "{lead}");
+    assert_eq!(blocks[1..], [json!({"type":"text","text":"on the new session"})]);
+    assert!(rig.helper.reply(id).await.get("result").is_some());
+    let sent = rig.helper.event("item/completed").await["params"]["item"].clone();
+    assert_eq!(sent["content"], json!([{"type":"text","text":"on the new session"}]), "the reader's message is what the reader sent");
     agent.reply(&prompt, json!({"stopReason":"end_turn"})).await;
     rig.helper.event("turn/completed").await;
+    let (_, prompt) = rig.turn(&mut agent, &thread, "and once more").await;
+    agent.reply(&prompt, json!({"stopReason":"end_turn"})).await;
+    rig.helper.event("turn/completed").await;
+}
+
+fn said(text: &str) -> Value {
+    json!([{"type":"text","text":text}])
+}
+
+/// What waits in the thread.
+async fn queue_of(rig: &mut Rig, thread: &str) -> Value {
+    rig.helper.call("thread/queue/list", json!({"threadId":thread,"limit":100})).await
+}
+
+/// The prompt the agent is put next, which must be exactly `text`.
+async fn prompted(agent: &mut support::Agent, text: &str) -> Value {
+    let prompt = agent.expect("session/prompt").await;
+    assert_eq!(prompt["params"]["prompt"], json!([{"type":"text","text":text}]));
+    prompt
+}
+
+#[tokio::test]
+async fn what_waits_is_sent_when_the_turn_ends_well_and_can_be_changed_until_then() {
+    let home = tempfile::tempdir().unwrap();
+    let mut rig = Rig::open(home.path());
+    let (thread, mut agent) = rig.start(json!({}), json!({"sessionId":"s1"})).await;
+    let (_, first) = rig.turn(&mut agent, &thread, "first").await;
+
+    let add = |text: &str, client: &str| json!({"threadId":thread,"clientUserMessageId":client,"input":said(text)});
+    let second = rig.helper.call("thread/queue/add", add("second", "c2")).await["queuedSubmission"]["id"].as_str().unwrap().to_owned();
+    assert_eq!(rig.helper.event("thread/queue/changed").await["params"], json!({"threadId":thread}));
+    let third = rig.helper.call("thread/queue/add", add("third", "c3")).await["queuedSubmission"]["id"].as_str().unwrap().to_owned();
+    let waiting = queue_of(&mut rig, &thread).await;
+    assert_eq!(waiting["nextCursor"], Value::Null);
+    assert_eq!(waiting["data"].as_array().unwrap().iter().map(|row| row["id"].as_str().unwrap()).collect::<Vec<_>>(), [second.as_str(), third.as_str()]);
+    assert_eq!((&waiting["data"][0]["input"], &waiting["data"][0]["clientUserMessageId"]), (&said("second"), &json!("c2")));
+
+    rig.helper.call("thread/queue/reorder", json!({"threadId":thread,"queuedSubmissionIds":[third, second]})).await;
+    rig.helper.call("thread/queue/update", json!({"threadId":thread,"queuedSubmissionId":third,"input":said("third, said better")})).await;
+    rig.helper.call("thread/queue/delete", json!({"threadId":thread,"queuedSubmissionId":second})).await;
+    assert_eq!(queue_of(&mut rig, &thread).await["data"], json!([{"id":third,"input":said("third, said better"),"clientUserMessageId":"c3",
+        "createdAt":waiting["data"][1]["createdAt"]}]));
+    for stale in [
+        ("thread/queue/delete", json!({"threadId":thread,"queuedSubmissionId":second})),
+        ("thread/queue/reorder", json!({"threadId":thread,"queuedSubmissionIds":[second]})),
+        ("thread/queue/update", json!({"threadId":thread,"queuedSubmissionId":"nobody","input":said("x")})),
+    ] {
+        assert_eq!(rig.helper.refused(stale.0, stale.1).await["code"], -32602, "{}", stale.0);
+    }
+    assert_eq!(rig.helper.refused("thread/queue/add", json!({"threadId":thread,"clientUserMessageId":"c","input":[]})).await["code"], -32602);
+
+    // The turn ends well: what waits is the next turn, as the reader's own message.
+    agent.reply(&first, json!({"stopReason":"end_turn"})).await;
+    rig.helper.event("turn/completed").await;
+    let next = prompted(&mut agent, "third, said better").await;
+    rig.helper.event("turn/started").await;
+    let sent = rig.helper.event("item/completed").await["params"]["item"].clone();
+    assert_eq!((&sent["type"], &sent["clientId"], &sent["content"]), (&json!("userMessage"), &json!("c3"), &said("third, said better")));
+    assert_eq!(queue_of(&mut rig, &thread).await["data"], json!([]));
+
+    // A turn that fails leaves what waits where it is, until the reader says go.
+    rig.helper.call("thread/queue/add", add("after the failure", "c4")).await;
+    agent.fail(&next, -32603, "the model is overloaded").await;
+    assert_eq!(rig.helper.event("turn/completed").await["params"]["turn"]["status"], "failed");
+    agent.settle().await;
+    assert_eq!(queue_of(&mut rig, &thread).await["data"].as_array().unwrap().len(), 1);
+    let started = rig.helper.call("thread/queue/start", json!({"threadId":thread})).await;
+    let go = prompted(&mut agent, "after the failure").await;
+    assert_eq!(rig.helper.event("turn/started").await["params"]["turn"]["id"], started["turn"]["id"]);
+    assert_eq!(rig.helper.refused("thread/queue/start", json!({"threadId":thread})).await["code"], -32600, "one turn at a time");
+    agent.reply(&go, json!({"stopReason":"end_turn"})).await;
+    rig.helper.event("turn/completed").await;
+
+    // With nothing running there is nothing to wait for.
+    rig.helper.call("thread/queue/add", add("at once", "c5")).await;
+    let now = prompted(&mut agent, "at once").await;
+    agent.reply(&now, json!({"stopReason":"end_turn"})).await;
+    rig.helper.event("turn/completed").await;
+    assert_eq!(rig.helper.refused("thread/queue/start", json!({"threadId":thread})).await["code"], -32602, "nothing waits");
+}
+
+#[tokio::test]
+async fn what_steers_stops_the_turn_and_goes_next_ahead_of_what_waits() {
+    let home = tempfile::tempdir().unwrap();
+    let mut rig = Rig::open(home.path());
+    let (thread, mut agent) = rig.start(json!({}), json!({"sessionId":"s1"})).await;
+    let idle = rig.helper.refused("turn/steer", json!({"threadId":thread,"input":said("too early"),"clientUserMessageId":"c0"})).await;
+    assert_eq!(idle["code"], -32600);
+
+    let (turn, prompt) = rig.turn(&mut agent, &thread, "build everything").await;
+    rig.helper.call("thread/queue/add", json!({"threadId":thread,"clientUserMessageId":"c2","input":said("and then the docs")})).await;
+    let other = rig.helper.refused("turn/steer", json!({"threadId":thread,"input":said("x"),"expectedTurnId":"another","clientUserMessageId":"c"})).await;
+    assert_eq!(other["code"], -32600, "the turn it was meant for is over");
+    let steered = rig.helper.call("turn/steer", json!({"threadId":thread,"input":said("only the tests"),"expectedTurnId":turn,"clientUserMessageId":"c3"})).await;
+    assert_eq!(steered, json!({"turnId":turn}));
+    assert_eq!(agent.expect("session/cancel").await["params"], json!({"sessionId":"s1"}));
+    let waiting = rig.helper.call("thread/queue/list", json!({"threadId":thread})).await;
+    assert_eq!(waiting["data"].as_array().unwrap().len(), 1, "what steers is on its way and is not listed as waiting");
+
+    agent.reply(&prompt, json!({"stopReason":"cancelled"})).await;
+    assert_eq!(rig.helper.event("turn/completed").await["params"]["turn"]["status"], "interrupted");
+    // The stopped turn is followed by what steered, and only by that.
+    let next = prompted(&mut agent, "only the tests").await;
+    let begun = rig.helper.event("turn/started").await["params"]["turn"]["id"].clone();
+    assert_ne!(begun, json!(turn));
+    assert_eq!(rig.helper.event("item/completed").await["params"]["item"]["clientId"], "c3");
+    assert_eq!(rig.helper.call("thread/queue/list", json!({"threadId":thread})).await["data"][0]["input"], said("and then the docs"));
+    // That turn ends well, and what waited goes.
+    agent.reply(&next, json!({"stopReason":"end_turn"})).await;
+    rig.helper.event("turn/completed").await;
+    let last = prompted(&mut agent, "and then the docs").await;
+    agent.reply(&last, json!({"stopReason":"end_turn"})).await;
+    rig.helper.event("turn/completed").await;
+    let read = rig.helper.call("thread/read", json!({"threadId":thread,"includeTurns":true})).await;
+    let statuses: Vec<&str> = read["thread"]["turns"].as_array().unwrap().iter().map(|turn| turn["status"].as_str().unwrap()).collect();
+    assert_eq!(statuses, ["interrupted", "completed", "completed"]);
+}
+
+/// Two finished turns on a new thread.
+async fn two_turns(rig: &mut Rig, agent: &mut support::Agent, thread: &str) -> (String, String) {
+    let mut turns = Vec::new();
+    for (asked, answered) in [("first thing", "Done one."), ("second thing", "Done two.")] {
+        let (turn, prompt) = rig.turn(agent, thread, asked).await;
+        agent.says("agent_message_chunk", answered).await;
+        agent.reply(&prompt, json!({"stopReason":"end_turn"})).await;
+        rig.helper.event("turn/completed").await;
+        turns.push(turn);
+    }
+    (turns.remove(0), turns.remove(0))
+}
+
+#[tokio::test]
+async fn a_fork_begins_as_the_conversation_stood_and_its_session_is_told_what_was_said() {
+    let home = tempfile::tempdir().unwrap();
+    let mut rig = Rig::open(home.path());
+    let (thread, mut agent) = rig.start(json!({}), json!({"sessionId":"s1"})).await;
+    let (_, second) = two_turns(&mut rig, &mut agent, &thread).await;
+
+    let forked = rig.helper.call("thread/fork", json!({"threadId":thread,"attachToSource":false,"excludeTurns":true})).await;
+    let fork = forked["thread"]["id"].as_str().unwrap().to_owned();
+    assert_ne!(fork, thread);
+    assert_eq!(forked["thread"]["forkedFromId"], thread.as_str());
+    assert_eq!((&forked["thread"]["turns"], &forked["thread"]["status"]), (&json!([]), &json!({"type":"notLoaded"})));
+    assert_eq!(forked["thread"]["name"], "first thing", "a fork carries the name of what it came from");
+    let read = rig.helper.call("thread/read", json!({"threadId":fork,"includeTurns":true})).await;
+    let source = rig.helper.call("thread/read", json!({"threadId":thread,"includeTurns":true})).await;
+    assert_eq!(read["thread"]["turns"], source["thread"]["turns"]);
+
+    // The agent cannot fork a session: the fork gets a new one, told what was said, once.
+    let id = rig.helper.send("turn/start", json!({"threadId":fork,"input":said("another way"),"clientUserMessageId":"c"})).await;
+    let new = agent.expect("session/new").await;
+    agent.reply(&new, json!({"sessionId":"s2"})).await;
+    let prompt = agent.expect("session/prompt").await;
+    assert_eq!(prompt["params"]["sessionId"], "s2");
+    let blocks = prompt["params"]["prompt"].as_array().unwrap();
+    let lead = blocks[0]["text"].as_str().unwrap();
+    assert!(lead.contains("# The first request\nfirst thing") && lead.contains("Assistant: Done two."), "{lead}");
+    assert_eq!(blocks[1..], [json!({"type":"text","text":"another way"})]);
+    assert!(rig.helper.reply(id).await.get("result").is_some());
+    agent.session = "s2".into();
+    agent.reply(&prompt, json!({"stopReason":"end_turn"})).await;
+    rig.helper.event("turn/completed").await;
+    let (_, prompt) = rig.turn(&mut agent, &fork, "go on").await;
+    agent.reply(&prompt, json!({"stopReason":"end_turn"})).await;
+    // The source is as it was.
+    assert_eq!(rig.helper.call("thread/read", json!({"threadId":thread,"includeTurns":true})).await["thread"]["turns"], source["thread"]["turns"]);
+
+    // From before a turn: what came from that turn on is not in the fork.
+    let earlier = rig.helper.call("thread/fork", json!({"threadId":thread,"beforeTurnId":second,"attachToSource":true})).await;
+    assert_eq!(earlier["thread"]["turns"].as_array().unwrap().len(), 1);
+    assert_eq!(earlier["thread"]["turns"][0], source["thread"]["turns"][0]);
+    let unknown = rig.helper.refused("thread/fork", json!({"threadId":thread,"beforeTurnId":"no-such-turn"})).await;
+    assert_eq!(unknown["code"], -32602);
+    let listed = rig.helper.call("thread/list", json!({})).await;
+    assert_eq!(listed["data"].as_array().unwrap().len(), 3);
+}
+
+#[tokio::test]
+async fn an_agent_that_forks_its_own_session_gives_the_fork_all_the_session_held() {
+    let home = tempfile::tempdir().unwrap();
+    let mut rig = Rig::open(home.path());
+    let (thread, mut agent) = rig.start(json!({"sessionCapabilities":{"fork":{}}}), json!({"sessionId":"s1"})).await;
+    two_turns(&mut rig, &mut agent, &thread).await;
+    let id = rig.helper.send("thread/fork", json!({"threadId":thread,"excludeTurns":true})).await;
+    let asked = agent.expect("session/fork").await;
+    assert_eq!(asked["params"], json!({"sessionId":"s1","cwd":rig.cwd,"mcpServers":[]}));
+    agent.reply(&asked, json!({"sessionId":"s7"})).await;
+    let fork = rig.helper.reply(id).await["result"]["thread"]["id"].as_str().unwrap().to_owned();
+    assert_eq!(rig.helper.call("thread/read", json!({"threadId":fork,"includeTurns":false})).await["thread"]["status"], json!({"type":"idle"}));
+    // Nothing needs saying again: the prompt is the reader's message alone, on the forked session.
+    agent.session = "s7".into();
+    let (_, prompt) = rig.turn(&mut agent, &fork, "another way").await;
+    agent.reply(&prompt, json!({"stopReason":"end_turn"})).await;
+    rig.helper.event("turn/completed").await;
+}
+
+#[tokio::test]
+async fn the_agents_commands_are_said_and_its_own_compaction_is_a_turn_that_is_nothing_else() {
+    let home = tempfile::tempdir().unwrap();
+    let mut rig = Rig::open(home.path());
+    let (thread, mut agent) = rig.start(json!({}), json!({"sessionId":"s1"})).await;
+    agent.update(json!({"sessionUpdate":"available_commands_update","availableCommands":[
+        {"name":"compact","description":"Clear history but keep a summary","input":{"hint":"[instructions]"}},
+        {"name":"/review","description":"Review a pull request"},
+        {"name":"two words","description":"not a command a reader can type"},
+        {"description":"nameless"}]})).await;
+    let listed = json!([{"name":"compact","description":"Clear history but keep a summary","hint":"[instructions]"},
+        {"name":"review","description":"Review a pull request","hint":null}]);
+    assert_eq!(rig.helper.event("thread/agentCommands/updated").await["params"], json!({"threadId":thread,"agentCommands":listed}));
+    assert_eq!(rig.helper.call("thread/read", json!({"threadId":thread})).await["thread"]["agentCommands"], listed);
+    two_turns(&mut rig, &mut agent, &thread).await;
+    rig.helper.settle().await;
+
+    let mark = rig.helper.log.len();
+    assert_eq!(rig.helper.call("thread/compact/start", json!({"threadId":thread})).await, json!({}));
+    let prompt = prompted(&mut agent, "/compact").await;
+    let begun = rig.helper.event("turn/started").await["params"]["turn"]["id"].clone();
+    let opened = rig.helper.event("item/started").await["params"]["item"].clone();
+    assert_eq!(opened["type"], "contextCompaction");
+    assert_eq!(rig.helper.refused("turn/start", json!({"threadId":thread,"input":said("wait")})).await["code"], -32600);
+    agent.reply(&prompt, json!({"stopReason":"end_turn"})).await;
+    assert_eq!(rig.helper.event("thread/compacted").await["params"], json!({"threadId":thread,"turnId":begun}));
+    let events = rig.helper.events(mark);
+    assert_eq!(events, ["thread/status/changed", "turn/started", "item/started", "item/completed", "turn/completed", "thread/compacted"]);
+    assert_eq!(rig.helper.completed(mark)[0]["id"], opened["id"]);
+    let read = rig.helper.call("thread/read", json!({"threadId":thread,"includeTurns":true})).await;
+    let last = read["thread"]["turns"].as_array().unwrap().last().unwrap().clone();
+    assert_eq!((last["items"].as_array().unwrap().len(), &last["items"][0]["type"], &last["status"]), (1, &json!("contextCompaction"), &json!("completed")));
+    // The session is the same one, and nothing is said to it twice.
+    let (_, prompt) = rig.turn(&mut agent, &thread, "go on").await;
+    agent.reply(&prompt, json!({"stopReason":"end_turn"})).await;
+}
+
+#[tokio::test]
+async fn an_agent_with_no_command_for_it_is_compacted_by_a_new_session_told_what_was_said() {
+    let home = tempfile::tempdir().unwrap();
+    let mut rig = Rig::open(home.path());
+    let (thread, mut agent) = rig.start(json!({"sessionCapabilities":{"close":{}}}), json!({"sessionId":"s1"})).await;
+    // Nothing said yet: nothing to make room in, and nothing is done.
+    assert_eq!(rig.helper.call("thread/compact/start", json!({"threadId":thread})).await, json!({}));
+    two_turns(&mut rig, &mut agent, &thread).await;
+    agent.update(json!({"sessionUpdate":"usage_update","used":150000,"size":200000})).await;
+    rig.helper.event("thread/tokenUsage/updated").await;
+
+    let mark = rig.helper.log.len();
+    let id = rig.helper.send("thread/compact/start", json!({"threadId":thread})).await;
+    let new = agent.expect("session/new").await;
+    agent.reply(&new, json!({"sessionId":"s2"})).await;
+    assert_eq!(agent.expect("session/close").await["params"], json!({"sessionId":"s1"}));
+    assert_eq!(rig.helper.reply(id).await["result"], json!({}));
+    let done = rig.helper.event("thread/compacted").await["params"].clone();
+    assert_eq!(done["threadId"], thread.as_str());
+    assert_eq!(rig.helper.said(mark, "turn/completed")[0]["turn"]["id"], done["turnId"]);
+    assert_eq!(rig.helper.completed(mark)[0]["type"], "contextCompaction");
+    let read = rig.helper.call("thread/read", json!({"threadId":thread,"includeTurns":true})).await;
+    assert_eq!(read["thread"]["turns"].as_array().unwrap().len(), 3);
+    assert_eq!(read["thread"]["tokenUsage"]["last"]["totalTokens"], 0, "the context in use was the old session's");
+    assert_eq!(read["thread"]["status"], json!({"type":"idle"}), "the conversation stays loaded");
+
+    let turn = rig.helper.send("turn/start", json!({"threadId":thread,"input":said("go on")})).await;
+    let prompt = agent.expect("session/prompt").await;
+    assert_eq!(prompt["params"]["sessionId"], "s2");
+    let lead = prompt["params"]["prompt"][0]["text"].as_str().unwrap();
+    assert!(lead.contains("User: second thing") && lead.contains("Assistant: Done two."), "{lead}");
+    assert_eq!(prompt["params"]["prompt"][1], json!({"type":"text","text":"go on"}));
+    assert!(rig.helper.reply(turn).await.get("result").is_some());
+}
+
+#[tokio::test]
+async fn every_session_is_given_pockets_own_tools_where_the_helper_offers_them() {
+    let home = tempfile::tempdir().unwrap();
+    let (launcher, launched) = tokio::sync::mpsc::unbounded_channel();
+    let collab = pocket_acp_adapter::Collab { command: "C:/Pocket/pocket-agent.exe".into(), args: vec!["collab-mcp".into(), "--state".into(), "C:/state".into()] };
+    let config = pocket_acp_adapter::AgentConfig { collab: Some(collab), ..support::config() };
+    let options = pocket_acp_adapter::Options { home: home.path().to_path_buf(), config, launcher: support::pipes(launcher) };
+    let mut rig = Rig::with(options, launched);
+    let id = rig.helper.send("thread/start", json!({"cwd":rig.cwd})).await;
+    let mut agent = rig.agent().await;
+    agent.greet(json!({})).await;
+    let new = agent.expect("session/new").await;
+    agent.reply(&new, json!({"sessionId":"s1"})).await;
+    let thread = rig.helper.reply(id).await["result"]["thread"]["id"].as_str().unwrap().to_owned();
+    // The server is told which conversation is asking, so that what it starts is that conversation's.
+    assert_eq!(new["params"]["mcpServers"], json!([{"name":"pocket","command":"C:/Pocket/pocket-agent.exe",
+        "args":["collab-mcp","--state","C:/state","--agent","claude","--thread",thread],"env":[]}]));
 }
 
 #[tokio::test]

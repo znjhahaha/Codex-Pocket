@@ -36,6 +36,16 @@ pub const METHODS: &[(&str, &[&str])] = &[
         &["threadId", "input", "model", "effort", "clientUserMessageId", "collaborationMode"],
     ),
     ("turn/interrupt", &["threadId", "turnId"]),
+    // An agent cannot be spoken to in the middle of a turn: what steers stops the turn and goes next.
+    ("turn/steer", &["threadId", "input", "expectedTurnId", "clientUserMessageId"]),
+    ("thread/queue/list", &["threadId", "cursor", "limit"]),
+    ("thread/queue/add", &["threadId", "clientUserMessageId", "input"]),
+    ("thread/queue/update", &["threadId", "queuedSubmissionId", "input"]),
+    ("thread/queue/delete", &["threadId", "queuedSubmissionId"]),
+    ("thread/queue/reorder", &["threadId", "queuedSubmissionIds"]),
+    ("thread/queue/start", &["threadId", "queuedSubmissionId"]),
+    ("thread/fork", &["threadId", "attachToSource", "beforeTurnId", "excludeTurns"]),
+    ("thread/compact/start", &["threadId"]),
     ("model/list", &["cursor", "limit", "includeHidden"]),
 ];
 
@@ -44,11 +54,14 @@ fn field(name: &str) -> Value {
         "threadId" | "turnId" | "name" | "clientUserMessageId" | "sortKey" | "sortDirection" | "agentMode" => {
             json!({"type":"string"})
         }
-        "cursor" | "searchTerm" | "model" | "effort" => json!({"type":["string","null"]}),
+        "cursor" | "searchTerm" | "model" | "effort" | "queuedSubmissionId" | "expectedTurnId" | "beforeTurnId" => {
+            json!({"type":["string","null"]})
+        }
         "limit" => json!({"type":["integer","null"],"minimum":0}),
-        "includeTurns" | "excludeTurns" | "includeHidden" => json!({"type":"boolean"}),
+        "includeTurns" | "excludeTurns" | "includeHidden" | "attachToSource" => json!({"type":"boolean"}),
         "archived" => json!({"type":["boolean","null"]}),
         "input" => json!({"type":"array","items":{"type":"object"}}),
+        "queuedSubmissionIds" => json!({"type":"array","items":{"type":"string"}}),
         "sourceKinds" | "modelProviders" => json!({"type":["array","null"],"items":{"type":"string"}}),
         "cwd" => json!({"anyOf":[{"type":"string"},{"type":"array","items":{"type":"string"}},{"type":"null"}]}),
         _ => json!({"type":["object","null"]}),

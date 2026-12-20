@@ -3,7 +3,8 @@
 //! is running and the approvals waiting for an answer.
 use crate::{
     acp::{Acp, Peer},
-    store::{Catalog, Choice, Meta, Store, Usage, fit, now},
+    digest,
+    store::{Catalog, Choice, Meta, Queued, Store, Usage, clip, fit, now},
     turn::{Ctx, Running, new_id, now_ms},
 };
 use serde_json::{Value, json};
@@ -27,6 +28,24 @@ pub(crate) enum What {
 
 /// Said upward when a thread's mode, or the modes it can be put in, change.
 pub(crate) const MODE_UPDATED: &str = "thread/agentMode/updated";
+/// Said upward when the commands a thread's agent takes after a slash change.
+pub(crate) const COMMANDS_UPDATED: &str = "thread/agentCommands/updated";
+
+/// The commands an agent says a session takes (`available_commands_update`), each by its name,
+/// what it does and what it wants after it. They are the agent's, kept as given and within bounds.
+fn commands(list: &Value) -> Vec<Value> {
+    let listed = list.as_array().into_iter().flatten().take(200);
+    listed
+        .filter_map(|command| {
+            let name = command["name"].as_str().map(|name| name.trim().trim_start_matches('/')).filter(|name| {
+                !name.is_empty() && name.len() <= 64 && !name.contains(char::is_whitespace)
+            })?;
+            let description = clip(command["description"].as_str().unwrap_or("").trim(), 300).0;
+            let hint = command["input"]["hint"].as_str().map(|hint| clip(hint.trim(), 120).0).filter(|hint| !hint.is_empty());
+            Some(json!({"name":name,"description":description,"hint":hint}))
+        })
+        .collect()
+}
 
 /// A choice a session offers: what it is set to, what it can be set to, and the config option
 /// that sets it (none for the older `session/set_model` and `session/set_mode`).
@@ -220,6 +239,8 @@ pub(crate) struct Live {
     pub session: Session,
     pub acp: Arc<Acp>,
     pub running: Option<Running>,
+    /// What the session takes after a slash, as the agent last listed it.
+    pub commands: Vec<Value>,
 }
 
 /// A permission the agent is waiting on, asked upward as a Codex approval.
@@ -327,11 +348,15 @@ impl State {
             "path":null,"cwd":meta.cwd,"cliVersion":crate::VERSION,"source":"appServer",
             "agentNickname":null,"agentRole":null,"gitInfo":null,"name":meta.name,
             "model":meta.model,"reasoningEffort":meta.effort,
-            "tokenUsage":meta.usage.as_ref().map(Usage::token_usage),"turns":turns
+            "tokenUsage":meta.usage.as_ref().map(Usage::token_usage),"turns":turns,
+            "forkedFromId":meta.forked_from
         });
         let modes = self.modes(id);
         if !modes.is_null() {
             thread["agentModes"] = modes;
+        }
+        if let Some(live) = self.live.get(id).filter(|live| !live.commands.is_empty()) {
+            thread["agentCommands"] = json!(live.commands);
         }
         thread
     }
@@ -412,7 +437,7 @@ impl State {
             // was set to: the caller sets the session to that next.
             learn(&mut self.catalog, &self.capabilities, &self.home, &session, true);
         }
-        self.live.insert(thread.to_owned(), Live { session, acp, running: None });
+        self.live.insert(thread.to_owned(), Live { session, acp, running: None, commands: Vec::new() });
         if fresh {
             for (_, update) in mine {
                 self.apply(generation, thread, &update);
@@ -496,7 +521,10 @@ impl State {
             // created can only be saying what it is set to.
             None if matches!(
                 update["sessionUpdate"].as_str(),
-                Some("config_option_update" | "current_mode_update" | "session_info_update" | "usage_update")
+                Some(
+                    "config_option_update" | "current_mode_update" | "session_info_update" | "usage_update"
+                        | "available_commands_update"
+                )
             ) =>
             {
                 if self.strays.len() >= 32 {
@@ -535,8 +563,14 @@ impl State {
                     self.settle(thread);
                 }
             }
-            // `user_message_chunk` (ours, said back), `available_commands_update`, and whatever a
-            // later protocol adds.
+            "available_commands_update" => {
+                let listed = commands(&update["availableCommands"]);
+                if let Some(live) = self.live.get_mut(thread).filter(|live| live.commands != listed) {
+                    live.commands = listed;
+                    self.emit(COMMANDS_UPDATED, json!({"threadId":thread,"agentCommands":self.live[thread].commands}));
+                }
+            }
+            // `user_message_chunk` (ours, said back), and whatever a later protocol adds.
             _ => {}
         }
     }
@@ -675,9 +709,10 @@ impl State {
 
     /// Starts a turn on a loaded, idle thread and records its first item, the reader's message.
     /// Nothing is announced yet: the reply to `turn/start` goes out first.
-    pub fn begin(&mut self, thread: &str, input: &Value, client: Option<&str>) -> Option<String> {
+    pub fn begin(&mut self, thread: &str, input: &Value, client: Option<&str>, carried: bool) -> Option<String> {
         let at = now();
         let mut run = Running::new(at);
+        run.carried = carried;
         let mut message = json!({"type":"userMessage","id":new_id(),"content":input,
             "startedAtMs":now_ms(),"completedAtMs":now_ms()});
         if let Some(client) = client {
@@ -714,14 +749,170 @@ impl State {
         Some(id)
     }
 
+    /// Starts the turn in which the agent compacts the conversation, on a loaded, idle thread.
+    /// Nobody said anything: the turn's first item is the compaction itself.
+    pub fn begin_compaction(&mut self, thread: &str) -> Option<String> {
+        let at = now();
+        let mut run = Running::new(at);
+        run.compact();
+        let turn = json!({"id":run.id,"status":"inProgress","error":null,"startedAt":at,"completedAt":null,"durationMs":null});
+        let live = self.live.get_mut(thread).filter(|live| live.running.is_none())?;
+        let id = run.id.clone();
+        live.running = Some(run);
+        if let Err(error) = self.store.append(thread, &[json!({"k":"turn","turn":turn})]) {
+            eprintln!("pocket-acp-adapter: turn not recorded: {error:#}");
+        }
+        Some(id)
+    }
+
+    /// A compaction done here and not by the agent, said as a turn that is nothing else, begun
+    /// and ended at once. The context the thread was using is the old session's and is gone.
+    pub fn compacted(&mut self, thread: &str) {
+        let (at, turn, ms) = (now(), new_id(), now_ms());
+        let item = json!({"type":"contextCompaction","id":new_id(),"startedAtMs":ms,"completedAtMs":ms});
+        let head = json!({"id":turn,"status":"inProgress","error":null,"startedAt":at,"completedAt":null,"durationMs":null});
+        let records = [
+            json!({"k":"turn","turn":head}),
+            json!({"k":"item","turnId":turn,"item":item}),
+            json!({"k":"end","turnId":turn,"status":"completed","error":null,"completedAt":at,"durationMs":0}),
+        ];
+        if let Err(error) = self.store.append(thread, &records) {
+            eprintln!("pocket-acp-adapter: compaction not recorded: {error:#}");
+        }
+        if let Some(meta) = self.store.metas.get(thread).cloned() {
+            let usage = meta.usage.clone().map(|usage| Usage { used: 0, ..usage });
+            self.record(Meta { updated_at: at, usage, ..meta });
+        }
+        self.store.save_index();
+        let begun = json!({"id":turn,"items":[],"status":"inProgress","error":null,"startedAt":at});
+        self.emit("turn/started", json!({"threadId":thread,"turn":begun}));
+        for method in ["item/started", "item/completed"] {
+            self.emit(method, json!({"threadId":thread,"turnId":turn,"item":item}));
+        }
+        let ended = json!({"id":turn,"items":[],"status":"completed","error":null,"startedAt":at,"completedAt":at,"durationMs":0});
+        self.emit("turn/completed", json!({"threadId":thread,"turn":ended}));
+        self.emit("thread/compacted", json!({"threadId":thread,"turnId":turn}));
+        self.usage_changed(thread);
+    }
+
     pub fn announce(&self, thread: &str) {
         let Some(run) = self.live.get(thread).and_then(|live| live.running.as_ref()) else { return };
         self.status_changed(thread);
         let turn = json!({"id":run.id,"items":[],"status":"inProgress","error":null,"startedAt":run.started_at});
         self.emit("turn/started", json!({"threadId":thread,"turn":turn}));
-        for method in ["item/started", "item/completed"] {
+        // The reader's message is whole at once; a compaction stays open until its turn ends.
+        let methods: &[&str] = if run.compacts() { &["item/started"] } else { &["item/started", "item/completed"] };
+        for method in methods {
             self.emit(method, json!({"threadId":thread,"turnId":run.id,"item":run.items[0]}));
         }
+    }
+
+    /// What the next prompt of this thread is to be led by: the conversation so far, where the
+    /// agent's session was not there for it.
+    pub fn carry(&self, thread: &str) -> Option<String> {
+        self.store.metas.get(thread).filter(|meta| meta.carry)?;
+        let said = digest::digest(&self.store.turns(thread), digest::BUDGET)?;
+        Some(format!(
+            "{} kind=\"history\">\nThis conversation was begun in an earlier session, which is gone. What was said in it follows, \
+             for you to go on from; do not repeat it back.\n\n{said}{}",
+            digest::CONTEXT_OPEN,
+            digest::CONTEXT_CLOSE
+        ))
+    }
+
+    /// The thread's session was not there for what was said, where anything was: the next prompt says it.
+    pub fn carries(&mut self, thread: &str) {
+        let Some(meta) = self.store.metas.get(thread).filter(|meta| !meta.carry).cloned() else { return };
+        if !self.store.turns(thread).is_empty() {
+            self.record(Meta { carry: true, ..meta });
+        }
+    }
+
+    /// The thread's session holds the conversation after all.
+    pub fn carried(&mut self, thread: &str) {
+        if let Some(meta) = self.store.metas.get(thread).filter(|meta| meta.carry).cloned() {
+            self.record(Meta { carry: false, ..meta });
+        }
+    }
+
+    /// What waits in a thread for its turn to end, as `thread/queue/list` gives it. A message
+    /// that steers is on its way already and is not listed.
+    pub fn queued(&self, thread: &str) -> Vec<Value> {
+        self.store.queues.get(thread).into_iter().flatten().filter(|entry| !entry.steer).map(Queued::row).collect()
+    }
+
+    fn queue_changed(&mut self, thread: &str) {
+        if self.store.queues.get(thread).is_some_and(Vec::is_empty) {
+            self.store.queues.remove(thread);
+        }
+        self.store.save_queues();
+        self.emit("thread/queue/changed", json!({"threadId":thread}));
+    }
+
+    /// Adds a message to those waiting: last, or with `steer` ahead of all that merely wait.
+    pub fn enqueue(&mut self, thread: &str, input: &Value, client: Option<&str>, steer: bool) -> Value {
+        let entry =
+            Queued { id: new_id(), input: input.clone(), client_id: client.map(str::to_owned), created_at: now(), steer };
+        let row = entry.row();
+        let waiting = self.store.queues.entry(thread.to_owned()).or_default();
+        let at = if steer { waiting.iter().take_while(|known| known.steer).count() } else { waiting.len() };
+        waiting.insert(at, entry);
+        self.queue_changed(thread);
+        row
+    }
+
+    /// Changes what a waiting message says, takes one out, or puts them in another order.
+    /// False when the queue is not as the request takes it to be.
+    pub fn queue_edit(&mut self, thread: &str, method: &str, params: &Value) -> bool {
+        let Some(waiting) = self.store.queues.get_mut(thread) else { return false };
+        let at = params["queuedSubmissionId"].as_str().and_then(|id| waiting.iter().position(|entry| entry.id == id && !entry.steer));
+        let done = match (method, at) {
+            ("thread/queue/update", Some(at)) if params["input"].is_array() => {
+                waiting[at].input = params["input"].clone();
+                true
+            }
+            ("thread/queue/delete", Some(at)) => {
+                waiting.remove(at);
+                true
+            }
+            ("thread/queue/reorder", _) => {
+                let order: Vec<&str> = params["queuedSubmissionIds"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+                let place = |entry: &Queued| order.iter().position(|id| *id == entry.id);
+                let plain = waiting.iter().filter(|entry| !entry.steer).count();
+                let complete = order.len() == plain && waiting.iter().filter(|entry| !entry.steer).all(|entry| place(entry).is_some());
+                if complete {
+                    waiting.sort_by_key(|entry| if entry.steer { 0 } else { 1 + place(entry).unwrap_or(0) });
+                }
+                complete
+            }
+            _ => false,
+        };
+        if done {
+            self.queue_changed(thread);
+        }
+        done
+    }
+
+    /// Takes a waiting message to send it: the one named, else the first. With `steering`, only
+    /// one that steers.
+    pub fn dequeue(&mut self, thread: &str, named: Option<&str>, steering: bool) -> Option<Queued> {
+        let waiting = self.store.queues.get_mut(thread)?;
+        let at = match named {
+            Some(id) => waiting.iter().position(|entry| entry.id == id)?,
+            None => 0,
+        };
+        if waiting.get(at).is_none_or(|entry| steering && !entry.steer) {
+            return None;
+        }
+        let entry = waiting.remove(at);
+        self.queue_changed(thread);
+        Some(entry)
+    }
+
+    /// Puts back, first, a message that could not be sent after all.
+    pub fn requeue(&mut self, thread: &str, entry: Queued) {
+        self.store.queues.entry(thread.to_owned()).or_default().insert(0, entry);
+        self.queue_changed(thread);
     }
 
     /// The turn is over. Whatever was still open in it is closed the same way, and the thread
@@ -732,8 +923,13 @@ impl State {
         // A turn the reader stopped was interrupted, whatever the agent then called its end.
         let (status, error) = if cancelled && status != "completed" { ("interrupted", None) } else { (status, error) };
         self.dismiss(thread);
+        let compacted = self.live.get(thread).and_then(|live| live.running.as_ref()).is_some_and(Running::compacts);
         self.step(thread, |run, ctx| run.close(ctx, status));
         let Some(run) = self.live.get_mut(thread).and_then(|live| live.running.take()) else { return };
+        if run.carried && status != "failed" {
+            // The agent has been told what was said; a prompt that failed may never have reached it.
+            self.carried(thread);
+        }
         let (at, duration) = (now(), run.clock.elapsed().as_millis() as u64);
         let error = error.map(|message| json!({"message":message,"codexErrorInfo":null,"additionalDetails":null}));
         let end = json!({"k":"end","turnId":run.id,"status":status,"error":error,"completedAt":at,"durationMs":duration});
@@ -747,6 +943,9 @@ impl State {
         let turn = json!({"id":run.id,"items":[],"status":status,"error":error,
             "startedAt":run.started_at,"completedAt":at,"durationMs":duration});
         self.emit("turn/completed", json!({"threadId":thread,"turn":turn}));
+        if compacted && status == "completed" {
+            self.emit("thread/compacted", json!({"threadId":thread,"turnId":run.id}));
+        }
         self.status_changed(thread);
     }
 

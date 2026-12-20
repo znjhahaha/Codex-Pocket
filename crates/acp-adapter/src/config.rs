@@ -16,9 +16,20 @@ pub struct AgentConfig {
     pub args: Vec<String>,
     #[serde(default)]
     pub env: BTreeMap<String, String>,
+    /// Pocket's own tools for the agent (handing work to other agents), where the helper offers
+    /// them: a program that speaks MCP on its standard streams, given to every session.
+    #[serde(default)]
+    pub collab: Option<Collab>,
     /// Why no agent can be started. The adapter still serves, so the reason reaches the phone.
     #[serde(skip)]
     pub problem: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, serde::Deserialize)]
+pub struct Collab {
+    pub command: String,
+    #[serde(default)]
+    pub args: Vec<String>,
 }
 
 impl AgentConfig {
