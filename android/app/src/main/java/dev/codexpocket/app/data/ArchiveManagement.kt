@@ -23,6 +23,6 @@ fun PocketState.archiveUnavailableReason(chat: ChatEntity? = selected): String? 
     chat.isSubagent -> "子会话为只读"
     commands.any { it.chatKey == chat.key && it.method in setOf("thread/archive", "thread/unarchive") && CommandPolicy.blocksNewSend(it.status) } -> "归档操作结果待确认，不会重复发送"
     busy || sendBusy -> "当前操作完成后可用"
-    archiveManagementRuntime(chat) == null -> "等待同一配置档案的 Codex 就绪"
+    archiveManagementRuntime(chat) == null -> agentMark(chat)?.let { "等待 $it 就绪" } ?: "等待同一配置档案的 Codex 就绪"
     else -> null
 }

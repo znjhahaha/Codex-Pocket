@@ -6,19 +6,25 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.codexpocket.app.data.AgentInfo
+import dev.codexpocket.app.data.AgentUnavailableException
+import dev.codexpocket.app.data.CodexAgent
 
 /** The page's own bar, as every pushed page has it: the way out, then the title. */
 @Composable
@@ -79,7 +85,7 @@ internal fun CreationFolderBadge(selected: Boolean, modifier: Modifier = Modifie
 /** One thing that can be chosen: its badge, its name, where it is, and a tick that arrives when it is the one. */
 @Composable
 internal fun CreationChoiceRow(title: String, subtitle: String?, selected: Boolean, enabled: Boolean, modifier: Modifier = Modifier,
-    icon: ImageVector = PocketIcons.FolderOpen, onClick: () -> Unit) {
+    icon: ImageVector = PocketIcons.FolderOpen, translate: Boolean = true, onClick: () -> Unit) {
     val c = Pocket.colors
     val motion = rememberPocketMotion()
     val fill by animateColorAsState(if (selected) c.accentSoft.copy(alpha = .42f) else Color.Transparent,
@@ -91,11 +97,70 @@ internal fun CreationChoiceRow(title: String, subtitle: String?, selected: Boole
         horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         CreationFolderBadge(selected, icon = icon)
         Column(Modifier.weight(1f)) {
-            PText(title, style = Pocket.type.body, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            PText(title, style = Pocket.type.body, maxLines = 1, overflow = TextOverflow.Ellipsis, translate = translate)
             if (!subtitle.isNullOrBlank()) PText(subtitle, style = Pocket.type.caption, color = c.inkMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         PIcon(PocketIcons.Check, null, Modifier.size(18.dp).graphicsLayer { alpha = tick.coerceIn(0f, 1f); scaleX = .5f + .5f * tick; scaleY = scaleX },
             tint = c.accent)
+    }
+}
+
+/** The agents a new conversation can be given to, and the ones the computer knows of but cannot run as things are. */
+internal data class CreationAgents(val offered: List<AgentInfo> = emptyList(), val others: List<AgentInfo> = emptyList())
+
+/** An agent is offered where its program is on the computer and this installation can run it; one that failed to start last time may be tried again. */
+internal fun creationAgents(agents: List<AgentInfo>): CreationAgents =
+    agents.partition { it.installed && it.reason != AgentUnavailableException.AdapterMissing }.let { (offered, others) -> CreationAgents(offered, others) }
+
+/** What is worth saying of an agent in a few words: why it cannot be chosen, what became of its last start, or that it is running. */
+internal fun creationAgentNote(agent: AgentInfo): String? = when {
+    agent.reason == AgentUnavailableException.AdapterMissing -> "电脑端 Pocket 需要更新"
+    agent.reason == AgentUnavailableException.StartFailed -> "上次没有启动起来"
+    !agent.installed -> "电脑上未安装"
+    agent.online -> "运行中"
+    else -> null
+}
+
+/**
+ * Who takes the new conversation: Codex, or another agent this computer has. The ones it cannot run are not choices;
+ * they are named under a fold, each with why, so that what could be had is known.
+ */
+@Composable
+internal fun CreationAgentSection(agents: CreationAgents, chosen: String, enabled: Boolean, modifier: Modifier = Modifier, onChoose: (String) -> Unit) {
+    val c = Pocket.colors
+    var more by rememberSaveable { mutableStateOf(false) }
+    PSection("由谁来做", modifier.testTag("creation-agents")) {
+        Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            CreationChoiceRow("Codex", null, chosen == CodexAgent, enabled, Modifier.testTag("creation-agent:$CodexAgent"),
+                icon = PocketIcons.Sparkle, translate = false) { onChoose(CodexAgent) }
+            agents.offered.forEach { agent -> key(agent.id) {
+                CreationChoiceRow(agent.name, creationAgentNote(agent), chosen == agent.id, enabled, Modifier.testTag("creation-agent:${agent.id}"),
+                    icon = PocketIcons.Terminal, translate = false) { onChoose(agent.id) }
+            } }
+        }
+        if (agents.others.isNotEmpty()) {
+            PDivider(Modifier.padding(horizontal = 10.dp, vertical = 2.dp), c.line.copy(alpha = .55f))
+            val turn by animateFloatAsState(if (more) 180f else 0f, PocketMotion.glyph<Float>().orSnap(rememberPocketMotion()), label = "agents-more-chevron")
+            Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(PocketRadii.control).pocketPressable(role = Role.Button, pressedScale = .985f) { more = !more }
+                .testTag("creation-agents-more").padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                PText(if (more) "收起" else "更多 Agent", Modifier.weight(1f), style = Pocket.type.labelSmall, color = c.inkMuted)
+                PText(agents.others.size.toString(), style = Pocket.type.labelSmall, color = c.inkMuted, translate = false)
+                PIcon(PocketIcons.ExpandMore, null, Modifier.size(17.dp).graphicsLayer { rotationZ = turn }, tint = c.inkMuted)
+            }
+            PExpand(more) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 6.dp).testTag("creation-agents-others")) {
+                    agents.others.forEach { agent -> key(agent.id) {
+                        Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).testTag("creation-agent-other:${agent.id}"), verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            PText(agent.name, Modifier.weight(1f), style = Pocket.type.body, color = c.inkMuted, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                translate = false)
+                            PText(creationAgentNote(agent).orEmpty(), style = Pocket.type.caption, color = c.inkMuted, maxLines = 1)
+                        }
+                    } }
+                }
+            }
+        }
     }
 }
 

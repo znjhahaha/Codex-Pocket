@@ -2,6 +2,7 @@
 package dev.codexpocket.app.ui
 
 import dev.codexpocket.app.tr
+import dev.codexpocket.app.trMark
 import dev.codexpocket.app.ui.kit.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -81,6 +82,26 @@ internal fun composerAvailability(s: PocketState): ComposerAvailability {
     )
 }
 
+/**
+ * What of the composer a conversation is offered. Codex's has all of it; another agent's has what its runtime answers,
+ * and the rest is not there: a control that could never work is not shown switched off.
+ */
+internal data class ComposerOffers(val permissions: Boolean = true, val steer: Boolean = true, val queue: Boolean = true, val references: Boolean = true)
+internal fun composerOffers(s: PocketState) =
+    ComposerOffers(s.offers("thread/permissions/read"), s.offers("turn/steer"), s.offers("thread/queue/add"), s.offers("references/list"))
+
+/**
+ * Another agent's mode, standing where Codex's permissions do: the name the agent gives the one in force (none while
+ * none is), whether a change is on its way, and [warning], the sentence for a mode in which the agent never asks.
+ */
+internal data class ComposerAgentMode(val name: String?, val pending: Boolean = false, val warning: String? = null)
+internal fun composerAgentMode(s: PocketState): ComposerAgentMode? {
+    val chat = s.selected ?: return null
+    val current = (s.agentModesFor(chat) ?: return null).currentMode
+    return ComposerAgentMode(current?.name, chat.key in s.agentModePending,
+        if (current?.skipsConfirmation == true) "此模式下 ${s.agentName(chat.agent)} 不会请你确认" else null)
+}
+
 /** Selection/composition and the resulting caret identify native replacements even when text repeats. */
 internal fun composerReferenceEdit(before: TextFieldValue, after: TextFieldValue): ReferenceTextEdit? {
     if (before.text == after.text) return null
@@ -129,7 +150,13 @@ internal fun PocketComposer(text: String, model: String, detail: String, running
     onTextEdit: ((before: String, after: String, edit: ReferenceTextEdit?) -> Unit)? = null,
     stableLayout: Boolean = false,
     persistent: Boolean = false,
+    offers: ComposerOffers = ComposerOffers(),
+    // Another agent's conversation: its mode takes the place of the permissions, and opens through onPermissions.
+    agentMode: ComposerAgentMode? = null,
+    // Whom the empty field speaks to, where it is not Codex.
+    placeholder: String? = null,
 ) {
+    val hint = placeholder?.let { tr(it) } ?: stringResource(R.string.message_codex)
     val menuBinding = LocalComposerMenuBinding.current
     val reportAnchor = onModelAnchor ?: menuBinding.onAnchor
     val menuExpanded = modelMenuExpanded ?: menuBinding.expanded
@@ -365,7 +392,7 @@ internal fun PocketComposer(text: String, model: String, detail: String, running
                                     }.testTag("composer-input"), readOnly = expanded || compact,
                                 decorationBox = { inner ->
                                     Box {
-                                        if (editor.text.isEmpty()) PText(stringResource(R.string.message_codex), style = Pocket.type.body, color = Pocket.colors.inkMuted)
+                                        if (editor.text.isEmpty()) PText(hint, style = Pocket.type.body, color = Pocket.colors.inkMuted)
                                         inner()
                                     }
                                 }, onMetadataOpenChange = reportReferenceMetadata)
@@ -374,7 +401,7 @@ internal fun PocketComposer(text: String, model: String, detail: String, running
                             .testTag("composer-history-preview").clickable {
                                 if (editorMounted && inputActive()) { metadataHistoryFocusBlocked = false; restoreInlineFocus = true }
                             }, contentAlignment = Alignment.CenterStart) {
-                            ReferenceText(editor.text.replace('\n', ' ').ifEmpty { stringResource(R.string.message_codex) }, editorReferences,
+                            ReferenceText(editor.text.replace('\n', ' ').ifEmpty { hint }, editorReferences,
                                 maxLines = 1,
                                 color = if (text.isEmpty()) Pocket.colors.inkMuted else Pocket.colors.ink)
                         }
@@ -382,21 +409,29 @@ internal fun PocketComposer(text: String, model: String, detail: String, running
                     Row(Modifier.fillMaxWidth().heightIn(min = if (compact) 48.dp else 56.dp)
                         .testTag("composer-actions"), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                         if (!compact) {
-                            Box(Modifier.onGloballyPositioned { if (!permissionsExpanded) onPermissionAnchor(it.boundsInRoot()) }) {
-                                ActionIcon(PocketIcons.ShieldCheck, "会话权限") { onPermissions() }
+                            // The room left of the actions is the mode's: it gives way, with an ellipsis, to what a running turn adds.
+                            if (agentMode != null) Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                                ComposerModePill(agentMode, permissionsExpanded, Modifier.onGloballyPositioned {
+                                    if (!permissionsExpanded) onPermissionAnchor(it.boundsInRoot())
+                                }, onPermissions)
+                            } else {
+                                if (offers.permissions) Box(Modifier.onGloballyPositioned { if (!permissionsExpanded) onPermissionAnchor(it.boundsInRoot()) }) {
+                                    ActionIcon(PocketIcons.ShieldCheck, "会话权限") { onPermissions() }
+                                }
+                                Spacer(Modifier.weight(1f))
                             }
-                            Spacer(Modifier.weight(1f))
                         }
-                        AnimatedVisibility(running && !compact, enter = fadeIn(tween(pocketMotionMillis(150))) + androidx.compose.animation.scaleIn(pocketPressSpring(), initialScale = .7f),
+                        AnimatedVisibility(running && !compact && (offers.steer || offers.queue), enter = fadeIn(tween(pocketMotionMillis(150))) + androidx.compose.animation.scaleIn(pocketPressSpring(), initialScale = .7f),
                             exit = fadeOut(tween(pocketMotionMillis(100))) + androidx.compose.animation.scaleOut(targetScale = .7f)) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                                 val steerLabel = stringResource(R.string.v02_steer)
-                                ComposerPill(steerLabel, PocketIcons.SubdirectoryArrowRight, availability.steer, showSteerLabel,
+                                if (offers.steer) ComposerPill(steerLabel, PocketIcons.SubdirectoryArrowRight, availability.steer, showSteerLabel,
                                     Modifier.testTag("composer-steer").semantics { contentDescription = tr(steerLabel) }, onSteer)
-                                ComposerStopButton(availability.stop, { turnGlyph.value }, stop)
+                                if (offers.queue) ComposerStopButton(availability.stop, { turnGlyph.value }, stop)
                             }
                         }
-                        if (compact && running) ComposerStopButton(availability.stop, { turnGlyph.value }, stop)
+                        // Where nothing can be queued behind a running turn, the one thing to do with it is to stop it.
+                        if (running && (compact || !offers.queue)) ComposerStopButton(availability.stop, { turnGlyph.value }, stop)
                         else ComposerSendButton(running, availability.send, { turnGlyph.value }, send)
                     }
                 }) { slots, constraints ->
@@ -423,12 +458,16 @@ internal fun PocketComposer(text: String, model: String, detail: String, running
                     }
                 }
             }
-            AnimatedVisibility(!compact, modifier = Modifier.align(Alignment.CenterHorizontally),
+            // Under another agent's composer the line is said only where there is something to be warned of.
+            val footnote = if (agentMode != null) agentMode.warning else permissionLabel.takeIf { offers.permissions }
+            AnimatedVisibility(!compact && footnote != null, modifier = Modifier.align(Alignment.CenterHorizontally),
                 enter = fadeIn(tween(pocketMotionMillis(110))) + expandVertically(if (motion) PocketMotion.resize() else snap()),
                 exit = fadeOut(tween(pocketMotionMillis(90))) + shrinkVertically(if (motion) PocketMotion.page() else snap())) {
-                Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    PIcon(PocketIcons.Lock, null, Modifier.size(12.dp), tint = Pocket.colors.inkMuted)
-                    PText(permissionLabel, style = Pocket.type.caption, color = Pocket.colors.inkMuted)
+                val caution = agentMode?.warning != null
+                val ink = if (caution) Pocket.colors.warning else Pocket.colors.inkMuted
+                Row(Modifier.padding(top = 8.dp).testTag("composer-footnote"), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    PIcon(if (caution) PocketIcons.ErrorOutline else PocketIcons.Lock, null, Modifier.size(12.dp), tint = ink)
+                    PText(footnote.orEmpty(), style = Pocket.type.caption, color = ink)
                 }
             }
         }
@@ -454,17 +493,17 @@ internal fun PocketComposer(text: String, model: String, detail: String, running
                 }
                 ActionIcon(PocketIcons.CloseFullscreen, stringResource(R.string.v02_collapse_composer), onClick = closeEditor)
                 if (running) {
-                    PocketTextButton(onSteer, enabled = availability.steer, modifier = Modifier.testTag("composer-steer")) { PText(stringResource(R.string.v02_steer)) }
+                    if (offers.steer) PocketTextButton(onSteer, enabled = availability.steer, modifier = Modifier.testTag("composer-steer")) { PText(stringResource(R.string.v02_steer)) }
                     ActionIcon(PocketIcons.StopCircle, stringResource(R.string.stop_turn), availability.stop, stop)
                 }
-                ComposerSendButton(running, availability.send, { turnGlyph.value }, send)
+                if (!running || offers.queue) ComposerSendButton(running, availability.send, { turnGlyph.value }, send)
             }
         }
     }
     if (addMenu) PocketAnchoredMenu("添加到消息", { addMenu = false }, addAnchor, widthDp = 248f, alignStart = true) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
         PocketMenuItem(stringResource(R.string.v02_attach), PocketIcons.Image, { addMenu = false; onAttach() }, enabled = availability.attach)
-        PocketMenuItem(stringResource(R.string.v02_references), PocketIcons.AlternateEmail, { addMenu = false; onReferences() },
+        if (offers.references) PocketMenuItem(stringResource(R.string.v02_references), PocketIcons.AlternateEmail, { addMenu = false; onReferences() },
             enabled = referencesEnabled, hint = if (referencesEnabled) null else "连接支持引用的 Codex 后可用")
         PocketMenuItem(stringResource(R.string.v02_expand_composer), PocketIcons.OpenInFull, { addMenu = false; expanded = true })
         }
@@ -497,6 +536,37 @@ internal fun ComposerModelChip(model: String, detail: String, open: Boolean, che
                 fadeIn(tween(pocketMotionMillis(140))) togetherWith fadeOut(tween(pocketMotionMillis(90)))
             }, label = "model-chip-detail") { value -> PText(value, maxLines = 1, style = Pocket.type.label, color = if (persistent) c.persistentInk else c.inkMuted) }
             PIcon(PocketIcons.KeyboardArrowDown, null, Modifier.size(14.dp).graphicsLayer { rotationZ = chevron }, tint = c.inkMuted)
+        }
+    }
+}
+
+/**
+ * Another agent's mode, where Codex's permissions stand: the capsule of "引导", saying the mode in force, so that how
+ * far the agent goes before it asks is read off the composer. In a mode that never asks it takes the caution colour.
+ */
+@Composable
+private fun ComposerModePill(mode: ComposerAgentMode, open: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    val c = Pocket.colors
+    val motion = rememberPocketMotion()
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val caution = mode.warning != null
+    val scale by animateFloatAsState(if (pressed) .94f else 1f, pocketPressSpring(), label = "composer-mode")
+    val fill by animateColorAsState(when { caution -> c.warningSoft; pressed || open -> c.fillStrongest; else -> c.fillStrong.copy(alpha = .75f) },
+        PocketMotion.color<Color>().orSnap(motion), label = "composer-mode-fill")
+    val ink by animateColorAsState(if (caution) c.warning else c.ink, PocketMotion.color<Color>().orSnap(motion), label = "composer-mode-ink")
+    val taps = rememberPTaps()
+    // A mode's name is its agent's and is shown as given; only "no mode yet" is the app's word.
+    val said = mode.name ?: tr("模式")
+    Box(modifier.heightIn(min = 44.dp).clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = taps.then(onClick))
+        .testTag("composer-agent-mode").semantics {
+            contentDescription = tr("模式") + trMark("：") + said
+            stateDescription = tr(when { mode.pending -> "正在切换模式"; caution -> "不会请你确认"; open -> "已展开"; else -> "已收起" })
+        }, contentAlignment = Alignment.CenterStart) {
+        Row(Modifier.height(34.dp).graphicsLayer { scaleX = scale; scaleY = scale }.clip(PocketCapsule).background(fill)
+            .padding(start = 10.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            if (mode.pending) PSpinner(Modifier.size(14.dp), 2.dp, ink) else PTapIcon(PocketIcons.ShieldCheck, taps.count, Modifier.size(16.dp), tint = ink)
+            PText(said, Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis, style = Pocket.type.label, color = ink, translate = false)
         }
     }
 }

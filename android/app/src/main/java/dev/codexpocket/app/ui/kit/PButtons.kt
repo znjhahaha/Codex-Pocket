@@ -160,9 +160,13 @@ internal fun PPill(text: String, selected: Boolean, onClick: () -> Unit, modifie
     }
 }
 
-/** A small status label. The tone names an outcome; neutral is for plain facts. */
+/**
+ * A small status label. The tone names an outcome; neutral is for plain facts. [dense] is the size that sits inside a
+ * line of text (whose conversation a row is); a name someone gave is passed with [translate] off.
+ */
 @Composable
-internal fun PBadge(text: String, modifier: Modifier = Modifier, tone: PTone = PTone.Neutral, leading: ImageVector? = null) {
+internal fun PBadge(text: String, modifier: Modifier = Modifier, tone: PTone = PTone.Neutral, leading: ImageVector? = null,
+    translate: Boolean = true, dense: Boolean = false) {
     val c = Pocket.colors
     val (fill, ink) = when (tone) {
         PTone.Neutral -> c.fillStrong to c.inkMuted
@@ -171,11 +175,11 @@ internal fun PBadge(text: String, modifier: Modifier = Modifier, tone: PTone = P
         PTone.Warning -> c.warningSoft to c.warning
         PTone.Danger -> c.dangerSoft to c.onDangerSoft
     }
-    Row(modifier.clip(PocketRadii.chip).background(fill).padding(horizontal = 10.dp, vertical = 4.dp),
+    Row(modifier.clip(PocketRadii.chip).background(fill).padding(horizontal = if (dense) 6.dp else 10.dp, vertical = if (dense) 1.dp else 4.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-        ProvidePInk(ink, Pocket.type.labelSmall) {
-            if (leading != null) PIcon(leading, null, Modifier.size(14.dp))
-            PText(text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        ProvidePInk(ink, if (dense) Pocket.type.caption else Pocket.type.labelSmall) {
+            if (leading != null) PIcon(leading, null, Modifier.size(if (dense) 12.dp else 14.dp))
+            PText(text, maxLines = 1, overflow = TextOverflow.Ellipsis, translate = translate)
         }
     }
 }

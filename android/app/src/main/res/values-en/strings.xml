@@ -189,6 +189,9 @@
     <string name="alert_input">Codex needs you to handle a request</string>
     <string name="alert_failed">Codex task did not finish</string>
     <string name="alert_completed">Codex task finished</string>
+    <string name="alert_input_agent">%1$s needs you to handle a request</string>
+    <string name="alert_failed_agent">%1$s task did not finish</string>
+    <string name="alert_completed_agent">%1$s task finished</string>
     <string name="unknown_error">The computer may have received the action. Check the result first. The app will not send it again automatically.</string>
     <string name="offline_error">Cannot reach the computer right now. Cached conversations and drafts are still on this phone.</string>
     <string name="revoked_error">This device is not authorized, or its authorization was revoked. Pair again from the computer.</string>

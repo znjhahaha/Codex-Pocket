@@ -40,12 +40,12 @@ internal fun ComposerSuggestions(
     val status = when {
         state.error != null -> state.error.ifBlank { "读取引用失败" }
         connecting -> "正在连接电脑"
-        !state.online -> "连接 Codex 后可用"
+        !state.online -> if (state.codex) "连接 Codex 后可用" else "连接电脑后可用"
         searching -> "正在查找引用…"
         sections.isEmpty() -> if (trigger.kind == ComposerTriggerKind.Command) "没有匹配的命令或技能" else "没有匹配的引用"
         else -> null
     }
-    val unsupported = if (state.online && current && !state.loading && state.error == null) {
+    val unsupported = if (state.codex && state.online && current && !state.loading && state.error == null) {
         listOfNotNull("技能".takeIf { "skills/list" in state.unsupported },
             "插件引用".takeIf { "plugin/list" in state.unsupported && trigger.kind == ComposerTriggerKind.Reference })
     } else emptyList()

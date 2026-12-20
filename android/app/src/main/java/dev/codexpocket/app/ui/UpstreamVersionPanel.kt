@@ -8,6 +8,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import dev.codexpocket.app.data.PocketState
 import dev.codexpocket.app.data.PocketRepository
+import dev.codexpocket.app.data.agentDisplayName
+import dev.codexpocket.app.data.isCodex
 import kotlinx.serialization.json.*
 import java.text.DateFormat
 import java.util.Date
@@ -40,7 +42,8 @@ internal fun UpstreamVersionPanel(s: PocketState, repo: PocketRepository) {
                     val id = (bridge?.get("runtime_id") as? JsonPrimitive)?.contentOrNull
                     val runtime = s.runtimes.firstOrNull { it.id == id }
                     val version = (bridge?.get("version") as? JsonPrimitive)?.contentOrNull ?: "未知"
-                    val label = if (runtime?.source == "cli") "CLI 连接" else "桌面桥接"
+                    val label = if (runtime != null && !runtime.isCodex) agentDisplayName(runtime.agent, runtime.agentName)
+                        else if (runtime?.source == "cli") "CLI 连接" else "桌面桥接"
                     PText("$label：$version" + (id?.let { " · ${it.take(12)}" } ?: ""), style = Pocket.type.bodySmall)
                     if (runtime?.bridgeUpdatePending == true) PText("桥接版本与助手不同，等待电脑端更新生效", style = Pocket.type.caption, color = Pocket.colors.inkMuted)
                 }

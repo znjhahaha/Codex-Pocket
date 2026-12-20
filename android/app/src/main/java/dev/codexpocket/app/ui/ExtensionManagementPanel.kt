@@ -35,7 +35,9 @@ internal fun ExtensionManagementPanel(s: PocketState, onRuntime: (String) -> Uni
     val context = LocalContext.current
     val locationKind = LocalExecutionLocation.current?.kind
     var runtimeChoice by rememberSaveable(s.computerId) { mutableStateOf<String?>(null) }
-    val runtime = s.runtimes.firstOrNull { it.id == runtimeChoice } ?: s.activeRuntime ?: s.runtimes.firstOrNull()
+    // Extensions are Codex's own: another agent's runtime has none to manage, and is not one of the choices.
+    val runtimes = s.runtimes.filter { it.isCodex }
+    val runtime = runtimes.firstOrNull { it.id == runtimeChoice } ?: s.activeRuntime?.takeIf { it.isCodex } ?: runtimes.firstOrNull()
     var runtimeMenu by remember { mutableStateOf(false) }
     var kind by rememberSaveable(s.computerId, runtime?.id) { mutableStateOf("mcp") }
     val categories = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
@@ -64,16 +66,16 @@ internal fun ExtensionManagementPanel(s: PocketState, onRuntime: (String) -> Uni
                 color = Pocket.colors.fill, shape = RoundedCornerShape(16.dp)) {
                 Row(Modifier.heightIn(min = 48.dp).padding(12.dp), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    PText(runtime?.let { context.extensionRuntimeLabel(it, s.runtimes, locationKind) } ?: "尚未发现运行时", Modifier.weight(1f),
+                    PText(runtime?.let { context.extensionRuntimeLabel(it, runtimes, locationKind) } ?: "尚未发现运行时", Modifier.weight(1f),
                         style = Pocket.type.labelSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     PText(if (s.connectionLoading) "连接中" else if (s.online && runtime?.online == true) "已连接" else "离线", style = Pocket.type.caption)
                     PIcon(PocketIcons.ExpandMore, "选择运行时", Modifier.size(16.dp))
                 }
             }
             if (runtimeMenu) PMenu("选择运行时", { runtimeMenu = false }, runtimeAnchor, alignStart = true) {
-                s.runtimes.forEach { candidate ->
+                runtimes.forEach { candidate ->
                     key(candidate.id) {
-                        PRow(context.extensionRuntimeLabel(candidate, s.runtimes, locationKind), { runtimeChoice = candidate.id; runtimeMenu = false },
+                        PRow(context.extensionRuntimeLabel(candidate, runtimes, locationKind), { runtimeChoice = candidate.id; runtimeMenu = false },
                             Modifier.testTag("extension-runtime:" + candidate.id))
                     }
                 }

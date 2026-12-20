@@ -62,6 +62,7 @@ private fun PocketRootContent(s: PocketState, repo: PocketRepository) { Composit
         }
     },
     LocalImageConnection provides (s.mediaConnectionEpoch to s.online),
+    LocalConversationAgent provides s.agentMark(s.selected),
     LocalMcpConsentAnswers provides (McpConsent.CAPABILITY in s.capabilities),
     LocalDesktopImages provides remember(repo, s.selected?.key, s.selected?.runtimeId) { s.selected?.let { owner -> object : DesktopImageSource {
         override val ownerKey = "${owner.key.encoded}:${owner.runtimeId}"
@@ -260,7 +261,7 @@ private fun PocketContent(s: PocketState, repo: PocketRepository) {
                 Column {
                 s.error?.let { Notice(it, error = true, action = stringResource(R.string.dismiss), onAction = repo::clearError) }
                 AssistantScreen(s.assistant, s.assistantModels,
-                    s.runtimes.filter { it.role != "managedHost" || it.id == assistantRuntime }.map { AssistantRuntimeChoice(it.id, "${context.runtimeLabel(it, locationKind)} · ${runtimeVersionLabel(it.version)}", it.online && s.online) },
+                    s.runtimes.filter { it.isCodex && (it.role != "managedHost" || it.id == assistantRuntime) }.map { AssistantRuntimeChoice(it.id, "${context.runtimeLabel(it, locationKind)} · ${runtimeVersionLabel(it.version)}", it.online && s.online) },
                     s.assistantWorkspaces(), repo::assistantAction,
                     onOpenThread = { runtime, thread -> assistantScope.launch {
                         repo.openAssistantThread(runtime, thread).join()
@@ -418,7 +419,8 @@ private fun PocketContent(s: PocketState, repo: PocketRepository) {
                 loadModels = { repo.stashModels() }, aiAvailable = s.online && "stash/ai" in s.capabilities) }
         }
     }
-    if (newChat) NewChatDialog(s, { newChat = false; if (stashStaged) { stashStaged = false; repo.clearStagedNewChatDraft() } }) { mode, cwd, runtimeId, createDirectory -> createOrigin = s.selected?.key; repo.create(mode, cwd, runtimeId, linkProject = true, createDirectory = createDirectory) }
+    if (newChat) NewChatDialog(s, { newChat = false; if (stashStaged) { stashStaged = false; repo.clearStagedNewChatDraft() } },
+        onCreateWithAgent = { agent, cwd -> createOrigin = s.selected?.key; repo.createWithAgent(agent, cwd) }, onRefreshAgents = { repo.refreshAgents() }) { mode, cwd, runtimeId, createDirectory -> createOrigin = s.selected?.key; repo.create(mode, cwd, runtimeId, linkProject = true, createDirectory = createDirectory) }
     LaunchedEffect(s.selected?.key, s.actionStatus["create"]?.loading) {
         if (newChat && s.actionStatus["create"]?.loading != true && s.selected != null && s.selected.key != createOrigin) { newChat = false; stashStaged = false; home = false }
     }
@@ -430,7 +432,9 @@ private fun PocketContent(s: PocketState, repo: PocketRepository) {
                     repo.chooseModel(model, effort)
                     modelSheet = false
                 }
-            }, repo::chooseMode, { repo.refreshModels() }, onEffort = repo::chooseModel, onFast = { repo.setFastMode(it) })
+            }, repo::chooseMode, { repo.refreshModels() }, onEffort = repo::chooseModel,
+                // Fast is a tier of Codex's service: beside another agent's models there is no lightning to tap.
+                onFast = if (s.selected.isCodex || s.activeRuntime?.supportsServiceTier == true) ({ repo.setFastMode(it) }) else null)
         }
     }
     if (hostSheet) PocketScreen(s.computerName, { hostSheet = false }, runtimeLocationSubtitle(locationKind)) {
@@ -522,7 +526,11 @@ internal fun ConversationHeader(s: PocketState, onBack: () -> Unit, onHost: () -
                             // Work behind what is already on screen: the dot becomes the moving mark, the words stay as they were.
                             if (syncQuiet && syncLabel != null) ConversationSyncStatus(syncLabel, compact = true)
                             else Box(Modifier.size(5.dp).background(if (s.online) Pocket.colors.accent else Pocket.colors.inkFaint, CircleShape))
-                            PText(s.computerName, style = Pocket.type.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            // Another agent's conversation says whose it is, ahead of where it runs; both are names, shown as given.
+                            val agent = s.agentMark(s.selected)
+                            if (agent == null) PText(s.computerName, style = Pocket.type.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            else PText("$agent · ${s.computerName}", Modifier.testTag("conversation-agent"), style = Pocket.type.labelSmall, maxLines = 1,
+                                overflow = TextOverflow.Ellipsis, translate = false)
                         }
                     }
                     TaskElapsedLabel(s.timeline.activeTurn?.let { s.timeline.turns[it] })
@@ -563,6 +571,7 @@ internal fun Notice(text: String, error: Boolean = false, action: String? = null
     }
 }
 @Composable
-internal fun NewChatDialog(s: PocketState, onDismiss: () -> Unit, onCreate: (SessionMode, String, String?, Boolean) -> Unit) {
-    ProjectCreationForm(s, onDismiss, onCreate)
+internal fun NewChatDialog(s: PocketState, onDismiss: () -> Unit, onCreateWithAgent: (agent: String, cwd: String) -> Unit = { _, _ -> },
+    onRefreshAgents: () -> Unit = {}, onCreate: (SessionMode, String, String?, Boolean) -> Unit) {
+    ProjectCreationForm(s, onDismiss, onCreateWithAgent, onRefreshAgents, onCreate)
 }

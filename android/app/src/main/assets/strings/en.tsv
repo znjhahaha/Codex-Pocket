@@ -30,18 +30,13 @@ Cloudflare 可见发现请求的 IP 与端口；关闭后仍可使用中转	Clou
 Codex 会话导入	Import Codex conversations
 Codex 启动尚未确认，稍后会自动检查。	Codex's start is not confirmed yet. It will be checked again shortly.
 Codex 在哪里运行，由你选	You choose where Codex runs
-Codex 在等你确认	Codex is waiting for you
-Codex 在等你确认 {0} 项	Codex is waiting for you on {0} [item|items]
 Codex 引擎	Codex engine
 Codex 找到 {0} 处	Codex found {0}
-Codex 改完了 · 点这里刷新	Codex has finished · tap here to refresh
-Codex 正在工作	Codex is working
 Codex 正在看这个页面	Codex is looking at this page
 Codex 留在后台的命令，比如开发服务器和监听任务，会出现在这里。	Commands Codex leaves running in the background, such as dev servers and watchers, appear here.
 Codex 直接在手机上运行，不需要电脑	Codex runs right on the phone, no computer needed
 Codex 看了太久没有回答，稍后再试。	Codex looked for too long without answering. Try again later.
 Codex 看过了	Codex has looked
-Codex 起的页面，左滑打开	A page Codex started. Swipe left to open
 Codex 这次没有看成，稍后再试。	Codex could not look at it this time. Try again later.
 Linux · SSH：核对主机指纹，用密码或密钥连接	Linux · SSH: check the host's fingerprint, connect with a password or a key
 Linux 工具环境准备失败，请重试	Could not prepare the Linux tools. Try again
@@ -76,6 +71,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 {0} 下载好了	{0} is downloaded
 {0} 个 · 留在电脑上继续运行	{0} · still running on the computer
 {0} 个任务进行中{1}	{0} [task|tasks] in progress{1}
+{0} 个会话	{0} [conversation|conversations]
 {0} 个会话运行中	{0} [conversation|conversations] running
 {0} 个匹配行 · 仅搜索已加载内容	{0} matching [line|lines] · only loaded content is searched
 {0} 个原生子任务	{0} native [subtask|subtasks]
@@ -89,14 +85,22 @@ tok/s · 输出 {0}	tok/s · output {0}
 {0} 份	{0} [copy|copies]
 {0} 减	{0} removed
 {0} 分 {1} 秒	{0} min {1} s
+{0} 分钟	{0} min
 {0} 分钟前	{0} min ago
 {0} 副本	{0} copy
 {0} 副本 {1}	{0} copy {1}
 {0} 加	{0} added
+{0} 在等你确认	{0} is waiting for you
+{0} 在等你确认 {1} 项	{0} is waiting for you on {1} [item|items]
+{0} 天	{0} [day|days]
+{0} 天 {1} 小时	{0} [day|days] {1} [hour|hours]
 {0} 天前	{0} [day|days] ago
 {0} 子代理	{0} [subagent|subagents]
+{0} 小时	{0} [hour|hours]
 {0} 小时 {1} 分	{0} h {1} min
+{0} 小时 {1} 分钟	{0} [hour|hours] {1} min
 {0} 已下载好，点一下安装	{0} is downloaded. Tap to install
+{0} 改完了 · 点这里刷新	{0} has finished · tap here to refresh
 {0} 未完成。请重新核验，或打开电脑上的“总览”查看恢复操作。	{0} did not finish. Verify again, or open Overview on the computer for ways to recover.
 {0} 条	{0}
 {0} 条 · 报错、警告和失败的请求	{0} · errors, warnings and failed requests
@@ -108,8 +112,12 @@ tok/s · 输出 {0}	tok/s · output {0}
 {0} 条评论	{0} [comment|comments]
 {0} 次	{0} [call|calls]
 {0} 次费用未记录	{0} with no cost recorded
+{0} 正在工作	{0} is working
+{0} 的模式	{0} modes
 {0} 秒	{0} s
 {0} 行 · {1}	{0} [line|lines] · {1}
+{0} 起的页面，左滑打开	A page {0} started. Swipe left to open
+{0} 需要一个电脑上已有的目录	{0} needs a folder that exists on the computer
 {0} 项分工：{1} 已完成 · {2} 执行中 · {3} 待处理	{0} [assignment|assignments]: {1} done · {2} running · {3} pending
 {0} 项工作进行中	{0} [piece|pieces] of work in progress
 {0} 项待你处理{1}	{0} waiting for you{1}
@@ -142,6 +150,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 {0}：{1} {2}，请求 {3}	{0}: {1} {2}, requests {3}
 {0}：{1}；{2}；点按查看明细	{0}: {1}; {2}; tap for details
 「+」添加图片、文本或引用；@ 选引用，/ 用命令或技能	"+" adds images, text or references; @ picks a reference, / runs a command or a skill
+「{0}」上没有在运行	Not running on {0}
 「{0}」太大，没有复制进来。可以只在正文里记下它的名字。	"{0}" is too large and was not copied in. You can just note its name in the text.
 「{0}」没有读出来	"{0}" could not be read
 「{0}」没有读出来，没有加进来	"{0}" could not be read and was not added
@@ -174,6 +183,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 上下文读取失败，可重试	Could not read the context. You can retry
 上次 · {0}	Last · {0}
 上次恢复的结果尚未确认。检查状态后继续，避免重复启动。	The result of the last recovery is not confirmed. Check the state before going on, so it is not started twice.
+上次没有启动起来	Did not start last time
 上次结果 · 	Last result · 
 上次运行中	Running last time
 上游	Upstream
@@ -208,6 +218,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 下载并安装引擎	Download and install engine
 下载的安装包和发布的校验值对不上，没有保留	The downloaded package does not match the published checksum and was not kept
 下载的文件不是这个应用的安装包，没有保留	The downloaded file is not this app's package and was not kept
+不会请你确认	Does not ask first
 不再发给任务 {0}	Stop sending to task {0}
 不可选择	Cannot be chosen
 不思考	No thinking
@@ -243,7 +254,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 交接受阻	Handover blocked
 交接失败	Handover failed
 交接已取消	Handover cancelled
-交给 Codex	Hand to Codex
+交给 {0}	Hand to {0}
 亲切自然、轻松好懂。	Warm and natural, easy to follow.
 人格描述不能为空，最多 8KiB	The persona cannot be empty and is at most 8 KiB
 仅加入当前草稿，由你确认发送。	Only added to the current draft. You decide when to send.
@@ -259,6 +270,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 今晚 20:00	Tonight 20:00
 从一个问题开始，或继续电脑上的工作。	Start with a question, or carry on with work on the computer.
 从待回答中删除	Remove from unanswered
+从这里看起	Read from here
 代理请求	Proxy requests
 代理请求与会话导入分别统计。	Proxy requests and imported conversations are counted separately.
 代码	Code
@@ -318,6 +330,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 你	You
 你的回答	Your answer
 你的新项目	Your new project
+你离开的 {0}	While you were away: {0}
 使用手机时区 · {0}	Use the phone's time zone · {0}
 使用教程	Tutorial
 使用此目录	Use this folder
@@ -412,6 +425,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 其他设备	Other devices
 内存	Memory
 内容	Content
+内容匹配	Matches in content
 内容按编号顺序并入 #{0}，图片和关联的会话一起带过去，其余几条随后删除。	Their content is merged into #{0} in numbered order, with images and linked conversations; the others are then deleted.
 再显示 {0} 个文件	Show {0} more [file|files]
 再显示 {0} 条评论	Show {0} more [comment|comments]
@@ -558,7 +572,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 发出去的消息也能改	Sent messages can be edited too
 发布的版本信息无法读取，可以打开发布页查看	The published version information could not be read. You can open the release page to look
 发布的版本信息暂时不可用，可以打开发布页查看	The published version information is unavailable for now. You can open the release page to look
-发给 Codex	Send to Codex
+发给 {0}	Send to {0}
 发给任务 {0}	Send to task {0}
 发送	Send
 发送修改后的消息	Send the edited message
@@ -582,6 +596,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 口癖最多 1024 UTF-8 字节，不能包含空字符	A catchphrase is at most 1024 UTF-8 bytes and cannot contain null characters
 口癖（可选）	Catchphrase (optional)
 口袋助理	Pocket Assistant
+另有 {0} 条消息匹配	{0} more matching [message|messages]
 只保存在这台手机上	Saved on this phone only
 只显示符合筛选的灵感	Showing only ideas that match the filter
 只用于“让 Codex 看看”，不改变对话用的模型	Used only for Let Codex take a look; the conversation's model is not changed
@@ -663,6 +678,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 图片读取失败，请重试	Could not read the image. Try again
 图片需小于 8 MiB	Images must be under 8 MiB
 圈选	Avatars
+在「{0}」上运行	Running on {0}
 在下面写一句，发出去就存好了，不用起标题，也不用想放哪里。之后可以让电脑上的 Codex 帮你说清楚，再交给某个项目去做。	Write a line below and send it: it is saved. No title needed, no need to decide where it goes. Later you can have Codex on the computer spell it out and hand it to a project.
 在助理设置中恢复，已暂停的任务可逐个恢复。	Resume it in the assistant's settings. Paused tasks can be resumed one by one.
 在应用私有目录中使用 Bash、Git、Python 和 Node。工具遵循会话中选择的权限；支持的隔离模式会在启动时验证，可在对话的权限菜单中查看。	Use Bash, Git, Python and Node in the app's private folder. Tools follow the permissions chosen in the conversation; supported isolation modes are verified at start and can be seen in the conversation's permission menu.
@@ -739,6 +755,10 @@ tok/s · 输出 {0}	tok/s · output {0}
 安装由系统完成，配对和数据都会留着。	The system does the installing. Pairing and data are kept.
 完全访问	Full access
 完成	Done
+完成 {0} 轮	Finished {0} [turn|turns]
+完成 {0} 轮，最后一轮仍在进行	Finished {0} [turn|turns], the last still running
+完成 {0} 轮，最后一轮失败	Finished {0} [turn|turns], the last failed
+完成 {0} 轮，最后一轮已中断	Finished {0} [turn|turns], the last interrupted
 完成听写	Finish dictation
 完整结果	Full result
 官网	Website
@@ -753,6 +773,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 审批	Approve
 密码	Password
 对比当前页面	Circle
+对比这两张	Compare these two
 对照了项目代码	Checked against the project's code
 对照项目代码	Check against the project's code
 对话	Conversation
@@ -780,6 +801,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 尚未确认会话归属，发送已暂停。请在电脑上确认 Codex 已就绪，再重新核验	Ownership of the conversation is not confirmed, so sending is paused. Confirm on the computer that Codex is ready, then verify again
 尚未读到原会话的模型或权限设置，请在电脑打开一次这条会话后重试。	The original conversation's model or permission settings have not been read. Open this conversation once on the computer and try again.
 尚未读取模型目录	Model list not read yet
+尚未选择模式	No mode chosen yet
 尚未配对	Not paired
 局域网直连	Direct on the local network
 展开	Expand
@@ -960,6 +982,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 当前权限	Current permissions
 当前模型未在电脑传入目录中确认	The current model is not confirmed in the list the computer sent
 当前模型未提供 Fast 速度档位	The current model offers no Fast tier
+当前模式	Current mode
 当前片段中未找到此标题	This heading was not found in the current excerpt
 当前电脑	This computer
 当前电脑 Codex 暂不支持此会话的历史读取；缓存与草稿已保留，可在电脑端查看。	Codex on this computer cannot read this conversation's history yet. The cache and draft were kept; you can view it on the computer.
@@ -1152,6 +1175,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 插件	Plugins
 插件引用	Plugin reference
 搜索	Search
+搜索不完整，继续搜索	Search incomplete, keep searching
 搜索会话标题，会话按项目归组	Search conversation titles; conversations are grouped by project
 搜索名称或路径	Search by name or path
 搜索已加载源码	Search loaded source
@@ -1202,6 +1226,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 收起项目与附件	Collapse project and attachments
 收起高级选项	Fewer options
 收集	Collected
+改了 {0} 个文件	Changed {0} [file|files]
 改完了，左滑看看	Finished. Swipe left to look
 放入草稿	Put in draft
 放大子代理阅读	Enlarge subagent reader
@@ -1236,6 +1261,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 新会话默认模式	Default mode for new conversations
 新侧	New side
 新助理对话	New assistant conversation
+新增 {0} 条记录	{0} new [entry|entries]
 新增记忆	New memory
 新对话	New conversation
 新对话回执缺少标识	The new conversation's receipt carries no ID
@@ -1337,6 +1363,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 暂时联系不上电脑	Cannot reach the computer for now
 暂未建立直连，继续使用可用线路	No direct connection yet; still using the route that works
 更多	More
+更多 Agent	More agents
 更多操作	More actions
 更多设置：备注、官网、请求头	More settings: note, website, request headers
 更新下一步	Update next step
@@ -1380,6 +1407,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 最近获取：{0}	Last fetched: {0}
 最近请求	Recent requests
 最近项目 · {0}	Recent projects · {0}
+有 {0} 件事等你处理	{0} [thing|things] waiting for you
 有 {0} 步没成功	{0} [step|steps] did not succeed
 有一步没成功	One step did not succeed
 有一项操作需要恢复	One action needs recovering
@@ -1514,6 +1542,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 模型目录读取失败	Could not read the model list
 模型（空白为全部）	Model (blank for all)
 模型：{0}	Model: {0}
+模式	Mode
 次	calls
 欢迎	Welcome
 正在{0}	{0}…
@@ -1537,12 +1566,13 @@ tok/s · 输出 {0}	tok/s · output {0}
 正在准备源码	Preparing the source
 正在准备连接	Preparing the connection
 正在切换 Fast	Switching Fast
+正在切换模式	Switching mode
 正在创建…	Creating…
 正在刷新	Refreshing
 正在刷新 · 上次更新	Refreshing · last updated
 正在加载子代理对话…	Loading the subagent's conversation…
 正在压缩上下文	Compacting context
-正在发给 Codex	Sending to Codex
+正在发给 {0}	Sending to {0}
 正在发送	Sending
 正在同步	Syncing
 正在同步会话	Syncing conversations
@@ -1576,6 +1606,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 正在提交 · 等待电脑确认	Submitting · waiting for the computer to confirm
 正在提交修改	Submitting changes
 正在搜索	Searching
+正在搜索对话内容	Searching conversation content
 正在撤回会话	Withdrawing the conversation
 正在整理回复	Putting the reply together
 正在更新会话权限 · 等待运行端确认	Updating conversation permissions · waiting for the runtime to confirm
@@ -1631,6 +1662,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 正在进行	In progress
 正在连接	Connecting
 正在连接 Codex CLI	Connecting to the Codex CLI
+正在连接 {0}	Connecting to {0}
 正在连接 · 保留上次记录	Connecting · last record kept
 正在连接 · 显示已知记录	Connecting · showing known records
 正在连接 · 显示已缓存内容	Connecting · showing cached content
@@ -1685,6 +1717,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 此来源已关闭自动查询，可手动刷新	Automatic queries are off for this source. You can refresh by hand
 此来源暂未提供额度数据	This source gives no quota data yet
 此桌面连接尚未完整接入，请在电脑空闲后重启 Codex	This desktop connection is not fully set up yet. Restart Codex when the computer is idle
+此模式下 {0} 不会请你确认	In this mode {0} does not ask before it acts
 此消息包含当前无法保留的引用类型	This message contains a kind of reference that cannot be kept for now
 此消息是回合内插话，原生协议不能独立撤回	This message was added mid-turn; the native protocol cannot withdraw it on its own
 此版本不支持在手机上审批	This version does not support approving on the phone
@@ -1704,6 +1737,8 @@ tok/s · 输出 {0}	tok/s · output {0}
 每条消息最多 4 个不同附件	At most 4 different attachments per message
 每条消息最多 4 个附件	At most 4 attachments per message
 每次模型请求计一次	Each model request counts once
+每轮改动后的页面	The page after each turn
+每轮改动后的页面，可任选两张对比	The page after each turn; pick any two to compare
 每轮首条消息可编辑，运行中先停止任务	The first message of each turn can be edited; stop the task first while it runs
 每隔多少分钟	Every how many minutes
 没成功	Did not succeed
@@ -1773,6 +1808,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 灵感 #{0}	Idea #{0}
 灵感 #{0} 到时间了	Idea #{0} is due
 点一条看它在哪，勾选你认同的	Tap one to see where it is, and tick the ones you agree with
+点两张来对比	Tap two to compare
 点卡片看任务与成果，保存时可自选位置	Tap a card to see the task and its results; you choose where to save
 点按行号添加草稿评论 · 旧侧 / 新侧	Tap a line number to add a draft comment · old side / new side
 点模型名称调整模型与思考强度，点盾牌调整权限	Tap the model name to change the model and reasoning effort, and the shield to change permissions
@@ -1813,12 +1849,17 @@ tok/s · 输出 {0}	tok/s · output {0}
 用量读取失败	Could not read usage
 由 Codex 在需要时请求执行确认。	Codex asks for confirmation when it needs to.
 由 {0} 检查	Checked by {0}
+由谁来做	Who does the work
 电脑	Computer
+电脑上已有的项目目录	A project folder on the computer
+电脑上已有目录的完整路径	Full path of a folder on the computer
 电脑上找不到这条会话的记录文件，无法继续执行。	This conversation's record file was not found on the computer, so it cannot go on running.
+电脑上未安装	Not installed on the computer
 电脑上没有可用的 Codex。	No Codex is available on the computer.
 电脑上的 Codex 不提供这个模型或推理强度，请刷新模型列表后重选	Codex on the computer does not offer this model or reasoning effort. Refresh the model list and choose again
 电脑上的 Codex 继续干活，你在手机上接着聊、看进度、点确认。之后可在「设置 › 应用设置 › 使用教程」重看。	Codex on the computer keeps working while you carry on chatting, watch progress and confirm from the phone. You can see this again under Settings › App settings › Tutorial.
 电脑上的 Git{0}不支持这种合入，这次没有合入。	Git{0} on the computer does not support this kind of merge. Nothing was merged this time.
+电脑上的 {0} 还没有登录。请先在电脑上登录，再回来重试	{0} is not signed in on the computer. Sign in there first, then come back and try again
 电脑上的助理暂时没有响应	The assistant on the computer is not responding for now
 电脑上的绝对路径	Absolute path on the computer
 电脑上的配置	Configuration on the computer
@@ -1841,6 +1882,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 电脑已离线	Computer offline
 电脑已离线，显示最近获取的结果	The computer is offline. Showing the last result fetched
 电脑已连上，但 Codex CLI 没有启动起来。请在电脑上确认 Codex CLI 可用后再试	The computer is connected, but the Codex CLI did not start. Check on the computer that the Codex CLI works and try again
+电脑已连上，但 {0} 没有启动起来。请在电脑上确认 {1} 可用后再试	The computer is connected, but {0} did not start. Check on the computer that {1} works and try again
 电脑已连上，但电脑上的 Codex 还没接进来。在电脑上打开 Codex（已经开着就重开一次）后再试	The computer is connected, but Codex on it has not joined yet. Open Codex on the computer (reopen it if it is already open) and try again
 电脑已连接，此会话暂无实时运行时	The computer is connected. This conversation has no live runtime yet
 电脑操控	Computer control
@@ -1866,6 +1908,8 @@ tok/s · 输出 {0}	tok/s · output {0}
 电脑离线，连接后可重新读取模型	The computer is offline. Models can be read again once it is connected
 电脑离线；会话链接可复制，连接后再打开	The computer is offline. The conversation link can be copied and opened once connected
 电脑端 Codex 配置尚未就绪，请修复配置后重试	Codex's configuration on the computer is not ready. Fix the configuration and try again
+电脑端 Pocket 需要更新	Pocket on the computer needs updating
+电脑端 Pocket 需要更新后才能运行 {0}	Pocket on the computer needs updating before it can run {0}
 电脑端尚不支持用量读取	The computer side does not support reading usage yet
 电脑端尚未找到 Codex CLI，请安装或定位 CLI 后重试	The Codex CLI was not found on the computer. Install or locate it and try again
 电脑端版本还不支持灵感的 AI 整理，请先更新电脑端	The computer's version does not support tidying ideas with AI yet. Update the computer side first
@@ -1879,6 +1923,8 @@ tok/s · 输出 {0}	tok/s · output {0}
 电脑连接	Computer
 电脑：扫码配对的那台电脑	Computer: the one you paired by scanning
 画面未对齐，已并排显示	Views differ. Showing side by side.
+界面变化	Page changes
+界面变化 · {0}	Page changes · {0}
 界面文字的语言。对话内容、项目名和文件名保持原样。	The language of the app's own words. Conversations, project names and file names stay as they are.
 留空使用 Codex 默认模型	Leave blank to use Codex's default model
 留空使用默认目录	Leave blank to use the default folder
@@ -1953,7 +1999,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 第一步	Step one
 等你确认	Waiting for you
 等待	Wait
-等待 Codex 就绪	Waiting for Codex to be ready
+等待 {0} 就绪	Waiting for {0} to be ready
 等待{0}	Waiting for {0}
 等待{0}{1}	Waiting for {0}{1}
 等待下次空闲启动	Waiting for the next idle start
@@ -2012,6 +2058,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 结果丢了图片标记，没有采用	The result lost its image markers and was not used
 结果尚未确认，不能重复发送	The result is not confirmed yet, so it cannot be sent again
 结果比原文长太多，像是扩写，没有采用	The result is far longer than the original and looks like an expansion; it was not used
+给 {0} 发消息…	Message {0}…
 统计口径	How it is counted
 统计口径与记录覆盖	How it is counted and what the records cover
 统计请求被拒绝	The statistics request was refused
@@ -2073,6 +2120,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 补充说明（选填）	Additional notes (optional)
 补光灯	Light
 补执行一次	Run it once now
+补拍	Taken later
 要做的事，一行一件	Things to do, one per line
 要紧	Important
 观察用时 	Observed for 
@@ -2244,6 +2292,8 @@ tok/s · 输出 {0}	tok/s · output {0}
 运行中点停止键，可结束当前一轮	While it runs, the stop button ends the current turn
 运行中的电脑桥接需要更新，完成电脑任务后重新打开 Codex	The bridge running on the computer needs updating. Reopen Codex once the computer's tasks finish
 运行中的终端	Running terminals
+运行了 {0} 条命令	Ran {0} [command|commands]
+运行了 {0} 条命令，{1} 条失败	Ran {0} [command|commands], {1} failed
 运行入口尚未就绪	The runtime is not ready yet
 运行失败	Failed to run
 运行环境	Runtimes
@@ -2265,6 +2315,11 @@ tok/s · 输出 {0}	tok/s · output {0}
 还没有输出	No output yet
 还没有连上电脑	Not connected to the computer yet
 还没有连上电脑。	Not connected to the computer yet.
+这一轮仍在进行	This turn is still running
+这一轮失败了	This turn failed
+这一轮已中断	This turn was interrupted
+这一轮结束后页面没有重新加载，画面可能还是改动前的	The page did not reload after this turn, so the picture may be from before the changes
+这一轮结束时没开着预览，画面是 {0} 打开时补拍的	The preview was not open when this turn ended; the picture was taken when it was opened at {0}
 这个地址没有 Responses 接口（/responses），Codex 无法使用它。	This address has no Responses API (/responses), so Codex cannot use it.
 这个地址没有模型列表接口，可以继续手动填写模型。	This address has no model list API. You can go on filling in models by hand.
 这个安装包不包含手机本机运行环境。	This package does not include the runtime for the phone itself.
@@ -2274,13 +2329,14 @@ tok/s · 输出 {0}	tok/s · output {0}
 这个版本没有提供安装包，可以打开发布页看看	This version has no package. You can look at the release page
 这个端口号不能用。	This port number cannot be used.
 这些设置决定哪些事件需要通知；系统通知权限由主界面管理。	These settings decide which events notify you; the system notification permission is managed on the main screen.
-这些随消息一起交给了 Codex。	These were handed to Codex along with the message.
+这些随消息一起交给了 {0}。	These were handed to {0} along with the message.
 这台主机上还没有找到 Codex。请先在主机上安装 Codex 命令行，再开始会话。	Codex was not found on this host. Install the Codex command line on the host before starting a conversation.
 这台主机不允许后台在重启后自行启动。主机重启后，重新打开此位置即可恢复；在主机上执行一次 sudo loginctl enable-linger {0} 可让后台随开机启动。	This host does not let the background service start by itself after a restart. After the host restarts, open this location again to restore it; running sudo loginctl enable-linger {0} once on the host lets it start at boot.
 这台手机在电脑上的授权已移除，请重新配对。	This phone's authorization on the computer was removed. Pair again.
 这台手机没有语音识别服务，可以用输入法自带的语音输入	This phone has no speech recognition service. You can use your keyboard's own voice input
 这台手机的语音识别这会儿用不了	Speech recognition is unavailable on this phone right now
 这台电脑	This computer
+这台电脑上没有安装 {0}	{0} is not installed on this computer
 这是原任务给出的文件引用，尚未获取内容。保存和分享文件需先通过电脑文件权限核验。	This is a file reference given by the original task; its content has not been fetched. Saving and sharing the file needs the computer's file permission check first.
 这是测试版；安装包会装成正式版，和这个测试版并存	This is a test build; the package installs as the release app, alongside this test build
 这条消息关于	This message is about
@@ -2326,6 +2382,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 连接电脑	Connect a computer
 连接电脑后可保存目录。	The folder can be saved once the computer is connected.
 连接电脑后可切换 Fast	Fast can be switched once the computer is connected
+连接电脑后可切换模式	Modes can be switched once the computer is connected
 连接电脑后可实施计划	Plans can be carried out once the computer is connected
 连接电脑后可用	Available once the computer is connected
 连接电脑后可继续使用助理	Connect the computer to go on using the assistant
@@ -2347,6 +2404,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 选择模型	Choose a model
 选择模型和推理强度	Choose a model and reasoning effort
 选择电脑：{0}，{1}	Choose computer: {0}, {1}
+选择目录	Choose a folder
 选择私钥文件	Choose a private key file
 选择这台电脑上的项目	Choose a project on this computer
 选择连接手机，生成配对二维码	Choose Connect a phone to generate a pairing QR code

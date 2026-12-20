@@ -129,7 +129,8 @@ private fun TaskCard(row: TaskRow, state: PocketState, repo: PocketRepository, o
                     PTextAction("继续", { open(true) })
                 PTextAction(if (task.accepted) "重新打开" else "确认完成", { repo.projects.accept(task, !task.accepted) })
             }
-            if (task != null && row.chat != null && "tasks.summary.v1" in state.capabilities)
+            // The summary is written by a Codex of the computer's own: it is not offered for another agent's conversation.
+            if (task != null && row.chat != null && row.chat.isCodex && "tasks.summary.v1" in state.capabilities)
                 PTextAction("AI 摘要", {
                     busy = true
                     scope.launch {

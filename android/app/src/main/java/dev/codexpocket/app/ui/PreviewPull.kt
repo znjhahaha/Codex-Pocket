@@ -53,15 +53,22 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /** What the tab says when it comes out of the edge by itself. */
-internal enum class PreviewHint(val words: String) {
+internal enum class PreviewHint {
     /** A terminal's page answered. */
-    Serving("页面已就绪，左滑打开"),
-    /** A page Codex wrote the address of answered. */
-    Mentioned("Codex 起的页面，左滑打开"),
+    Serving,
+    /** A page whoever answers the conversation wrote the address of answered. */
+    Mentioned,
     /** A turn that changed files is over. */
-    Changed("改完了，左滑看看"),
+    Changed,
     /** The reader tapped the grip on the edge. */
-    Asked("左滑或点一下打开"),
+    Asked;
+    /** [agent] is whoever answers the conversation: Codex, or the other agent by its name. */
+    fun words(agent: String) = when (this) {
+        Serving -> "页面已就绪，左滑打开"
+        Mentioned -> "$agent 起的页面，左滑打开"
+        Changed -> "改完了，左滑看看"
+        Asked -> "左滑或点一下打开"
+    }
 }
 
 /**
@@ -357,7 +364,7 @@ internal fun BoxScope.PreviewPullTab(pull: PreviewPull, port: Int?, room: Dp, to
             Column {
                 PText("预览 :$named", style = Pocket.type.label.copy(fontFeatureSettings = "tnum"), color = ink, maxLines = 1)
                 // Under a finger it says what the finger is doing; by itself, why it came out.
-                val words = when { pull.armed -> "松手打开"; pull.held -> "继续左滑"; else -> pull.hint?.words ?: "继续左滑" }
+                val words = when { pull.armed -> "松手打开"; pull.held -> "继续左滑"; else -> pull.hint?.words(conversationAgent) ?: "继续左滑" }
                 PSwapText(words, style = Pocket.type.caption, color = soft)
             }
         }

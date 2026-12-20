@@ -31,6 +31,8 @@ data class RuntimeInfo(val id: String, val source: String, val version: String, 
     /** Whose runtime this is: [CodexAgent], or another agent the helper hosts, with the name the computer gives it. */
     val agent: String = CodexAgent, val agentName: String? = null) {
     val supportsServiceTier get() = "serviceTier" in capabilityFields["thread/settings/update"].orEmpty()
+    /** Another agent's runtime that can be told which of its modes a conversation works in. */
+    val supportsAgentMode get() = "agentMode" in capabilityFields["thread/settings/update"].orEmpty()
     companion object {
         fun from(o: JsonObject) = RuntimeInfo(o.string("id"), o.string("source"), o.string("version"), o.string("configStoreId"), o.flag("online"), o.array("loadedThreadIds").mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.toSet(), (o["capabilities"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }?.toSet(),
             o.obj("capabilityFields").mapValues { (_, value) -> (value as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }?.toSet().orEmpty() },

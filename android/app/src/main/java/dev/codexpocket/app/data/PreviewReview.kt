@@ -207,14 +207,15 @@ data class PreviewWork(val phase: Phase = Phase.Idle, val label: String = "", va
 object PreviewWorks {
     /**
      * [asking] is how many answers Codex is waiting on from the reader in this conversation. A turn that is waiting
-     * says so before anything else: nothing moves until the reader answers.
+     * says so before anything else: nothing moves until the reader answers. [agent] is whoever answers the
+     * conversation, by name: Codex, or the other agent it is with.
      */
-    fun of(timeline: NativeTimeline, sending: Boolean, asking: Int): PreviewWork {
+    fun of(timeline: NativeTimeline, sending: Boolean, asking: Int, agent: String = "Codex"): PreviewWork {
         val turn = timeline.activeTurn
-        if (asking > 0) return PreviewWork(PreviewWork.Phase.Asking, if (asking == 1) "Codex 在等你确认" else "Codex 在等你确认 $asking 项", turn = turn)
+        if (asking > 0) return PreviewWork(PreviewWork.Phase.Asking, if (asking == 1) "$agent 在等你确认" else "$agent 在等你确认 $asking 项", turn = turn)
         if (turn == null) {
             val leaving = sending || timeline.outgoingMessages.any { it.nativeKey == null && it.phase in setOf("preparing", "submitted", "accepted") }
-            return if (leaving) PreviewWork(PreviewWork.Phase.Sending, "正在发给 Codex") else PreviewWork()
+            return if (leaving) PreviewWork(PreviewWork.Phase.Sending, "正在发给 $agent") else PreviewWork()
         }
         val current = timeline.items.values.lastOrNull { it.turnId == turn && ConversationPresentation.visible(it) &&
             NativeActivityPresentation.state(it) == ActivityStatus.Running && it.type !in setOf("userMessage", "agentMessage") }
@@ -236,11 +237,11 @@ object PreviewWorks {
     }
 
     /** Why what the preview holds cannot be sent as it is, or null when it can. Putting it in the draft is always possible. */
-    fun blocked(online: Boolean, work: PreviewWork, draftText: String, draftAttachments: Int, uncertain: Boolean): String? = when {
+    fun blocked(online: Boolean, work: PreviewWork, draftText: String, draftAttachments: Int, uncertain: Boolean, agent: String = "Codex"): String? = when {
         !online -> "还没有连上电脑"
         uncertain -> "上一条消息还没确认送达"
-        work.phase == PreviewWork.Phase.Asking -> "Codex 在等你确认"
-        work.busy -> "Codex 正在工作"
+        work.phase == PreviewWork.Phase.Asking -> "$agent 在等你确认"
+        work.busy -> "$agent 正在工作"
         draftText.isNotBlank() || draftAttachments > 0 -> "输入框里还有没发的内容"
         else -> null
     }

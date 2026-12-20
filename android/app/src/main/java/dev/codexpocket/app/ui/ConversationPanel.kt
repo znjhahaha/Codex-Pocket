@@ -99,6 +99,8 @@ internal fun ContextIndicator(s: PocketState, onCompact: () -> Unit, onRefresh: 
                 if (snapshot.updatedAt > 0) PText("更新于 " + DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(snapshot.updatedAt)),
                     style = Pocket.type.caption, color = c.inkMuted)
             } }
+            // Compacting is asked of Codex; an agent that does not answer it is not shown the row.
+            if (s.offers("thread/compact/start")) {
             PDivider(color = c.line.copy(alpha = .55f))
             Row(Modifier.fillMaxWidth().heightIn(min = 44.dp)
                 .clickable(enabled = actionUnavailableReason(s, "thread/compact/start", true) == null) { open = false; onCompact() }
@@ -106,6 +108,7 @@ internal fun ContextIndicator(s: PocketState, onCompact: () -> Unit, onRefresh: 
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 PIcon(PocketIcons.FoldVertical, null, Modifier.size(16.dp), tint = c.inkMuted)
                 PText("压缩上下文", style = Pocket.type.bodySmall)
+            }
             }
         }
     }
@@ -134,10 +137,12 @@ internal fun ConversationPanel(s: PocketState, repo: PocketRepository, anchor: R
     val context = LocalContext.current
     var submitting by remember { mutableStateOf(false) }
     val scroll = rememberScrollState()
-    val runtime = s.selected?.runtimeId
+    // Another agent's conversation has one home and its own account: no hand-over, no Codex quota, no Codex link.
+    val agent = s.agentMark(s.selected)
+    val runtime = s.selected?.runtimeId?.takeIf { agent == null }
     val quota = s.quota.takeIf { it.matches(s.computerId, runtime) }
     val latestQuota by rememberUpdatedState(quota)
-    LaunchedEffect(repo, s.computerId, runtime, s.online) { repo.refreshQuotaSources().join() }
+    LaunchedEffect(repo, s.computerId, runtime, s.online) { if (runtime != null) repo.refreshQuotaSources().join() }
     val quotaSource = quota?.sources?.firstOrNull { it.string("id") == quota.selectedSourceId }
     // This effect exists only while the menu is composed. No unattended polling or model calls.
     LaunchedEffect(repo, s.computerId, runtime, s.online, quota?.selectedSourceId, quotaSource?.number("autoRefreshSeconds", 60)) {
@@ -188,11 +193,12 @@ internal fun ConversationPanel(s: PocketState, repo: PocketRepository, anchor: R
                 }
             } else {
                 val access = s.accessFor()
-                PocketMenuItem(access?.let { "${it.mode.label} · ${it.phase.label}" } ?: "会话接手", PocketIcons.Computer,
+                if (agent != null) ConversationAgentLine(agent, s.computerName, s.online && s.selected?.let { s.agentRuntime(it)?.id == it.runtimeId } == true)
+                else PocketMenuItem(access?.let { "${it.mode.label} · ${it.phase.label}" } ?: "会话接手", PocketIcons.Computer,
                     { showAccess = true; repo.refreshThreadAccess() },
                     hint = if (!s.supports(BrokerCapability.AccessRead)) "电脑助手待更新" else null)
                 PocketMenuItem(if (s.selected?.pinned == true) "取消置顶" else "置顶", PocketIcons.PushPin, { s.selected?.let(repo::pin) })
-                CopyConversationLinkItem(s.selected) { url ->
+                if (agent == null) CopyConversationLinkItem(s.selected) { url ->
                     clipboard.setText(AnnotatedString(url))
                     android.widget.Toast.makeText(context, tr("已复制会话链接"), android.widget.Toast.LENGTH_SHORT).show()
                     onDismiss()
@@ -203,19 +209,36 @@ internal fun ConversationPanel(s: PocketState, repo: PocketRepository, anchor: R
                     Modifier.testTag("conversation-pages"), hint = "每轮改动后的页面")
                 if (onStash != null) PocketMenuItem("存到灵感", PocketIcons.Lightbulb, { onDismiss(); onStash() }, hint = "记下这个会话和项目")
                 listOf(Triple("重命名", "thread/name/set", ConversationEditor.Rename), Triple("分支聊天", "thread/fork", ConversationEditor.Fork),
-                    Triple("旁支讨论", "thread/fork", ConversationEditor.SideChat), Triple("目标", "thread/goal/set", ConversationEditor.Goal)).forEach { (label, method, page) ->
+                    Triple("旁支讨论", "thread/fork", ConversationEditor.SideChat), Triple("目标", "thread/goal/set", ConversationEditor.Goal))
+                    .filter { (_, method, _) -> s.offers(method) }.forEach { (label, method, page) ->
                     val reason = actionUnavailableReason(s, method)
                     PocketMenuItem(label, when(page) { ConversationEditor.Rename -> PocketIcons.Edit; ConversationEditor.Goal -> PocketIcons.Checklist; else -> PocketIcons.CallSplit },
                         { editor = page }, enabled = reason == null, hint = reason)
                 }
-                PocketMenuItem("在电脑上继续", PocketIcons.Computer, { repo.resume(); onDismiss() }, enabled = actionUnavailableReason(s, "thread/resume") == null)
+                if (agent == null) PocketMenuItem("在电脑上继续", PocketIcons.Computer, { repo.resume(); onDismiss() }, enabled = actionUnavailableReason(s, "thread/resume") == null)
                 val archived = s.selected?.archived == true
                 val archiveReason = s.archiveUnavailableReason()
                 PocketMenuItem(if (archived) "取消归档" else "归档会话", PocketIcons.Inventory2, { s.selected?.let(repo::archive); onDismiss() },
                     enabled = archiveReason == null, hint = archiveReason)
-                PDivider(Modifier.padding(vertical = 8.dp), color = Pocket.colors.line)
-                QuotaPanel(s, repo)
+                if (agent == null) {
+                    PDivider(Modifier.padding(vertical = 8.dp), color = Pocket.colors.line)
+                    QuotaPanel(s, repo)
+                }
             }
+        }
+    }
+}
+
+/** Whose conversation this is and where it runs, said where Codex's says which side holds it. There is nothing to hand over, so it is not a button. */
+@Composable
+private fun ConversationAgentLine(agent: String, computer: String, running: Boolean) {
+    val c = Pocket.colors
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 12.dp, vertical = 8.dp).testTag("conversation-agent-line"),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        PIcon(PocketIcons.Terminal, null, Modifier.size(19.dp), tint = c.inkMuted)
+        Column(Modifier.weight(1f)) {
+            PText(agent, style = Pocket.type.body, maxLines = 1, translate = false)
+            PText(if (running) "在「$computer」上运行" else "「$computer」上没有在运行", style = Pocket.type.caption, color = c.inkMuted, maxLines = 2)
         }
     }
 }

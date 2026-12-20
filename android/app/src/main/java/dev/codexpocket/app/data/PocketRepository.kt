@@ -89,13 +89,19 @@ data class PocketState(
     val dismissedPlans: Set<String> = emptySet(),
     val planFeedback: PlanFeedbackDraft? = null,
     val fastPending: Set<ThreadKey> = emptySet(),
+    /** What each conversation with another agent offers as modes, as read or told on this connection. */
+    val agentModes: Map<ThreadKey, AgentModes> = emptyMap(),
+    val agentModePending: Set<ThreadKey> = emptySet(),
     val extensions: ExtensionManagementState = ExtensionManagementState(),
     val messageEdit: MessageEditState? = null,
     val pushConfigured: Boolean = dev.codexpocket.app.push.PushRegistration.configured, val pushStatus: String = "unconfigured",
 ) {
     val activeRuntime get() = runtimes.firstOrNull { it.id == selected?.runtimeId }
     val currentModel get() = model?.let { selected -> models.firstOrNull { it.model == selected } }
-    val modelSelectionLabel get() = currentModel?.name?.takeIf(String::isNotBlank) ?: model ?: "模型未同步"
+        // Another agent that names no model for a conversation is working with the one it lists as its own.
+        ?: models.firstOrNull { it.isDefault }.takeIf { model == null && selected?.isCodex == false }
+    val modelSelectionLabel get() = currentModel?.name?.takeIf(String::isNotBlank) ?: model
+        ?: selected?.takeUnless { it.isCodex }?.let { agentName(it.agent) } ?: "模型未同步"
     val effortSelectionLabel get() = effort ?: ""
     val modeSelectionLabel get() = mode ?: ""
     fun supports(method: String, runtime: RuntimeInfo? = activeRuntime): Boolean {
@@ -1069,6 +1075,7 @@ class PocketRepository(
     private val unreadGate = Any()
     private val planResolutionGate = Any()
     private val fastUpdates = ConcurrentHashMap.newKeySet<ThreadKey>()
+    private val agentModeUpdates = ConcurrentHashMap.newKeySet<ThreadKey>()
     private val verifiedHistoryLinks = BoundedCache<ThreadKey, Long>(24)
     private val historyVerificationEpoch = AtomicLong()
     private val drafts = ConcurrentHashMap<ThreadKey, DraftEntity>()
@@ -1435,7 +1442,7 @@ class PocketRepository(
                         agents = if (AgentsCapability in helperCapabilities) it.agents else emptyList()) }
                     resolvedApprovalKeys.clear()
                     resyncRequested = false; resyncCount = 0
-                    _state.update { it.copy(agentStatuses = emptyMap(), resolvedRequests = emptyMap()) }
+                    _state.update { it.copy(agentStatuses = emptyMap(), resolvedRequests = emptyMap(), agentModes = emptyMap()) }
                     coroutineScope {
                         val buffered = Channel<JsonObject>(512)
                         launch {
@@ -1737,7 +1744,7 @@ class PocketRepository(
             dao.cursors(saved.computerId).forEach { cursors[it.runtimeId] = Cursor(it.epoch, it.sequence) }
             val cachedChats = dao.allChats().filter { it.key.computerId == saved.computerId && !internalDirectory.contains(it.key) }
             val cachedCommands = dao.uncertain(saved.computerId)
-            _state.update { it.copy(paired = true, pairingPhase = PairingPhase.Synchronizing, usage = UsageScreenState(), assistant = AssistantUiState().withCommandFeedback(cachedCommands), assistantProject=AssistantProjectReadState(), assistantModels = emptyList(), upstreamVersions = null, versionsObservedAt = 0, relayVersion = null, capabilities = emptySet(), runtimes = emptyList(), agents = emptyList(), computerId = saved.computerId, computerName = saved.computerName, selected = null, timeline = NativeTimeline(), chats = cachedChats.filterNot { c -> c.isSubagent }, agentChats = cachedChats.filter { c -> c.isSubagent }, agentReader = null, contextSnapshot = ContextSnapshot(), permissions = PermissionState(), commands = cachedCommands, approvals = emptyList(), models = emptyList(), modelCatalogState = if (it.online) ModelCatalogState.Idle else ModelCatalogState.Offline, modelCatalogError = null, model = null, effort = null, mode = null,
+            _state.update { it.copy(paired = true, pairingPhase = PairingPhase.Synchronizing, usage = UsageScreenState(), assistant = AssistantUiState().withCommandFeedback(cachedCommands), assistantProject=AssistantProjectReadState(), assistantModels = emptyList(), upstreamVersions = null, versionsObservedAt = 0, relayVersion = null, capabilities = emptySet(), runtimes = emptyList(), agents = emptyList(), agentModes = emptyMap(), agentModePending = emptySet(), computerId = saved.computerId, computerName = saved.computerName, selected = null, timeline = NativeTimeline(), chats = cachedChats.filterNot { c -> c.isSubagent }, agentChats = cachedChats.filter { c -> c.isSubagent }, agentReader = null, contextSnapshot = ContextSnapshot(), permissions = PermissionState(), commands = cachedCommands, approvals = emptyList(), models = emptyList(), modelCatalogState = if (it.online) ModelCatalogState.Idle else ModelCatalogState.Offline, modelCatalogError = null, model = null, effort = null, mode = null,
                 nativeSettings = NativeSettings(), settingsFresh = false, pendingSettings = emptySet()) }
         } catch (cancelled: CancellationException) {
             _state.update { it.copy(pairingPhase = PairingPhase.Failed) }; throw cancelled
@@ -2140,7 +2147,7 @@ class PocketRepository(
         val reusable = !forceRefresh && window?.reusable(chat, _state.value.online,
             verifiedHistoryLinks[chat.key], connectionGeneration.get(), inMemory != null) == true
         val cachedContext = dao.contextUsage(chat.key)?.let { runCatching { ContextSnapshot.from(pocketJson.parseToJsonElement(it.snapshot).jsonObject).copy(status = "stale") }.getOrNull() } ?: ContextSnapshot()
-        val cachedModels = cachedCatalog(chat)?.models ?: modelCatalogOverride()?.saved ?: metadataCache.models(chat)
+        val cachedModels = cachedCatalog(chat)?.models ?: catalogOverride(chat)?.saved ?: metadataCache.models(chat)
         val cachedPermissions = metadataCache.permissions(chat) ?: PermissionState()
         // Room can return after a newer selection has finished loading, even for the same chat.
         // Publish the selection and its loading state together, only for the current generation.
@@ -2318,6 +2325,7 @@ class PocketRepository(
                 if (watermark == null && capture.events.isNotEmpty()) throw WireException("stale", "History needs a cursor")
                 var timeline = parsed.withObservedTurns(timelineBase(chat.key))
                 var goal = thread["goal"] as? JsonObject
+                var modes = AgentModes.from(thread["agentModes"])
                 var usage = thread["tokenUsage"] as? JsonObject ?: _state.value.contextSnapshot.usage
                 val metadataCursor = metadata.obj("pocketCursor").let { o -> o.string("epoch").takeIf(String::isNotBlank)?.let { Cursor(it, o.number("sequence")) } }
                 for (envelope in capture.events) {
@@ -2328,6 +2336,7 @@ class PocketRepository(
                         "thread/tokenUsage/updated" -> usage = params["tokenUsage"] as? JsonObject
                         "thread/goal/updated" -> goal = params["goal"] as? JsonObject
                         "thread/goal/cleared" -> goal = null
+                        AgentModeUpdated -> modes = AgentModes.from(params["agentModes"])
                     }
                     if (watermark != null && eventCursor.epoch == watermark.epoch && eventCursor.sequence > watermark.sequence) {
                         if (event["id"] == null) timeline = NativeReducer.reduce(timeline, event, "${eventCursor.epoch}:${eventCursor.sequence}")
@@ -2347,7 +2356,7 @@ class PocketRepository(
                 verifiedHistoryLinks[chat.key] = linkGeneration
                 _state.update { if (current()) it.copy(timeline = withOutgoing(chat.key, timeline), nextTurns = next, historyExhausted = page != null && next == null,
                     conversationLoadState = ConversationLoadState.Ready, conversationLoadError = null, conversationCached = true, conversationReadSource = "native",
-                    stopping = stopKey(chat.key, timeline.activeTurn) in stoppingTurns,
+                    stopping = stopKey(chat.key, timeline.activeTurn) in stoppingTurns, agentModes = it.agentModes.holding(chat, modes),
                     advanced = it.advanced.copy(goal = goal, usage = usage,
                         asyncQuestions = pendingAsyncQuestions(chat.key, timeline))) else it }
                 // The selected state may already belong to another thread after publication.
@@ -2546,8 +2555,10 @@ class PocketRepository(
             response.string("configStoreId") == chat.key.configStoreId && response.string("threadId") == chat.key.nativeId
 
     private fun cachedCatalog(chat: ChatEntity): CachedCatalog? = catalogsByChat[chat.key]?.takeIf {
-        it.runtimeId == chat.runtimeId && (it.provider?.isCurrent?.invoke() ?: (modelCatalogOverride() == null))
+        it.runtimeId == chat.runtimeId && (it.provider?.isCurrent?.invoke() ?: (catalogOverride(chat) == null))
     }
+    /** A catalogue this phone keeps in place of Codex's own. Another agent's models are the ones its runtime lists, never these. */
+    private fun catalogOverride(chat: ChatEntity): ModelCatalogRequest? = if (chat.isCodex) modelCatalogOverride() else null
 
     private suspend fun loadModels(runtime: String, force: Boolean = false) {
         val selected = _state.value.selected ?: return
@@ -2556,12 +2567,12 @@ class PocketRepository(
         val requestGeneration = catalogGeneration.incrementAndGet()
         val transport = client
         val link = connectionGeneration.get()
-        val providerCatalog = modelCatalogOverride()
+        val providerCatalog = catalogOverride(selected)
         val historyCatalog = providerCatalog == null && runtime.startsWith("history:") && "threads/catalog/read" in _state.value.capabilities
         fun current(s: PocketState = _state.value) = requestGeneration == catalogGeneration.get() && client === transport &&
             link == connectionGeneration.get() &&
             selectedGeneration == selectionGeneration.get() && s.selected?.key == selected.key && s.selected.runtimeId == runtime &&
-            (providerCatalog?.isCurrent?.invoke() ?: (modelCatalogOverride() == null))
+            (providerCatalog?.isCurrent?.invoke() ?: (catalogOverride(selected) == null))
         fun publish(transform: (PocketState) -> PocketState) { _state.update { if (current(it)) transform(it) else it } }
         suspend fun catalog(method: String, params: JsonObject = buildJsonObject {}): JsonObject {
             if (!current()) throw CancellationException("Superseded model catalog")
@@ -3186,7 +3197,10 @@ class PocketRepository(
 
     /** A conversation with another agent. It runs through Pocket on the computer, in a directory that already exists there. */
     fun createWithAgent(agent: String, cwd: String) = action(statusKey = "create", globalBusy = false) {
-        startConversation(prepareAgentRuntime(agent), cwd, linkProject = false, createDirectory = false)
+        val runtime = prepareAgentRuntime(agent)
+        // The Host can be running while its agent is not signed in: the thread is what finds that out.
+        try { startConversation(runtime, cwd, linkProject = false, createDirectory = false) }
+        catch (refused: WireException) { throw AgentUnavailableException.from(_state.value.agentName(agent), refused) ?: refused }
     }
 
     private suspend fun startConversation(runtime: RuntimeInfo, cwd: String, linkProject: Boolean, createDirectory: Boolean) {
@@ -3236,7 +3250,8 @@ class PocketRepository(
         verifiedHistoryLinks[chat.key] = connectionGeneration.get()
         conversationWindows[chat.key] = ConversationWindow(chat.runtimeId, chat.conflict, null, true, ConversationLoadState.Ready)
         _state.update { it.copy(conversationLoadState = ConversationLoadState.Ready, conversationLoadError = null, conversationCached = true,
-            selected = chat, messageEdit = null, timeline = timeline, draft = draft, attachments = emptyList(), models = modelCatalogOverride()?.saved.orEmpty(), modelCatalogState = if (it.online) ModelCatalogState.Idle else ModelCatalogState.Offline, modelCatalogError = null, model = null, effort = null, modes = emptyList(), mode = null, nextTurns = null, historyExhausted = true, historyLoading = false, unknownHistoryInspected = false, stopping = false, nativeQueue = emptyList(), queueSupported = null, resolvedPlans = emptySet(), permissions = PermissionState(), contextSnapshot = ContextSnapshot(), advanced = AdvancedConversationState()) }
+            selected = chat, messageEdit = null, timeline = timeline, draft = draft, attachments = emptyList(), models = catalogOverride(chat)?.saved.orEmpty(), modelCatalogState = if (it.online) ModelCatalogState.Idle else ModelCatalogState.Offline, modelCatalogError = null, model = null, effort = null, modes = emptyList(), mode = null,
+            agentModes = it.agentModes.holding(chat, AgentModes.from(response["agentModes"])), nextTurns = null, historyExhausted = true, historyLoading = false, unknownHistoryInspected = false, stopping = false, nativeQueue = emptyList(), queueSupported = null, resolvedPlans = emptySet(), permissions = PermissionState(), contextSnapshot = ContextSnapshot(), advanced = AdvancedConversationState()) }
         restoreSelectedSettings(chat)
         loadThreadAccess(chat)
         refreshPermissions(chat, generation)
@@ -3244,7 +3259,7 @@ class PocketRepository(
         transferSharedAttachments(chat.key)
         refreshRuntimes()
         // A provider's HTTP catalog must not hold the completed native conversation on its creation page.
-        if (modelCatalogOverride() != null) scope.launch { loadModels(runtime.id) }
+        if (catalogOverride(chat) != null) scope.launch { loadModels(runtime.id) }
         else loadModels(runtime.id)
         loadQueue(chat, generation)
     }
@@ -4074,8 +4089,14 @@ class PocketRepository(
     }
     fun resume() = action {
         val chat = selected()
-        native(chat.runtimeId, "thread/resume", buildJsonObject { put("threadId", chat.key.nativeId) }, true, chat.key)
+        resumed(chat, native(chat.runtimeId, "thread/resume", buildJsonObject { put("threadId", chat.key.nativeId) }, true, chat.key))
         hydrate(chat); refreshRuntimes()
+    }
+    /** What `thread/resume` answered: the thread as it is now loaded, and with it the modes its agent offers. */
+    private fun resumed(chat: ChatEntity, answer: JsonElement) {
+        if (chat.isCodex) return
+        val modes = AgentModes.from(answer.asObject().obj("thread")["agentModes"])
+        _state.update { it.copy(agentModes = it.agentModes.holding(chat, modes)) }
     }
 
     fun editDraft(text: String) {
@@ -4383,7 +4404,7 @@ class PocketRepository(
                 require(verifiedHistoryLinks[chat.key] == connectionGeneration.get()) { "Verify current connection history before implementing a plan" }
                 require(dao.uncertain(chat.key.computerId).none { it.method != "approvals/respond" && (it.chatKey == chat.key || it.chatKey == null) })
                 if (initial.activeRuntime?.loadedThreadIds?.contains(chat.key.nativeId) != true) {
-                    native(chat.runtimeId, "thread/resume", buildJsonObject { put("threadId", chat.key.nativeId) }, true, chat.key)
+                    resumed(chat, native(chat.runtimeId, "thread/resume", buildJsonObject { put("threadId", chat.key.nativeId) }, true, chat.key))
                     refreshRuntimes()
                     hydrate(chat)
                 }
@@ -4493,7 +4514,7 @@ class PocketRepository(
         val runtime = _state.value.runtimes.firstOrNull { it.id == chat.runtimeId }
         if (runtime?.loadedThreadIds?.contains(chat.key.nativeId) != true) {
             require(_state.value.supports("thread/resume", runtime))
-            native(chat.runtimeId, "thread/resume", buildJsonObject { put("threadId", chat.key.nativeId) }, true, chat.key, sendScope = sendScope)
+            resumed(chat, native(chat.runtimeId, "thread/resume", buildJsonObject { put("threadId", chat.key.nativeId) }, true, chat.key, sendScope = sendScope))
             sendScope.requireCurrent()
             refreshRuntimes()
             sendScope.requireCurrent()
@@ -5041,6 +5062,9 @@ class PocketRepository(
         val method = event.string("method")
         val params = event.obj("params")
         val requestId = event["id"]
+        // An alert says whose conversation it is about: Codex's, or the other agent's whose runtime this is.
+        val teller = _state.value.runtimes.firstOrNull { it.id == runtime }?.takeUnless { it.isCodex }?.let { _state.value.agentName(it.agent) }
+        fun alert(codex: Int, named: Int) = if (teller == null) words.getString(codex) else words.getString(named, teller)
         if (method == "item/completed" && NativeQuestionHistory.isRequest(TimelineItem.from(params.string("turnId"), params.obj("item")))) {
             // Read the backend receipt after native result evidence; never infer acceptance here.
             action(lock = null) { reconcileCommands() }
@@ -5061,7 +5085,7 @@ class PocketRepository(
                     val guarded = s.approvals.any { it.key == pending.key && it.submitted } || pending.key in responding
                     s.copy(approvals = s.approvals.filterNot { a -> a.key == pending.key } + pending.copy(submitted = guarded))
                 }
-                alerts.tryEmit(words.getString(R.string.alert_input))
+                alerts.tryEmit(alert(R.string.alert_input, R.string.alert_input_agent))
             }
         }
         val threadId = params.string("threadId", params.obj("thread").string("id"))
@@ -5072,9 +5096,10 @@ class PocketRepository(
         key?.let { historyCaptures[it]?.takeIf { capture -> capture.runtime == runtime }?.add(envelope) }
         if (key != null && threadId.isNotBlank() && (_state.value.selected?.key != key || !foreground)) {
             val title = when {
-                requestId != null && requestId !is JsonNull -> words.getString(R.string.alert_input)
-                method == "turn/completed" -> words.getString(if (params.obj("turn").string("status") == "failed") R.string.alert_failed else R.string.alert_completed)
-                method == "item/completed" && params.obj("item").string("delivery") == "async" -> words.getString(R.string.alert_input)
+                requestId != null && requestId !is JsonNull -> alert(R.string.alert_input, R.string.alert_input_agent)
+                method == "turn/completed" -> if (params.obj("turn").string("status") == "failed") alert(R.string.alert_failed, R.string.alert_failed_agent)
+                    else alert(R.string.alert_completed, R.string.alert_completed_agent)
+                method == "item/completed" && params.obj("item").string("delivery") == "async" -> alert(R.string.alert_input, R.string.alert_input_agent)
                 else -> null
             }
             if (title != null) conversationAlerts.tryEmit(ConversationAlert(key, title, if (method == "turn/completed") "result" else "attention"))
@@ -5098,6 +5123,11 @@ class PocketRepository(
         if (key != null && _state.value.selected?.key == key) when (method) {
             "thread/goal/updated" -> _state.update { it.copy(advanced = it.advanced.copy(goal = params["goal"] as? JsonObject)) }
             "thread/goal/cleared" -> _state.update { it.copy(advanced = it.advanced.copy(goal = null)) }
+        }
+        // Said after a change asked for from a phone, and whenever the agent changes its own mode (leaving a plan, say).
+        if (key != null && threadId.isNotBlank() && requestId == null && method == AgentModeUpdated) dao.chat(key)?.takeIf { it.runtimeId == runtime }?.let { chat ->
+            val modes = AgentModes.from(params["agentModes"])
+            _state.update { it.copy(agentModes = it.agentModes.holding(chat, modes)) }
         }
         db.withTransaction {
             val watermark = key?.let { snapshotCursors[it] ?: dao.snapshot(it)?.let { row -> Cursor(row.epoch, row.sequence).also { c -> snapshotCursors[key] = c } } }
@@ -5153,7 +5183,8 @@ class PocketRepository(
         if (key != null && threadId.isNotBlank() && (_state.value.selected?.key != key || !foreground) && visibleCompletion) setUnread(key, true)
         if (method in setOf("thread/started", "thread/archived", "thread/unarchived", "thread/name/updated", "thread/name/changed", "thread/renamed", "thread/closed", "thread/unloaded")) directoryRefresh.trySend(Unit)
         if (method == "thread/queue/changed" && _state.value.selected?.let { it.key == key && it.runtimeId == runtime } == true) queueRefresh.trySend(Unit)
-        if (method == "turn/completed") alerts.tryEmit(if (params.obj("turn").string("status") == "failed") words.getString(R.string.alert_failed) else words.getString(R.string.alert_completed))
+        if (method == "turn/completed") alerts.tryEmit(if (params.obj("turn").string("status") == "failed") alert(R.string.alert_failed, R.string.alert_failed_agent)
+            else alert(R.string.alert_completed, R.string.alert_completed_agent))
         if (method == "turn/completed") {
             val chat = _state.value.selected?.takeIf { it.key == key && it.runtimeId == runtime }
             val completedId = params.obj("turn").string("id", params.string("turnId"))
@@ -5653,6 +5684,35 @@ class PocketRepository(
             } finally {
                 fastUpdates.remove(chat.key)
                 _state.update { it.copy(fastPending = it.fastPending - chat.key) }
+            }
+        }
+    }
+    /**
+     * Another of the modes the conversation's agent offers. Nothing is shown ahead of the agent: its own notice of the
+     * change says what the mode now is, and the thread is read where that notice did not come.
+     */
+    fun setAgentMode(modeId: String): Job {
+        val initial = _state.value
+        val chat = initial.selected ?: return scope.launch {}
+        val offered = initial.agentModesFor(chat) ?: return scope.launch {}
+        if (offered.current == modeId || offered.available.none { it.id == modeId } || !initial.paired || !initial.canSetAgentMode(chat) ||
+            chat.conflict || !agentModeUpdates.add(chat.key)) return scope.launch {}
+        _state.update { it.copy(agentModePending = it.agentModePending + chat.key) }
+        val linkGeneration = connectionGeneration.get()
+        val selection = selectionGeneration.get()
+        return action(lock = null, statusKey = "agentMode:${chat.key.encoded}", globalBusy = false) {
+            try {
+                require(isSelected(chat, selection) && connectionGeneration.get() == linkGeneration)
+                checkedMutation(chat, "thread/settings/update", buildJsonObject { put("agentMode", modeId) })
+                if (connectionGeneration.get() == linkGeneration && _state.value.agentModesFor(chat)?.current != modeId) {
+                    val thread = native(chat.runtimeId, "thread/read", buildJsonObject { put("threadId", chat.key.nativeId); put("includeTurns", false) }).asObject().obj("thread")
+                    val modes = AgentModes.from(thread["agentModes"])
+                    if (connectionGeneration.get() == linkGeneration && thread.string("id") == chat.key.nativeId)
+                        _state.update { it.copy(agentModes = it.agentModes.holding(chat, modes)) }
+                }
+            } finally {
+                agentModeUpdates.remove(chat.key)
+                _state.update { it.copy(agentModePending = it.agentModePending - chat.key) }
             }
         }
     }
@@ -6421,15 +6481,19 @@ class PocketRepository(
         "busy" -> "助理启动时还没有这个模型，正在进行的任务结束后再切换即可"
         else -> safeError(e)
     }
+    /** What the computer refused of another agent, said with the name of the one whose conversation is in front. */
+    private fun agentRefusal(e: WireException): String? =
+        AgentUnavailableException.from(_state.value.agentMark(_state.value.selected) ?: "Agent", e)?.let { safeError(it) }
     private fun safeError(e: Exception): String = when (e) {
         is PocketOperationException -> e.failure.label
         is AgentUnavailableException -> when (e.reason) {
             AgentUnavailableException.NotInstalled -> "这台电脑上没有安装 ${e.agent}"
             AgentUnavailableException.AdapterMissing -> "电脑端 Pocket 需要更新后才能运行 ${e.agent}"
+            AgentUnavailableException.AuthRequired -> "电脑上的 ${e.agent} 还没有登录。请先在电脑上登录，再回来重试"
             else -> "电脑已连上，但 ${e.agent} 没有启动起来。请在电脑上确认 ${e.agent} 可用后再试"
         }
         is UnknownOutcomeException -> words.getString(R.string.unknown_error)
-        is WireException -> PocketFailure.fromCode(e.code)?.label ?: when (e.code) {
+        is WireException -> agentRefusal(e) ?: PocketFailure.fromCode(e.code)?.label ?: when (e.code) {
             "offline", "disconnected" -> words.getString(R.string.offline_error)
             "routes_unavailable" -> "暂时无法连接电脑：请检查同一 Wi-Fi、电脑连接状态或已配置的公网路线"
             "network_changed" -> "网络已变化，正在重新选择连接路线"

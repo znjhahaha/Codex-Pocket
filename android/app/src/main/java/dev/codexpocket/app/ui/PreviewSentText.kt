@@ -83,7 +83,7 @@ private fun PreviewSentMenu(sent: PreviewSent, anchor: Rect?, onDismiss: () -> U
                     }
                 }
             }
-            PText("这些随消息一起交给了 Codex。", style = Pocket.type.labelSmall, color = c.inkFaint)
+            PText("这些随消息一起交给了 $conversationAgent。", style = Pocket.type.labelSmall, color = c.inkFaint)
         }
         if (openPreview != null) PocketMenuItem("打开这个页面", PocketIcons.Globe, { onDismiss(); openPreview(sent.port, sent.path) }, Modifier.testTag("preview-sent-open"))
     }

@@ -3,6 +3,8 @@ package dev.codexpocket.app.ui
 import android.content.Context
 import dev.codexpocket.app.R
 import dev.codexpocket.app.data.RuntimeInfo
+import dev.codexpocket.app.data.agentDisplayName
+import dev.codexpocket.app.data.isCodex
 import dev.codexpocket.wire.ExecutionTargetKind
 import java.util.Locale
 
@@ -14,6 +16,8 @@ internal fun runtimeVersionLabel(value: String): String {
 
 /** A CLI transport does not identify an assistant. Routing continues to use the native role. */
 internal fun Context.runtimeLabel(runtime: RuntimeInfo, location: ExecutionTargetKind?): String = when {
+    // Another agent's runtime also says "cli", and is that agent's, by the name the computer gives it.
+    !runtime.isCodex -> agentDisplayName(runtime.agent, runtime.agentName)
     runtime.role == "managedHost" -> when (location) {
         ExecutionTargetKind.Computer -> "电脑助理"
         ExecutionTargetKind.LinuxSsh -> "SSH 助理"

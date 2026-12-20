@@ -48,6 +48,9 @@ private fun pathKeyboard(search: Boolean = false) = KeyboardOptions(capitalizati
 internal fun ProjectCreationForm(
     s: PocketState,
     onDismiss: () -> Unit,
+    // Another agent takes a conversation by its own route, and the list of them is read again as the page opens.
+    onCreateWithAgent: (agent: String, cwd: String) -> Unit = { _, _ -> },
+    onRefreshAgents: () -> Unit = {},
     onCreate: (SessionMode, String, String?, Boolean) -> Unit,
 ) {
     val context = LocalContext.current
@@ -73,13 +76,24 @@ internal fun ProjectCreationForm(
             ?: available.firstOrNull()?.id)
     }
     val creating = s.actionStatus["create"]?.loading == true
+    // Who takes the conversation: Codex, or another agent the computer has. Only a computer's helper hosts them.
+    val agentsOffered = s.hostsAgents && !cliOnly
+    val agents = remember(s.agents, agentsOffered) { if (agentsOffered) creationAgents(s.agents) else CreationAgents() }
+    val agentKey = owner?.let { "creation.agent.$it" }
+    var chosenAgent by rememberSaveable(owner, s.computerId) { mutableStateOf(agentKey?.let { preferences.getString(it, null) } ?: CodexAgent) }
+    // The one remembered counts only while the computer still has it; otherwise the conversation is Codex's.
+    val agent = agents.offered.firstOrNull { it.id == chosenAgent }
+    val codex = agent == null
+    LaunchedEffect(agentsOffered, s.online) { if (agentsOffered && s.online) onRefreshAgents() }
     LaunchedEffect(mode, available.map { it.id }, creating) {
         if (!creating && available.none { it.id == runtimeId }) runtimeId = available.firstOrNull { it.id == savedRuntime }?.id ?: available.firstOrNull()?.id
     }
     val cwdKey = owner?.let { "creation.cwd.$it" }
     var existingPath by rememberSaveable(owner) { mutableStateOf(cwdKey?.let { preferences.getString(it, null) }.orEmpty()) }
     var newPath by rememberSaveable(owner) { mutableStateOf("") }
-    var createDirectory by rememberSaveable(owner) { mutableStateOf(false) }
+    var chosenDirectory by rememberSaveable(owner) { mutableStateOf(false) }
+    // Another agent works in a directory the computer already has: making one is part of linking a project, which is Codex's.
+    val createDirectory = chosenDirectory && codex
     var query by rememberSaveable(owner) { mutableStateOf("") }
     var pickingProject by rememberSaveable(owner) { mutableStateOf(false) }
     var editingPath by rememberSaveable(owner) { mutableStateOf(false) }
@@ -102,8 +116,8 @@ internal fun ProjectCreationForm(
         createDirectory -> newPath
         else -> existingPath
     }
-    val canCreate = !creating && ownerMatches && s.online && path != null && (!createDirectory || path.isNotBlank()) &&
-        (available.any { it.id == runtimeId } || s.canPrepareRuntime(mode))
+    val canCreate = !creating && ownerMatches && s.online && path != null && if (codex) (!createDirectory || path.isNotBlank()) &&
+        (available.any { it.id == runtimeId } || s.canPrepareRuntime(mode)) else path.isNotBlank()
 
     val motion = rememberPocketMotion()
     // The form is put away while the project list is over it; where it was scrolled to is kept here.
@@ -113,9 +127,9 @@ internal fun ProjectCreationForm(
         // The project list is a page of its own: pushed over the form, and left the way every page is left.
         PStage(if (pickingProject) CreationPage.Projects else CreationPage.Form, depth = { it.ordinal },
             back = CreationPage.Form.takeIf { pickingProject }, onBack = leaveProjects) { page ->
-            if (page == CreationPage.Projects) ProjectPicker(projects, existingPath, query, { query = it }, !creating,
+            if (page == CreationPage.Projects) ProjectPicker(projects, existingPath, query, { query = it }, !creating, allowDefault = codex,
                 onDismiss = { pickingProject = false }, onSelect = { selected ->
-                    existingPath = selected; createDirectory = false; editingPath = false; pickingProject = false; focus.clearFocus()
+                    existingPath = selected; chosenDirectory = false; editingPath = false; pickingProject = false; focus.clearFocus()
                 })
             else Column(Modifier.fillMaxSize().background(c.bg).testTag("project-creation")) {
                 val entrance = rememberPocketEntrance()
@@ -123,13 +137,21 @@ internal fun ProjectCreationForm(
                 Column(Modifier.weight(1f).fillMaxWidth().testTag("project-form-scroll")
                     .scrollEdgeFade({ formScroll.canScrollBackward }, { formScroll.canScrollForward }).verticalScroll(formScroll)
                     .padding(horizontal = 16.dp).padding(top = 4.dp, bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
-                    Column(Modifier.pocketEntrance(entrance, 0), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Column(Modifier.pocketEntrance(entrance, 0)) {
                         CreationComputer(locationName, s.online, Modifier.testTag("project-computer"), when (locationKind) {
                             ExecutionTargetKind.ThisPhone -> PocketIcons.Smartphone
                             ExecutionTargetKind.LinuxSsh -> PocketIcons.Terminal
                             else -> PocketIcons.Computer
                         })
-                        CreationDirectorySwitch(createDirectory, !creating) { createDirectory = it; focus.clearFocus() }
+                        if (agentsOffered) CreationAgentSection(agents, agent?.id ?: CodexAgent, !creating, Modifier.padding(top = 20.dp)) {
+                            chosenAgent = it; focus.clearFocus()
+                        }
+                        // What is Codex's alone folds away under another agent, and opens again with Codex.
+                        PExpand(codex) {
+                            Box(Modifier.padding(top = if (agentsOffered) 20.dp else 12.dp)) {
+                                CreationDirectorySwitch(createDirectory, !creating) { chosenDirectory = it; focus.clearFocus() }
+                            }
+                        }
                     }
                     // What is asked for depends on the kind of directory; one gives way to the other in place.
                     PSwap(createDirectory, Modifier.fillMaxWidth().pocketEntrance(entrance, 1), Alignment.TopCenter, scale = .97f, slide = .04f,
@@ -163,8 +185,9 @@ internal fun ProjectCreationForm(
                                     .pocketPressable(!creating, pressedScale = .985f) { focus.clearFocus(); pickingProject = true }
                                     .testTag("project-picker-open").padding(horizontal = 10.dp, vertical = 8.dp),
                                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    val name = if (existingPath.isBlank()) "默认目录" else creationProjectName(existingPath)
-                                    val place = if (existingPath.isBlank()) "也可以从最近项目中选择" else projectPathLabel(existingPath)
+                                    val name = if (existingPath.isNotBlank()) creationProjectName(existingPath) else if (codex) "默认目录" else "选择目录"
+                                    val place = if (existingPath.isNotBlank()) projectPathLabel(existingPath)
+                                        else if (codex) "也可以从最近项目中选择" else "电脑上已有的项目目录"
                                     // A choice made with a tap is announced; a path being typed is simply shown as it is typed.
                                     CreationFolderBadge(true, pulse = existingPath.takeUnless { editingPath })
                                     Column(Modifier.weight(1f)) {
@@ -192,7 +215,7 @@ internal fun ProjectCreationForm(
                             PSwap(editingPath || projects.isEmpty(), Modifier.fillMaxWidth(), Alignment.TopCenter, scale = .97f, slide = .04f,
                                 label = "creation-path") { typed ->
                                 if (typed) PTextField(existingPath, { existingPath = it }, Modifier.testTag("project-path"), label = "目录路径",
-                                    placeholder = "留空使用默认目录", enabled = !creating, singleLine = true, keyboardOptions = pathKeyboard(),
+                                    placeholder = if (codex) "留空使用默认目录" else "电脑上已有目录的完整路径", enabled = !creating, singleLine = true, keyboardOptions = pathKeyboard(),
                                     keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }),
                                     leading = { PIcon(PocketIcons.FolderOpen, null, Modifier.size(18.dp)) })
                                 else PSection("最近使用") {
@@ -207,7 +230,8 @@ internal fun ProjectCreationForm(
                             }
                         }
                     }
-                    PSection(null, Modifier.pocketEntrance(entrance, 2)) {
+                    // Desktop or CLI, and which of Codex's runtimes: none of it is asked of another agent.
+                    PExpand(codex, Modifier.pocketEntrance(entrance, 2)) { PSection(null) {
                         val taps = rememberPTaps()
                         Row(Modifier.fillMaxWidth().heightIn(min = 50.dp).graphicsLayer { alpha = if (creating) .5f else 1f }.clip(PocketRadii.control)
                             .pocketPressable(!creating, pressedScale = .985f, onClick = taps.then { advanced = !advanced })
@@ -241,7 +265,7 @@ internal fun ProjectCreationForm(
                                 }
                             }
                         }
-                    }
+                    } }
                 }
                 Column(Modifier.fillMaxWidth().pocketResize(Alignment.BottomCenter).padding(horizontal = 16.dp).padding(bottom = 16.dp, top = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -251,12 +275,17 @@ internal fun ProjectCreationForm(
                         PText(it, color = c.danger, style = Pocket.type.bodySmall,
                             modifier = Modifier.heightIn(max = 100.dp).verticalScroll(rememberScrollState()).padding(horizontal = 12.dp).testTag("project-create-error"))
                     }
+                    // Why the button waits, where the page does not show it: another agent starts in a directory that is there.
+                    if (agent != null && !creating && path.isNullOrBlank()) PText("${agent.name} 需要一个电脑上已有的目录", style = Pocket.type.bodySmall,
+                        color = c.inkMuted, modifier = Modifier.padding(horizontal = 12.dp).testTag("project-agent-directory"))
                     CreationSubmit(if (creating) "正在创建…" else if (createDirectory) "创建项目并开始" else "开始对话", creating, canCreate,
                         Modifier.testTag("project-submit")) {
                         focus.clearFocus()
-                        if (path == null || cwdKey == null || runtimeKey == null) return@CreationSubmit
-                        preferences.edit().putString(cwdKey, if (phone && !createDirectory) existingPath else path)
-                            .putString(runtimeKey, runtimeId).apply()
+                        if (path == null || cwdKey == null || runtimeKey == null || agentKey == null) return@CreationSubmit
+                        val kept = preferences.edit().putString(cwdKey, if (phone && !createDirectory) existingPath else path)
+                        if (agentsOffered) kept.putString(agentKey, agent?.id ?: CodexAgent)
+                        if (agent != null) { kept.apply(); onCreateWithAgent(agent.id, path.trim()); return@CreationSubmit }
+                        kept.putString(runtimeKey, runtimeId).apply()
                         onCreate(mode, path, runtimeId, createDirectory)
                     }
                 }
@@ -267,7 +296,7 @@ internal fun ProjectCreationForm(
 
 @Composable
 private fun ProjectPicker(projects: List<String>, selectedPath: String, query: String, onQuery: (String) -> Unit,
-    enabled: Boolean, onDismiss: () -> Unit, onSelect: (String) -> Unit) {
+    enabled: Boolean, allowDefault: Boolean = true, onDismiss: () -> Unit, onSelect: (String) -> Unit) {
     val c = Pocket.colors
     val focus = LocalFocusManager.current
     val matches = remember(projects, query) {
@@ -285,7 +314,7 @@ private fun ProjectPicker(projects: List<String>, selectedPath: String, query: S
         LazyColumn(Modifier.weight(1f).fillMaxWidth().selectableGroup().testTag("project-list")
             .scrollEdgeFade({ projectListState.canScrollBackward }, { projectListState.canScrollForward }), state = projectListState,
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            if (query.isBlank()) item(key = "default") {
+            if (query.isBlank() && allowDefault) item(key = "default") {
                 CreationChoiceRow("使用默认目录", null, selectedPath.isBlank(), enabled, Modifier.pocketEntrance(entrance, 0),
                     icon = PocketIcons.Computer) { onSelect("") }
             }

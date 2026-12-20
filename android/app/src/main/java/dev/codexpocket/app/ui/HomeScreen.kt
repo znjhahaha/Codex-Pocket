@@ -243,7 +243,8 @@ private fun ColumnScope.HomeProjectSessions(
                     { onSelect(chat) }, { onPin(chat) }, { onArchive(chat) },
                     archiveEnabled = s.archiveUnavailableReason(chat) == null, showDivider = index < group.chats.lastIndex,
                     modifier = homeItemMotion(motion).pocketEntrance(entrance, index),
-                    projectLabel = if (overview && group.subtitle == null) projectName(chat.cwd).takeIf(String::isNotBlank) else null)
+                    projectLabel = if (overview && group.subtitle == null) projectName(chat.cwd).takeIf(String::isNotBlank) else null,
+                    agent = s.agentMark(chat))
             }
             if (expanded && group.initial in 1 until group.chats.size) item(key = "home-more-${group.id}", contentType = "group-more") {
                 val set = { count: Int -> askedCounts = askedCounts.filterNot { it.substringAfter(':') == group.id } + "$count:${group.id}" }
@@ -522,6 +523,8 @@ internal fun ChatHomeRow(
     showDivider: Boolean = true,
     modifier: Modifier = Modifier,
     projectLabel: String? = null,
+    // Whose conversation it is, where it is not Codex's: the other agent's name as the computer gives it.
+    agent: String? = null,
 ) {
     val context = LocalContext.current
     var menu by rememberSaveable(chat.key.encoded) { mutableStateOf(false) }
@@ -556,7 +559,9 @@ internal fun ChatHomeRow(
             .testTag("home-chat-${chat.key.encoded}").padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.Center) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 HomeRowStatus(status, unread, chat.pinned)
-                if (chat.source == "cli") PIcon(PocketIcons.CliOrigin, "CLI 会话",
+                // Another agent's runtime says "cli" too, and its conversation is not Codex CLI's: it carries its agent's name instead.
+                if (agent != null) PBadge(agent, Modifier.widthIn(max = 132.dp).testTag("home-agent-${chat.key.encoded}"), translate = false, dense = true)
+                else if (chat.source == "cli") PIcon(PocketIcons.CliOrigin, "CLI 会话",
                     Modifier.size(14.dp).testTag("home-cli-${chat.key.encoded}"),
                     tint = c.inkMuted.copy(alpha = .65f))
                 PText(title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,

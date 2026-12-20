@@ -112,6 +112,8 @@ internal data class ComposerSuggestionsState(
     val actions: Set<ComposerAction> = emptySet(),
     /** The phone's own notes. They are matched here, not on the computer, which cannot read them. */
     val stash: List<StashNote> = emptyList(),
+    /** Skills and plugin references are Codex's: what another agent lacks of them is not remarked on. */
+    val codex: Boolean = true,
 )
 
 internal data class ComposerSuggestion(

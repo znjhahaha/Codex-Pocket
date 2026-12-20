@@ -147,6 +147,9 @@
     <string name="alert_input">Codex 需要你处理请求</string>
     <string name="alert_failed">Codex 任务未完成</string>
     <string name="alert_completed">Codex 任务已完成</string>
+    <string name="alert_input_agent">%1$s 需要你处理请求</string>
+    <string name="alert_failed_agent">%1$s 任务未完成</string>
+    <string name="alert_completed_agent">%1$s 任务已完成</string>
     <string name="unknown_error">电脑可能已收到操作，请先查询结果。应用不会自动重复发送。</string>
     <string name="offline_error">暂时无法连接电脑。已缓存的对话和草稿仍保留在本机。</string>
     <string name="revoked_error">此设备尚未授权或授权已撤销，请从电脑重新配对。</string>

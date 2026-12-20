@@ -28,7 +28,7 @@ import dev.codexpocket.app.data.*
 
 internal fun actionUnavailableReason(s: PocketState, method: String, idle: Boolean = false): String? = when {
     !s.online -> "连接电脑后可用"
-    s.activeRuntime?.online != true -> "等待 Codex 就绪"
+    s.activeRuntime?.online != true -> "等待 ${s.agentMark(s.selected) ?: "Codex"} 就绪"
     !s.supports(method) -> missingCapabilityReason(s)
     !s.accessAllowsSending() -> "请先确认会话归属"
     s.selected?.conflict == true -> "先在设备页解决会话归属冲突"
@@ -68,15 +68,19 @@ internal fun ConversationActionsList(s: PocketState, onDismiss: () -> Unit, onFi
     var showUnavailable by remember { mutableStateOf(false) }
     fun done(action: () -> Unit): () -> Unit = { onDismiss(); action() }
     val c = Pocket.colors
+    // What another agent's runtime does not answer is not listed for its conversation at all; nor is going on in a
+    // window on the computer, which it has none of.
+    val codex = s.selected?.isCodex != false
     val actions = listOf(
-        ConversationAction("重命名", PocketIcons.Edit, actionUnavailableReason(s, "thread/name/set"), onRename),
-        ConversationAction("分支聊天", PocketIcons.CallSplit, actionUnavailableReason(s, "thread/fork"), onFork),
-        ConversationAction("旁支讨论", PocketIcons.ChatBubbleOutline, actionUnavailableReason(s, "thread/fork"), onSideChat),
-        ConversationAction("目标", PocketIcons.Checklist, actionUnavailableReason(s, "thread/goal/set"), onGoal),
-        ConversationAction("压缩上下文", PocketIcons.FoldVertical, actionUnavailableReason(s, "thread/compact/start", true), onCompact),
-        ConversationAction("在电脑上继续", PocketIcons.Computer, actionUnavailableReason(s, "thread/resume"), onResume),
-    )
-    val fastReason = fastUnavailableReason(s)
+        "thread/name/set" to ConversationAction("重命名", PocketIcons.Edit, actionUnavailableReason(s, "thread/name/set"), onRename),
+        "thread/fork" to ConversationAction("分支聊天", PocketIcons.CallSplit, actionUnavailableReason(s, "thread/fork"), onFork),
+        "thread/fork" to ConversationAction("旁支讨论", PocketIcons.ChatBubbleOutline, actionUnavailableReason(s, "thread/fork"), onSideChat),
+        "thread/goal/set" to ConversationAction("目标", PocketIcons.Checklist, actionUnavailableReason(s, "thread/goal/set"), onGoal),
+        "thread/compact/start" to ConversationAction("压缩上下文", PocketIcons.FoldVertical, actionUnavailableReason(s, "thread/compact/start", true), onCompact),
+        "thread/resume" to ConversationAction("在电脑上继续", PocketIcons.Computer, actionUnavailableReason(s, "thread/resume"), onResume),
+    ).filter { (method, _) -> codex || method != "thread/resume" && s.offers(method) }.map { it.second }
+    val fastOffered = codex || s.activeRuntime?.supportsServiceTier == true
+    val fastReason = if (fastOffered) fastUnavailableReason(s) else null
     val unavailable = actions.filter { it.reason != null } +
         listOfNotNull(fastReason?.let { ConversationAction("快速模式", PocketIcons.AutoAwesome, it) {} })
     Column(Modifier.verticalScroll(rememberScrollState())) {
@@ -88,10 +92,10 @@ internal fun ConversationActionsList(s: PocketState, onDismiss: () -> Unit, onFi
         val ready = actions.filter { it.reason == null }
         ready.forEach { action -> PocketMenuItem(action.title, action.icon, done(action.run)) }
         // The switch flips in place; the menu stays open so the new state is visible.
-        if (fastReason == null) PocketMenuItem("快速模式", PocketIcons.AutoAwesome, onFast,
+        if (fastOffered && fastReason == null) PocketMenuItem("快速模式", PocketIcons.AutoAwesome, onFast,
             trailing = { PocketToggle(s.advanced.fastMode, null, Modifier.size(46.dp, 32.dp)) })
         // The tiles already separate themselves; a divider only belongs under real rows.
-        if (ready.isNotEmpty() || fastReason == null) MenuDivider()
+        if (ready.isNotEmpty() || fastOffered && fastReason == null) MenuDivider()
         val archived = s.selected?.archived == true
         val archiveReason = s.archiveUnavailableReason()
         PocketMenuItem(if (archived) "取消归档" else "归档会话", PocketIcons.Inventory2, done(onArchive), enabled = archiveReason == null, hint = archiveReason)

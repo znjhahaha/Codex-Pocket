@@ -181,6 +181,12 @@ internal fun ChatScreen(s: PocketState, repo: PocketRepository, onModels: () -> 
         val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { repo.attach(it) }
         var attachmentSheet by rememberSaveable { mutableStateOf(false) }
         var permissionPanel by remember { mutableStateOf(false) }
+        // Another agent's conversation has its agent's modes where Codex's has permissions; none where the agent offers none.
+        val agentName = s.agentMark(chat)
+        val agentModes = s.agentModesFor(chat)
+        val agentMode = composerAgentMode(s)
+        var modePanel by remember { mutableStateOf(false) }
+        LaunchedEffect(agentModes == null) { if (agentModes == null) modePanel = false }
         var terminalsPanel by remember { mutableStateOf(false) }
         // A page on the computer being looked at, and the port being asked for by hand.
         var previewPort by rememberSaveable { mutableStateOf<Int?>(null) }
@@ -211,7 +217,7 @@ internal fun ChatScreen(s: PocketState, repo: PocketRepository, onModels: () -> 
         }
         // The edge says there is a page once the computer has answered for it, and only while nothing lies over the transcript.
         val pullPort = rememberPreviewOffer(previewPull, chat.key.encoded, canPreview, served, mentioned, previewLast, changedTurn,
-            busy = transcriptContact, away = previewPort != null || previewAsk || terminalsPanel || attachmentSheet || permissionPanel,
+            busy = transcriptContact, away = previewPort != null || previewAsk || terminalsPanel || attachmentSheet || permissionPanel || modePanel,
             serves = { repo.previewServes(it) })?.port
         var permissionAnchor by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
         var trigger by remember { mutableStateOf<ComposerTrigger?>(null) }
@@ -234,7 +240,7 @@ internal fun ChatScreen(s: PocketState, repo: PocketRepository, onModels: () -> 
             loading = trigger != null && s.supports("references/list") && (!queryMatches || s.advanced.referencesLoading),
             data = if (queryMatches) s.advanced.references else emptyList(),
             error = if (queryMatches) s.advanced.referencesError else null,
-            unsupported = s.advanced.referencesUnsupported, actions = suggestionActions,
+            unsupported = s.advanced.referencesUnsupported, actions = suggestionActions, codex = agentName == null,
             stash = LocalStash.current?.store?.notes?.collectAsState()?.value.orEmpty())
         var capture by rememberSaveable { mutableStateOf<String?>(null) }
         val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { success ->
@@ -383,7 +389,9 @@ internal fun ChatScreen(s: PocketState, repo: PocketRepository, onModels: () -> 
                                 onPlan = null, activityExpansions = expansions, onActivityExpansion = repo::toggleExpansion, timeline = s.timeline,
                                 onReopenPlan = proposedPlan?.takeIf { plan -> row.items.any { it.itemId == plan.itemId && it.turnId == plan.turnId } && PlanPresentation.unavailable(s, plan) == null }
                                     ?.let { plan -> { repo.reopenPlan(plan); following = true } },
-                                onEdit = { repo.beginMessageEdit(it) }, online = s.online, sendLaunch = launch, sendFlight = flight,
+                                // Withdrawing a turn to rewrite its message is Codex's; where it is not answered there is no pencil.
+                                onEdit = if (s.offers("thread/edit/prepare", chat)) ({ repo.beginMessageEdit(it) }) else null,
+                                online = s.online, sendLaunch = launch, sendFlight = flight,
                                 onRetrySend = { repo.retryOutgoing(it) }, onCheckSend = { repo.checkCommands() })
                             changeCards[row.key].orEmpty().forEach { summary -> TurnChangesCard(summary, onDetail) }
                         }
@@ -465,7 +473,7 @@ internal fun ChatScreen(s: PocketState, repo: PocketRepository, onModels: () -> 
                 // The visible-conversation observer restores control automatically. Connection
                 // progress belongs in the existing header, never a second blocking banner.
                 // A recovery that cannot proceed on its own explains why once, in place.
-                else if (s.online && locationKind != ExecutionTargetKind.ThisPhone && s.conversationRecovery[chat.key]?.terminal == true)
+                else if (s.online && chat.isCodex && locationKind != ExecutionTargetKind.ThisPhone && s.conversationRecovery[chat.key]?.terminal == true)
                     ConversationRecoveryNotice(s, onRecover = { repo.takeoverHistory(retryBlocked = true) })
                 }
                 }
@@ -532,8 +540,10 @@ internal fun ChatScreen(s: PocketState, repo: PocketRepository, onModels: () -> 
                 attachmentCount = s.attachments.size,
                 stableLayout = s.attachments.isNotEmpty(),
                 persistent = s.effort == PersistentEffort && isGpt63(s.model.orEmpty()),
-                onPermissions = { permissionPanel = true; repo.refreshPermissions() }, permissionsExpanded = permissionPanel,
-                permissionLabel = s.permissions.label,
+                onPermissions = { if (agentMode != null) modePanel = true else { permissionPanel = true; repo.refreshPermissions() } },
+                permissionsExpanded = permissionPanel || modePanel,
+                permissionLabel = s.permissions.label, offers = composerOffers(s), agentMode = agentMode,
+                placeholder = agentName?.let { "给 $it 发消息…" },
                 onPermissionAnchor = { permissionAnchor = it },
                 suggestions = suggestions, onQuery = { trigger = it }, onReference = repo::insertReferenceAt,
                 onSelectAction = { action ->
@@ -569,12 +579,12 @@ internal fun ChatScreen(s: PocketState, repo: PocketRepository, onModels: () -> 
             picture = { capture, side -> readPagePicture(repo.pages.file(chat.key, capture), side) })
         val previewModels = remember(s.models) { PreviewReview.models(s.models) }
         // What the conversation is doing is worked out only while a preview is open over it.
-        val previewWork = if (previewPort == null) PreviewWork() else remember(s.timeline, s.sendBusy, pending.size) { PreviewWorks.of(s.timeline, s.sendBusy, pending.size) }
+        val previewWork = if (previewPort == null) PreviewWork() else remember(s.timeline, s.sendBusy, pending.size, agentName) { PreviewWorks.of(s.timeline, s.sendBusy, pending.size, agentName ?: "Codex") }
         PreviewHost(previewPort, open = { repo.openPreview(it) }, onClose = { previewPort = null }, path = previewPath, link = PreviewLink(
             baseline = baseline,
             onDraft = { text, pictures -> repo.previewToDraft(text, pictures) },
             onSend = { text, pictures -> repo.previewSend(text, pictures) },
-            blocked = PreviewWorks.blocked(s.online, previewWork, s.draft?.text.orEmpty(), s.attachments.size, s.uncertainSend),
+            blocked = PreviewWorks.blocked(s.online, previewWork, s.draft?.text.orEmpty(), s.attachments.size, s.uncertainSend, agentName ?: "Codex"),
             work = previewWork, approvals = pending,
             answerable = s.online && s.approvalsFresh && !s.busy && s.runtimes.any { it.id == chat.runtimeId && it.online },
             onRespond = { approval, response -> repo.respond(approval, response) },
@@ -585,6 +595,13 @@ internal fun ChatScreen(s: PocketState, repo: PocketRepository, onModels: () -> 
             timeline = pageTimeline))
         if (permissionPanel) PermissionPanel(s.permissions, s.online, s.timeline.activeTurn != null,
             onDismiss = { permissionPanel = false }, onRefresh = { repo.refreshPermissions() }, onSelect = { repo.choosePermission(it) }, anchor = permissionAnchor)
+        if (modePanel && agentModes != null && agentName != null) AgentModePanel(agentName, agentModes, s.canSetAgentMode(chat), when {
+            chat.key in s.agentModePending -> "正在切换模式"
+            !s.online -> "连接电脑后可切换模式"
+            s.uncertainSend -> "先确认上一条消息的发送结果"
+            !s.canSetAgentMode(chat) -> "等待 $agentName 就绪"
+            else -> null
+        }, onDismiss = { modePanel = false }, onSelect = { modePanel = false; repo.setAgentMode(it) }, anchor = permissionAnchor)
         var comparing by remember { mutableStateOf(false) }
         if (comparing) ComparePicker(null, { comparing = false }, pageTimeline) { note, pictures ->
             if (repo.state.value.selected?.key == chat.key) repo.previewToDraft(note, pictures)
@@ -657,8 +674,9 @@ private fun ReadFailureCard(message: String, onRetry: () -> Unit) {
             Box(Modifier.size(28.dp).clip(PocketOval).background(Pocket.colors.dangerSoft), contentAlignment = Alignment.Center) {
                 PIcon(PocketIcons.ErrorOutline, null, Modifier.size(16.dp), tint = Pocket.colors.danger)
             }
+            // Three lines: why another agent could not be started names the agent twice and what to do about it.
             PText(message, Modifier.weight(1f).padding(horizontal = 10.dp), style = Pocket.type.bodySmall,
-                color = Pocket.colors.ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                color = Pocket.colors.ink, maxLines = 3, overflow = TextOverflow.Ellipsis)
             PocketTextButton(onClick = onRetry) { PText(stringResource(R.string.v04_transcript_retry)) }
         }
     }

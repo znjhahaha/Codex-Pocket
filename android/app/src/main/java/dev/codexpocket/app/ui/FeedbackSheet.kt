@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.dp
 import dev.codexpocket.app.BuildConfig
 import dev.codexpocket.app.data.PocketState
 import dev.codexpocket.app.data.RuntimeInfo
+import dev.codexpocket.app.data.agentDisplayName
 import dev.codexpocket.app.ui.kit.*
 
 internal const val FeedbackIssues = "https://github.com/znjhahaha/Codex-Pocket/issues/new"
@@ -39,7 +40,7 @@ internal fun feedbackReport(app: String, code: Int, build: String, android: Stri
     appendLine("Locale: $locale")
     appendLine(when { !paired -> "Computer: not paired"; online -> "Computer: online"; else -> "Computer: offline" })
     runtimes.forEach { r ->
-        appendLine("Runtime: ${r.source}, Codex ${r.version.ifBlank { "?" }}, Pocket ${r.helperVersion ?: "?"}, bridge ${r.bridgeVersion ?: "-"}, ${if (r.online) "online" else "offline"}")
+        appendLine("Runtime: ${r.source}, ${agentDisplayName(r.agent, r.agentName)} ${r.version.ifBlank { "?" }}, Pocket ${r.helperVersion ?: "?"}, bridge ${r.bridgeVersion ?: "-"}, ${if (r.online) "online" else "offline"}")
     }
 }.trimEnd()
 

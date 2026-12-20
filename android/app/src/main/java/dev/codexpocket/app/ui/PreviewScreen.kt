@@ -624,7 +624,7 @@ internal fun PreviewWorkCapsule(work: PreviewWork, finished: Boolean, modifier: 
         exit = if (motion) fadeOut(tween(160)) + slideOutVertically(tween(200)) { -it / 2 } else fadeOut(tween(0))) {
         val (state, done) = shown
         val over = done && !state.busy
-        val label = if (over) "Codex 改完了 · 点这里刷新" else state.label
+        val label = if (over) "$conversationAgent 改完了 · 点这里刷新" else state.label
         // The page under it can be any colour: it is opaque, outlined and lifted, so it reads over all of them.
         PSurface(Modifier.shadow(10.dp, PocketRadii.capsule, clip = false).testTag("preview-work").semantics { contentDescription = tr(label) },
             shape = PocketRadii.capsule, color = c.surface, border = BorderStroke(1.dp, c.line.copy(alpha = .7f))) {
@@ -656,7 +656,7 @@ internal fun PreviewWorkCapsule(work: PreviewWork, finished: Boolean, modifier: 
 /** What Codex wants allowed or answered before it goes on, answered without leaving the page it is changing. */
 @Composable
 private fun PreviewAsking(link: PreviewLink, onDismiss: () -> Unit) {
-    PSheet("Codex 在等你确认", onDismiss, subtitle = "确认后它继续，改好的页面会自己刷新", maxHeightFraction = .7f) {
+    PSheet("$conversationAgent 在等你确认", onDismiss, subtitle = "确认后它继续，改好的页面会自己刷新", maxHeightFraction = .7f) {
         Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(bottom = 12.dp).testTag("preview-asking")) {
             link.approvals.forEach { approval -> key(approval.key) { ApprovalCard(approval, link.answerable, link.onRespond) } }
         }
@@ -673,7 +673,7 @@ private fun PreviewHandOver(link: PreviewLink, enabled: Boolean, tag: String, bu
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (both) {
                     PButton("放入草稿", onDraft, Modifier.weight(1f).testTag("$tag-to-draft"), kind = PButtonKind.Secondary, enabled = enabled && !busy)
-                    PButton("发给 Codex", onSend, Modifier.weight(1f).testTag("$tag-send"), enabled = enabled, busy = busy, leading = PocketIcons.ArrowUpward)
+                    PButton("发给 $conversationAgent", onSend, Modifier.weight(1f).testTag("$tag-send"), enabled = enabled, busy = busy, leading = PocketIcons.ArrowUpward)
                 } else PButton("放入草稿", onDraft, Modifier.fillMaxWidth().testTag("$tag-to-draft"), enabled = enabled, busy = busy, leading = PocketIcons.ArrowForward)
             }
         }
@@ -1099,8 +1099,8 @@ private fun PreviewProblems(session: PreviewSession, link: PreviewLink, onDismis
                 Spacer(Modifier.weight(1f))
                 if (link.onSend != null && link.blocked == null) {
                     PButton("放入草稿", { onHandOver(false) }, Modifier.testTag("preview-problems-draft"), kind = PButtonKind.Secondary)
-                    PButton("发给 Codex", { onHandOver(true) }, Modifier.testTag("preview-problems-send"), leading = PocketIcons.ArrowUpward)
-                } else PButton("交给 Codex", { onHandOver(false) }, Modifier.testTag("preview-problems-draft"), leading = PocketIcons.ArrowForward)
+                    PButton("发给 $conversationAgent", { onHandOver(true) }, Modifier.testTag("preview-problems-send"), leading = PocketIcons.ArrowUpward)
+                } else PButton("交给 $conversationAgent", { onHandOver(false) }, Modifier.testTag("preview-problems-draft"), leading = PocketIcons.ArrowForward)
             }
         }
     }

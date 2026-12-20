@@ -153,11 +153,12 @@ private fun ModelRow(label: String, model: NativeModel, selected: Boolean, onCli
         .padding(start = 14.dp, end = 12.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Column(Modifier.weight(1f)) {
-            PText(label, style = Pocket.type.body, color = c.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            // A model's name is its maker's, Codex's or another agent's, and is shown as given.
+            PText(label, style = Pocket.type.body, color = c.ink, maxLines = 1, overflow = TextOverflow.Ellipsis, translate = false)
             // Full native identifiers distinguish providers even when display names are identical.
             val identifier = model.model.takeIf { it != label } ?: model.id.takeIf { it != label }
             if (identifier != null) PText(identifier, style = Pocket.type.caption, color = c.inkMuted,
-                maxLines = 2, overflow = TextOverflow.Ellipsis)
+                maxLines = 2, overflow = TextOverflow.Ellipsis, translate = false)
         }
         if (model.images) PIcon(PocketIcons.Image, "支持图片", Modifier.size(15.dp), tint = c.inkMuted)
         androidx.compose.animation.AnimatedVisibility(selected, enter = androidx.compose.animation.scaleIn(motion) + androidx.compose.animation.fadeIn(motion),

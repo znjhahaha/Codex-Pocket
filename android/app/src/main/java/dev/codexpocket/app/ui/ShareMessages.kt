@@ -55,7 +55,7 @@ private const val Margin = 66
 private fun Bitmap.savePage(file: File) {
     file.outputStream().use { check(compress(Bitmap.CompressFormat.PNG,100,it)) }
 }
-private class Pages(val folder: File, val colors: PocketColors, val project: String) {
+private class Pages(val folder: File, val colors: PocketColors, val project: String, val author: String) {
     val files = mutableListOf<File>()
     private val paint = TextPaint(Paint.ANTI_ALIAS_FLAG)
     private val image = Bitmap.createBitmap(Width,Height,Bitmap.Config.ARGB_8888)
@@ -89,7 +89,7 @@ private class Pages(val folder: File, val colors: PocketColors, val project: Str
         paint.color = (if (user) colors.accent else colors.inkMuted).toArgb()
         if (avatar) canvas.drawCircle(87f,y+12f,18f,paint)
         paint.textSize = 33f; paint.isFakeBoldText = true
-        canvas.drawText(if (user) tr("我") else "Codex",if (avatar) 128f else 66f,y+24f,paint)
+        canvas.drawText(if (user) tr("我") else author,if (avatar) 128f else 66f,y+24f,paint)
         y += 58
         paint.color = colors.ink.toArgb(); paint.textSize = 43f; paint.isFakeBoldText = false
         val layout = StaticLayout.Builder.obtain(text,0,text.length,paint,Width-2*Margin)
@@ -187,6 +187,8 @@ internal fun ShareMessages(location: String, timeline: NativeTimeline, item: Tim
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val galleryOwner = LocalDesktopImages.current?.ownerKey
+    // A reply is signed by whoever gave it: Codex, or the other agent this conversation is with.
+    val author = LocalConversationAgent.current ?: agentDisplayName(chat.agent)
     val epoch = LocalImageConnection.current.first
     val choices = remember { timeline.items.values.filter {
         it.type in setOf("userMessage","agentMessage") && ConversationPresentation.visible(it) && !it.raw.flag("_pocketOptimistic")
@@ -214,7 +216,7 @@ internal fun ShareMessages(location: String, timeline: NativeTimeline, item: Tim
         val selection = choices.filter { it.key in chosen }
         pages = withContext(Dispatchers.Default) {
             val folder = File(context.cacheDir,"pocket-preview/${UUID.randomUUID()}").apply { mkdirs() }
-            val writer = Pages(folder, colors, if (project) projectName(chat.cwd) else "")
+            val writer = Pages(folder, colors, if (project) projectName(chat.cwd) else "", author)
             for (message in selection) {
                 val owner = WidgetOwner(location,chat.key,message.key)
                 writer.message(shareBody(context,owner,message),message.type == "userMessage",avatar)

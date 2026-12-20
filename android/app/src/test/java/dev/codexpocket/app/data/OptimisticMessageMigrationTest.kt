@@ -55,7 +55,7 @@ class OptimisticMessageMigrationTest {
         var database: PocketDatabase? = null
         try {
             val opened = PocketDatabase.create(app).also { database = it }
-            assertEquals(5, opened.openHelper.writableDatabase.version)
+            assertEquals(6, opened.openHelper.writableDatabase.version)
             assertEquals(DraftEntity(key, "保留草稿", scrollIndex = 3, scrollOffset = 7, scrollItemKey = native.key), opened.dao().draft(key))
             assertEquals(native.key, opened.dao().items(key).single().itemKey)
             assertEquals(raw, opened.dao().items(key).single().item().raw)
