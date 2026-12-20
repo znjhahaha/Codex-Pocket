@@ -1,5 +1,17 @@
 use super::*;
 
+/// Helpers that search what was said in persisted conversations say so with this.
+pub(super) const SEARCH: &str = "threads.search.v1";
+
+/// A search under way. However it ends, it leaves the place it took for its device.
+struct Searching<'a>{broker:&'a Broker,device:&'a str,stop:Arc<std::sync::atomic::AtomicBool>}
+impl Drop for Searching<'_> {
+    fn drop(&mut self) {
+        let mut searches=self.broker.searches.lock().unwrap_or_else(|e|e.into_inner());
+        if searches.get(self.device).is_some_and(|current|Arc::ptr_eq(current,&self.stop)){searches.remove(self.device);}
+    }
+}
+
 impl Broker {
     pub(super) async fn history_homes(&self) -> BTreeMap<String,PathBuf> {
         let mut homes=self.config.codex_homes.clone();
@@ -53,6 +65,67 @@ impl Broker {
         let mut result=result;
         if first_page && let Some(version)=version {result["version"]=json!(version);}
         Ok(result)
+    }
+    /// What was said in every persisted conversation, newest conversation first. It reads only what the helper's own
+    /// reader can, on a blocking thread and for a bounded time; nothing here loads or resumes a conversation.
+    pub(super) async fn threads_search(&self, device:&str, p:&Value)->Result<Value> {
+        use crate::history_catalog::search;
+        let known=p.as_object().is_some_and(|o|o.keys().all(|k|matches!(k.as_str(),"query"|"limit"|"cursor"|"archived")));
+        let cursor=p["cursor"].is_null()||p["cursor"].as_object().is_some_and(|c|c.values().all(|v|v.is_string()||*v==false));
+        if !known||!cursor||search::needle(p).is_none()||!(p["limit"].is_null()||p["limit"].is_u64())||!(p["archived"].is_null()||p["archived"].is_boolean()) {
+            return Err(classify(anyhow::anyhow!("Invalid conversation search"),Code::InvalidParams))
+        }
+        let stop=Arc::new(std::sync::atomic::AtomicBool::new(false));
+        if let Some(older)=self.searches.lock().unwrap_or_else(|e|e.into_inner()).insert(device.to_owned(),stop.clone()) {
+            older.store(true,std::sync::atomic::Ordering::Relaxed);
+        }
+        let searching=Searching{broker:self,device,stop:stop.clone()};
+        let deadline=std::time::Instant::now()+search::BUDGET;
+        let homes=self.history_homes().await;
+        let mut found=Vec::new();let mut cursors=serde_json::Map::new();let mut errors=Vec::new();
+        let (mut truncated,mut more)=(false,false);
+        for(store,home)in homes{
+            if !home.join("state_5.sqlite").is_file(){continue}
+            let previous=p["cursor"][&store].clone();
+            if previous==false{cursors.insert(store,Value::Bool(false));continue}
+            let mut query=json!({"query":p["query"],"limit":p["limit"],"archived":p["archived"]});
+            if previous.is_string(){query["cursor"]=previous;}
+            let token=stop.clone();
+            let result=tokio::task::spawn_blocking(move||search::search(&home,&query,
+                &search::Bounds{deadline,thread_bytes:search::THREAD_BYTES,stop:&token})).await?;
+            let result=match result{
+                Ok(r)=>r,
+                Err(e)if crate::error::classification(&e)==Some(Code::InvalidParams)=>return Err(e),
+                Err(_)=>{errors.push(json!({"configStoreId":store,"code":"native_history_unavailable"}));continue}
+            };
+            truncated|=result["truncated"]==true;
+            more|=result["nextCursor"].is_string();
+            cursors.insert(store.clone(),if result["nextCursor"].is_string(){result["nextCursor"].clone()}else{Value::Bool(false)});
+            found.push((store,result));
+        }
+        let superseded=stop.load(std::sync::atomic::Ordering::Relaxed);
+        drop(searching);
+        if !self.device_exists(device).await{return Err(classify(anyhow::anyhow!("Device revoked"),Code::Revoked))}
+        let mut data=Vec::new();
+        {
+            let s=self.state.lock().await;let directory=self.directory(&s)?;let visibility=self.coordinator_visibility()?;
+            for(store,result)in &found{
+                for thread in result["data"].as_array().into_iter().flatten(){
+                    let Some(id)=thread["id"].as_str()else{continue};
+                    if visibility.internal(store,Some(id)){continue}
+                    let owner=directory.resolve_write(&ThreadKey{computer_id:self.config.computer_id.clone(),config_store_id:store.clone(),native_thread_id:id.into()});
+                    let mut row=thread.clone();
+                    row["configStoreId"]=json!(store);
+                    row["runtimeId"]=json!(owner.as_ref().ok().map(|o|o.runtime_id.clone()).unwrap_or_else(||format!("history:{store}")));
+                    row["source"]=json!(if thread["source"]=="cli"{"cli"}else{"desktop"});
+                    data.push(row);
+                }
+            }
+        }
+        data.sort_by(|a,b|b["updatedAt"].as_i64().cmp(&a["updatedAt"].as_i64()));
+        let mut reply=json!({"data":data,"errors":errors,"nextCursor":if more{Value::Object(cursors)}else{Value::Null},"truncated":truncated});
+        if superseded{reply["superseded"]=json!(true);}
+        Ok(reply)
     }
     pub(super) async fn persisted_directory(&self,p:&Value)->Result<(Vec<Value>,serde_json::Map<String,Value>,BTreeSet<String>,Vec<Value>)> {
         let homes=self.history_homes().await;
@@ -306,6 +379,55 @@ mod tests {
         assert_eq!(b.request("phone","thread/media/read",read).await.unwrap()["status"],"ready");
         let mut foreign=p;foreign["configStoreId"]=json!("other");assert!(b.request("phone","threads/history/read",foreign).await.is_err());
         assert!(b.state.lock().await.runtimes.is_empty());
+    }
+    #[tokio::test]
+    async fn conversation_text_is_searched_without_a_runtime() {
+        let (dir,b)=super::super::tests::fixture().await;
+        let store=storage::config_store(dir.path()).unwrap();
+        Connection::open(dir.path().join("state_5.sqlite")).unwrap().execute_batch("CREATE TABLE threads(id TEXT PRIMARY KEY,source TEXT,title TEXT,preview TEXT,cwd TEXT,updated_at INTEGER,archived INTEGER,rollout_path TEXT,history_mode TEXT); INSERT INTO threads VALUES('disk-thread','vscode','Saved','preview','D:/work',7,0,'','paginated'); INSERT INTO threads VALUES('other','cli','Other','preview','',3,0,'','paginated');").unwrap();
+        let history=Connection::open(dir.path().join("thread_history_1.sqlite")).unwrap();
+        history.execute_batch("CREATE TABLE thread_items(thread_id TEXT,turn_id TEXT,item_id TEXT,rollout_ordinal INTEGER,item_json TEXT);").unwrap();
+        for (thread,item) in [("disk-thread",json!({"id":"answer","type":"agentMessage","text":"The migration plan is ready."})),
+            ("other",json!({"id":"ask","type":"userMessage","content":[{"type":"text","text":"Is the Migration Plan ready?"}]})),
+            ("other",json!({"id":"run","type":"commandExecution","aggregatedOutput":"migration plan"}))] {
+            history.execute("INSERT INTO thread_items VALUES(?1,'turn',?2,1,?3)",params![thread,item["id"].as_str().unwrap(),item.to_string()]).unwrap();
+        }
+        assert!(b.hello().await["capabilities"].as_array().unwrap().contains(&json!(SEARCH)));
+        let reply=b.request("phone","threads/search",json!({"query":" Migration PLAN ","limit":1})).await.unwrap();
+        assert_eq!(reply["data"].as_array().unwrap().len(),1);
+        let row=&reply["data"][0];
+        assert_eq!(row["id"],"disk-thread");assert_eq!(row["configStoreId"],store);assert_eq!(row["runtimeId"],format!("history:{store}"));
+        assert_eq!(row["source"],"desktop");assert_eq!(row["name"],"Saved");assert_eq!(row["cwd"],"D:/work");
+        assert_eq!(row["updatedAt"],7);assert_eq!(row["archived"],false);assert_eq!(row["hitCount"],1);
+        let hit=&row["hits"][0];
+        assert_eq!(hit["role"],"assistant");assert_eq!(hit["turnId"],"turn");assert_eq!(hit["itemId"],"answer");
+        assert_eq!(hit["snippet"],"The migration plan is ready.");assert_eq!(hit["start"],4);assert_eq!(hit["end"],18);
+        assert_eq!(reply["truncated"],false);
+        let next=b.request("phone","threads/search",json!({"query":"migration plan","limit":1,"cursor":reply["nextCursor"]})).await.unwrap();
+        assert_eq!(next["data"][0]["id"],"other");assert_eq!(next["data"][0]["source"],"cli");
+        assert_eq!(next["data"][0]["hits"][0]["role"],"user");assert_eq!(next["data"][0]["hitCount"],1);
+        assert!(next["nextCursor"].is_null());
+        for bad in [json!({}),json!({"query":"m"}),json!({"query":"migration","limit":"3"}),json!({"query":"migration","search":"x"}),
+            json!({"query":"migration","archived":"no"}),json!({"query":"migration","cursor":"x"}),
+            json!({"query":"other words","cursor":reply["nextCursor"]}),json!({"query":"migration","cursor":{store.clone():"not a cursor"}})] {
+            let error=b.request("phone","threads/search",bad.clone()).await.unwrap_err();
+            assert_eq!(crate::error::code(&error),Code::InvalidParams,"{bad}");
+        }
+        assert!(b.request("stranger","threads/search",json!({"query":"migration"})).await.is_err());
+        assert!(b.searches.lock().unwrap().is_empty());
+        assert!(b.state.lock().await.runtimes.is_empty());
+    }
+    #[tokio::test]
+    async fn a_newer_search_of_the_same_device_ends_the_older_one() {
+        let (_dir,b)=super::super::tests::fixture().await;
+        let older=Arc::new(std::sync::atomic::AtomicBool::new(false));
+        b.searches.lock().unwrap().insert("phone".into(),older.clone());
+        let other=Arc::new(std::sync::atomic::AtomicBool::new(false));
+        b.searches.lock().unwrap().insert("tablet".into(),other.clone());
+        b.request("phone","threads/search",json!({"query":"anything"})).await.unwrap();
+        assert!(older.load(std::sync::atomic::Ordering::Relaxed));
+        assert!(!other.load(std::sync::atomic::Ordering::Relaxed));
+        assert_eq!(b.searches.lock().unwrap().len(),1);
     }
     #[tokio::test]
     async fn unrelated_online_runtime_does_not_claim_persisted_cli_history() {

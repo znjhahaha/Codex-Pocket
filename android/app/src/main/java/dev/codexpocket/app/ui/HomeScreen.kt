@@ -79,6 +79,7 @@ internal fun ChatsHome(
     onScrollState: (Boolean) -> Unit = {},
     onAttention: () -> Unit = {},
     onEnsureDirectory: (String, Boolean) -> Unit = { search, archived -> onRefresh(search, archived, false) },
+    content: HomeContentSearch? = null,
 ) {
     val scopes = rememberSaveableStateHolder()
     scopes.SaveableStateProvider(homeScopeKey(s.computerId, runtimeFilter)) {
@@ -102,7 +103,7 @@ internal fun ChatsHome(
             Column(Modifier.weight(1f).fillMaxWidth().graphicsLayer { alpha = arrive.value; translationY = (1f - arrive.value) * 10.dp.toPx() }) {
                 projectStates.SaveableStateProvider(project?.id ?: "all-projects") {
                     HomeProjectSessions(s, project, runtimeFilter, onSelect, onNew, onRefresh, onPin, onArchive,
-                        onScrollState, onAttention, onClearProject = { selectProject(null) }, onEnsureDirectory = onEnsureDirectory)
+                        onScrollState, onAttention, onClearProject = { selectProject(null) }, onEnsureDirectory = onEnsureDirectory, content = content)
                 }
             }
         }
@@ -119,7 +120,7 @@ private fun ColumnScope.HomeProjectSessions(
     s: PocketState, project: HomeProject?, runtimeFilter: String?, onSelect: (ChatEntity) -> Unit,
     onNew: () -> Unit, onRefresh: (String, Boolean, Boolean) -> Unit, onPin: (ChatEntity) -> Unit,
     onArchive: (ChatEntity) -> Unit, onScrollState: (Boolean) -> Unit, onAttention: () -> Unit, onClearProject: () -> Unit,
-    onEnsureDirectory: (String, Boolean) -> Unit,
+    onEnsureDirectory: (String, Boolean) -> Unit, content: HomeContentSearch?,
 ) {
     var search by rememberSaveable { mutableStateOf("") }
     var archived by rememberSaveable { mutableStateOf(false) }
@@ -178,6 +179,15 @@ private fun ColumnScope.HomeProjectSessions(
     }
     val ensureDirectory by rememberUpdatedState(onEnsureDirectory)
     LaunchedEffect(search, archived, s.online) { if (s.online) { delay(350); ensureDirectory(search, archived) } }
+    // What was said in conversations is the computer's to find; it waits out the typing itself.
+    val contentSearch by rememberUpdatedState(content)
+    LaunchedEffect(search, archived, content != null) { contentSearch?.search?.invoke(search, archived) }
+    val contentRows = remember(content?.state, search, archived, s.computerId, runtimeFilter, project) {
+        homeContentMatches(content?.state, search, archived, s.computerId, runtimeFilter, project)
+    }
+    val contentShown = content != null && search.trim().let { it.codePointCount(0, it.length) >= ContentSearch.MIN_CHARACTERS } &&
+        content.state.query == search.trim() && content.state.archived == archived
+    val contentLoading = contentShown && content?.state?.loading == true
     var showInitialLoading by remember { mutableStateOf(false) }
     LaunchedEffect(s.directoryLoading, chats.isEmpty()) {
         showInitialLoading = false
@@ -211,7 +221,7 @@ private fun ColumnScope.HomeProjectSessions(
         if (attentionCount > 0 && !archived && search.isBlank()) item(key = "home-attention", contentType = "attention") {
             HomeAttentionEntry(attentionCount, onAttention, homeItemMotion(motion))
         }
-        if (chats.isEmpty() && !s.directoryLoading) item(key = "home-empty", contentType = "empty") {
+        if (chats.isEmpty() && !s.directoryLoading && contentRows.isEmpty() && !contentLoading) item(key = "home-empty", contentType = "empty") {
             HomeEmptyState(search, project?.cwd, archived, s.online, canCreate,
                 onClearFilters = { search = ""; onClearProject() }, onShowRecent = { archived = false }, onNew = onNew)
         }
@@ -254,6 +264,18 @@ private fun ColumnScope.HomeProjectSessions(
         if (s.nextThreads != null && s.online) item(key = "home-load-more", contentType = "footer") {
             Box(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp), contentAlignment = Alignment.Center) {
                 PocketButton(stringResource(R.string.load_more), { onRefresh(search, archived, true) }, secondary = true, enabled = !s.directoryRefreshing)
+            }
+        }
+        // Under the conversations whose titles match: those in which something said does.
+        if (content != null && contentShown && (contentRows.isNotEmpty() || contentLoading || content.state.more)) {
+            item(key = "home-group-content", contentType = "group-header") {
+                HomeContentHeader(contentRows.size, contentLoading, homeItemMotion(motion))
+            }
+            items(contentRows, key = { "content:" + it.key.encoded }, contentType = { "content" }) { match ->
+                ContentHomeRow(match, { hit -> keyboard?.hide(); content.open(match, hit) }, homeItemMotion(motion))
+            }
+            if (content.state.more) item(key = "home-content-more", contentType = "group-more") {
+                HomeContentMore(content.state.truncated, contentLoading, content.more, homeItemMotion(motion))
             }
         }
     }

@@ -618,6 +618,8 @@ pub struct Broker {
     request_times: std::sync::Mutex<RequestTimes>,
     /// When every online runtime last answered with its complete inventory.
     inventory_read: std::sync::Mutex<Option<std::time::Instant>>,
+    /// The search each device has under way: a newer one of the same device ends it.
+    searches: std::sync::Mutex<HashMap<String, Arc<std::sync::atomic::AtomicBool>>>,
     #[cfg(test)]
     discovery_fault: std::sync::atomic::AtomicBool,
     desktop_attach: Mutex<()>,
@@ -2037,6 +2039,7 @@ impl Broker {
                 request_times: Default::default(),
                 preview: Default::default(),
                 inventory_read: Default::default(),
+                searches: Default::default(),
                 #[cfg(test)]
                 discovery_fault: Default::default(),
                 desktop_attach: Mutex::new(()),
@@ -2390,6 +2393,7 @@ impl Broker {
                 "routes/list",
                 "threads/list",
                 "threads/history/read",
+                history::SEARCH,
                 "threads/settings/read",
                 "threads/catalog/read",
                 "threads/control/read",
@@ -3866,6 +3870,7 @@ impl Broker {
             "sync" => return self.sync(&p).await,
             "threads/list" => return self.threads_from(&p, true).await,
             "threads/history/read" => return self.persisted_history(device,&p).await,
+            "threads/search" => return self.threads_search(device,&p).await,
             "threads/takeover/status" => return self.migration_status(&p).await,
             "assistant/artifact/read" => return self.assistant_artifact_read(&p).await,
             _ => {}

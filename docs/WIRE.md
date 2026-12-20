@@ -126,6 +126,35 @@ Desktop follower snapshots publish `thread/settings/updated` only when the canon
 
 A usage request id (`request_id` in a page of requests and in its cursor) may be up to 1024 bytes; it was 256, which the names CC Switch gives proxied requests can exceed.
 
+## Searching what was said (2026-12-19)
+
+Helpers advertising `threads.search.v1` answer `threads/search {query:string, limit?:int, cursor?:object,
+archived?:bool}` -> `{data:[{id, configStoreId, runtimeId, source, name, cwd, updatedAt, archived, hits:[{role,
+snippet, start, end, turnId?, itemId?, at?}], hitCount}], errors:[{configStoreId, code}], nextCursor:object|null,
+truncated:bool, superseded?:true}`. It is a read: no ledger command, and no conversation is loaded or resumed for it.
+`query` is trimmed and must then hold 2 to 200 characters; no other field is accepted (`invalid_params`). ASCII
+letters match whatever their case, everything else as written. Only the text of user and assistant messages is
+read: not tool output, reasoning, pictures or the context a runtime generates. `limit` (1 to 100, default 30) counts
+conversations of one configuration store; `archived` (default false) chooses the list searched, as in `threads/list`.
+
+Rows are conversations with a match, most recently updated first, identified as `threads/list` identifies them
+(`runtimeId` may be `history:<configStoreId>`); private assistant threads are left out. `hits` are at most three
+matching messages of the conversation, its newest first, and `hitCount` is how many of its messages match. `role` is
+`user` or `assistant`. `snippet` is one line of about 120 characters around the first match in the message, white
+space runs made one space, `…` where it was cut; `start` and `end` are the match's place in it, counted in Unicode
+characters (code points, not UTF-16 units). `turnId` and `itemId` are the ones `threads/history/read` gives the
+message, absent where the store does not say; `at` is the message's time in milliseconds, absent when unknown.
+
+The helper reads its own stores (the projected history database, else the conversation's uncompressed rollout) on
+a blocking thread for at most 2.5 seconds per request, and at most 16 MiB of one conversation's message text; a
+stored message over 1 MiB is not read. A conversation that cannot be read (locked, damaged, missing, compressed
+without projected history) is passed over. `truncated: true` says the request stopped before everything was read;
+`nextCursor`, opaque and bound to the query, continues where it stopped, which may be inside a conversation: that
+conversation can then come again in the next reply with further hits. `nextCursor` without `truncated` is the next
+page. A store whose index cannot be read is named in `errors` and the others are still searched. A newer
+`threads/search` from the same device ends the older one, whose reply then carries what it had with
+`superseded: true`.
+
 ## Native answer rendering
 
 Native agent messages may contain `:codex-<name>{key="value" ...}` or `::codex-<name>{...}` directives. The phone strips them outside fenced code. `codex-file-citation` entries become file chips (deduplicated by path); other directive names are dropped from display. Directives inside code fences are shown verbatim.
