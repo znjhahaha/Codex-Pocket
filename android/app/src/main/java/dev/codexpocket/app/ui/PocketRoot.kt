@@ -158,6 +158,11 @@ private fun PocketContent(s: PocketState, repo: PocketRepository) {
     // way in. Selecting publishes within a frame or two, and the effect below turns the page as it does.
     val openChat: (ChatEntity) -> Unit = { repo.markRead(it); repo.select(it); if (s.selected?.key == it.key) home = false }
     val openAgent: (String) -> Unit = { id -> repo.clearSourcePreview(); repo.openAgentReader(id); detail = null }
+    // What was said in conversations can be searched only where the computer says it can.
+    val contentState by repo.contentSearch.state.collectAsState()
+    val homeContent = if (s.online && ContentSearch.CAPABILITY in s.capabilities) remember(repo, contentState) {
+        HomeContentSearch(contentState, repo.contentSearch::search, repo.contentSearch::more) { match, hit -> repo.openContentMatch(match, hit) }
+    } else null
     val openSettings: () -> Unit = { settings = true }
     val closeSettings: () -> Unit = { settings = false }
     val holder = rememberSaveableStateHolder()
@@ -298,7 +303,7 @@ private fun PocketContent(s: PocketState, repo: PocketRepository) {
                         }, label = "home-section") { shownTab ->
                             homeHolder.SaveableStateProvider(shownTab.name) {
                                 when (shownTab) {
-                                    HomeTab.Chats -> CompositionLocalProvider(LocalStashChatTags provides stashTags) { ChatsHome(s, openChat, { newChat = true }, { q, a, m -> repo.refresh(q, a, m) }, { repo.pin(it) }, { repo.archive(it) }, runtimeFilter, onScrollState = { homeScrolled = it }, onAttention = { attentionOpen = true }, onEnsureDirectory = { q, a -> repo.ensureDirectory(q, a) }) }
+                                    HomeTab.Chats -> CompositionLocalProvider(LocalStashChatTags provides stashTags) { ChatsHome(s, openChat, { newChat = true }, { q, a, m -> repo.refresh(q, a, m) }, { repo.pin(it) }, { repo.archive(it) }, runtimeFilter, onScrollState = { homeScrolled = it }, onAttention = { attentionOpen = true }, onEnsureDirectory = { q, a -> repo.ensureDirectory(q, a) }, content = homeContent) }
                                     HomeTab.Stash -> if (stash != null) CompositionLocalProvider(LocalStashChatTags provides stashTags) {
                                         StashHome(stash, s, onOpen = { id -> stash.store.note(id)?.let { stashOpen = it } },
                                             onNew = { stashScope.launch { stashOpen = stash.store.draft() } })

@@ -127,6 +127,8 @@ internal fun conversationObserveDelay(first: Boolean, pending: Boolean, pendingC
     else -> 2_000
 }
 internal const val HISTORY_OLDER_PAGE = 10
+/** Older pages read to reach a message a search found, before the conversation is opened without it. */
+internal const val LOCATE_PAGES = 12
 
 class PocketRepository(
     private val context: Context,
@@ -178,6 +180,15 @@ class PocketRepository(
     val threadLinkOpened = openRequests.receiveAsFlow()
     private var pair: PairedComputer? = null
     @Volatile private var client: PocketConnection? = null
+    /** What was said in conversations, asked of a computer that can search it. */
+    internal val contentSearch = ContentSearch(scope,
+        available = { _state.value.let { it.online && ContentSearch.CAPABILITY in it.capabilities } },
+        computer = { pair?.computerId.orEmpty() },
+        request = { params -> (client ?: throw WireException("offline", "Offline")).request("threads/search", params, timeoutMillis = 20_000).asObject() })
+    private val jumpSerial = AtomicLong()
+    private val _conversationJump = MutableStateFlow<ConversationJump?>(null)
+    /** The message a conversation was opened for; the conversation's page takes it up and then lets it go. */
+    val conversationJump: StateFlow<ConversationJump?> = _conversationJump.asStateFlow()
     private data class PreviewConnection(val computer: String, val transport: PocketConnection)
     @Volatile private var previewConnection: PreviewConnection? = null
     private val connectionGate = Any()
@@ -6189,6 +6200,39 @@ class PocketRepository(
         state.first { it.initialized }
         if (key.computerId != pair?.computerId) return@launch
         dao.chat(key)?.let { openSelected(it) }
+    }
+    /** Opens the conversation a search found something in, at the message that says it. */
+    fun openContentMatch(match: ContentMatch, hit: ContentHit? = match.hits.firstOrNull(), query: String = contentSearch.state.value.query): Job = scope.launch {
+        if (match.key.computerId != pair?.computerId) return@launch
+        // A conversation further down than the list has been read is known only from the search itself.
+        val chat = dao.chat(match.key) ?: ChatEntity(match.key, match.runtimeId, match.source, match.title.ifBlank { words.getString(R.string.untitled_chat) },
+            "", match.cwd, match.updatedAt, "", false, match.archived).also { dao.putChat(it) }
+        _conversationJump.value = hit?.takeIf { query.isNotBlank() }?.let {
+            ConversationJump(match.key, it.role, query, it.turnId, it.itemId, jumpSerial.incrementAndGet())
+        }
+        openSelected(chat)
+    }
+    fun consumeJump(jump: ConversationJump) { _conversationJump.compareAndSet(jump, null) }
+    /**
+     * Brings the message into what the phone holds of the open conversation: what is cached and the page read on
+     * opening, then older pages, at most [pages] of them. Null when it is not found within that, or the conversation
+     * was left meanwhile.
+     */
+    suspend fun locateMessage(jump: ConversationJump, pages: Int = LOCATE_PAGES, waitMillis: Long = 20_000): TimelineItem? {
+        repeat(pages + 1) { round ->
+            // An opening conversation is still being read; one that cannot be read has only what was cached.
+            withTimeoutOrNull(waitMillis) {
+                state.first { it.selected?.key != jump.key || !it.online || it.conversationLoadState in setOf(ConversationLoadState.Ready, ConversationLoadState.Failed) }
+            }
+            val s = _state.value
+            if (s.selected?.key != jump.key) return null
+            jump.find(s.timeline)?.let { return it }
+            if (round == pages || !s.online || s.historyExhausted || s.conversationLoadState != ConversationLoadState.Ready) return null
+            older().join()
+            val read = _state.value
+            if (read.timeline.items.size == s.timeline.items.size && read.nextTurns == s.nextTurns) return null
+        }
+        return null
     }
     private suspend fun openSelected(chat: ChatEntity) {
         select(chat, onSelected = { openRequests.trySend(chat.key) }).join()

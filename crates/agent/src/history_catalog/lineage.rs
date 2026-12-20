@@ -31,6 +31,19 @@ fn ids(path: &Path) -> Option<(String, String)> {
     ))
 }
 
+/// The selected rollout's own rows, under the ID its file name carries: what a
+/// search reads when the header that would prove the lineage cannot be read.
+pub(super) fn own(thread: &str, raw: &str) -> Segment {
+    let id = ids(Path::new(raw))
+        .filter(|(owner, _)| owner == thread)
+        .map_or_else(|| thread.to_owned(), |(_, rollout)| rollout);
+    Segment {
+        id,
+        start: 0,
+        end: i64::MAX,
+    }
+}
+
 fn header(home: &Path, path: &Path, owner: &str) -> Result<Value> {
     let root = dunce::canonicalize(home)?;
     let resolved = dunce::canonicalize(path)?;
