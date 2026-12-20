@@ -330,7 +330,7 @@ internal fun SettingsScreen(s: PocketState, repo: PocketRepository, onPair: (() 
                     }
                 }
                 (context.applicationContext as? dev.codexpocket.app.PocketApplication)?.let { app ->
-                    SettingsSection("关于") { AppUpdateRow(app.updater, dev.codexpocket.app.BuildConfig.VERSION_NAME) }
+                    SettingsSection("关于") { AppUpdateRow(app.updater, dev.codexpocket.app.BuildConfig.VERSION_NAME); FeedbackRow(s) }
                 }
                 SettingsSection(context.getString(R.string.on_device)) {
                     PocketActionRow(context.getString(R.string.clear_histories), PocketIcons.DeleteOutline, { clear = true })
