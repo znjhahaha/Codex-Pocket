@@ -121,7 +121,7 @@ internal enum class ConversationEditor { None, Rename, Goal, Fork, SideChat }
 
 @Composable
 internal fun ConversationPanel(s: PocketState, repo: PocketRepository, anchor: Rect?, onDismiss: () -> Unit, onFiles: (() -> Unit)?, initialEditor: ConversationEditor = ConversationEditor.None,
-    onStash: (() -> Unit)? = null) {
+    onStash: (() -> Unit)? = null, pages: Int = 0, onPages: (() -> Unit)? = null) {
     var showAccess by rememberSaveable(s.selected?.key?.encoded) { mutableStateOf(false) }
     var editor by rememberSaveable(s.selected?.key?.encoded, initialEditor) { mutableStateOf(initialEditor) }
     var text by rememberSaveable(editor, s.selected?.key?.encoded) { mutableStateOf(when (editor) {
@@ -198,6 +198,9 @@ internal fun ConversationPanel(s: PocketState, repo: PocketRepository, anchor: R
                     onDismiss()
                 }
                 PocketMenuItem("项目文件", PocketIcons.FolderOpen, { onDismiss(); onFiles?.invoke() }, enabled = onFiles != null)
+                // Only a conversation whose page has been photographed has this: it is not offered as something to set up.
+                if (pages > 0 && onPages != null) PocketMenuItem("界面变化 · $pages", PocketIcons.Marquee, { onDismiss(); onPages() },
+                    Modifier.testTag("conversation-pages"), hint = "每轮改动后的页面")
                 if (onStash != null) PocketMenuItem("存到灵感", PocketIcons.Lightbulb, { onDismiss(); onStash() }, hint = "记下这个会话和项目")
                 listOf(Triple("重命名", "thread/name/set", ConversationEditor.Rename), Triple("分支聊天", "thread/fork", ConversationEditor.Fork),
                     Triple("旁支讨论", "thread/fork", ConversationEditor.SideChat), Triple("目标", "thread/goal/set", ConversationEditor.Goal)).forEach { (label, method, page) ->

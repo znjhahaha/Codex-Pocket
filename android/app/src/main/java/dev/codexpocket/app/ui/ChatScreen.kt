@@ -244,6 +244,11 @@ internal fun ChatScreen(s: PocketState, repo: PocketRepository, onModels: () -> 
             capture = null
         }
         val pending = s.approvals.filter { it.runtimeId == chat.runtimeId && it.threadId == chat.key.nativeId && !ConversationPresentation.hookType(it.method) }
+        // What happened while the reader was away is told once as they come back. A conversation being watched is in
+        // front of its reader all along, and has no absence to tell about.
+        val recap = rememberConversationRecap(chat.key, s.timeline,
+            s.online && s.conversationLoadState == ConversationLoadState.Ready && !read.refreshing && !s.busy, repo::recap, repo::keepRecap)
+        val recapRow = remember(rows, recap.summary) { recap.summary?.let { ConversationRecaps.row(rows, it) } }
         val background = Pocket.colors.bg
         val transcriptBackdrop = rememberLayerBackdrop { drawRect(background); drawContent() }
         val density = LocalDensity.current
@@ -416,6 +421,16 @@ internal fun ChatScreen(s: PocketState, repo: PocketRepository, onModels: () -> 
                 PreviewPullTab(previewPull, pullPort, maxHeight, topInset + 12.dp, bottomInset + 12.dp, enabled = previewPort == null) {
                     pullPort?.let { previewPath = null; previewPort = it }
                 }
+                // A layer over the head of the transcript, like the rail and the preview's tab: no row is added, moved or
+                // resized for it, and its place does not depend on where the reader is or on what is folded.
+                RecapReadThrough(list, keys, recapRow, { transcriptContact || !following }, recap.dismiss)
+                ConversationRecapCard(recap.summary.takeIf { settled }, pending.size + s.advanced.asyncQuestions.size,
+                    onJump = recapRow?.let { row -> {
+                        val index = keys.indexOf(row)
+                        if (index >= 0) { transcriptGesture.cancelResume(); pauseFollowing(); jumpJob = scope.launch { list.scrollToItem(index) } }
+                        recap.dismiss()
+                    } }, onDismiss = recap.dismiss,
+                    modifier = Modifier.align(Alignment.TopCenter).padding(start = gutter + transcriptInset, end = transcriptInset, top = topInset + 8.dp).widthIn(max = 720.dp))
             CompositionLocalProvider(LocalPocketBackdrop provides transcriptBackdrop, LocalPSendFlight provides flight) {
             Column(Modifier.align(Alignment.TopCenter).fillMaxWidth().onSizeChanged { headerHeight = it.height }) {
                 CompositionLocalProvider(LocalPocketClearGlass provides true) {
@@ -544,6 +559,14 @@ internal fun ChatScreen(s: PocketState, repo: PocketRepository, onModels: () -> 
         if (previewAsk) PreviewPortDialog(remember(s.timeline, served) { (listOfNotNull(served) + s.timeline.items.values.filter { it.type == "commandExecution" }.toList().takeLast(24)
             .flatMap { ConversationTerminals.ports(NativeActivityPresentation.commandOutput(it).takeLast(4_000)) }.asReversed()).distinct().take(4) },
             onOpen = { previewAsk = false; previewPath = null; previewPort = it }, onDismiss = { previewAsk = false })
+        // The page as it stood after each turn that changed files. Pictures are taken only of a preview that is open,
+        // so which turn the page shows is worked out only then.
+        val keptPages by repo.pages.captures.collectAsState()
+        LaunchedEffect(chat.key) { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { repo.pages.read(chat.key) } }
+        val pageDue = if (previewPort == null) null else remember(s.timeline.items.size, s.timeline.activeTurn, s.timeline.completedTurns.size) { PageTimelines.due(s.timeline) }
+        val pageTimeline = PageTimelineLink(pageDue, keptPages[chat.key].orEmpty(),
+            onCapture = { order, shot -> previewPort?.let { port -> repo.keepPage(chat.key, pageCapture(order, port, shot), shot.image) } },
+            picture = { capture, side -> readPagePicture(repo.pages.file(chat.key, capture), side) })
         val previewModels = remember(s.models) { PreviewReview.models(s.models) }
         // What the conversation is doing is worked out only while a preview is open over it.
         val previewWork = if (previewPort == null) PreviewWork() else remember(s.timeline, s.sendBusy, pending.size) { PreviewWorks.of(s.timeline, s.sendBusy, pending.size) }
@@ -558,11 +581,12 @@ internal fun ChatScreen(s: PocketState, repo: PocketRepository, onModels: () -> 
             evaluate = if (repo.previewEvaluable(s)) ({ page, picture, choice -> repo.previewEvaluate(page, picture, choice) }) else null,
             models = previewModels, choice = remember(previewModel, previewModels, s.model, s.effort) { PreviewReview.choice(previewModel, previewModels, s.model, s.effort) },
             efforts = PreviewReview.OPTIONS in s.capabilities, onChoice = repo::choosePreviewModel, saved = previewModel,
-            conversation = s.model?.takeIf { id -> previewModels.any { it.model == id } }, code = PreviewReview.CODE in s.capabilities))
+            conversation = s.model?.takeIf { id -> previewModels.any { it.model == id } }, code = PreviewReview.CODE in s.capabilities,
+            timeline = pageTimeline))
         if (permissionPanel) PermissionPanel(s.permissions, s.online, s.timeline.activeTurn != null,
             onDismiss = { permissionPanel = false }, onRefresh = { repo.refreshPermissions() }, onSelect = { repo.choosePermission(it) }, anchor = permissionAnchor)
         var comparing by remember { mutableStateOf(false) }
-        if (comparing) ComparePicker(null, { comparing = false }) { note, pictures ->
+        if (comparing) ComparePicker(null, { comparing = false }, pageTimeline) { note, pictures ->
             if (repo.state.value.selected?.key == chat.key) repo.previewToDraft(note, pictures)
         }
         if (attachmentSheet) AttachmentActionSheet(s.currentModel?.images == true, onDismiss = { attachmentSheet = false }, onCamera = {

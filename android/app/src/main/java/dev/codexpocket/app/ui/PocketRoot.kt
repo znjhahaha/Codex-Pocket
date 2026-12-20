@@ -452,11 +452,20 @@ private fun PocketContent(s: PocketState, repo: PocketRepository) {
     if (usageSheet) UsageSheet(s) { usageSheet = false }
     if (referenceSheet) ReferenceSheet(s, repo) { referenceSheet = false }
     }
+    // The pictures kept of the conversation's page across its turns, opened from its menu once there are any.
+    val keptPages = repo.pages.captures.collectAsState().value[s.selected?.key].orEmpty()
+    var pageTimeline by remember(s.selected?.key) { mutableStateOf(false) }
     if (conversationMenu) ConversationPanel(s, repo, conversationMenuAnchor, { conversationMenu = false },
         onFiles = if (canListFiles) ({ projectFiles = true; repo.browseProjectFiles() }) else null, initialEditor = conversationInitialEditor,
         onStash = if (stash == null) null else ({ s.selected?.let { chat -> stashScope.launch {
             stashOpen = stash.store.draft(project = chat.cwd.takeIf(String::isNotBlank), sourceChat = chat.key.encoded, sourceTitle = chat.title.ifBlank { null })
-        } } }))
+        } } }), pages = keptPages.size, onPages = { pageTimeline = true })
+    if (pageTimeline) s.selected?.let { chat ->
+        ComparePicker(null, { pageTimeline = false }, PageTimelineLink(captures = keptPages,
+            picture = { capture, side -> readPagePicture(repo.pages.file(chat.key, capture), side) }), opened = true) { note, pictures ->
+            if (repo.state.value.selected?.key == chat.key) repo.previewToDraft(note, pictures)
+        }
+    }
     if (confirmCompact) PocketDialog({ confirmCompact = false }, title = { PText("压缩上下文") },
         text = { PText("压缩当前会话后继续工作。已有草稿会保留。") },
         confirmButton = { PocketButton("压缩", { confirmCompact = false; repo.compact() }, enabled = canMutate(s, "thread/compact/start")) },
