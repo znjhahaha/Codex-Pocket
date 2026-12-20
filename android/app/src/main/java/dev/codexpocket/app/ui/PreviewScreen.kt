@@ -129,6 +129,8 @@ internal class PreviewSession(val port: Int, private val baseline: MutableState<
     var reviewDesktop: Boolean = false
     /** How many documents this preview has loaded: a page loaded again has whatever was changed meanwhile. */
     var loads by mutableIntStateOf(0)
+    /** The document on screen is the browser's own word that the page could not be had: nothing of the page to keep a picture of. */
+    var unreachable by mutableStateOf(false)
     private fun inspect(call: String) { web?.evaluateJavascript("window.__pocketInspect&&__pocketInspect.$call", null) }
     private fun open() = String.format(java.util.Locale.ROOT, "%.2f", room.coerceIn(.2f, 1f))
     fun choose(id: Int, on: Boolean) { chosen = if (on) chosen + id else chosen - id }
@@ -168,7 +170,7 @@ internal class PreviewSession(val port: Int, private val baseline: MutableState<
     fun remove(number: Int) { pins = pins.filterNot { it.number == number }; if (selected == number) selected = 0; inspect("remove($number)") }
     fun clear() { pins = emptyList(); numbered = 0; selected = 0; inspect("clear()") }
     /** A new document has no marks on it: the page's pins went with the page. */
-    fun navigated() { pins = emptyList(); numbered = 0; selected = 0; loads++ }
+    fun navigated() { pins = emptyList(); numbered = 0; selected = 0; loads++; unreachable = false }
     fun annotate(next: PreviewMode) {
         mode = next
         if (next != PreviewMode.Browse) panel = Panel.Pins
@@ -209,6 +211,8 @@ internal class PreviewLink(
     val conversation: String? = null,
     val code: Boolean = false,
     val baseline: MutableState<Pair<Int,PageShot>?> = mutableStateOf(null),
+    /** The conversation's pictures of this page across its turns. Null where none are kept. */
+    val timeline: PageTimelineLink? = null,
 )
 
 /** What the page can measure of itself, asked of the inspector. Null from a page that does not answer in time. */
@@ -270,9 +274,10 @@ private fun previewWebView(context: android.content.Context, session: PreviewSes
         override fun onPageFinished(view: WebView, url: String?) { session.loading = false; session.path = shown(url); session.title = view.title.orEmpty(); prepare(view) }
         override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) { session.path = shown(url) }
         override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-            if (request.isForMainFrame) { session.loading = false; session.report(PreviewLog.Kind.Request, "页面打不开：${error.description}", request.url.encodedPath.orEmpty()) }
+            if (request.isForMainFrame) { session.loading = false; session.unreachable = true; session.report(PreviewLog.Kind.Request, "页面打不开：${error.description}", request.url.encodedPath.orEmpty()) }
         }
         override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
+            if (request.isForMainFrame) session.unreachable = true
             if (own(request.url)) session.failed(request.method, request.url.encodedPath.orEmpty(), response.statusCode)
         }
     }
@@ -303,8 +308,8 @@ private fun applyViewport(session: PreviewSession, proxy: PreviewProxy) {
     web.reload()
 }
 
-/** What is on the WebView now, pins and all, small enough to send. */
-internal fun previewPicture(web: WebView): ByteArray? {
+/** What is on the WebView now, pins and all, drawn no wider than is worth sending. */
+internal fun previewFrame(web: WebView): Bitmap? {
     if (web.width <= 0 || web.height <= 0) return null
     val scale = minOf(1f, 1440f / web.width)
     return runCatching {
@@ -313,11 +318,17 @@ internal fun previewPicture(web: WebView): ByteArray? {
         canvas.scale(scale, scale)
         canvas.translate(-web.scrollX.toFloat(), -web.scrollY.toFloat())
         web.draw(canvas)
+        bitmap
+    }.getOrNull()
+}
+
+/** The same, small enough to send. */
+internal fun previewPicture(web: WebView): ByteArray? = previewFrame(web)?.let { bitmap ->
+    runCatching {
         val out = java.io.ByteArrayOutputStream()
         bitmap.compress(Bitmap.CompressFormat.JPEG, 86, out)
-        bitmap.recycle()
         out.toByteArray()
-    }.getOrNull()
+    }.also { bitmap.recycle() }.getOrNull()
 }
 
 /**
@@ -364,7 +375,7 @@ internal fun PreviewHost(port: Int?, open: suspend (Int) -> PreviewProxy, onClos
     path: String? = null,
     content: @Composable (PreviewSession, PreviewProxy) -> Unit = { session, proxy -> PreviewWeb(session, proxy) }) {
     if (port == null) return
-    PocketPageOverlay("预览 localhost:$port", onClose) { key(port, path) { PreviewScreen(port, open, onClose, link, path, content) } }
+    PocketPageOverlay("预览 localhost:$port", onClose) { key(port, path) { PreviewScreen(port, open, onClose, link, path, content = content) } }
 }
 
 @Composable
@@ -376,6 +387,7 @@ private fun PreviewWeb(session: PreviewSession, proxy: PreviewProxy) {
 @Composable
 internal fun PreviewScreen(port: Int, open: suspend (Int) -> PreviewProxy, onClose: () -> Unit, link: PreviewLink,
     path: String? = null,
+    camera: (PreviewSession) -> PageShot? = { it.frame() },
     content: @Composable (PreviewSession, PreviewProxy) -> Unit) {
     val c = Pocket.colors
     val session = remember(port) { PreviewSession(port,link.baseline) }
@@ -429,9 +441,10 @@ internal fun PreviewScreen(port: Int, open: suspend (Int) -> PreviewProxy, onClo
         onClose()
         return false
     }
-    if (session.comparing) ComparePicker(session, { session.comparing = false }) { text, pictures ->
+    if (session.comparing) ComparePicker(session, { session.comparing = false }, link.timeline) { text, pictures ->
         handOver(text, pictures, false)
     }
+    link.timeline?.let { timeline -> if (session.proxy != null) PageTimelineWatch(session, timeline, camera) }
     fun evaluate() {
         val run = link.evaluate ?: return
         if (session.reviewing) return
@@ -559,6 +572,31 @@ internal fun PreviewScreen(port: Int, open: suspend (Int) -> PreviewProxy, onClo
     if (asking && link.approvals.isNotEmpty()) PreviewAsking(link, onDismiss = { asking = false })
     // The conversation's own popover, opening out of whatever asked for it.
     if (session.modelMenu) PocketAnchoredMenu("检查用的模型", { session.modelMenu = false }, session.modelAnchor, widthDp = 320f, alignStart = true) { PreviewModelMenu(link) }
+}
+
+/**
+ * Takes the pictures the conversation keeps of this page, one for each turn that changed files. Only the page on
+ * screen is photographed, as it stands: nothing is opened, loaded again or scrolled for it, and the reader's place
+ * and marks are left alone. It waits for a page that is still (loaded, nothing marked, no finger pointing) and then
+ * for [PageTimelines.SETTLE_MILLIS] more. [PageTimelines.order] says which turn, if any, is photographed.
+ */
+@Composable
+private fun PageTimelineWatch(session: PreviewSession, timeline: PageTimelineLink, camera: (PreviewSession) -> PageShot?) {
+    // The turn that was due as the preview opened: its end was not seen from here.
+    val arrived = remember(session) { timeline.due?.id }
+    val due by rememberUpdatedState(timeline.due)
+    // The turn that was due as the document on screen was loaded: a page loaded since a turn ended shows what it changed.
+    var document by remember(session) { mutableStateOf<String?>(null) }
+    var loaded by remember(session) { mutableStateOf(false) }
+    LaunchedEffect(session, session.loads, session.loading) { if (!session.loading) { document = due?.id; loaded = true } }
+    val order = if (loaded) PageTimelines.order(timeline.due, arrived, document, timeline.captures, session.port, session.path) else null
+    val still = !session.loading && !session.unreachable && session.pins.isEmpty() && !session.shooting && session.mode == PreviewMode.Browse
+    val keep by rememberUpdatedState(timeline.onCapture)
+    LaunchedEffect(session, order, still, session.loads) {
+        if (order == null || !still) return@LaunchedEffect
+        pocketPause(PageTimelines.SETTLE_MILLIS)
+        camera(session)?.let { keep(order, it) }
+    }
 }
 
 /** What fills the room under the bar: the wait, the page, or why there is no page. */

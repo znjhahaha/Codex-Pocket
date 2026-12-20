@@ -144,6 +144,20 @@ class PocketRepository(
     taskLocation: String = "local",
 ) {
     internal val projects by lazy { ProjectTasks(context, taskLocation) }
+    /** Pictures of previewed pages, one for each turn that changed files; see [PageTimelines]. */
+    internal val pages by lazy { PageTimelineStore(File(context.filesDir, "page-timeline/" + taskLocation.filter { it.isLetterOrDigit() || it == '-' }.ifEmpty { "local" })) }
+    internal fun keepPage(key: ThreadKey, capture: PageCapture, picture: android.graphics.Bitmap): Job = scope.launch {
+        val bytes = java.io.ByteArrayOutputStream().also { picture.compress(android.graphics.Bitmap.CompressFormat.JPEG, 86, it) }.toByteArray()
+        picture.recycle()
+        runCatching { pages.add(key, capture, bytes) }
+    }
+    /** What the phone kept beside a computer's conversations goes when they do. */
+    private fun forgetConversationFiles(computer: String) {
+        if (computer.isEmpty()) return
+        pages.forget(computer)
+        val recaps = preferences.all.keys.filter { it.startsWith("recap:" + ThreadKey.prefix(computer)) }
+        if (recaps.isNotEmpty()) preferences.edit().apply { recaps.forEach(::remove) }.apply()
+    }
     internal fun taskTimeline(key: ThreadKey) = cachedTimelineBase(key)
     internal suspend fun summarize(task: Follow): String {
         val s = _state.value
@@ -1705,6 +1719,7 @@ class PocketRepository(
 
     fun forget() = action {
         projects.forget(_state.value.computerId)
+        forgetConversationFiles(_state.value.computerId)
         routeDiscovery?.cancel(); routeDiscovery = null; discoveryComputer = null
         disconnect(); pairStore.forget(); pair = null; cursors.clear(); timelines.clear(); conversationWindows.clear(); snapshotCursors.clear()
         _state.update { PocketState(initialized = true, theme = it.theme) }
@@ -4493,7 +4508,7 @@ class PocketRepository(
     fun devices() = action(lock = null) { val devices = request("devices/list").asObject().array("data").map(JsonElement::asObject); _state.update { it.copy(devices = devices) } }
     fun revoke(id: String) = action {
         mutate("devices/revoke", buildJsonObject { put("deviceId", id) })
-        if (id == pair?.deviceId) { disconnect(); pairStore.forget(); pair = null; _state.update { PocketState(initialized = true, theme = it.theme) } }
+        if (id == pair?.deviceId) { forgetConversationFiles(_state.value.computerId); disconnect(); pairStore.forget(); pair = null; _state.update { PocketState(initialized = true, theme = it.theme) } }
         else { val devices = request("devices/list").asObject().array("data").map(JsonElement::asObject); _state.update { it.copy(devices = devices) } }
     }
     fun clearCache() = action {
@@ -4501,6 +4516,7 @@ class PocketRepository(
         pair?.computerId?.let { computer ->
             val prefix = ThreadKey.prefix(computer)
             db.withTransaction { dao.clearHistory(prefix); dao.clearCursors(computer); dao.clearSnapshots(prefix) }
+            pages.forget(computer)
         }
         eventLock.withLock { timelines.clear(); timelines.select(_state.value.selected?.key); conversationWindows.clear(); cursors.clear(); snapshotCursors.clear(); invalidateHistoryVerification(); _state.update { it.copy(timeline = NativeTimeline(), conversationCached = false, notice = words.getString(R.string.cache_cleared)) } }
         disconnect(); reconnect()
@@ -6118,6 +6134,9 @@ class PocketRepository(
         val side = if (comment.side == ReviewSide.OLD) "旧侧" else "新侧"
         editDraft(_state.value.draft?.text.orEmpty() + "\n\n关于 ${comment.path}:${comment.line}（$side）\n${comment.text.trim()}")
     }
+    /** When a conversation was last in front of its reader and what was on record then; see [ConversationRecaps]. */
+    internal fun recap(key: ThreadKey): RecapRecord? = preferences.getString("recap:${key.encoded}", null)?.let(RecapRecord::read)
+    internal fun keepRecap(key: ThreadKey, record: RecapRecord) = preferences.edit().putString("recap:${key.encoded}", record.json().toString()).apply()
     fun markRead(chat: ChatEntity) {
         preferences.edit().putLong("read:${chat.key.encoded}", System.currentTimeMillis()).apply()
         setUnread(chat.key, false)
