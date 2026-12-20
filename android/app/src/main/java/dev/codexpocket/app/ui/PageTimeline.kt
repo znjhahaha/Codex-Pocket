@@ -73,7 +73,7 @@ internal fun pageTime(millis: Long, now: Long = System.currentTimeMillis(), zone
 
 /**
  * The page as it stood after each turn that changed files: a strip of small pictures, oldest first, each under the
- * time its turn ended. A picture tapped is shown large under the strip; the two tapped last go to [onCompare], the
+ * time its turn ended. A picture tapped is shown large at the foot; the two tapped last go to [onCompare], the
  * earlier one first.
  */
 @Composable
@@ -95,7 +95,6 @@ internal fun PageTimelinePanel(timeline: PageTimelineLink, onCompare: (PageCaptu
                 }
             }
         }
-        if (large != null) PSwap(large, Modifier.fillMaxWidth(), label = "page-timeline-large") { capture -> PageLarge(capture, timeline.picture) }
         PExpand(chosen.size < 2) { PText("点两张来对比", style = Pocket.type.caption, color = Pocket.colors.inkMuted) }
         PExpand(unreadable) { PText("图片不可用", style = Pocket.type.caption, color = Pocket.colors.danger) }
         PButton("对比这两张", {
@@ -109,6 +108,8 @@ internal fun PageTimelinePanel(timeline: PageTimelineLink, onCompare: (PageCaptu
                 } finally { opening = false }
             }
         }, Modifier.fillMaxWidth().testTag("page-timeline-compare"), enabled = chosen.size == 2 && !opening, busy = opening)
+        // Under what is done with the pictures, never above it: a tall page would push the way to compare off the sheet.
+        if (large != null) PSwap(large, Modifier.fillMaxWidth(), label = "page-timeline-large") { capture -> PageLarge(capture, timeline.picture) }
     }
 }
 

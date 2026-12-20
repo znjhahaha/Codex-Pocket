@@ -77,8 +77,9 @@ class ContentSearchTest {
     @Test fun moreGoesOnFromWhereTheComputerStoppedAndKeepsOneRowForAConversation() {
         search.search("needle", true)
         typing[0].complete(Unit)
-        answers[0].complete(reply(row("a", hit("a needle", 2, 8, item = "i1"), count = 1), cursor = "c1", truncated = true))
-        assertTrue(state.more); assertTrue(state.truncated); assertTrue(state.archived)
+        answers[0].complete(reply(row("a", hit("a needle", 2, 8, item = "i1"), count = 1), cursor = "c1"))
+        assertTrue(state.more); assertFalse(state.truncated); assertFalse(state.loading); assertTrue(state.archived)
+        assertEquals("another page is the reader's to ask for", 1, asked.size)
         search.more()
         assertEquals("going on is not typing: it is asked at once", 1, waits.size)
         assertEquals(buildJsonObject { put("query", "needle"); put("archived", true); put("limit", ContentSearch.LIMIT); put("cursor", "c1") }, asked[1])
@@ -92,6 +93,54 @@ class ContentSearchTest {
         assertFalse(state.more); assertFalse(state.truncated); assertFalse(state.loading)
         search.more()
         assertEquals("there is nothing further to go on to", 2, asked.size)
+    }
+
+    @Test fun aSearchTheComputerStoppedForItsTimeGoesOnByItselfAFewTimesAndThenAsksTheReader() {
+        search.search("needle", false)
+        typing[0].complete(Unit)
+        // Its time was up before it found anything: it is asked again at once, from where it stopped.
+        answers[0].complete(reply(cursor = "c1", truncated = true))
+        assertEquals(2, asked.size); assertEquals("c1", asked[1].string("cursor"))
+        assertEquals("going on is not typing", 1, waits.size)
+        assertTrue(state.loading); assertTrue(state.more); assertTrue(state.truncated)
+        search.more()
+        assertEquals("nothing for the reader to ask while it goes on by itself", 2, asked.size)
+        // What it finds is shown as it comes, and it still goes on.
+        answers[1].complete(reply(row("a", hit("a needle", 2, 8)), cursor = "c2", truncated = true))
+        assertEquals(listOf("a"), state.matches.map { it.key.nativeId }); assertTrue(state.loading)
+        for (n in 2 until ContentSearch.ROUNDS) {
+            assertEquals("c$n", asked[n].string("cursor"))
+            answers[n].complete(reply(cursor = "c${n + 1}", truncated = true))
+        }
+        // After so many requests the reader is asked whether to go on.
+        assertEquals(ContentSearch.ROUNDS, asked.size)
+        assertFalse(state.loading); assertTrue(state.more); assertTrue(state.truncated)
+        assertEquals(listOf("a"), state.matches.map { it.key.nativeId })
+        // Their "go on" gets as far again, and ends where the computer has read everything.
+        search.more()
+        assertEquals("c${ContentSearch.ROUNDS}", asked[ContentSearch.ROUNDS].string("cursor"))
+        answers[ContentSearch.ROUNDS].complete(reply(row("b", hit("needle", 0, 6)), cursor = "c9", truncated = true))
+        assertTrue(state.loading)
+        answers[ContentSearch.ROUNDS + 1].complete(reply(row("c", hit("needle", 0, 6))))
+        assertEquals(listOf("a", "b", "c"), state.matches.map { it.key.nativeId })
+        assertFalse(state.loading); assertFalse(state.more); assertFalse(state.truncated)
+        assertEquals(ContentSearch.ROUNDS + 2, asked.size)
+    }
+
+    @Test fun wordsTypedWhileASearchGoesOnByItselfEndIt() {
+        search.search("needle", false)
+        typing[0].complete(Unit)
+        answers[0].complete(reply(row("a", hit("a needle", 2, 8)), cursor = "c1", truncated = true))
+        assertEquals(2, asked.size)
+        search.search("needles", false)
+        typing[1].complete(Unit)
+        // The answer to the round already asked is dropped, and no further round of the old words is asked.
+        answers[1].complete(reply(row("old", hit("needle", 0, 6)), cursor = "c2", truncated = true))
+        assertEquals(listOf("needle", "needle", "needles"), asked.map { it.string("query") })
+        assertNull(asked[2]["cursor"])
+        answers[2].complete(reply(row("new", hit("needles", 0, 7))))
+        assertEquals(listOf("new"), state.matches.map { it.key.nativeId }); assertFalse(state.loading)
+        assertEquals(3, asked.size)
     }
 
     @Test fun nothingIsAskedOfAComputerThatCannotSearchNorOfWordsTooShortOrTooLong() {

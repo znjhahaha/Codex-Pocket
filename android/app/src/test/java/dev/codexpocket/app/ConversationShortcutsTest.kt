@@ -14,8 +14,10 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
+// A plain application: PocketApplication publishes shortcuts of its own from other threads as it starts, and
+// Robolectric's shortcut list is not safe to read while one of them writes to it.
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35])
+@Config(sdk = [35], application = android.app.Application::class)
 class ConversationShortcutsTest {
     private val context: Context = ApplicationProvider.getApplicationContext()
     private fun chat(id: String, title: String, updated: Long, cwd: String = "D:/Work/pocket", computer: String = "pc", archived: Boolean = false, status: String = "completed") =
