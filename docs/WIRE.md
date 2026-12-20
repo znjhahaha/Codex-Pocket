@@ -277,8 +277,9 @@ is advertised only by an installation that has the adapter (`pocket-acp-adapter`
 Each runs behind a Runtime Host in a home of its own, through `pocket-acp-adapter`, which answers the Codex
 app-server subset `thread/start`, `thread/read`, `thread/list`, `thread/loaded/list`, `thread/resume`,
 `thread/unsubscribe`, `thread/name/set`, `thread/settings/update` (its mode only, see below), `thread/archive`,
-`thread/unarchive`, `turn/start`, `turn/interrupt`, `model/list`, and asks with
-`item/commandExecution/requestApproval` and `item/fileChange/requestApproval`.
+`thread/unarchive`, `turn/start`, `turn/interrupt`, `model/list`, `turn/steer`,
+`thread/queue/*`, `thread/fork` and `thread/compact/start` (see "What an agent's runtime answers beyond a turn"),
+and asks with `item/commandExecution/requestApproval` and `item/fileChange/requestApproval`.
 
 A connection is told of agents only if its own `hello.params.capabilities` contains `"agents.v1"`
 (`hello {protocol:1,deviceId,deviceSecret,capabilities:[...,"agents.v1"]}`). To any other connection an agent's
@@ -342,3 +343,88 @@ in is the agent's own configuration on the computer: with `bypassPermissions` no
 A person's own agents are a list in `agents.json` in the helper's state directory:
 `[{"id","name"?,"command","args"?,"env"?}]`, `command` an absolute path or a program name. An entry with the id
 of a built-in agent replaces how that agent is started; an invalid entry is left out. A phone cannot write it.
+
+### What an agent's runtime answers beyond a turn
+
+The adapter also answers these requests of Codex's, with Codex's shapes, so a phone asks them as it asks Codex
+(`codex/request`; each is in the runtime's `capabilities` only where the adapter's schema lists it):
+
+- `thread/queue/list|add|update|delete|reorder|start` and the event `thread/queue/changed {threadId}`. A message
+  added while a turn runs waits; it is sent as a turn of its own when that turn ends with `completed`. After a turn
+  that failed or was stopped what waits stays, until `thread/queue/start {threadId, queuedSubmissionId?}` or until a
+  later turn ends well. Added with nothing running, it is sent at once. The queue is kept across restarts.
+- `turn/steer {threadId, input, expectedTurnId?, clientUserMessageId}` -> `{turnId}` (the running turn). The Agent
+  Client Protocol has no way to speak into a running turn: the turn is cancelled (`interrupted`) and the message is
+  the next turn, ahead of everything that waits, to a session that still holds all the stopped turn did. With no
+  turn running, or another than `expectedTurnId`, it is an error and nothing is sent.
+- `thread/fork {threadId, attachToSource?, beforeTurnId?, excludeTurns?}` -> as `thread/start`; the new `thread`
+  carries `forkedFromId`. The fork has the turns of its source (those before `beforeTurnId`, where given). An agent
+  that can fork a session (`sessionCapabilities.fork`) gives the fork its own fork of it; for any other agent, and
+  for a fork from an earlier turn, the fork's first prompt is led by a digest of what was said (below).
+- `thread/compact/start {threadId}` -> `{}`. An agent that lists a command named `compact`, `compress` or
+  `summarize` is asked to run it, in a turn whose one item of its own is `contextCompaction`; `thread/compacted
+  {threadId, turnId}` follows its `turn/completed`. For an agent with no such command the session is replaced by a
+  new one, whose first prompt is led by the digest; the same turn and event are said at once.
+- The `thread` of `thread/start`, `thread/resume` and `thread/read` carries `agentCommands: [{name, description,
+  hint: string|null}]` while a session of it is open and its agent lists any (ACP `available_commands_update`), and
+  `codex/event` with `{method:"thread/agentCommands/updated", params:{threadId, agentCommands}}` follows every
+  change. They are what the agent takes after a slash; a phone writes `/name` into the message, nothing else.
+
+A session that was not there for what was said (a fork, a session the agent lost, a compaction by replacement) is
+told of it once: the prompt of its next turn begins with one text block, `<pocket-context kind="history">` ...
+`</pocket-context>`, holding the first request and as many of the latest turns as fit in 24,000 bytes (what was
+asked, the answer each ended on, the commands run and the files changed). It is not part of the `userMessage` item:
+the reader's message stays what the reader sent.
+
+### Stopping an agent's Host
+
+Helpers advertising `agents/stop` answer `agents/stop {agent}` -> `{stopped:true}`: the agent's Host, and the agent
+with it, ends, if nothing runs in it. Its conversations stay and it is started again by the next `runtime/ensure`
+with `agent`. One that is not running is `{stopped:true}` already. Errors: `agent_busy` (a turn, a request or an
+unconfirmed write is under way; the Host keeps running), `invalid_params`, `unsupported` for a connection that did
+not declare `agents.v1`.
+
+### Searching an agent's conversations
+
+Helpers advertising `threads.search.agents` also read, for a connection that declared `agents.v1`, the
+conversations of other agents from their adapters' own journals, running or not. Such a row of `threads/search`
+carries `agent:"<id>"`, `source:"cli"`, the agent's `configStoreId`, and as `runtimeId` the agent's Host where it is
+attached, else `history:<configStoreId>` (start the agent with `runtime/ensure` to open it). What Pocket put ahead
+of a message (`<pocket-context>`) is not searched.
+
+## Conversations that work together (2026-12-20)
+
+Helpers advertising `collab.v1` link conversations, of Codex and of other agents alike, for connections that
+declared `agents.v1` (`unsupported` for any other).
+
+- `collab/start {runtimeId, threadId, agent, kind, note?}` -> `{link}`. `kind:"handoff"` hands the conversation to
+  `agent` (`"codex"` or an agent's id) to go on with; `kind:"delegate"` gives `agent` a task from it, and then
+  `note` (the task, at most 16,000 bytes) is required. The helper reads the conversation, begins a new one in the
+  same folder on the agent's runtime (starting the agent if need be; for Codex, the conversation's own runtime where
+  it is Codex's, else the one Pocket's sessions run in), names it, and sends its first message, all as the asking
+  device would through `codex/request`. The source is only read. The reply comes when the far end has been begun or
+  could not be: the link then says `status:"failed"` with `error`, a refusal's code (`agent_not_installed`,
+  `agent_auth_required`, `agent_start_failed`, `runtime_offline`, `rejected` for a hand-over from a conversation in
+  which nothing was said, ...). Allow more than the usual time for the reply.
+- The first message of the far end is `<pocket-context kind="handoff"|"task" from="<name>" agent="<id>"
+  title="<source title>">` ... `</pocket-context>`, a blank line, then `note` (for a hand-over without one:
+  `Carry on from where this left off.`). The context says where the conversation comes from and, unless an agent
+  gave the task itself, carries the digest of the source (24,000 bytes for a hand-over, 8,000 for a task). It is
+  part of the message as sent; a client shows it as where the conversation comes from, not as the reader's words.
+- `collab/list {}` -> `{data:[link]}`, oldest first, at most 400. `link`: `{id, kind, by:"user"|"agent", from, to,
+  note, status, turn:string|null, result:string|null, error:string|null, createdAt, updatedAt}` with `from` and
+  `to` as `{store, thread, agent, name, title}` (`to.thread` is empty until the far end is begun). `status` is how
+  the far end stands: `starting`, `running`, `waiting` (it asked for an approval or an answer), `completed`,
+  `failed`, `interrupted`; it follows every later turn of that conversation too. `result` is the last assistant
+  message of the turn `turn`, at most 8,000 bytes.
+- The notification `collab/changed {link}` follows every change of a link's `status` or `turn`. What the far end
+  says on the way is not announced.
+
+An agent gives tasks by itself through the MCP server `pocket` that the adapter gives every session it opens
+(`agent.json`: `collab:{command,args}`, written by the helper; the server is `pocket-agent collab-mcp --state <dir>
+--agent <id> --thread <id>`, speaking MCP on its standard streams and asking the running helper over its local
+control channel). Its tools are `list_agents`, `delegate_task {agent, task}`, `wait_tasks {task_ids?,
+timeout_seconds?}`, `read_task {task_id}`, `send_to_task {task_id, message}` and `stop_task {task_id}`. A task is a
+link with `by:"agent"`, begun for the device that last wrote to the giving conversation; with none, or for a
+conversation that is itself doing a task, or with six tasks under way, it is refused. Whether the agent may call the
+tool at all is its own mode's to say: where it asks, the approval reaches the phone like any other.
