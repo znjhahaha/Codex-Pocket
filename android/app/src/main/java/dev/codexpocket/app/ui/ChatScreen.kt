@@ -434,6 +434,8 @@ internal fun ChatScreen(s: PocketState, repo: PocketRepository, onModels: () -> 
                     Modifier.padding(start = gutter + transcriptInset, end = transcriptInset, top = topInset + 12.dp))
                 if (read.empty && live == null && !showSending) Box(Modifier.fillMaxSize().padding(top = topInset, bottom = bottomInset), contentAlignment = Alignment.Center) {
                     Column(Modifier.widthIn(max = 420.dp).padding(30.dp)) {
+                        // Another agent's empty conversation opens on who will answer it.
+                        if (agentName != null) PAgentWell(chat.agent, selected = true, modifier = Modifier.testTag("conversation-empty-agent"), size = 48.dp)
                         EmptyState(stringResource(R.string.what_working), when (locationKind) {
                             ExecutionTargetKind.ThisPhone -> "在此手机上开始或继续对话。"
                             ExecutionTargetKind.LinuxSsh -> "在手机上继续 SSH 主机里的对话。"
@@ -620,7 +622,8 @@ internal fun ChatScreen(s: PocketState, repo: PocketRepository, onModels: () -> 
             timeline = pageTimeline))
         if (permissionPanel) PermissionPanel(s.permissions, s.online, s.timeline.activeTurn != null,
             onDismiss = { permissionPanel = false }, onRefresh = { repo.refreshPermissions() }, onSelect = { repo.choosePermission(it) }, anchor = permissionAnchor)
-        if (modePanel && agentModes != null && agentName != null) AgentModePanel(agentName, agentModes, s.canSetAgentMode(chat), when {
+        if (modePanel && agentModes != null && agentName != null) AgentModePanel(agentName, agentModes, s.canSetAgentMode(chat), agentId = chat.agent,
+            pending = chat.key in s.agentModePending, note = when {
             chat.key in s.agentModePending -> "正在切换模式"
             !s.online -> "连接电脑后可切换模式"
             s.uncertainSend -> "先确认上一条消息的发送结果"

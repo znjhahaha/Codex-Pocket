@@ -9,6 +9,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.boundsInRoot
@@ -193,7 +194,7 @@ internal fun ConversationPanel(s: PocketState, repo: PocketRepository, anchor: R
                 }
             } else {
                 val access = s.accessFor()
-                if (agent != null) ConversationAgentLine(agent, s.computerName, s.online && s.selected?.let { s.agentRuntime(it)?.id == it.runtimeId } == true)
+                if (agent != null) ConversationAgentLine(s.selected?.agent.orEmpty(), agent, s.computerName, s.online && s.selected?.let { s.agentRuntime(it)?.id == it.runtimeId } == true)
                 else PocketMenuItem(access?.let { "${it.mode.label} · ${it.phase.label}" } ?: "会话接手", PocketIcons.Computer,
                     { showAccess = true; repo.refreshThreadAccess() },
                     hint = if (!s.supports(BrokerCapability.AccessRead)) "电脑助手待更新" else null)
@@ -233,11 +234,12 @@ internal fun ConversationPanel(s: PocketState, repo: PocketRepository, anchor: R
 
 /** Whose conversation this is and where it runs, said where Codex's says which side holds it. There is nothing to hand over, so it is not a button. */
 @Composable
-private fun ConversationAgentLine(agent: String, computer: String, running: Boolean) {
+private fun ConversationAgentLine(agentId: String, agent: String, computer: String, running: Boolean) {
     val c = Pocket.colors
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 12.dp, vertical = 8.dp).testTag("conversation-agent-line"),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        PIcon(PocketIcons.Terminal, null, Modifier.size(19.dp), tint = c.inkMuted)
+        // In its own colour while it runs here, and gone quiet when it does not.
+        PAgentMark(agentId, Modifier.size(19.dp), tint = if (running) Color.Unspecified else c.inkMuted)
         Column(Modifier.weight(1f)) {
             PText(agent, style = Pocket.type.body, maxLines = 1, translate = false)
             PText(if (running) "在「$computer」上运行" else "「$computer」上没有在运行", style = Pocket.type.caption, color = c.inkMuted, maxLines = 2)

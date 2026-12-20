@@ -81,8 +81,9 @@ class AgentConversationUiTest {
     @Test fun aRowOfTheHomeListCarriesItsAgentsNameWhereCodexsCarriesTheTerminalMark() {
         content { ChatsHome(PocketPreviewStates.home.copy(computerId = "pc", chats = listOf(ours, theirs), runtimes = listOf(codexRuntime, claudeRuntime),
             agents = state(theirs).agents), {}, {}, { _, _, _ -> }, {}, {}) }
-        compose.onNodeWithTag("home-agent-${theirs.key.encoded}", useUnmergedTree = true).assertIsDisplayed()
-        compose.onNode(hasText("Claude Code") and hasAnyAncestor(hasTestTag("home-agent-${theirs.key.encoded}")), useUnmergedTree = true).assertExists()
+        // Its agent's own mark, said aloud by the agent's name, and drawn in the agent's colour.
+        compose.onNodeWithTag("home-agent-${theirs.key.encoded}", useUnmergedTree = true).assertIsDisplayed().assertContentDescriptionEquals("Claude Code")
+        assertTrue(painted("home-agent-${theirs.key.encoded}", AgentLooks.Claude.toArgb()) > 20)
         assertFalse("an agent's conversation is not Codex CLI's", exists("home-cli-${theirs.key.encoded}"))
         assertTrue(exists("home-cli-${ours.key.encoded}")); assertFalse(exists("home-agent-${ours.key.encoded}"))
         assertEquals(1, described("CLI 会话"))
@@ -139,7 +140,9 @@ class AgentConversationUiTest {
         assertNull(composerAgentMode(state(ours)))
         assertEquals(ComposerOffers(permissions = false, steer = false, queue = false, references = false), composerOffers(state(theirs)))
         assertEquals(ComposerAgentMode("Default"), composerAgentMode(state(theirs)))
-        assertEquals(ComposerAgentMode("Bypass Permissions", warning = "此模式下 Claude Code 不会请你确认"), composerAgentMode(state(theirs, "bypassPermissions")))
+        assertEquals(ComposerAgentMode("Bypass Permissions", warning = "此模式下 Claude Code 不会请你确认", icon = PocketIcons.Lightning),
+            composerAgentMode(state(theirs, "bypassPermissions")))
+        assertEquals("a mode is drawn by what kind of mode it is", PocketIcons.Checklist, composerAgentMode(state(theirs, "plan"))?.icon)
     }
 
     @Test fun aTurnOfAnAgentThatTakesNeitherSteeringNorAQueueCanOnlyBeStopped() {
@@ -160,9 +163,11 @@ class AgentConversationUiTest {
         var enabled by mutableStateOf(true)
         var note by mutableStateOf<String?>(null)
         val asked = mutableListOf<String>()
-        content { AgentModePanel("Claude Code", offered, enabled, note, {}, { asked += it }) }
+        content { AgentModePanel("Claude Code", offered, enabled, note, {}, { asked += it }, agentId = "claude") }
         compose.onNodeWithTag("agent-mode-panel").assertIsDisplayed()
         assertTrue(said("Claude Code 的模式"))
+        // Whose modes they are, by its mark in its own colour.
+        assertTrue(painted("agent-mode-mark", AgentLooks.Claude.toArgb()) > 20)
         compose.onNodeWithTag("agent-mode:plan").assertIsSelected().assertTextContains("Plan Mode").assertTextContains("Plans before it edits")
         compose.onNodeWithTag("agent-mode:default").assertIsNotSelected().assertTextContains("Default").assertTextContains("Asks before it acts")
         assertEquals(1, described("当前模式"))
@@ -223,9 +228,14 @@ class AgentConversationUiTest {
         content { ConversationHeader(s, {}, {}, {}) }
         compose.onNodeWithTag("conversation-agent", useUnmergedTree = true).assertIsDisplayed().assertTextEquals("Claude Code · 工作电脑")
         compose.onNodeWithTag("conversation-title", useUnmergedTree = true).assertTextEquals("Claude 的对话")
+        // Its mark stands where Codex's page has the dot, lit in its own colour while the computer is reached.
+        assertTrue(painted("conversation-agent-mark", AgentLooks.Claude.toArgb()) > 10)
+        compose.runOnIdle { s = state(theirs).copy(online = false) }
+        compose.waitForIdle()
+        assertEquals("and gone quiet when it is not", 0, painted("conversation-agent-mark", AgentLooks.Claude.toArgb()))
         compose.runOnIdle { s = state(ours) }
         compose.waitForIdle()
-        assertFalse(exists("conversation-agent")); assertTrue(said("工作电脑")); assertFalse(said("Claude Code · 工作电脑"))
+        assertFalse(exists("conversation-agent")); assertFalse(exists("conversation-agent-mark")); assertTrue(said("工作电脑")); assertFalse(said("Claude Code · 工作电脑"))
     }
 
     @Test fun compactingIsNotOfferedBesideAnAgentsContextAndStaysBesideCodexs() {

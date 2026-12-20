@@ -94,12 +94,14 @@ internal fun composerOffers(s: PocketState) =
  * Another agent's mode, standing where Codex's permissions do: the name the agent gives the one in force (none while
  * none is), whether a change is on its way, and [warning], the sentence for a mode in which the agent never asks.
  */
-internal data class ComposerAgentMode(val name: String?, val pending: Boolean = false, val warning: String? = null)
+internal data class ComposerAgentMode(val name: String?, val pending: Boolean = false, val warning: String? = null,
+    val icon: androidx.compose.ui.graphics.vector.ImageVector = PocketIcons.ShieldCheck)
 internal fun composerAgentMode(s: PocketState): ComposerAgentMode? {
     val chat = s.selected ?: return null
     val current = (s.agentModesFor(chat) ?: return null).currentMode
     return ComposerAgentMode(current?.name, chat.key in s.agentModePending,
-        if (current?.skipsConfirmation == true) "此模式下 ${s.agentName(chat.agent)} 不会请你确认" else null)
+        if (current?.skipsConfirmation == true) "此模式下 ${s.agentName(chat.agent)} 不会请你确认" else null,
+        current?.let(::agentModeIcon) ?: PocketIcons.ShieldCheck)
 }
 
 /** Selection/composition and the resulting caret identify native replacements even when text repeats. */
@@ -565,7 +567,9 @@ private fun ComposerModePill(mode: ComposerAgentMode, open: Boolean, modifier: M
         }, contentAlignment = Alignment.CenterStart) {
         Row(Modifier.height(34.dp).graphicsLayer { scaleX = scale; scaleY = scale }.clip(PocketCapsule).background(fill)
             .padding(start = 10.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-            if (mode.pending) PSpinner(Modifier.size(14.dp), 2.dp, ink) else PTapIcon(PocketIcons.ShieldCheck, taps.count, Modifier.size(16.dp), tint = ink)
+            // The icon says what kind of mode is in force, and gives way to the next one as the mode changes.
+            if (mode.pending) PSpinner(Modifier.size(14.dp), 2.dp, ink)
+            else PSwap(mode.icon, Modifier.size(16.dp), blur = 0.dp, scale = .6f, label = "composer-mode-icon") { PTapIcon(it, taps.count, Modifier.size(16.dp), tint = ink) }
             PText(said, Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis, style = Pocket.type.label, color = ink, translate = false)
         }
     }

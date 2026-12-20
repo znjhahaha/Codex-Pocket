@@ -61,8 +61,11 @@ internal fun nativeThinkingAllowed(turnId: String, timing: NativeTurnInfo?): Boo
 internal fun NativeThinkingPlaceholder(modifier: Modifier = Modifier) {
     Row(modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        // The star turns while the thought is forming; the words carry the status.
-        PLoopGlyph(ToolGlyphs.Thinking, true, Modifier.size(16.dp), Pocket.colors.inkMuted, millis = 1800)
+        // The star turns while the thought is forming; the words carry the status. Another agent thinks with its own mark:
+        // Claude's becomes the spark Claude Code shows.
+        val agent = LocalConversationAgentId.current
+        if (agentHasMark(agent)) PAgentMark(agent!!, Modifier.size(16.dp).testTag("live-thinking-mark"), working = true)
+        else PLoopGlyph(ToolGlyphs.Thinking, true, Modifier.size(16.dp), Pocket.colors.inkMuted, millis = 1800)
         PText("正在思考", Modifier.testTag("live-thinking-placeholder").reasoningSweep(true),
             style = Pocket.type.body, color = Pocket.colors.inkMuted)
     }

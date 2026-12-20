@@ -105,6 +105,37 @@ internal fun CreationChoiceRow(title: String, subtitle: String?, selected: Boole
     }
 }
 
+/**
+ * One agent a conversation can be given to: its own mark in a well, its name, and what is worth saying of it just now.
+ * The row takes the agent's colour when it is the chosen one, and a running agent says so with a lit dot; what stands
+ * in the way of one ([caution]) is in the caution colour, since the reader can do something about it.
+ */
+@Composable
+internal fun CreationAgentRow(agent: String, name: String, note: String?, selected: Boolean, enabled: Boolean, modifier: Modifier = Modifier,
+    caution: Boolean = false, running: Boolean = false, onClick: () -> Unit) {
+    val c = Pocket.colors
+    val motion = rememberPocketMotion()
+    val own = AgentLooks.accent(agent)
+    val fill by animateColorAsState(if (selected) own?.copy(alpha = .1f) ?: c.accentSoft.copy(alpha = .42f) else Color.Transparent,
+        PocketMotion.color<Color>().orSnap(motion), label = "agent-row-fill")
+    val tick by animateFloatAsState(if (selected) 1f else 0f, PocketMotion.glyph<Float>().orSnap(motion), label = "agent-row-tick")
+    Row(modifier.fillMaxWidth().heightIn(min = 60.dp).graphicsLayer { alpha = if (enabled) 1f else .5f }.clip(PocketRadii.control).background(fill)
+        .pocketSelectable(selected, enabled, Role.RadioButton, pressedScale = .985f, highlight = true, onClick = onClick)
+        .padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        PAgentWell(agent, selected)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            PText(name, style = Pocket.type.body, maxLines = 1, overflow = TextOverflow.Ellipsis, translate = false)
+            if (!note.isNullOrBlank()) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                if (running) Box(Modifier.size(6.dp).background(c.positive, CircleShape))
+                PText(note, style = Pocket.type.caption, color = if (caution) c.warning else c.inkMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        PIcon(PocketIcons.Check, null, Modifier.size(18.dp).graphicsLayer { alpha = tick.coerceIn(0f, 1f); scaleX = .5f + .5f * tick; scaleY = scaleX },
+            tint = own ?: c.accent)
+    }
+}
+
 /** The agents a new conversation can be given to, and the ones the computer knows of but cannot run as things are. */
 internal data class CreationAgents(val offered: List<AgentInfo> = emptyList(), val others: List<AgentInfo> = emptyList())
 
@@ -132,11 +163,11 @@ internal fun CreationAgentSection(agents: CreationAgents, chosen: String, enable
     var more by rememberSaveable { mutableStateOf(false) }
     PSection("由谁来做", modifier.testTag("creation-agents")) {
         Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            CreationChoiceRow("Codex", null, chosen == CodexAgent, enabled, Modifier.testTag("creation-agent:$CodexAgent"),
-                icon = PocketIcons.Sparkle, translate = false) { onChoose(CodexAgent) }
+            CreationAgentRow(CodexAgent, "Codex", null, chosen == CodexAgent, enabled, Modifier.testTag("creation-agent:$CodexAgent")) { onChoose(CodexAgent) }
             agents.offered.forEach { agent -> key(agent.id) {
-                CreationChoiceRow(agent.name, creationAgentNote(agent), chosen == agent.id, enabled, Modifier.testTag("creation-agent:${agent.id}"),
-                    icon = PocketIcons.Terminal, translate = false) { onChoose(agent.id) }
+                CreationAgentRow(agent.id, agent.name, creationAgentNote(agent), chosen == agent.id, enabled, Modifier.testTag("creation-agent:${agent.id}"),
+                    caution = agent.reason == AgentUnavailableException.AuthRequired || agent.reason == AgentUnavailableException.StartFailed,
+                    running = agent.online && agent.reason == null) { onChoose(agent.id) }
             } }
         }
         if (agents.others.isNotEmpty()) {
@@ -154,6 +185,7 @@ internal fun CreationAgentSection(agents: CreationAgents, chosen: String, enable
                     agents.others.forEach { agent -> key(agent.id) {
                         Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).testTag("creation-agent-other:${agent.id}"), verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            PAgentMark(agent.id, Modifier.size(17.dp), tint = c.inkMuted)
                             PText(agent.name, Modifier.weight(1f), style = Pocket.type.body, color = c.inkMuted, maxLines = 1, overflow = TextOverflow.Ellipsis,
                                 translate = false)
                             PText(creationAgentNote(agent).orEmpty(), style = Pocket.type.caption, color = c.inkMuted, maxLines = 1)

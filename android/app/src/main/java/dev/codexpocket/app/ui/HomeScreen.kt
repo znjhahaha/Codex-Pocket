@@ -558,9 +558,10 @@ internal fun ChatHomeRow(
             .semantics { stateDescription = tr(listOfNotNull(unreadLabel.takeIf { unread }, rowStatus).joinToString("，")) }
             .testTag("home-chat-${chat.key.encoded}").padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.Center) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                HomeRowStatus(status, unread, chat.pinned)
-                // Another agent's runtime says "cli" too, and its conversation is not Codex CLI's: it carries its agent's name instead.
-                if (agent != null) PBadge(agent, Modifier.widthIn(max = 132.dp).testTag("home-agent-${chat.key.encoded}"), translate = false, dense = true)
+                // An agent's own mark is at work while its conversation is, and says so in the spinner's stead.
+                HomeRowStatus(status, unread, chat.pinned, marked = agent != null && agentHasMark(chat.agent))
+                // Another agent's runtime says "cli" too, and its conversation is not Codex CLI's: it carries its agent's mark instead.
+                if (agent != null) PAgentTag(chat.agent, agent, Modifier.testTag("home-agent-${chat.key.encoded}"), working = status == "inProgress")
                 else if (chat.source == "cli") PIcon(PocketIcons.CliOrigin, "CLI 会话",
                     Modifier.size(14.dp).testTag("home-cli-${chat.key.encoded}"),
                     tint = c.inkMuted.copy(alpha = .65f))
@@ -609,7 +610,7 @@ internal fun ChatHomeRow(
 }
 
 @Composable
-private fun HomeRowStatus(status: String, unread: Boolean, pinned: Boolean) {
+private fun HomeRowStatus(status: String, unread: Boolean, pinned: Boolean, marked: Boolean = false) {
     val icon = when (status) {
         "inProgress", "lastRunning" -> PocketIcons.PlayCircle
         "pending" -> PocketIcons.PendingActions
@@ -620,10 +621,12 @@ private fun HomeRowStatus(status: String, unread: Boolean, pinned: Boolean) {
     }
     // Leading marker only when there is something to say; idle/stopped rows carry no badge.
     val shown = icon.takeIf { status in setOf("inProgress", "lastRunning", "pending", "failed") || (pinned && status !in setOf("unknown", "offline")) }
-    if (!unread && shown == null) return
+    val spared = marked && status == "inProgress"
+    if (!unread && (shown == null || spared)) return
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         if (unread) Box(Modifier.size(7.dp).background(Pocket.colors.accent, CircleShape).testTag("unread"))
-        if (status == "inProgress") PSpinner(Modifier.size(13.dp).testTag("home-running"), stroke = 1.6.dp, color = Pocket.colors.ink)
+        if (spared) Unit
+        else if (status == "inProgress") PSpinner(Modifier.size(13.dp).testTag("home-running"), stroke = 1.6.dp, color = Pocket.colors.ink)
         else if (shown != null) PIcon(
             shown, null, Modifier.size(15.dp),
             tint = when (status) {

@@ -63,6 +63,7 @@ private fun PocketRootContent(s: PocketState, repo: PocketRepository) { Composit
     },
     LocalImageConnection provides (s.mediaConnectionEpoch to s.online),
     LocalConversationAgent provides s.agentMark(s.selected),
+    LocalConversationAgentId provides s.selected?.takeUnless { it.isCodex }?.agent,
     LocalMcpConsentAnswers provides (McpConsent.CAPABILITY in s.capabilities),
     LocalDesktopImages provides remember(repo, s.selected?.key, s.selected?.runtimeId) { s.selected?.let { owner -> object : DesktopImageSource {
         override val ownerKey = "${owner.key.encoded}:${owner.runtimeId}"
@@ -526,10 +527,14 @@ internal fun ConversationHeader(s: PocketState, onBack: () -> Unit, onHost: () -
                         if (label != null) ConversationSyncStatus(label)
                         else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             // Work behind what is already on screen: the dot becomes the moving mark, the words stay as they were.
-                            if (syncQuiet && syncLabel != null) ConversationSyncStatus(syncLabel, compact = true)
-                            else Box(Modifier.size(5.dp).background(if (s.online) Pocket.colors.accent else Pocket.colors.inkFaint, CircleShape))
                             // Another agent's conversation says whose it is, ahead of where it runs; both are names, shown as given.
                             val agent = s.agentMark(s.selected)
+                            val agentId = s.selected?.agent.takeIf { agent != null && agentHasMark(it) }
+                            if (syncQuiet && syncLabel != null) ConversationSyncStatus(syncLabel, compact = true)
+                            // Its mark stands where the dot does: lit while the computer is reached, at work while a turn runs.
+                            else if (agentId != null) PAgentMark(agentId, Modifier.size(13.dp).testTag("conversation-agent-mark"),
+                                tint = if (s.online) Color.Unspecified else Pocket.colors.inkFaint, working = s.online && s.timeline.activeTurn != null)
+                            else Box(Modifier.size(5.dp).background(if (s.online) Pocket.colors.accent else Pocket.colors.inkFaint, CircleShape))
                             if (agent == null) PText(s.computerName, style = Pocket.type.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             else PText("$agent · ${s.computerName}", Modifier.testTag("conversation-agent"), style = Pocket.type.labelSmall, maxLines = 1,
                                 overflow = TextOverflow.Ellipsis, translate = false)
