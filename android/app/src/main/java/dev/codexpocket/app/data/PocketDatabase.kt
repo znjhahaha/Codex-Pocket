@@ -16,7 +16,9 @@ class RoomConverters {
 
 @Entity(tableName = "chats")
 data class ChatEntity(@PrimaryKey val key: ThreadKey, val runtimeId: String, val source: String, val title: String, val preview: String, val cwd: String, val updatedAt: Long, val status: String, val conflict: Boolean, val archived: Boolean = false, val pinned: Boolean = false,
-    @ColumnInfo(defaultValue = "0") val isSubagent: Boolean = false, val parentThreadId: String? = null, val relationSource: String? = null)
+    @ColumnInfo(defaultValue = "0") val isSubagent: Boolean = false, val parentThreadId: String? = null, val relationSource: String? = null,
+    /** Whose conversation this is: [CodexAgent], or the id of another agent the computer hosts. */
+    @ColumnInfo(defaultValue = "'codex'") val agent: String = CodexAgent)
 
 @Entity(tableName = "context_usage")
 data class ContextEntity(@PrimaryKey val chatKey: ThreadKey, val snapshot: String)
@@ -119,7 +121,7 @@ interface PocketDao {
     @Query("DELETE FROM drafts") suspend fun clearDrafts()
 }
 
-@Database(entities = [ChatEntity::class, ContextEntity::class, ItemEntity::class, DraftEntity::class, CursorEntity::class, SnapshotEntity::class, CommandEntity::class, OutgoingUserMessage::class], version = 5, exportSchema = true)
+@Database(entities = [ChatEntity::class, ContextEntity::class, ItemEntity::class, DraftEntity::class, CursorEntity::class, SnapshotEntity::class, CommandEntity::class, OutgoingUserMessage::class], version = 6, exportSchema = true)
 @TypeConverters(RoomConverters::class)
 abstract class PocketDatabase : RoomDatabase() {
     abstract fun dao(): PocketDao
@@ -151,6 +153,11 @@ abstract class PocketDatabase : RoomDatabase() {
                 db.execSQL("ALTER TABLE outgoing_user_messages ADD COLUMN afterItemKey TEXT")
             }
         }
-        fun create(context: Context) = Room.databaseBuilder(context, PocketDatabase::class.java, "pocket.db").addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5).build()
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE chats ADD COLUMN agent TEXT NOT NULL DEFAULT 'codex'")
+            }
+        }
+        fun create(context: Context) = Room.databaseBuilder(context, PocketDatabase::class.java, "pocket.db").addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6).build()
     }
 }

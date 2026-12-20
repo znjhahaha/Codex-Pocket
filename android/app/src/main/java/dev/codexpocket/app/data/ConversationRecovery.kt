@@ -123,6 +123,8 @@ fun PocketState.automaticConnectionLabel(local: Boolean = false): String? {
 /** Recovery must not depend on whether the connection label is shown. */
 fun PocketState.needsConversationControlRefresh(): Boolean {
     val chat=selected ?: return false
+    // Another agent's conversation is only ever looked for again in its agent's own runtime.
+    if (!chat.isCodex) return online && !chat.archived && !chat.isSubagent && (uncertainSend || !ownershipVerifiedFor(chat))
     return online && !chat.archived && !chat.isSubagent && (uncertainSend || chat.conflict ||
         chat.runtimeId.startsWith("history:") || activeRuntime?.online != true ||
         supports(BrokerCapability.AccessRead) && !ownershipVerifiedFor(chat) || conversationRecovery[chat.key]?.pending == true)

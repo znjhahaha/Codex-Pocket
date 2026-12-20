@@ -97,7 +97,8 @@ enum class PocketFailure(val label: String) {
 }
 class PocketOperationException(val failure: PocketFailure) : Exception(failure.label)
 
-fun sessionRuntimes(runtimes: List<RuntimeInfo>, mode: SessionMode) = runtimes.filter { it.online && it.source == mode.wire && it.role != "managedHost" }
+/** Codex's own runtimes of a mode. Another agent's runtime also says "cli", and is never one of them. */
+fun sessionRuntimes(runtimes: List<RuntimeInfo>, mode: SessionMode) = runtimes.filter { it.online && it.source == mode.wire && it.role != "managedHost" && it.isCodex }
 
 /** Source is historical provenance; only the broker's owner snapshot grants control. */
 fun PocketState.supports(capability: BrokerCapability) = capability.method in capabilities
@@ -114,15 +115,20 @@ fun PocketState.accessFor(chat: ChatEntity? = selected) = chat?.let { threadAcce
 fun PocketState.ownershipReasonFor(chat: ChatEntity? = selected): OwnershipReason? = chat?.let {
     if (it.key in accessFresh) accessFor(it)?.ownershipReason else threadOwnershipReasons[it.key]
 }
-fun PocketState.ownershipVerifiedFor(chat: ChatEntity? = selected): Boolean = chat != null && online &&
+fun PocketState.ownershipVerifiedFor(chat: ChatEntity? = selected): Boolean = chat != null && online && if (!chat.isCodex) agentHolds(chat) else
     supports(BrokerCapability.AccessRead) && chat.key in accessFresh && accessFor(chat)?.canSendFrom(chat.runtimeId) == true &&
-    runtimes.any { it.id == chat.runtimeId && it.online && it.configStoreId == chat.key.configStoreId && it.source == accessFor(chat)?.mode?.wire }
-fun PocketState.accessAllowsSending(chat: ChatEntity? = selected): Boolean = chat != null &&
+    runtimes.any { it.id == chat.runtimeId && it.online && it.isCodex && it.configStoreId == chat.key.configStoreId && it.source == accessFor(chat)?.mode?.wire }
+fun PocketState.accessAllowsSending(chat: ChatEntity? = selected): Boolean = chat != null && if (!chat.isCodex) agentHolds(chat) else
     (!supports(BrokerCapability.AccessRead) || (chat.key in accessFresh && accessFor(chat)?.canSendFrom(chat.runtimeId) == true &&
         runtimes.firstOrNull { it.id == chat.runtimeId }?.source == accessFor(chat)?.mode?.wire))
+/**
+ * Another agent's conversation has one home, the runtime its agent runs in: there is no desktop to follow and no
+ * hand-over, so whether it can be written to is only whether that runtime is the one it is on.
+ */
+private fun PocketState.agentHolds(chat: ChatEntity) = agentRuntime(chat)?.id == chat.runtimeId
 
 /** The send button can request one prepare; generation remains gated on the confirmed owner. */
-fun PocketState.accessAllowsSendPreparation(chat: ChatEntity? = selected): Boolean = chat != null &&
+fun PocketState.accessAllowsSendPreparation(chat: ChatEntity? = selected): Boolean = chat != null && chat.isCodex &&
     supports(BrokerCapability.AccessRead) && supports(BrokerCapability.AccessUpdate) && chat.key in accessFresh &&
     accessFor(chat)?.phase == AccessPhase.Ready && actionStatus["access:${chat.key.encoded}"]?.loading != true
 

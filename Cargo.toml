@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/bridge", "crates/core", "crates/cli-adapter", "crates/tunnel", "crates/relay", "crates/agent", "crates/network"]
+members = ["crates/bridge", "crates/core", "crates/cli-adapter", "crates/tunnel", "crates/relay", "crates/agent", "crates/network", "crates/acp-adapter"]
 exclude = ["crates/runtime-host", "crates/runtime-ipc", "crates/p2p"]
 
 [workspace.package]

@@ -5,7 +5,7 @@ package dev.codexpocket.app.data
 fun PocketState.archiveManagementRuntime(chat: ChatEntity): RuntimeInfo? {
     if (!online || computerId != chat.key.computerId || chat.conflict || chat.isSubagent) return null
     val method = if (chat.archived) "thread/unarchive" else "thread/archive"
-    val channels = runtimes.filter { it.online && it.configStoreId == chat.key.configStoreId &&
+    val channels = runtimes.filter { it.online && it.configStoreId == chat.key.configStoreId && it.agent == chat.agent &&
         it.role != "managedHost" && it.source in setOf("cli", "desktop") && supports(method, it) }
     val owners = channels.filter { chat.key.nativeId in it.loadedThreadIds }
     if (owners.size > 1) return null

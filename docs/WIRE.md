@@ -93,6 +93,7 @@ On helper reconnect, authenticated `pocket/approvals/list` recovers still-open s
 |---|---|
 | `unauthorized`, `revoked`, `expired`, `protocol_mismatch` | Authentication/pairing/protocol refusal; reconnect or pair as appropriate. |
 | `unsupported`, `invalid_params`, `busy`, `rejected` | Definite refusal before dispatch or explicit native rejection. Show the fixed safe message. |
+| `agent_not_installed`, `agent_adapter_missing`, `agent_start_failed` | `runtime/ensure` with `agent` started nothing; see Other agents. |
 | `unknown` | Dispatch/completion is uncertain. Preserve the journal and draft; never replay automatically. |
 | `not_found` from commands/status | No retained record. This is not evidence that a previous command never ran. |
 
@@ -238,3 +239,53 @@ within a preview; reopening creates a fresh login session. It turns HTTP and Web
 It checks both the exact Host and the `User-Agent` secret given to that WebView
 alone, and strips it before anything is forwarded. Other origins the page asks for (an API on another port, a CDN)
 are the WebView's own business: only the previewed port is tunnelled.
+
+## Other agents (2026-12-20)
+
+Helpers advertising `agents.v1` can host coding agents other than Codex (Claude Code, Gemini CLI, OpenCode, ...).
+Each runs behind a Runtime Host in a home of its own, through `pocket-acp-adapter`, which answers the Codex
+app-server subset `thread/start`, `thread/read`, `thread/list`, `thread/loaded/list`, `thread/resume`,
+`thread/unsubscribe`, `thread/name/set`, `thread/archive`, `thread/unarchive`, `turn/start`, `turn/interrupt`,
+`model/list`, and asks with `item/commandExecution/requestApproval` and `item/fileChange/requestApproval`.
+
+A connection is told of agents only if its own `hello.params.capabilities` contains `"agents.v1"`
+(`hello {protocol:1,deviceId,deviceSecret,capabilities:[...,"agents.v1"]}`). To any other connection an agent's
+runtime does not exist: it is absent from `hello.runtimes`, `runtimes/list`, `runtimes/changed`, `threads/list`,
+`sync` (events, `snapshotRequired`, `cursors`, `pendingRequests`), `diagnostics` and the `runtimes` of
+`threads/control/read`; no `codex/event` or `thread/access/changed` of it is sent; every request that names it, and
+`agents/list` and `runtime/ensure` with `agent`, is `unsupported`. A push for an agent's conversation goes only to
+devices whose last hello declared it. The top-level `hello.capabilities` are those of the Codex runtimes alone.
+
+- `runtimes/list` / `runtimes/changed` rows of an agent's Host carry `agent:"<id>"` and `agentName:"<name>"` (both
+  absent for Codex), `source:"cli"`, `role:{kind:"agentHost",agent,name,generation,reconciliationRequired}` and a
+  `configStoreId` that is the agent's own. `capabilities` lists what the adapter's schema has plus
+  `thread/settings/read`, `thread/media/read`, `thread/context/read` and the workspace reads; it has no permissions,
+  edit, extensions or quota entries. `version` is `"unknown"`.
+- `agents/list {refresh?:bool}` -> `{data:[{id,name,installed,online,runtimeId:string|null,configStoreId:string|null,
+  reason:null|"not_installed"|"adapter_missing"|"start_failed",detail?:string}]}`. Codex is not in it. `installed`:
+  the agent's program was found on the computer (no program is run to look; the answer is kept 30 seconds unless
+  `refresh` is true). `online`: its Host is attached. `configStoreId` is known once the agent has been started.
+  `reason` is null for an online agent and for one that is installed and not started yet. `detail`, only with
+  `start_failed`, is where the last start stopped: `installation`, `home`, `host`, `attach` or `registration`.
+- `runtime/ensure {source:"cli",agent:"<id>",commandId}` starts that agent's Host, or attaches to the one already
+  running in its home, and answers `{phase:"ready",runtimeId,configStoreId,source:"cli",agent:"<id>"}`. It is a
+  ledger command like the request without `agent`, which is unchanged. Errors: `agent_not_installed`,
+  `agent_adapter_missing` (this installation has no adapter), `agent_start_failed` (see `agents/list`),
+  `invalid_params` (an id that is not `[a-z0-9-]{1,32}`, or a `source` other than `cli`).
+- `threads/list` rows read from an agent's Host carry `agent:"<id>"`, `source:"cli"`, `preferredMode:"cli"` and the
+  Host's `runtimeId`. A Host that does not answer adds `{configStoreId,code:"runtime_unavailable",agent}` to `errors`
+  and leaves the rest of the list. An agent's conversations are listed only while its Host is attached.
+- With the Host's `runtimeId`: `codex/request` (the native surface above; a method the adapter's schema lacks is
+  `unsupported`), `approvals/respond` (`{decision}` as for Codex, within `availableDecisions`),
+  `thread/settings/read`, `thread/media/read`, `workspace/*`, `references/list`, `thread/access/read`,
+  `thread/access/cancel` and `thread/access/update` with `mode:"cli"` (prepares an unloaded conversation where it
+  lives). `thread/context/read` answers what the agent reported while it ran, else `status:"unsupported"`;
+  `thread/permissions/read` answers `status:"unsupported"`, `reasonCode:"native_unsupported"`.
+- `unsupported` for an agent's `runtimeId` or `configStoreId`: `thread/permissions/update`, `thread/edit/*`,
+  `extensions/*`, `quota/*`, `preview/evaluate`, `tasks/summary`, `stash/ai`, every `assistant/*`,
+  `thread/access/update` with `mode:"desktop"`, `threads/takeover`, `threads/takeover/status`, `threads/control/read`,
+  `threads/history/read`, `threads/settings/read`, `threads/catalog/read`, and any read through `history:<store>`.
+
+A person's own agents are a list in `agents.json` in the helper's state directory:
+`[{"id","name"?,"command","args"?,"env"?}]`, `command` an absolute path or a program name. An entry with the id
+of a built-in agent replaces how that agent is started; an invalid entry is left out. A phone cannot write it.

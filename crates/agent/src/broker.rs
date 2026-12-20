@@ -47,6 +47,7 @@ mod stash_ai;
 mod preview_evaluate;
 mod desktop_control;
 mod idle_yield;
+mod agent_hosts;
 #[cfg(test)]
 mod resilience_tests;
 mod history_settings;
@@ -608,6 +609,8 @@ pub struct Broker {
     access_drive: Mutex<()>,
     desktop_launch: Mutex<Option<u64>>,
     cli_launch: Mutex<()>,
+    /// Other coding agents hosted as runtimes, and who is told of them.
+    agents: agent_hosts::AgentHosts,
     /// Per config store: no CLI daemon start for session recovery before this.
     cli_start_retry: std::sync::Mutex<HashMap<String, std::time::Instant>>,
     /// Wakes discovery early when a phone queued work it is waiting for.
@@ -2030,6 +2033,7 @@ impl Broker {
                 access_drive: Mutex::new(()),
                 desktop_launch: Mutex::new(None),
                 cli_launch: Mutex::new(()),
+                agents: agent_hosts::AgentHosts::open(&state_dir),
                 cli_start_retry: Default::default(),
                 discovery_wake: tokio::sync::Notify::new(),
                 scan_wake: tokio::sync::Notify::new(),
@@ -2140,14 +2144,24 @@ impl Broker {
             capabilities.push("thread/settings/read".into());
             capabilities.retain(|m| !matches!(m.as_str(), "config/read" | "account/rateLimits/read" | "config/value/write" | "config/mcpServer/reload" | "skills/config/write" | "thread/revert"));
             let mut fields=r.capabilities.clone();fields.0.retain(|m,_|!matches!(m.as_str(),"config/value/write"|"config/mcpServer/reload"|"skills/config/write"|"thread/revert"));
+            // What the helper adds by reading Codex's own files and settings is not said of another agent.
+            if r.role.agent().is_some() {
+                capabilities.extend(["thread/media/read","thread/context/read"].into_iter().map(str::to_owned));
+            } else {
             capabilities.extend(["extensions/list","extensions/update","extensions/refresh","thread/edit/prepare","thread/edit/revert","thread/edit/status","thread/media/read"].into_iter().map(str::to_owned));
             capabilities.extend(["quota/sources", "quota/read"].into_iter().map(str::to_owned));
             capabilities.extend(["thread/context/read","thread/permissions/read","thread/permissions/update"].into_iter().map(str::to_owned));
+            }
             if r.capabilities.supports("thread/read",&json!({"threadId":"probe","includeTurns":false})) {
                 capabilities.extend(["workspace/list","workspace/read","workspace/image","references/list"].into_iter().map(str::to_owned));
             }
             let stage = if !r.rpc.online() { "disconnected" } else if r.source == "desktop" && r.desktop_initialized != Some(true) { "native_handshake" } else if r.capabilities.0.is_empty() { "native_schema" } else if !r.inventory_ready { "session_inventory" } else { "ready" };
-            json!({"id":id,"source":r.source,"role":r.role.shown(),"version":r.version,"bridgeVersion":r.bridge_version,"helperVersion":env!("CARGO_PKG_VERSION"),"bridgeUpdatePending":r.bridge_version.as_deref().is_some_and(|v|v!=env!("CARGO_PKG_VERSION")),"configStoreId":r.store,"online":r.rpc.online(),"loadedThreadIds":r.loaded,"capabilities":capabilities,"capabilityFields":fields,"fastModels":r.fast_models,"initialized":r.desktop_initialized,"schemaState":r.schema_state,"inventoryReady":r.inventory_ready,"readiness":{"stage":stage,"timedOut":stage!="ready" && r.readiness_started.elapsed() >= Duration::from_secs(15),"schemaState":r.schema_state}})
+            let mut row = json!({"id":id,"source":r.source,"role":r.role.shown(),"version":r.version,"bridgeVersion":r.bridge_version,"helperVersion":env!("CARGO_PKG_VERSION"),"bridgeUpdatePending":r.bridge_version.as_deref().is_some_and(|v|v!=env!("CARGO_PKG_VERSION")),"configStoreId":r.store,"online":r.rpc.online(),"loadedThreadIds":r.loaded,"capabilities":capabilities,"capabilityFields":fields,"fastModels":r.fast_models,"initialized":r.desktop_initialized,"schemaState":r.schema_state,"inventoryReady":r.inventory_ready,"readiness":{"stage":stage,"timedOut":stage!="ready" && r.readiness_started.elapsed() >= Duration::from_secs(15),"schemaState":r.schema_state}});
+            if let Some(agent) = r.role.agent() {
+                row["agent"] = json!(agent);
+                row["agentName"] = json!(r.role.agent_name());
+            }
+            row
         }).collect()
     }
     pub async fn diagnostics(&self) -> Value {
@@ -2356,11 +2370,15 @@ impl Broker {
         Ok(id.to_owned())
     }
     pub async fn hello(&self) -> Value {
+        self.hello_for(false).await
+    }
+    pub(crate) async fn hello_for(&self, agents: bool) -> Value {
         let s = self.state.lock().await;
         // Top-level native capabilities are the intersection of online runtimes;
         // the selected runtime's capabilityFields is authoritative for new fields.
-        let runtimes = self.public_runtime_values(&s);
-        let mut online = runtimes.iter().filter(|r| r["online"] == true);
+        // Another agent's runtime answers for itself and narrows nothing of Codex.
+        let runtimes = self.shown_runtime_values(&s, agents);
+        let mut online = runtimes.iter().filter(|r| r["online"] == true && r.get("agent").is_none());
         let methods = |r: &Value| {
             r["capabilities"]
                 .as_array()
@@ -2382,6 +2400,8 @@ impl Broker {
                 crate::chunks::BINARY_CAPABILITY,
                 crate::preview::CAPABILITY,
                 crate::mcp_consent::CAPABILITY,
+                crate::agents::CAPABILITY,
+                "agents/list",
                 "approvals/respond",
                 "attachment/upload",
                 "devices/revoke",
@@ -2474,7 +2494,7 @@ impl Broker {
             capabilities.insert("runtime.desktop.protocol_unverified".to_owned());
         }
         let routes=crate::config::routes::snapshot(&self.config,&self.state_dir);
-        json!({"protocol":1,"computerId":self.config.computer_id,"computerName":self.config.computer_name,"helperVersion":env!("CARGO_PKG_VERSION"),"routes":routes["routes"],"routePolicy":routes["policy"],"capabilities":capabilities,"runtimes":self.public_runtime_values(&s)})
+        json!({"protocol":1,"computerId":self.config.computer_id,"computerName":self.config.computer_name,"helperVersion":env!("CARGO_PKG_VERSION"),"routes":routes["routes"],"routePolicy":routes["policy"],"capabilities":capabilities,"runtimes":runtimes})
     }
     pub async fn pair(&self, p: &Value) -> Result<Value> {
         let mut state = self.state.lock().await;
@@ -2867,6 +2887,9 @@ impl Broker {
                 .await, Some(Ok(()))) {
                 errors.insert(("assistant".into(), "observer_unavailable".into()));
             }
+            if self.bounded("agents", 45, &mut errors, self.restore_agent_hosts()).await != Some(true) {
+                errors.insert(("agents".into(), "observer_unavailable".into()));
+            }
             self.bounded("followers", 60, &mut errors, self.restore_desktop_followers()).await;
             self.bounded("capabilities", 30, &mut errors, self.refresh_desktop_capabilities()).await;
             if !matches!(self.bounded("inventory", 120, &mut errors, self.refresh_loaded()).await, Some(Ok(()))) {
@@ -3169,8 +3192,20 @@ impl Broker {
         }
         let mut failure = None;
         while let Some((id, connection_id, revision, result)) = reads.next().await {
-            let loaded = match result {Ok(v)=>v,Err(e)=>{failure=Some(e);continue}};
             let mut state = self.state.lock().await;
+            let loaded = match result {
+                Ok(v)=>v,
+                // An agent's adapter that does not answer holds back that agent's own conversations, not Codex's.
+                Err(_) if self.agents.runtime(id)=>{
+                    if let Some(runtime)=state.runtimes.get_mut(id).filter(|r|r.connection_id==*connection_id&&r.inventory_ready) {
+                        runtime.inventory_ready=false;
+                        self.save_ownership(&mut state)?;
+                        let _ = self.notifications.send(json!({"method":"runtimes/changed","params":{"data":self.public_runtime_values(&state)}}));
+                    }
+                    continue
+                }
+                Err(e)=>{failure=Some(e);continue}
+            };
             if let Some(runtime) = state.runtimes.get_mut(id).filter(|r| r.connection_id == *connection_id) {
                 if runtime.inventory_revision != revision {
                     failure=Some(anyhow::anyhow!("Native ownership changed while inventory was being read"));
@@ -3236,7 +3271,8 @@ impl Broker {
                     .runtimes
                     .get(id)
                     .filter(|r| {
-                        r.connection_id == *connection_id && r.source == "cli" && r.inventory_ready
+                        // An adapter has one client, the Host: what it has loaded is already heard.
+                        r.connection_id == *connection_id && r.source == "cli" && r.role.agent().is_none() && r.inventory_ready
                     })
                     .map(|r| {
                         r.loaded
@@ -3491,6 +3527,7 @@ impl Broker {
                         let runtime = runtime_id.clone();
                         let thread = thread.to_owned();
                         let broker = self.clone();
+                        let agent = self.agents.runtime(&runtime_id);
                         // Bound concurrent delivery by dropping a redundant wake-up
                         // while another push is in flight. Sync remains authoritative.
                         if let Ok(guard) = self.push_delivery.clone().try_lock_owned() {
@@ -3503,6 +3540,7 @@ impl Broker {
                                     .devices
                                     .devices
                                     .keys()
+                                    .filter(|device| !agent || broker.agents.wakes(device))
                                     .cloned()
                                     .collect::<Vec<_>>();
                                 let _ = broker.push.emit(&runtime, &thread, &devices).await;
@@ -3610,7 +3648,9 @@ impl Broker {
                     }
                     if let Some(r) = state.runtimes.get_mut(&runtime_id) {
                         r.usage.event(&value);
-                        self.native_usage.live(&r.store, &r.config_home, &value);
+                        if r.role.agent().is_none() {
+                            self.native_usage.live(&r.store, &r.config_home, &value);
+                        }
                         if method == "thread/settings/updated" {
                             let Some(thread) = value["params"]["threadId"]
                                 .as_str()
@@ -3684,19 +3724,24 @@ impl Broker {
         ports
     }
     pub async fn request(&self, device: &str, method: &str, p: Value) -> Result<Value> {
+        self.request_as(device, method, p, false).await
+    }
+    /// `agents`: this connection declared `agents.v1`, so it is told of other agents' runtimes.
+    pub async fn request_as(&self, device: &str, method: &str, p: Value, agents: bool) -> Result<Value> {
         let started = std::time::Instant::now();
         let name = match p["method"].as_str().filter(|_| method == "codex/request") {
             Some(native) => format!("codex:{native}"),
             None => method.to_owned(),
         };
-        let result = self.answer(device, method, p).await;
+        let result = self.answer(device, method, p, agents).await;
         self.request_times.lock().unwrap_or_else(|e| e.into_inner()).record(name, started.elapsed(), result.is_ok());
         result
     }
-    async fn answer(&self, device: &str, method: &str, p: Value) -> Result<Value> {
+    async fn answer(&self, device: &str, method: &str, p: Value, agents: bool) -> Result<Value> {
         if !self.device_exists(device).await {
             return Err(classify(anyhow::anyhow!("Device revoked"), Code::Revoked));
         }
+        self.agent_gate(method, &p, agents)?;
         if !method.starts_with("assistant/") && let Some(runtime) = p["runtimeId"].as_str() {
             let thread = if method == "codex/request" { p["params"]["threadId"].as_str() } else { p["threadId"].as_str() };
             self.reject_coordinator_access(runtime, thread).await?;
@@ -3704,7 +3749,14 @@ impl Broker {
         match method {
             "threads/settings/read" => return self.saved_session_settings(device, &p).await,
             "threads/catalog/read" => return self.session_catalog(device, &p).await,
-            "threads/control/read" => return self.desktop_control(&p).await,
+            "threads/control/read" => {
+                let mut found = self.desktop_control(&p).await?;
+                if !agents && let Some(rows) = found["runtimes"].as_array_mut() {
+                    rows.retain(|row| row.get("agent").is_none());
+                }
+                return Ok(found);
+            }
+            "agents/list" => return self.agents_list(&p).await,
             "usage/read" | "usage/sources" | "usage/dashboard/read" | "usage/requests/read" => return self.usage_request(device, method, &p).await,
             "usage/v2/sources" | "usage/v2/read" | "usage/v2/requests/read" => return self.usage_v2_request(device, method, &p).await,
             "assistant/read" | "assistant/v2/read" => return self.assistant_read(&p).await,
@@ -3830,13 +3882,19 @@ impl Broker {
                     json!({"ok":true,"serverTime":crate::connection::now(),"connection":self.connection.snapshot()}),
                 );
             }
-            "diagnostics" => return Ok(self.diagnostics().await),
+            "diagnostics" => {
+                let mut found = self.diagnostics().await;
+                if !agents && let Some(rows) = found["runtimes"].as_array_mut() {
+                    rows.retain(|row| row.get("agent").is_none());
+                }
+                return Ok(found);
+            }
             "workspace/list" | "workspace/read" | "workspace/image" | "references/list" => {
                 return self.workspace_request(device, method, &p).await;
             }
             "runtimes/list" => {
                 self.refresh_desktop_capabilities().await;
-                return Ok(json!({"data":self.public_runtime_values(&*self.state.lock().await)}));
+                return Ok(json!({"data":self.shown_runtime_values(&*self.state.lock().await, agents)}));
             }
             "devices/list" => {
                 return Ok(self.devices().await);
@@ -3863,8 +3921,8 @@ impl Broker {
                 if let Some(delivery)=delivery {value["delivery"]=delivery;}
                 return Ok(value);
             }
-            "sync" => return self.sync(&p).await,
-            "threads/list" => return self.threads_from(&p, true).await,
+            "sync" => return self.sync_as(&p, agents).await,
+            "threads/list" => return self.threads_from(&p, true, agents).await,
             "threads/history/read" => return self.persisted_history(device,&p).await,
             "threads/takeover/status" => return self.migration_status(&p).await,
             "assistant/artifact/read" => return self.assistant_artifact_read(&p).await,
@@ -3989,6 +4047,7 @@ impl Broker {
             "threads/takeover"=>self.begin_history_migration(device,&p).await,
             method if method.starts_with("assistant/") => self.assistant_write(device,method,&p).await,
             "session/preferences/update" => self.update_access_preferences(&p).await,
+            "runtime/ensure" if p.get("agent").is_some() => self.ensure_agent(field(&p, "agent")?).await,
             "runtime/ensure" => self.ensure_runtime(&p).await,
             "thread/access/update" => self.update_access(device, &p).await,
             "thread/access/cancel" => self.cancel_access(device, &p).await,
@@ -4899,7 +4958,11 @@ impl Broker {
         Ok(json!({"status":"submitted"}))
     }
     const SYNC_REPLAY_BYTES: usize = 2 * 1024 * 1024;
+    #[cfg(test)]
     async fn sync(&self, p: &Value) -> Result<Value> {
+        self.sync_as(p, false).await
+    }
+    async fn sync_as(&self, p: &Value, agents: bool) -> Result<Value> {
         let visibility = self.coordinator_visibility()?;
         let s = self.state.lock().await;
         let mut events = vec![];
@@ -4909,7 +4972,7 @@ impl Broker {
         // runtime is resynchronized from a snapshot instead: delivering the replay
         // can outlast the phone's sync timeout and turn into a reconnect loop.
         let mut budget = Self::SYNC_REPLAY_BYTES;
-        for (id, r) in &s.runtimes {
+        for (id, r) in s.runtimes.iter().filter(|(_, r)| agents || r.role.agent().is_none()) {
             let c = &p["cursors"][id];
             let parsed = c["epoch"]
                 .as_str()
@@ -4941,7 +5004,7 @@ impl Broker {
         let pending: Vec<_> = s
             .pending
             .values()
-            .filter(|p| p.command.is_none() && !visibility.pending(&s, p))
+            .filter(|p| p.command.is_none() && !visibility.pending(&s, p) && (agents || !self.agents.runtime(&p.runtime)))
             .map(|p| {
                 let unresolved=s.runtimes.get(&p.runtime).is_some_and(|r|s.questions.unresolved_request(&r.store,&p.event));
                 json!({"runtimeId":p.runtime,"event":p.event,"deliveryPending":unresolved})
@@ -4952,31 +5015,31 @@ impl Broker {
         )
     }
     async fn threads(&self, p: &Value) -> Result<Value> {
-        self.threads_from(p, false).await
+        self.threads_from(p, false, false).await
     }
     /// The scan reads every runtime's inventory every two seconds. A phone's list asked for
     /// in between is drawn from that, not made to wait for another read of every runtime.
-    async fn threads_from(&self, p: &Value, recent: bool) -> Result<Value> {
+    async fn threads_from(&self, p: &Value, recent: bool, agents: bool) -> Result<Value> {
         let fresh = recent && self.inventory_read.lock().unwrap_or_else(|e| e.into_inner())
             .is_some_and(|at| at.elapsed() < Duration::from_secs(3));
         if !fresh {
             let _ = self.refresh_loaded().await;
         }
-        let (mut data,mut next,covered,errors)=self.persisted_directory(p).await?;
+        let (mut data,mut next,covered,mut errors)=self.persisted_directory(p).await?;
         let runtimes = {
             let s = self.state.lock().await;
             let mut stores = BTreeSet::new();
             let mut available: Vec<_> = s.runtimes.iter()
-                .filter(|(_, r)| !r.role.is_auxiliary())
+                .filter(|(_, r)| !r.role.is_auxiliary() && (agents || r.role.agent().is_none()))
                 .collect();
             available.sort_by_key(|(_,r)| (r.source != "desktop", !r.version.contains("Codex Desktop")));
             available.into_iter()
                 .filter(|(_, r)| r.rpc.online() && !covered.contains(&r.store) && stores.insert(r.store.clone()))
-                .map(|(id, r)| (id.clone(), r.store.clone(), r.rpc.clone()))
+                .map(|(id, r)| (id.clone(), r.store.clone(), r.rpc.clone(), r.role.agent().map(str::to_owned)))
                 .collect::<Vec<_>>()
         };
         let mut more = next.values().any(Value::is_string);
-        for (id, store, rpc) in runtimes {
+        for (id, store, rpc, agent) in runtimes {
             let previous = &p["cursor"][&store];
             if previous == false {
                 next.insert(store, Value::Bool(false));
@@ -4989,7 +5052,20 @@ impl Broker {
             if let Some(search) = p["search"].as_str().filter(|s| !s.is_empty()) {
                 params["searchTerm"] = json!(search);
             }
-            let result = rpc.call("thread/list", params).await?;
+            if agent.is_some() && let Some(params) = params.as_object_mut() {
+                // Codex's own filters: an agent has no source kinds or model providers to choose among.
+                params.retain(|key, _| !matches!(key.as_str(), "sourceKinds" | "modelProviders" | "sortKey"));
+            }
+            let result = match rpc.call("thread/list", params).await {
+                Ok(result) => result,
+                // An adapter that does not answer leaves the rest of the list as it is.
+                Err(_) if agent.is_some() => {
+                    errors.push(json!({"configStoreId":store,"code":"runtime_unavailable","agent":agent}));
+                    next.insert(store, Value::Bool(false));
+                    continue;
+                }
+                Err(error) => return Err(error.into()),
+            };
             let visibility = self.coordinator_visibility()?;
             if result["nextCursor"].is_string() {
                 next.insert(store.clone(), result["nextCursor"].clone());
@@ -5023,6 +5099,10 @@ impl Broker {
                         .unwrap()
                         .clone(),
                 );
+                if let Some(agent) = &agent {
+                    row["agent"] = json!(agent);
+                    row["preferredMode"] = json!("cli");
+                }
                 data.push(row);
             }
         }

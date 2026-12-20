@@ -1,0 +1,85 @@
+//! The `ClientRequest.json` the helper reads to learn what this "native" can be asked.
+use serde_json::{Value, json};
+use std::path::Path;
+
+/// Every request answered, with every parameter accepted. The helper refuses a request whose
+/// parameters include a name that is not listed here, and takes a listed name as a promise:
+/// nothing Codex-specific (sandbox, history mode, raw events) is claimed.
+pub const METHODS: &[(&str, &[&str])] = &[
+    ("initialize", &["clientInfo", "capabilities"]),
+    ("thread/start", &["cwd", "model"]),
+    ("thread/read", &["threadId", "includeTurns"]),
+    (
+        "thread/list",
+        &[
+            "cursor",
+            "limit",
+            "sortKey",
+            "sortDirection",
+            "archived",
+            "searchTerm",
+            "cwd",
+            "sourceKinds",
+            "modelProviders",
+        ],
+    ),
+    ("thread/loaded/list", &["cursor", "limit"]),
+    ("thread/resume", &["threadId", "excludeTurns"]),
+    ("thread/unsubscribe", &["threadId"]),
+    ("thread/name/set", &["threadId", "name"]),
+    ("thread/archive", &["threadId"]),
+    ("thread/unarchive", &["threadId"]),
+    (
+        "turn/start",
+        &["threadId", "input", "model", "effort", "clientUserMessageId", "collaborationMode"],
+    ),
+    ("turn/interrupt", &["threadId", "turnId"]),
+    ("model/list", &["cursor", "limit", "includeHidden"]),
+];
+
+fn field(name: &str) -> Value {
+    match name {
+        "threadId" | "turnId" | "name" | "clientUserMessageId" | "sortKey" | "sortDirection" => {
+            json!({"type":"string"})
+        }
+        "cursor" | "searchTerm" | "model" | "effort" => json!({"type":["string","null"]}),
+        "limit" => json!({"type":["integer","null"],"minimum":0}),
+        "includeTurns" | "excludeTurns" | "includeHidden" => json!({"type":"boolean"}),
+        "archived" => json!({"type":["boolean","null"]}),
+        "input" => json!({"type":"array","items":{"type":"object"}}),
+        "sourceKinds" | "modelProviders" => json!({"type":["array","null"],"items":{"type":"string"}}),
+        "cwd" => json!({"anyOf":[{"type":"string"},{"type":"array","items":{"type":"string"}},{"type":"null"}]}),
+        _ => json!({"type":["object","null"]}),
+    }
+}
+
+pub fn client_request() -> Value {
+    let variants: Vec<Value> = METHODS
+        .iter()
+        .map(|(method, fields)| {
+            let properties: serde_json::Map<String, Value> =
+                fields.iter().map(|name| ((*name).to_owned(), field(name))).collect();
+            json!({
+                "type":"object",
+                "required":["id","method"],
+                "properties":{
+                    "id":{"$ref":"#/definitions/RequestId"},
+                    "method":{"type":"string","enum":[method]},
+                    "params":{"type":"object","properties":properties}
+                }
+            })
+        })
+        .collect();
+    json!({
+        "$schema":"http://json-schema.org/draft-07/schema#",
+        "title":"ClientRequest",
+        "oneOf":variants,
+        "definitions":{"RequestId":{"anyOf":[{"type":"string"},{"type":"integer"}]}}
+    })
+}
+
+pub fn write(dir: &Path) -> anyhow::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    std::fs::write(dir.join("ClientRequest.json"), serde_json::to_vec_pretty(&client_request())?)?;
+    Ok(())
+}

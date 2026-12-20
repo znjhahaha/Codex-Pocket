@@ -13,7 +13,7 @@ import java.util.UUID
 
 /** Stash uses ordinary account runtimes, never the assistant's private Host. */
 internal fun PocketState.stashRuntime(method: String? = null): RuntimeInfo? {
-    val eligible = runtimes.filter { it.online && it.source in setOf("cli", "desktop") &&
+    val eligible = runtimes.filter { it.online && it.isCodex && it.source in setOf("cli", "desktop") &&
         it.role !in setOf("managedHost", "desktopAuxiliary") && (method == null || supports(method, it)) }
     return eligible.firstOrNull { it.source == "cli" } ?: eligible.firstOrNull()
 }

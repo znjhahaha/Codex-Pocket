@@ -42,6 +42,10 @@ struct Probe {
     inventory: uuid::Uuid,
     host: Option<PathBuf>,
 }
+/// Behind a Runtime Host, whether it runs Codex for the assistant or another agent.
+fn hosted(role: &Value) -> bool {
+    matches!(role["kind"].as_str(), Some("managedHost" | "agentHost"))
+}
 fn live(native: &Option<NativeProcess>) -> bool {
     native.as_ref().is_some_and(|p| {
         p.pid != 0
@@ -141,7 +145,7 @@ async fn probe_activity(probe: &Probe) -> Result<Activity> {
     );
     if let Some(cursor) = probe.rpc.managed_host_cursor() {
         anyhow::ensure!(
-            probe.role["kind"] == "managedHost" && probe.role["generation"] == cursor.generation,
+            hosted(&probe.role) && probe.role["generation"] == cursor.generation,
             "host_role_changed"
         );
         let path = probe.host.as_ref().context("host_unavailable")?;
@@ -175,10 +179,7 @@ async fn probe_activity(probe: &Probe) -> Result<Activity> {
         );
         return Ok(activity);
     }
-    anyhow::ensure!(
-        probe.role["kind"] != "managedHost",
-        "host_cursor_unavailable"
-    );
+    anyhow::ensure!(!hosted(&probe.role), "host_cursor_unavailable");
     if probe.source == "desktop" {
         let status = probe.rpc.call("pocket/managementStatus", json!({})).await?;
         anyhow::ensure!(

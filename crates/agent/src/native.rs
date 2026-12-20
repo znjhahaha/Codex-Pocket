@@ -112,10 +112,34 @@ pub enum NativeRole {
         #[serde(rename = "reconciliationRequired")]
         reconciliation_required: bool,
     },
+    /// A Runtime Host that runs another coding agent through `pocket-acp-adapter`, in that
+    /// agent's own home. It is neither the assistant's runtime nor a Codex CLI.
+    AgentHost {
+        generation: String,
+        #[serde(rename = "reconciliationRequired")]
+        reconciliation_required: bool,
+        agent: String,
+        name: String,
+    },
 }
 
 impl NativeRole {
     pub fn is_auxiliary(&self) -> bool { matches!(self, Self::DesktopAuxiliary) }
+    /// The agent a hosted adapter runs; `None` for every runtime that is Codex.
+    pub fn agent(&self) -> Option<&str> {
+        match self { Self::AgentHost { agent, .. } => Some(agent), _ => None }
+    }
+    pub fn agent_name(&self) -> Option<&str> {
+        match self { Self::AgentHost { name, .. } => Some(name), _ => None }
+    }
+    /// The same attachment made for an agent: its own sessions, in its own config store.
+    pub fn for_agent(&self, agent: &str, name: &str) -> Self {
+        match self {
+            Self::ManagedHost { generation, reconciliation_required } | Self::AgentHost { generation, reconciliation_required, .. } =>
+                Self::AgentHost { generation: generation.clone(), reconciliation_required: *reconciliation_required, agent: agent.into(), name: name.into() },
+            other => other.clone(),
+        }
+    }
     /// The assistant's own runtime, kept apart from ordinary sessions. A packaged Android
     /// installation has no assistant and cannot run a Codex CLI daemon, which binds its socket
     /// under /tmp; there the hosted runtime carries the ordinary sessions instead.

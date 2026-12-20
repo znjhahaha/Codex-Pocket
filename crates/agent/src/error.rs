@@ -19,6 +19,9 @@ pub enum Code {
     NativeHistoryUnavailable,
     DeviceLimitReached,
     AssistantRuntimeBusy,
+    AgentNotInstalled,
+    AgentAdapterMissing,
+    AgentStartFailed,
 }
 impl Code {
     pub fn as_str(self) -> &'static str {
@@ -41,6 +44,9 @@ impl Code {
             Self::NativeHistoryUnavailable => "native_history_unavailable",
             Self::DeviceLimitReached => "device_limit_reached",
             Self::AssistantRuntimeBusy => "busy",
+            Self::AgentNotInstalled => "agent_not_installed",
+            Self::AgentAdapterMissing => "agent_adapter_missing",
+            Self::AgentStartFailed => "agent_start_failed",
         }
     }
     pub fn message(self) -> &'static str {
@@ -63,6 +69,9 @@ impl Code {
             Self::NativeHistoryUnavailable => "The current Codex runtime cannot read this thread history; cached messages and drafts are retained",
             Self::DeviceLimitReached => "Maximum paired devices reached; remove an unused device before pairing again",
             Self::AssistantRuntimeBusy => "The assistant runtime must finish its current work before it can load this model",
+            Self::AgentNotInstalled => "This agent is not installed on the computer",
+            Self::AgentAdapterMissing => "This installation cannot run other agents; update or repair Codex Pocket on the computer",
+            Self::AgentStartFailed => "The agent could not be started on the computer",
         }
     }
 }

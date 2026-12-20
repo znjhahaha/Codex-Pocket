@@ -101,6 +101,9 @@ impl Broker {
             if r.role.is_auxiliary() || r.role.assistant_private() {
                 return Err(classify(anyhow::anyhow!("所选运行时不能用于便签"), Code::Rejected));
             }
+            if r.role.agent().is_some() {
+                return Err(classify(anyhow::anyhow!("An agent's home is not a Codex profile"), Code::Unsupported));
+            }
             return Ok(r.config_home.clone());
         }
         self.config.codex_homes.first().cloned()

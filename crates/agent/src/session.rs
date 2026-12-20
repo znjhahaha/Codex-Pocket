@@ -137,6 +137,8 @@ where S:AsyncRead+AsyncWrite+Unpin+Send+'static {
     let result=async{
   let mut events=broker.subscribe();let (finished,mut replies)=mpsc::channel(32);let permits=Arc::new(Semaphore::new(16));
   let mut device:Option<String>=None;
+  // Whether this connection said it understands other agents; until it does it is told of none.
+  let mut agents=false;
   let mut reply_options=ReplyOptions::default();
   let mut chunks=ReplyQueue::default();
   let mut _authenticated_phone=None;
@@ -153,7 +155,9 @@ where S:AsyncRead+AsyncWrite+Unpin+Send+'static {
      let result=match method.as_str(){"pair"=>broker.pair(&p).await,"hello"=>match broker.authenticate(&p).await{Ok(d)=>{if binding.as_ref().is_some_and(|binding|!binding.matches(&d,&p)){Err(classify(anyhow::anyhow!("P2P identity differs"),Code::Unauthorized))}else{
       p2p_enabled=identity.is_some() && pocket_p2p::available() && p["capabilities"].as_array().is_some_and(|caps|caps.iter().any(|v|v==crate::p2p::CAPABILITY));
       if let Some(binding)=&binding{binding.authenticated();}
-      device=Some(d);_authenticated_phone=Some(broker.connection.authenticated_phone());let mut hello=broker.hello().await;
+      agents=p["capabilities"].as_array().is_some_and(|caps|caps.iter().any(|v|v==crate::agents::CAPABILITY));
+      let mut hello=broker.hello_as(&d,agents).await;
+      device=Some(d);_authenticated_phone=Some(broker.connection.authenticated_phone());
       if p2p_enabled{if let Some(caps)=hello["capabilities"].as_array_mut(){caps.push(json!(crate::p2p::CAPABILITY));}}
       Ok(hello)}},Err(e)=>Err(e)},_=>Err(classify(anyhow::anyhow!("Pair or authenticate this device first"),Code::Unauthorized))};
      if method=="hello"{if let Ok(hello)=&result{reply_options=ReplyOptions::negotiate(&p,hello);}}
@@ -166,7 +170,7 @@ where S:AsyncRead+AsyncWrite+Unpin+Send+'static {
     tokio::spawn(async move{let result=if method.starts_with("p2p/") {
       if supports_p2p {signal.lock().await.request(&method,p,&d,b,identity.unwrap()).await}
       else {Err(classify(anyhow::anyhow!("P2P not negotiated"),Code::Unsupported))}
-    } else {b.request(&d,&method,p).await};
+    } else {b.request_as(&d,&method,p,agents).await};
      prepare_and_send(id.clone(),permit,tx,move||PreparedReply::new(reply(id,result),options)).await;
     });
    }
@@ -186,17 +190,17 @@ where S:AsyncRead+AsyncWrite+Unpin+Send+'static {
     // Revocation is rechecked at most every 250ms here (and each second on the tick):
     // a per-event check takes the broker state lock for every streamed delta.
     Ok(value)=>{if let Some(d)=&device{if device_checked.elapsed()>=Duration::from_millis(250){if !broker.device_exists(d).await{bail!("Device revoked")};device_checked=tokio::time::Instant::now();}
-      let mut batch=Vec::new();pocket_tunnel::encode_json(&mut batch,&value)?;
-      let mut frames=1;let mut lagged=false;
+      let mut batch=Vec::new();let mut frames=0;let mut lagged=false;
+      if let Some(value)=broker.notification_for(value,agents){pocket_tunnel::encode_json(&mut batch,&value)?;frames+=1;}
       while frames<EVENT_BATCH_FRAMES&&batch.len()<EVENT_BATCH_BYTES {
        match events.try_recv() {
-        Ok(next)=>{pocket_tunnel::encode_json(&mut batch,&next)?;frames+=1;}
+        Ok(next)=>{if let Some(next)=broker.notification_for(next,agents){pocket_tunnel::encode_json(&mut batch,&next)?;frames+=1;}}
         Err(tokio::sync::broadcast::error::TryRecvError::Lagged(_))=>{lagged=true;break}
         Err(_)=>break,
        }
       }
       if lagged {pocket_tunnel::encode_json(&mut batch,&json!({"method":"pocket/resync","params":{"reason":"event_backlog"}}))?;}
-      tokio::time::timeout(Duration::from_secs(10),write_complete(&mut writer,&batch)).await??;}},
+      if !batch.is_empty(){tokio::time::timeout(Duration::from_secs(10),write_complete(&mut writer,&batch)).await??;}}},
     // Busy desktop threads can outrun a phone that is receiving a large reply. Skipped
     // journal events are recoverable with `sync`; closing here made every heavy
     // stream look like "connected, then disconnected when entering a chat".

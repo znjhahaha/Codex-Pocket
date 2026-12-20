@@ -84,6 +84,7 @@ impl Ownership {
             "Startup ownership conflicts with selected local profile; inspect startup.json before repair"
         );
         let binary=match std::fs::symlink_metadata(&record.native_binary) {
+            _ if profile.replaces(&record.native_binary)=>profile.binary.clone(),
             Err(e) if e.kind()==std::io::ErrorKind::NotFound=>{
                 ensure!(allow_migration,super::discovery::RestoreFailure::ProfileMigrationFenced);
                 registry.replacement_binary(&record.native_binary)?

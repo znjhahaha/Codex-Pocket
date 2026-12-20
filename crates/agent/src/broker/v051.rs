@@ -26,6 +26,10 @@ impl Broker {
                 }
                 return Ok(context_envelope(runtime, thread, v));
             }
+            // Only what an agent reported while it ran: its home has no Codex history to read counters from.
+            if r.role.agent().is_some() {
+                return Ok(context_envelope(runtime, thread, context_usage::empty("unsupported")));
+            }
             (
                 r.rpc.clone(),
                 r.connection_id.clone(),
@@ -105,7 +109,7 @@ impl Broker {
         }
         let runtime = field(p, "runtimeId")?;
         let thread = field(p, "threadId")?;
-        let (generation, rpc, desktop, process) = {
+        let (generation, rpc, desktop, process, agent) = {
             let s = self.state.lock().await;
             let r = s
                 .runtimes
@@ -117,11 +121,15 @@ impl Broker {
                 r.rpc.clone(),
                 r.source == "desktop",
                 r.native_process.clone(),
+                r.role.agent().is_some(),
             )
         };
         let mut identity = json!({});
         let mut unavailable = None;
-        if desktop {
+        if agent {
+            // Codex's permission presets do not describe what another agent may do.
+            unavailable = Some(("unsupported", "native_unsupported"));
+        } else if desktop {
             match rpc.call("pocket/status", json!({})).await {
                 Ok(status) => {
                     if status["runtimeId"] != runtime

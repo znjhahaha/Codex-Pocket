@@ -29,6 +29,8 @@ data class PocketState(
     val mediaConnectionEpoch: Long = 0,
     val connection: String = "Offline", val computerName: String = "", val computerId: String = "",
     val runtimes: List<RuntimeInfo> = emptyList(), val chats: List<ChatEntity> = emptyList(),
+    /** The other coding agents this computer knows (`agents/list`); empty with a helper that hosts none. */
+    val agents: List<AgentInfo> = emptyList(),
     val selected: ChatEntity? = null, val timeline: NativeTimeline = NativeTimeline(),
     val draft: DraftEntity? = null, val attachments: List<LocalAttachment> = emptyList(),
     val sharedAttachments: List<LocalAttachment> = emptyList(),
@@ -148,7 +150,7 @@ class PocketRepository(
     internal suspend fun summarize(task: Follow): String {
         val s = _state.value
         require(s.online && "tasks.summary.v1" in s.capabilities && task.thread.computerId == s.computerId)
-        val runtime = s.chats.first { it.key == task.thread }.runtimeId
+        val runtime = s.chats.first { it.key == task.thread && it.isCodex }.runtimeId
         val transport = checkNotNull(client)
         val excerpts = task.evidence(timelineBase(task.thread))
         require(transport === client && projects.tasks.value[task.id] == task)
@@ -182,7 +184,11 @@ class PocketRepository(
     @Volatile private var previewConnection: PreviewConnection? = null
     private val connectionGate = Any()
     private val runtimeSnapshotGate = Any()
+    /** The connection on which each agent's conversation last asked the computer to start its agent. */
+    private val agentRestores = ConcurrentHashMap<ThreadKey, Long>()
+    private val agentRestoring: MutableSet<ThreadKey> = ConcurrentHashMap.newKeySet()
     private val runtimeReadGeneration = AtomicLong()
+    private val agentsReadGeneration = AtomicLong()
     private var nativeSnapshotJob: Job? = null
     private var backgroundDisconnectJob: Job? = null
     private val persistedHistoryRead = Mutex()
@@ -853,7 +859,8 @@ class PocketRepository(
                                 found += ChatEntity(ThreadKey(computer, store, parsed.nativeId), runtime?.id ?: "history:$store", row.string("source", runtime?.source ?: "cli"),
                                     row.string("name").ifBlank { "会话" }, row.string("preview"), row.string("cwd"), row.number("updatedAt"),
                                     row.string("status"), row.flag("conflict"), archived, isSubagent = row.flag("isSubagent") || parent != null,
-                                    parentThreadId = parent, relationSource = if (parent != null || row.flag("isSubagent")) "native" else null)
+                                    parentThreadId = parent, relationSource = if (parent != null || row.flag("isSubagent")) "native" else null,
+                                    agent = row.string("agent").trim().ifEmpty { runtime?.agent ?: CodexAgent })
                             }
                             cursor = response["nextCursor"]?.takeUnless { it is JsonNull }
                             if (cursor == null || !seen.add(cursor)) break
@@ -868,7 +875,7 @@ class PocketRepository(
                 if (!persisted && !_state.value.supports("thread/read", _state.value.runtimes.firstOrNull { it.id == chat.runtimeId })) {
                     reject("此会话的运行入口不支持读取，请更新电脑助手"); return@launch
                 }
-                val proof = if (persisted) persistedPage(chat, limit = 1).obj("thread") else transport.request("codex/request", buildJsonObject {
+                val proof = if (persisted && chat.isCodex) persistedPage(chat, limit = 1).obj("thread") else transport.request("codex/request", buildJsonObject {
                     put("runtimeId", chat.runtimeId); put("method", "thread/read")
                     put("params", buildJsonObject { put("threadId", parsed.nativeId); put("includeTurns", false) })
                 }, timeoutMillis = directoryTimeoutMillis).asObject().obj("thread")
@@ -1379,7 +1386,10 @@ class PocketRepository(
                     }
                     connectionDiagnostics.record(generation, stage, "started")
                     _state.update { it.copy(connection = if (attempt == 0) "Connecting" else "Reconnecting", connectionPhase = "connecting", connectionDetail = "正在建立加密连接", online = false, approvalsFresh = false, settingsFresh = false, accessFresh = emptySet(), permissions = it.permissions.unverifiedDisplay(), threadOwnershipReasons = emptyMap(), ownershipChecks = emptyMap(), preferencesFresh = false) }
-                    val credentials = buildJsonObject { put("protocol", 1); put("deviceId", currentPair.deviceId); put("deviceSecret", currentPair.deviceSecret) }
+                    val credentials = buildJsonObject {
+                        put("protocol", 1); put("deviceId", currentPair.deviceId); put("deviceSecret", currentPair.deviceSecret)
+                        put("capabilities", buildJsonArray { add(AgentsCapability) })
+                    }
                     val authenticated = if (transport is RoutingPocketConnection) transport.connectAuthenticated(currentPair.config, credentials)
                         else { transport.connect(currentPair.config); null }
                     requireCurrent()
@@ -1395,7 +1405,9 @@ class PocketRepository(
                     persistRouteDirectory(hello, currentPair)
                     val runtimeList = hello.array("runtimes").map { RuntimeInfo.from(it.asObject()) }
                     hello.array("runtimes").forEach {acceptInternalThreads(it.asObject(),currentPair.computerId,runtimeList)}
-                    _state.update { it.copy(runtimes = runtimeList, capabilities = hello.array("capabilities").mapNotNull { v -> (v as? JsonPrimitive)?.contentOrNull }.toSet(), disabledMethods = emptySet(), computerName = hello.string("computerName", currentPair.computerName)) }
+                    val helperCapabilities = hello.array("capabilities").mapNotNull { v -> (v as? JsonPrimitive)?.contentOrNull }.toSet()
+                    _state.update { it.copy(runtimes = runtimeList, capabilities = helperCapabilities, disabledMethods = emptySet(), computerName = hello.string("computerName", currentPair.computerName),
+                        agents = if (AgentsCapability in helperCapabilities) it.agents else emptyList()) }
                     resolvedApprovalKeys.clear()
                     resyncRequested = false; resyncCount = 0
                     _state.update { it.copy(agentStatuses = emptyMap(), resolvedRequests = emptyMap()) }
@@ -1454,6 +1466,7 @@ class PocketRepository(
                         launch { runCatching { refreshSessionPreferences(); refreshThreadAccess() } }
                         launch { runCatching { registerPush() } }
                         launch { runCatching { refreshRuntimes(); refreshChats(); pendingNotification?.let { openNotification(it) } } }
+                        refreshAgents()
                         launch {
                             try {
                                 restoredSelection?.takeIf { isSelected(it, restoredSelectionGeneration) }?.let { chat ->
@@ -1585,7 +1598,8 @@ class PocketRepository(
             var s = _state.value
             var chat = s.selected?.takeIf { it.key == key } ?: break
             if (!foreground || !s.online) continue
-            if (s.permissions.status in setOf("initializing", "unknown", "failed", "error") && System.nanoTime() >= nextPermissionCheck) {
+            if (s.permissions.status in setOf("initializing", "unknown", "failed", "error") && System.nanoTime() >= nextPermissionCheck &&
+                s.serves("thread/permissions/read", chat)) {
                 nextPermissionCheck = System.nanoTime() + if (s.permissions.status in setOf("failed", "error")) 15_000_000_000L else 5_000_000_000L
                 refreshPermissions(chat, selectionGeneration.get(), background = true)
             }
@@ -1628,6 +1642,11 @@ class PocketRepository(
     private suspend fun restoreVisibleConversation(key: ThreadKey) {
         fun selected()=_state.value.selected?.takeIf {it.key==key&&!it.archived&&!it.isSubagent&&_state.value.online}
         var chat=selected() ?: return
+        if (!chat.isCodex) {
+            if (_state.value.uncertainSend) runCatching { reconcileCommands() }.onFailure { if (it is CancellationException) throw it }
+            if (_state.value.runtimes.none { it.id == chat.runtimeId && it.online }) restoreAgentConversation(chat, selectionGeneration.get())
+            return
+        }
         try {
             if (chat.runtimeId.startsWith("history:") || _state.value.runtimes.none {it.id==chat.runtimeId&&it.online}) {
                 // A retained unknown write does not forbid reading/subscribing to
@@ -1693,7 +1712,7 @@ class PocketRepository(
             dao.cursors(saved.computerId).forEach { cursors[it.runtimeId] = Cursor(it.epoch, it.sequence) }
             val cachedChats = dao.allChats().filter { it.key.computerId == saved.computerId && !internalDirectory.contains(it.key) }
             val cachedCommands = dao.uncertain(saved.computerId)
-            _state.update { it.copy(paired = true, pairingPhase = PairingPhase.Synchronizing, usage = UsageScreenState(), assistant = AssistantUiState().withCommandFeedback(cachedCommands), assistantProject=AssistantProjectReadState(), assistantModels = emptyList(), upstreamVersions = null, versionsObservedAt = 0, relayVersion = null, capabilities = emptySet(), runtimes = emptyList(), computerId = saved.computerId, computerName = saved.computerName, selected = null, timeline = NativeTimeline(), chats = cachedChats.filterNot { c -> c.isSubagent }, agentChats = cachedChats.filter { c -> c.isSubagent }, agentReader = null, contextSnapshot = ContextSnapshot(), permissions = PermissionState(), commands = cachedCommands, approvals = emptyList(), models = emptyList(), modelCatalogState = if (it.online) ModelCatalogState.Idle else ModelCatalogState.Offline, modelCatalogError = null, model = null, effort = null, mode = null,
+            _state.update { it.copy(paired = true, pairingPhase = PairingPhase.Synchronizing, usage = UsageScreenState(), assistant = AssistantUiState().withCommandFeedback(cachedCommands), assistantProject=AssistantProjectReadState(), assistantModels = emptyList(), upstreamVersions = null, versionsObservedAt = 0, relayVersion = null, capabilities = emptySet(), runtimes = emptyList(), agents = emptyList(), computerId = saved.computerId, computerName = saved.computerName, selected = null, timeline = NativeTimeline(), chats = cachedChats.filterNot { c -> c.isSubagent }, agentChats = cachedChats.filter { c -> c.isSubagent }, agentReader = null, contextSnapshot = ContextSnapshot(), permissions = PermissionState(), commands = cachedCommands, approvals = emptyList(), models = emptyList(), modelCatalogState = if (it.online) ModelCatalogState.Idle else ModelCatalogState.Offline, modelCatalogError = null, model = null, effort = null, mode = null,
                 nativeSettings = NativeSettings(), settingsFresh = false, pendingSettings = emptySet()) }
         } catch (cancelled: CancellationException) {
             _state.update { it.copy(pairingPhase = PairingPhase.Failed) }; throw cancelled
@@ -1915,6 +1934,22 @@ class PocketRepository(
             }
         }
     }
+    /**
+     * The other agents this computer can run, asked only of a helper that hosts them. A read that fails keeps what
+     * was known: the list is looked at again with the next change of runtimes and whenever a conversation is begun.
+     */
+    fun refreshAgents(): Job = scope.launch {
+        val transport = client ?: return@launch
+        val link = connectionGeneration.get()
+        if (!_state.value.hostsAgents) return@launch
+        val ticket = agentsReadGeneration.incrementAndGet()
+        try {
+            val rows = transport.request("agents/list").asObject().array("data")
+            val agents = rows.mapNotNull { (it as? JsonObject)?.let(AgentInfo::from) }.distinctBy { it.id }
+            _state.update { if (client === transport && connectionGeneration.get() == link && agentsReadGeneration.get() == ticket && it.hostsAgents) it.copy(agents = agents) else it }
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (failure: Exception) { connectionDiagnostics.record(link, "agents", (failure as? WireException)?.code ?: "unknown", failure) }
+    }
     private fun acceptInternalThreads(raw: JsonObject, computer: String, runtimes: List<RuntimeInfo>) {
         val current=_state.value
         if(internalDirectory.accept(raw,computer,runtimes,current.chats+current.agentChats)) {
@@ -2012,19 +2047,23 @@ class PocketRepository(
                 val store = o.string("configStoreId", r?.configStoreId.orEmpty())
                 if (store.isBlank() || o.string("id").isBlank()) return@mapNotNull null
                 val key = ThreadKey(p.computerId, store, o.string("id"))
-                if (o.flag("conflict")) OwnershipReason.from(o.string("ownershipReason"))?.let { reasons[key] = it }
                 val old = dao.chat(key)
+                val agent = o.string("agent").trim().ifEmpty { r?.agent ?: old?.agent ?: CodexAgent }
+                // Another agent's conversation has one home, its agent's own runtime: its ownership is never in doubt.
+                val conflict = agent == CodexAgent && o.flag("conflict")
+                if (conflict) OwnershipReason.from(o.string("ownershipReason"))?.let { reasons[key] = it }
                 val runtimeId = o.string("runtimeId", r?.id ?: "history:$store")
                 val newerStatus = statusChanges[key]?.let { it.first == runtimeId && it.second > statusAtRequest } == true
                 val status = if (newerStatus) old?.status.orEmpty() else
                     o.string("status", o.obj("status").string("type")).ifBlank { old?.status.orEmpty() }
-                if (old == null || old.runtimeId != runtimeId || old.conflict || o.flag("conflict")) invalidated += key
+                if (old == null || old.runtimeId != runtimeId || old.conflict || conflict) invalidated += key
                 val parent = o.string("parentThreadId").takeIf(String::isNotBlank) ?: old?.parentThreadId
                 // Absence of a directory conflict is not an exact online-owner permission.
                 // Only a fresh access proof may clear a previously observed conflict.
-                ChatEntity(key, runtimeId, o.string("source", r?.source.orEmpty()), o.string("name", words.getString(R.string.untitled_chat)), o.string("preview"), o.string("cwd"), o.number("updatedAt"), status, o.flag("conflict") || old?.conflict == true, query.archived, old?.pinned ?: false,
+                ChatEntity(key, runtimeId, o.string("source", r?.source.orEmpty()), o.string("name", words.getString(R.string.untitled_chat)), o.string("preview"), o.string("cwd"), o.number("updatedAt"), status, conflict || agent == CodexAgent && old?.conflict == true, query.archived, old?.pinned ?: false,
                     isSubagent = o.flag("isSubagent") || parent != null || old?.isSubagent == true, parentThreadId = parent,
-                    relationSource = if (o.flag("isSubagent") || o.string("parentThreadId").isNotBlank()) "native" else old?.relationSource)
+                    relationSource = if (o.flag("isSubagent") || o.string("parentThreadId").isNotBlank()) "native" else old?.relationSource,
+                    agent = agent)
             }.distinctBy { it.key }
             if (client !== transport || connectionGeneration.get() != link || pair?.computerId != p.computerId)
                 throw CancellationException("Directory connection changed")
@@ -2097,6 +2136,10 @@ class PocketRepository(
         preferences.edit().putString("selected", chat.key.encoded).apply()
         transferSharedAttachments(chat.key)
         if (_state.value.online) {
+            if (!chat.isCodex && _state.value.runtimes.none { it.id == chat.runtimeId && it.online }) {
+                restoreAgentConversation(chat, generation, retry = forceRefresh)
+                return@action
+            }
             if (chat.runtimeId.startsWith("history:")) {
                 if (hasSavedMetadata(chat)) {
                     loadHistorySelection(chat, generation)
@@ -2137,9 +2180,46 @@ class PocketRepository(
         catch (_: Exception) { /* hydrate owns its scoped failure; authentication remains usable. */ }
     }
 
+    /**
+     * Another agent's conversation whose runtime has gone. It lives in one place, its agent's own runtime, so it is
+     * found there again, and the computer is asked once per connection to start that agent if it is not running.
+     * Nothing of Codex's recovery (saved history, take-over, ownership) is asked for it.
+     */
+    private suspend fun restoreAgentConversation(chat: ChatEntity, generation: Long, retry: Boolean = false) {
+        if (!agentRestoring.add(chat.key)) return
+        try { findAgentConversation(chat, generation, retry) } finally { agentRestoring.remove(chat.key) }
+    }
+    private suspend fun findAgentConversation(chat: ChatEntity, generation: Long, retry: Boolean) {
+        fun current() = isSelected(chat, generation) && _state.value.online
+        val link = connectionGeneration.get()
+        var home = _state.value.agentRuntime(chat)
+        var failure: Exception? = null
+        if (home == null && _state.value.hostsAgents && (agentRestores.put(chat.key, link) != link || retry)) {
+            _state.update { if (current()) it.copy(conversationLoadState = ConversationLoadState.Loading, conversationLoadError = null) else it }
+            try {
+                mutate(BrokerCapability.EnsureRuntime.method, buildJsonObject { put("source", SessionMode.Cli.wire); put("agent", chat.agent) }, chat.key)
+                refreshRuntimes()
+                home = _state.value.agentRuntime(chat)
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (refused: Exception) { failure = (refused as? WireException)?.let { AgentUnavailableException.from(_state.value.agentName(chat.agent), it) } ?: refused }
+            finally { refreshAgents() }
+        }
+        if (!current()) return
+        if (home == null) {
+            val reason = failure ?: AgentUnavailableException(_state.value.agentName(chat.agent), AgentUnavailableException.NotStarted)
+            _state.update { if (current()) it.copy(conversationLoadState = ConversationLoadState.Failed,
+                conversationLoadError = if (reason is UnknownOutcomeException) "正在确认操作结果" else safeError(reason)) else it }
+            if (reason is UnknownOutcomeException) scope.launch { runCatching { reconcileCommands() } }
+            return
+        }
+        val owned = chat.copy(runtimeId = home.id, conflict = false)
+        dao.putChat(owned)
+        if (current()) select(owned, true).join()
+    }
+
     /** Finds the running desktop owner. This only subscribes; it never resumes or creates. */
     private suspend fun attachExistingControl(chat: ChatEntity, generation: Long): ChatEntity? {
-        if ("threads/control/read" !in _state.value.capabilities) return null
+        if ("threads/control/read" !in _state.value.capabilities || !chat.isCodex) return null
         val transport=client ?: return null
         val link=connectionGeneration.get()
         return try {
@@ -2165,7 +2245,7 @@ class PocketRepository(
             scope.launch {loadNativeSettings(chat,generation)}
             return hydratePersisted(chat,generation)
         }
-        if ("threads/history/read" in _state.value.capabilities &&
+        if (chat.isCodex && "threads/history/read" in _state.value.capabilities &&
             _state.value.runtimes.none { it.id == chat.runtimeId && it.online }) return hydratePersisted(chat, generation)
         val transport = client ?: throw WireException("offline", "Offline")
         val linkGeneration = connectionGeneration.get()
@@ -2260,7 +2340,7 @@ class PocketRepository(
             // than fits), the conversation is still on the computer's disk and the helper can read it there: the
             // reader gets what was saved, and control is taken up when a runtime can be reached. Only a lost link, a
             // revoked phone, or a conversation that moved while it was being read is left to be read again.
-            if ("threads/history/read" in _state.value.capabilities && code !in setOf("offline", "disconnected", "revoked", "history_overflow", "stale")) {
+            if (chat.isCodex && "threads/history/read" in _state.value.capabilities && code !in setOf("offline", "disconnected", "revoked", "history_overflow", "stale")) {
                 connectionDiagnostics.record(linkGeneration, "history", "persisted:$code")
                 return hydratePersisted(chat, generation)
             }
@@ -2290,6 +2370,8 @@ class PocketRepository(
     }
 
     private suspend fun hydratePersisted(chat: ChatEntity, generation: Long, refresh: Boolean = false): Boolean = persistedHistoryRead.withLock {
+        // What the helper reads from disk is Codex's own history; another agent's is read only through its runtime.
+        if (!chat.isCodex) return@withLock false
         val link = connectionGeneration.get()
         val transport = client
         fun current() = isSelected(chat, generation) && connectionGeneration.get() == link && client === transport
@@ -2606,6 +2688,7 @@ class PocketRepository(
 
     private suspend fun loadNativeSettings(chat: ChatEntity, selection: Long) {
         if (hasSavedMetadata(chat)) { loadSavedMetadata(chat, selection); return }
+        if (!_state.value.serves("thread/settings/read", chat)) return
         val transport = client ?: return
         val linkGeneration = connectionGeneration.get()
         val provider = modelCatalogOverride()
@@ -2701,14 +2784,14 @@ class PocketRepository(
         val chat = _state.value.selected ?: return scope.launch {}
         // Disk history has no native runtime owner. Reconnect/runtime-change
         // observers must not turn that expected read-only state into an error.
-        if (chat.runtimeId.startsWith("history:")) return scope.launch {}
+        if (chat.runtimeId.startsWith("history:") || !chat.isCodex) return scope.launch {}
         return action(lock = null, statusKey = "access:${chat.key.encoded}", globalBusy = false) { loadThreadAccess(chat) }
     }
 
     /** Explicit, read-only inventory recheck. It must never ensure a runtime or hand off a thread. */
     fun recheckThreadOwnership(): Job {
         val chat = _state.value.selected ?: return scope.launch {}
-        if (!ownershipRechecks.add(chat.key)) return scope.launch {}
+        if (!chat.isCodex || !ownershipRechecks.add(chat.key)) return scope.launch {}
         // A deliberate inventory check supersedes older access reads before its first RPC.
         accessGenerations.computeIfAbsent(chat.key) { AtomicLong() }.incrementAndGet()
         val transport = client
@@ -2753,7 +2836,8 @@ class PocketRepository(
     }
 
     private suspend fun loadThreadAccess(chat: ChatEntity, requireFresh: Boolean = false): ThreadAccess? {
-        if (!_state.value.supports(BrokerCapability.AccessRead)) return null
+        // Desktop or CLI, and which of them holds a conversation, is a question about Codex only.
+        if (!_state.value.supports(BrokerCapability.AccessRead) || !chat.isCodex) return null
         // The explicit inventory recheck owns this read window; background observers must
         // not replace its ticket or lend an earlier permission to a concurrent writer.
         if (chat.key in accessUpdates || (!requireFresh && chat.key in ownershipRechecks)) return null
@@ -2773,7 +2857,7 @@ class PocketRepository(
     private class StaleAccessPublication : Exception()
 
     private fun permittedAccessRuntime(chat: ChatEntity, access: ThreadAccess, state: PocketState = _state.value) =
-        state.runtimes.firstOrNull { it.id == access.ownerRuntimeId && it.online &&
+        state.runtimes.firstOrNull { it.id == access.ownerRuntimeId && it.online && it.isCodex &&
             it.configStoreId == chat.key.configStoreId && it.source == access.mode.wire && access.canSendFrom(it.id) }
 
     private suspend fun publishAccess(chat: ChatEntity, access: ThreadAccess, current: () -> Boolean): Boolean = accessCommitLock.withLock {
@@ -2816,7 +2900,7 @@ class PocketRepository(
         val generation = counter.incrementAndGet()
         return action(lock = null, statusKey = "access:${chat.key.encoded}", globalBusy = false) {
             try {
-            if (!_state.value.supports(BrokerCapability.AccessUpdate) || chat.isSubagent || chat.archived)
+            if (!_state.value.supports(BrokerCapability.AccessUpdate) || chat.isSubagent || chat.archived || !chat.isCodex)
                 throw PocketOperationException(PocketFailure.Unsupported)
             _state.update { it.copy(accessFresh = it.accessFresh - chat.key) }
             val transport = client; val link = connectionGeneration.get()
@@ -2837,7 +2921,7 @@ class PocketRepository(
     fun cancelThreadHandoff(): Job {
         val chat = _state.value.selected ?: return scope.launch {}
         return action(lock = null, statusKey = "access:${chat.key.encoded}", globalBusy = false) {
-            if (!_state.value.supports(BrokerCapability.AccessCancel)) throw PocketOperationException(PocketFailure.Unsupported)
+            if (!_state.value.supports(BrokerCapability.AccessCancel) || !chat.isCodex) throw PocketOperationException(PocketFailure.Unsupported)
             mutate(BrokerCapability.AccessCancel.method, buildJsonObject { put("threadId", chat.key.nativeId) }, chat.key)
             loadThreadAccess(chat)
         }
@@ -2850,7 +2934,7 @@ class PocketRepository(
      */
     fun takeoverHistory(retryBlocked: Boolean = false, ownerChecked: Boolean = false): Job {
         val chat=_state.value.selected ?: return scope.launch {}
-        if (!historyRecoveries.add(chat.key)) return scope.launch {}
+        if (!chat.isCodex || !historyRecoveries.add(chat.key)) return scope.launch {}
         val transport=client;val link=connectionGeneration.get();val selection=selectionGeneration.get()
         fun current()=transport!=null&&client===transport&&link==connectionGeneration.get()&&isSelected(chat,selection)
         return action(lock=null,statusKey="access:${chat.key.encoded}",globalBusy=false,reportGlobalError=false) {
@@ -2892,7 +2976,7 @@ class PocketRepository(
     }
 
     private suspend fun readHistoryRecovery(chat: ChatEntity, selection: Long): Boolean {
-        if ("threads/takeover/status" !in _state.value.capabilities || chat.key in historyRecoveries) return false
+        if ("threads/takeover/status" !in _state.value.capabilities || chat.key in historyRecoveries || !chat.isCodex) return false
         val transport=client ?: return false;val link=connectionGeneration.get()
         val result=transport.request("threads/takeover/status",buildJsonObject {
             put("computerId",chat.key.computerId);put("configStoreId",chat.key.configStoreId);put("threadId",chat.key.nativeId)
@@ -2922,6 +3006,11 @@ class PocketRepository(
     }
 
     private suspend fun ensureThreadAccess(chat: ChatEntity) {
+        if (!chat.isCodex) {
+            // One home, no hand-over: the conversation is written to where its agent runs, or not at all.
+            if (_state.value.agentRuntime(chat)?.id != chat.runtimeId) throw PocketOperationException(PocketFailure.Runtime)
+            return
+        }
         if (!_state.value.supports(BrokerCapability.AccessRead)) return
         if (chat.key in accessUpdates) throw PocketOperationException(PocketFailure.Handoff)
         val access = loadThreadAccess(chat) ?: throw PocketOperationException(PocketFailure.Ownership)
@@ -2934,7 +3023,7 @@ class PocketRepository(
 
     private suspend fun prepareThreadForSend(chat: ChatEntity, sendScope: AssistantSendScope?): ChatEntity {
         sendScope?.requireCurrent()
-        if (!_state.value.supports(BrokerCapability.AccessRead)) return chat
+        if (!chat.isCodex || !_state.value.supports(BrokerCapability.AccessRead)) return chat
         var access = loadThreadAccess(chat) ?: throw PocketOperationException(PocketFailure.Ownership)
         sendScope?.requireCurrent()
         if (permittedAccessRuntime(chat, access)?.id == chat.runtimeId) return chat
@@ -2959,7 +3048,7 @@ class PocketRepository(
                     throw PocketOperationException(PocketFailure.Ownership)
                 refreshRuntimes()
                 access = loadThreadAccess(dao.chat(chat.key) ?: chat) ?: throw PocketOperationException(PocketFailure.Ownership)
-                val runtime = _state.value.runtimes.firstOrNull { it.id == access.ownerRuntimeId && it.online && it.source == access.mode.wire && it.configStoreId == chat.key.configStoreId }
+                val runtime = _state.value.runtimes.firstOrNull { it.id == access.ownerRuntimeId && it.online && it.isCodex && it.source == access.mode.wire && it.configStoreId == chat.key.configStoreId }
                 if (runtime != null && access.canSendFrom(runtime.id)) return@withTimeoutOrNull (dao.chat(chat.key) ?: chat).copy(runtimeId = runtime.id)
                 if (access.phase in setOf(AccessPhase.Blocked, AccessPhase.Failed, AccessPhase.Cancelled)) throw PocketOperationException(PocketFailure.Handoff)
                 delay(500)
@@ -3039,8 +3128,42 @@ class PocketRepository(
         return id
     }
 
+    /** The runtime of another agent, started by the computer if it is not running. It is never one of Codex's. */
+    private suspend fun prepareAgentRuntime(agent: String): RuntimeInfo {
+        val initial = _state.value
+        if (agent == CodexAgent || !initial.hostsAgents) throw PocketOperationException(PocketFailure.Unsupported)
+        val name = initial.agentName(agent)
+        val transport = client; val link = connectionGeneration.get()
+        _state.update { it.copy(actionStatus = it.actionStatus + ("create" to ActionStatus(true, "正在连接 $name"))) }
+        val response = try { mutate(BrokerCapability.EnsureRuntime.method, buildJsonObject { put("source", SessionMode.Cli.wire); put("agent", agent) }).asObject() }
+            catch (refused: WireException) { throw AgentUnavailableException.from(name, refused) ?: refused }
+            finally { if (client === transport) refreshAgents() }
+        val acceptedId = response.string("runtimeId").takeIf(String::isNotBlank) ?: throw PocketOperationException(PocketFailure.InvalidSnapshot)
+        val acceptedStore = response.string("configStoreId").takeIf(String::isNotBlank)
+        return withTimeoutOrNull(20_000) { while (true) {
+            if (client !== transport || connectionGeneration.get() != link) throw WireException("disconnected", "Offline")
+            refreshRuntimes()
+            val current = _state.value
+            current.runtimes.firstOrNull { runtime ->
+                runtime.id == acceptedId && runtime.online && runtime.agent == agent &&
+                    (acceptedStore == null || runtime.configStoreId == acceptedStore) && current.supports("thread/start", runtime)
+            }?.let { return@withTimeoutOrNull it }
+            delay(500)
+        }
+            @Suppress("UNREACHABLE_CODE") null
+        } ?: throw AgentUnavailableException(name, AgentUnavailableException.NotStarted)
+    }
+
     fun create(mode: SessionMode, cwd: String, runtimeId: String? = null, linkProject: Boolean = false, createDirectory: Boolean = false) = action(statusKey = "create", globalBusy = false) {
-        val runtime = prepareRuntime(mode, runtimeId)
+        startConversation(prepareRuntime(mode, runtimeId), cwd, linkProject, createDirectory)
+    }
+
+    /** A conversation with another agent. It runs through Pocket on the computer, in a directory that already exists there. */
+    fun createWithAgent(agent: String, cwd: String) = action(statusKey = "create", globalBusy = false) {
+        startConversation(prepareAgentRuntime(agent), cwd, linkProject = false, createDirectory = false)
+    }
+
+    private suspend fun startConversation(runtime: RuntimeInfo, cwd: String, linkProject: Boolean, createDirectory: Boolean) {
         reconcileCommands()
         dao.uncertain(_state.value.computerId).firstOrNull { it.chatKey == null }?.let { throw UnknownOutcomeException(it.id) }
         // Phone projects are directories in the same workspace used by ZIP import/export.
@@ -3073,8 +3196,9 @@ class PocketRepository(
         check(read.string("id")==nativeId) { "原生会话标识发生变化" }
         if(projectId!=null && read.string("projectId")!=projectId) throw PocketOperationException(PocketFailure.ProjectAssociation)
         val response=JsonObject(created+read)
-        val p = pair ?: return@action
-        val chat = ChatEntity(ThreadKey(p.computerId, runtime.configStoreId, response.string("id")), runtime.id, runtime.source, response.string("name", words.getString(R.string.new_chat)), response.string("preview"), response.string("cwd", cwd), response.number("updatedAt", System.currentTimeMillis() / 1000), "idle", false)
+        val p = pair ?: return
+        val chat = ChatEntity(ThreadKey(p.computerId, runtime.configStoreId, response.string("id")), runtime.id, runtime.source, response.string("name", words.getString(R.string.new_chat)), response.string("preview"), response.string("cwd", cwd), response.number("updatedAt", System.currentTimeMillis() / 1000), "idle", false,
+            agent = runtime.agent)
         require(chat.key.nativeId.isNotBlank())
         dao.putChat(chat)
         val generation = selectionGeneration.incrementAndGet()
@@ -3234,7 +3358,7 @@ class PocketRepository(
 
     fun refreshContext(): Job {
         val chat = _state.value.selected ?: return scope.launch {}
-        if (chat.runtimeId.startsWith("history:")) return scope.launch {}
+        if (chat.runtimeId.startsWith("history:") || !_state.value.serves("thread/context/read", chat)) return scope.launch {}
         val selection = selectionGeneration.get()
         val ticket = contextReadGeneration.incrementAndGet()
         val observed = contextRevisions[chat.key] ?: 0
@@ -3267,6 +3391,7 @@ class PocketRepository(
 
     private fun refreshPermissions(chat: ChatEntity, selection: Long, background: Boolean = false, invalidate: Boolean = false): Job {
         if (chat.runtimeId.startsWith("history:")) return scope.launch { if (hasSavedMetadata(chat)) loadNativeSettings(chat, selection) }
+        if (!_state.value.serves("thread/permissions/read", chat)) return scope.launch {}
         val connection = client
         val link = connectionGeneration.get()
         fun viewCurrent() = isSelected(chat, selection) && client === connection &&
@@ -3425,7 +3550,7 @@ class PocketRepository(
 
     fun loadExtensions(runtimeId: String, forceRefresh: Boolean = false): Job = synchronized(extensionGate) {
         val snapshot = _state.value
-        val runtime = snapshot.runtimes.firstOrNull { it.id == runtimeId } ?: return@synchronized scope.launch {}
+        val runtime = snapshot.runtimes.firstOrNull { it.id == runtimeId && it.isCodex } ?: return@synchronized scope.launch {}
         val key = ExtensionCacheKey(snapshot.computerId, runtimeId)
         val link = connectionGeneration.get()
         val transport = client
@@ -3873,7 +3998,7 @@ class PocketRepository(
             if (!current()) throw WireException("thread_owned_elsewhere", "Archive ownership evidence changed")
         }
         requireCurrent()
-        if (!_state.value.supports(BrokerCapability.AccessRead)) return ::requireCurrent
+        if (!_state.value.supports(BrokerCapability.AccessRead) || !chat.isCodex) return ::requireCurrent
         val raw = transport.request(BrokerCapability.AccessRead.method, buildJsonObject {
             put("runtimeId", chat.runtimeId); put("threadId", chat.key.nativeId)
         }).asObject()
@@ -4823,6 +4948,9 @@ class PocketRepository(
                     rows.forEach {acceptInternalThreads(it.asObject(),_state.value.computerId,runtimes)}
                     _state.update { it.copy(runtimes = runtimes, accessFresh = it.accessFresh - invalidated) }
                     if (before.runtimes != runtimes) directoryRefresh.trySend(Unit)
+                    // Which agents are running is read off the runtimes; a conversation merely loaded changes none of it.
+                    fun inventory(rows: List<RuntimeInfo>) = rows.map { Triple(it.id, it.online, it.agent) }
+                    if (inventory(before.runtimes) != inventory(runtimes)) refreshAgents()
                 }
                 if (selectedChanged) {
                     refreshThreadAccess()
@@ -4928,7 +5056,7 @@ class PocketRepository(
             val owner = dao.chat(key)
             if (owner == null || owner.runtimeId == runtime) {
                 val chat = owner ?: _state.value.selected?.takeIf { it.key == key && it.runtimeId == runtime }
-                    ?: ChatEntity(key, runtime, info?.source.orEmpty(), "", "", "", 0, "", false)
+                    ?: ChatEntity(key, runtime, info?.source.orEmpty(), "", "", "", 0, "", false, agent = info?.agent ?: CodexAgent)
                 applySettingsEvent(chat, NativeSettings.notification(params))
                 if (_state.value.selected?.key == key) refreshPermissions(chat, selectionGeneration.get(), background = true, invalidate = true)
             }
@@ -5153,7 +5281,13 @@ class PocketRepository(
         val link = connectionGeneration.get()
         val epoch = historyVerificationEpoch.get()
         if (s.conversationLoadState != ConversationLoadState.Ready || verifiedHistoryLinks[chat.key] != link) return scope.launch {}
-        if (s.historyExhausted || !loadingHistory.add(chat.key)) return scope.launch {}
+        if (s.historyExhausted) return scope.launch {}
+        if (s.conversationReadSource != "persisted" && !s.supports("thread/turns/list", s.runtimes.firstOrNull { it.id == chat.runtimeId })) {
+            // A runtime that has no pages gave the whole conversation when it was read: there is nothing older to ask for.
+            _state.update { if (isSelected(chat, generation)) it.copy(historyExhausted = true) else it }
+            return scope.launch {}
+        }
+        if (!loadingHistory.add(chat.key)) return scope.launch {}
         _state.update { it.copy(historyLoading = true) }
         return action(lock = null) {
         try {
@@ -5285,7 +5419,8 @@ class PocketRepository(
         if (blocked == null && _state.value.selected?.key == chat.key) send().join()
     }
 
-    fun previewEvaluable(s: PocketState) = s.online && PreviewReview.CAPABILITY in s.capabilities
+    /** The look is taken by a Codex of the computer's own, with a model of Codex's: it is not offered beside another agent's. */
+    fun previewEvaluable(s: PocketState) = s.online && PreviewReview.CAPABILITY in s.capabilities && s.selected?.isCodex != false
 
     /**
      * Has a Codex of its own, read-only and knowing nothing of this conversation, look a previewed page over. The
@@ -6225,6 +6360,11 @@ class PocketRepository(
     }
     private fun safeError(e: Exception): String = when (e) {
         is PocketOperationException -> e.failure.label
+        is AgentUnavailableException -> when (e.reason) {
+            AgentUnavailableException.NotInstalled -> "这台电脑上没有安装 ${e.agent}"
+            AgentUnavailableException.AdapterMissing -> "电脑端 Pocket 需要更新后才能运行 ${e.agent}"
+            else -> "电脑已连上，但 ${e.agent} 没有启动起来。请在电脑上确认 ${e.agent} 可用后再试"
+        }
         is UnknownOutcomeException -> words.getString(R.string.unknown_error)
         is WireException -> PocketFailure.fromCode(e.code)?.label ?: when (e.code) {
             "offline", "disconnected" -> words.getString(R.string.offline_error)

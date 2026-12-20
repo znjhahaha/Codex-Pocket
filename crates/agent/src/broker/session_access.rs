@@ -156,7 +156,7 @@ pub(super) fn validate(method: &str, params: &Value) -> Result<()> {
     let allowed: &[&str] = match method {
         "session/preferences/read" => &[],
         "session/preferences/update" => &["mode", "knownRevision", "commandId"],
-        "runtime/ensure" => &["source", "commandId"],
+        "runtime/ensure" => &["source", "agent", "commandId"],
         "thread/access/read" => &["runtimeId", "threadId"],
         "thread/access/update" => &["runtimeId", "threadId", "mode", "commandId"],
         "thread/access/cancel" => &["runtimeId", "threadId", "commandId"],
@@ -196,6 +196,14 @@ pub(super) fn validate(method: &str, params: &Value) -> Result<()> {
     if method == "runtime/ensure" && params["source"] != "desktop" && params["source"] != "cli" {
         return Err(classify(
             anyhow::anyhow!("Invalid runtime source"),
+            Code::InvalidParams,
+        ));
+    }
+    if method == "runtime/ensure" && let Some(agent) = object.get("agent")
+        && !(params["source"] == "cli" && agent.as_str().is_some_and(crate::agents::valid_id))
+    {
+        return Err(classify(
+            anyhow::anyhow!("Invalid agent"),
             Code::InvalidParams,
         ));
     }
@@ -305,6 +313,8 @@ impl Broker {
         let mode = match owner_source.as_deref() {
             Some("cli") => AccessMode::Cli,
             Some("desktop") => AccessMode::Desktop,
+            // An agent's conversation lives in its own Host: there is no desktop to prefer.
+            _ if self.agents.runtime(runtime) => AccessMode::Cli,
             _ => access.modes.get(&key).copied().unwrap_or(access.default_mode).offered(cfg!(any(windows,target_os="macos"))),
         };
         let owner_id = owner.as_ref().ok().map(|o| o.runtime_id.as_str());

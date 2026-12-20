@@ -1,0 +1,802 @@
+//! The adapter between a helper and a scripted agent: what goes up is what the phone reads.
+mod support;
+
+use serde_json::{Value, json};
+use support::Rig;
+
+fn content(text: &str) -> Value {
+    json!([{"type":"content","content":{"type":"text","text":text}}])
+}
+
+/// The model and effort choices an agent offers through `configOptions`, with these current.
+fn options(model: &str, effort: &str) -> Value {
+    json!([
+        {"id":"model","name":"Model","category":"model","type":"select","currentValue":model,"options":[
+            {"value":"sonnet","name":"Sonnet 4.5","description":"Balanced"},
+            {"value":"opus","name":"Opus 4.1"}]},
+        {"id":"thinking","name":"Thinking","category":"thought_level","type":"select","currentValue":effort,"options":[
+            {"group":"levels","name":"Levels","options":[
+                {"value":"low","name":"Low"},{"value":"medium","name":"Medium"},{"value":"high","name":"High"}]}]},
+        {"id":"web","name":"Web search","category":"model_config","type":"boolean","currentValue":true}
+    ])
+}
+
+#[tokio::test]
+async fn initialize_names_the_home_the_adapter_and_the_agent() {
+    let home = tempfile::tempdir().unwrap();
+    let mut rig = Rig::open(home.path());
+    let hello = rig.helper.call("initialize", json!({"clientInfo":{"name":"codex_pocket_assistant","version":"1"}})).await;
+    rig.helper.notify("initialized").await;
+    // The Runtime Host's `codex_initialize_identity`.
+    let said = std::path::Path::new(hello["codexHome"].as_str().unwrap());
+    assert!(said.is_absolute());
+    assert_eq!(std::fs::canonicalize(said).unwrap(), std::fs::canonicalize(home.path()).unwrap());
+    for key in ["userAgent", "platformFamily", "platformOs"] {
+        assert!(hello[key].as_str().is_some_and(|value| !value.is_empty()), "{key}");
+    }
+    let (name, version) = hello["userAgent"].as_str().unwrap().split_once('/').unwrap();
+    assert_eq!(name, "pocket-acp-claude");
+    assert_eq!(version, env!("CARGO_PKG_VERSION"));
+    assert_eq!(hello["agent"], json!({"id":"claude","name":"Claude Code","version":null}));
+    assert!(rig.no_agent(), "initialize must not start the agent");
+
+    // Once the agent has said who it is, its version is known, also to the next process.
+    rig.start(json!({}), json!({"sessionId":"s1"})).await;
+    assert_eq!(rig.helper.call("initialize", json!({})).await["agent"]["version"], "9.9.9");
+    let mut again = Rig::open(home.path());
+    assert_eq!(again.helper.call("initialize", json!({})).await["agent"]["version"], "9.9.9");
+
+    let unknown = rig.helper.refused("thread/fork", json!({"threadId":"t"})).await;
+    assert_eq!(unknown["code"], -32601);
+}
+
+#[tokio::test]
+async fn a_turn_is_told_as_codex_tells_one() {
+    let home = tempfile::tempdir().unwrap();
+    let mut rig = Rig::open(home.path());
+    let (thread, mut agent) = rig.start(json!({}), json!({"sessionId":"s1"})).await;
+    let started = rig.helper.event("thread/started").await;
+    assert_eq!(started["params"]["thread"]["id"], thread.as_str());
+    assert!(uuid::Uuid::parse_str(&thread).is_ok_and(|id| id.to_string() == thread));
+
+    let mark = rig.helper.log.len();
+    let (turn, prompt) = rig.turn(&mut agent, &thread, "tidy the notes").await;
+    let begun = rig.helper.said(mark, "turn/started")[0].clone();
+    assert_eq!(begun, json!({"threadId":thread,"turn":{"id":turn,"items":[],"status":"inProgress","error":null,
+        "startedAt":begun["turn"]["startedAt"]}}));
+    assert!(begun["turn"]["startedAt"].as_i64().is_some_and(|at| at > 1_600_000_000), "seconds, as Codex gives them");
+    let user = rig.helper.completed(mark)[0].clone();
+    assert_eq!(user["type"], "userMessage");
+    assert_eq!(user["content"], json!([{"type":"text","text":"tidy the notes"}]));
+    assert_eq!(user["clientId"], "client-1", "the phone knows its own message by this");
+
+    agent.says("agent_thought_chunk", "The notes need ").await;
+    agent.says("agent_thought_chunk", "a look.").await;
+    agent.says("agent_message_chunk", "I'll list ").await;
+    agent.says("agent_message_chunk", "the files.").await;
+    agent.update(json!({"sessionUpdate":"tool_call","toolCallId":"call-1","title":"`ls -la`","kind":"execute","status":"pending",
+        "rawInput":{"command":"ls -la","description":"List the files"},"content":content("List the files")})).await;
+    agent.update(json!({"sessionUpdate":"tool_call_update","toolCallId":"call-1","status":"in_progress","content":content("total 8\n")})).await;
+    agent.update(json!({"sessionUpdate":"tool_call_update","toolCallId":"call-1","status":"completed",
+        "content":content("```console\ntotal 8\nnotes.txt\n```"),"rawOutput":{"exitCode":0}})).await;
+    agent.update(json!({"sessionUpdate":"plan","entries":[
+        {"content":"List the files","priority":"high","status":"completed"},
+        {"content":"Fix the notes","priority":"medium","status":"in_progress"},
+        {"content":"Say what changed","priority":"low","status":"pending"}]})).await;
+    // As Claude Code streams it: the call first, its arguments and diff after.
+    agent.update(json!({"sessionUpdate":"tool_call","toolCallId":"call-2","title":"Edit","kind":"edit","status":"pending","rawInput":{}})).await;
+    agent.update(json!({"sessionUpdate":"tool_call_update","toolCallId":"call-2","title":"Edit notes.txt","rawInput":{"file_path":"/work/notes.txt"},
+        "content":[{"type":"diff","path":"/work/notes.txt","oldText":"one\ntwo\nthree\n","newText":"one\n2\nthree\n"}]})).await;
+    agent.update(json!({"sessionUpdate":"tool_call_update","toolCallId":"call-2","status":"completed"})).await;
+    agent.update(json!({"sessionUpdate":"tool_call","toolCallId":"call-3","title":"Read /work/notes.txt","kind":"read","status":"in_progress",
+        "rawInput":{"file_path":"/work/notes.txt"},"_meta":{"claudeCode":{"toolName":"Read"}}})).await;
+    agent.update(json!({"sessionUpdate":"tool_call_update","toolCallId":"call-3","status":"completed","content":content("one\n2\nthree\n")})).await;
+    agent.update(json!({"sessionUpdate":"usage_update","used":1200,"size":200000})).await;
+    agent.says("agent_message_chunk", "The second line is fixed.").await;
+    agent.reply(&prompt, json!({"stopReason":"end_turn"})).await;
+
+    let done = rig.helper.event("turn/completed").await;
+    assert_eq!(done["params"]["threadId"], thread.as_str());
+    assert_eq!(done["params"]["turn"]["id"], turn.as_str());
+    assert_eq!(done["params"]["turn"]["status"], "completed");
+    assert_eq!(done["params"]["turn"]["error"], Value::Null);
+    assert_eq!(rig.helper.event("thread/status/changed").await["params"]["status"], json!({"type":"idle"}));
+
+    assert_eq!(rig.helper.events(mark), [
+        "thread/name/updated",
+        "thread/status/changed", "turn/started", "item/started", "item/completed",
+        "item/started", "item/reasoning/summaryPartAdded", "item/reasoning/summaryTextDelta", "item/reasoning/summaryTextDelta",
+        "item/completed", "item/started", "item/agentMessage/delta", "item/agentMessage/delta",
+        "item/completed", "item/started", "item/commandExecution/outputDelta", "item/completed",
+        "turn/plan/updated",
+        "item/started", "item/completed",
+        "item/started", "item/completed",
+        "thread/tokenUsage/updated",
+        "item/started", "item/agentMessage/delta", "item/completed",
+        "turn/completed", "thread/status/changed",
+    ]);
+    for frame in &rig.helper.log[mark..] {
+        let Some(method) = frame["method"].as_str() else { continue };
+        assert_eq!(frame["params"]["threadId"], thread.as_str(), "{frame}");
+        if method.starts_with("item/") {
+            assert_eq!(frame["params"]["turnId"], turn.as_str(), "{frame}");
+        }
+    }
+    let said = |method: &str| rig.helper.said(mark, method);
+    let items = rig.helper.completed(mark);
+    let [_, thought, remark, command, change, read, answer] = items.as_slice() else { panic!("{items:?}") };
+
+    assert_eq!(thought["type"], "reasoning");
+    assert_eq!(thought["summary"], json!(["The notes need a look."]));
+    assert_eq!(said("item/reasoning/summaryPartAdded")[0]["summaryIndex"], 0);
+    assert_eq!(said("item/reasoning/summaryTextDelta")[1], json!({"threadId":thread,"turnId":turn,"itemId":thought["id"],"summaryIndex":0,"delta":"a look."}));
+
+    assert_eq!((&remark["type"], &remark["text"], &remark["phase"]), (&json!("agentMessage"), &json!("I'll list the files."), &json!("commentary")));
+    assert_eq!(said("item/agentMessage/delta")[0], json!({"threadId":thread,"turnId":turn,"itemId":remark["id"],"delta":"I'll list "}));
+
+    assert_eq!(command["type"], "commandExecution");
+    assert_eq!(command["command"], "ls -la");
+    assert_eq!(command["cwd"], rig.cwd.as_str());
+    assert_eq!(command["status"], "completed");
+    assert_eq!(command["exitCode"], 0);
+    assert_eq!(command["aggregatedOutput"], "total 8\nnotes.txt\n", "the fence and what the command is for are not output");
+    assert_eq!(said("item/commandExecution/outputDelta")[0], json!({"threadId":thread,"turnId":turn,"itemId":command["id"],"delta":"total 8\n"}));
+
+    assert_eq!(said("turn/plan/updated")[0], json!({"threadId":thread,"turnId":turn,"explanation":null,"plan":[
+        {"step":"List the files","status":"completed"},{"step":"Fix the notes","status":"inProgress"},{"step":"Say what changed","status":"pending"}]}));
+
+    assert_eq!(change["type"], "fileChange");
+    assert_eq!(change["status"], "completed");
+    assert_eq!(change["changes"], json!([{"path":"/work/notes.txt","kind":{"type":"update","move_path":null},
+        "diff":"@@ -1,3 +1,3 @@\n one\n-two\n+2\n three\n"}]));
+
+    assert_eq!(read["type"], "mcpToolCall");
+    assert_eq!((&read["server"], &read["tool"], &read["status"]), (&json!("claude"), &json!("Read"), &json!("completed")));
+    assert_eq!(read["arguments"], json!({"file_path":"/work/notes.txt"}));
+    assert_eq!(read["result"]["content"], json!([{"type":"text","text":"one\n2\nthree\n"}]));
+    assert_eq!(read["error"], Value::Null);
+
+    assert_eq!((&answer["type"], &answer["text"], &answer["phase"]), (&json!("agentMessage"), &json!("The second line is fixed."), &json!("final_answer")));
+    let usage = said("thread/tokenUsage/updated")[0]["tokenUsage"].clone();
+    assert_eq!(usage["last"]["totalTokens"], 1200);
+    assert_eq!(usage["modelContextWindow"], 200000);
+    assert!(usage["total"]["totalTokens"].as_u64() >= usage["last"]["totalTokens"].as_u64());
+
+    // What was streamed is what is read back, item for item.
+    let read_back = rig.helper.call("thread/read", json!({"threadId":thread,"includeTurns":true})).await["thread"].clone();
+    assert_eq!(read_back["status"], json!({"type":"idle"}));
+    assert_eq!(read_back["name"], "tidy the notes");
+    assert_eq!(read_back["preview"], "tidy the notes");
+    assert_eq!(read_back["cwd"], rig.cwd.as_str());
+    assert_eq!(read_back["tokenUsage"]["last"]["totalTokens"], 1200);
+    let turns = read_back["turns"].as_array().unwrap();
+    assert_eq!(turns.len(), 1);
+    assert_eq!((&turns[0]["id"], &turns[0]["status"]), (&json!(turn), &json!("completed")));
+    assert!(turns[0]["durationMs"].is_u64() && turns[0]["completedAt"].as_i64() >= turns[0]["startedAt"].as_i64());
+    assert_eq!(turns[0]["items"], json!(items));
+    let bare = rig.helper.call("thread/read", json!({"threadId":thread,"includeTurns":false})).await;
+    assert_eq!(bare["thread"]["turns"], json!([]));
+    assert_eq!(rig.helper.refused("thread/read", json!({"threadId":"no-such-thread"})).await["code"], -32600);
+}
+
+fn permission(session: &str, call: Value) -> Value {
+    json!({"sessionId":session,"toolCall":call,"options":[
+        {"optionId":"allow-7f3a","name":"Allow","kind":"allow_once"},
+        {"optionId":"always-91bc","name":"Always allow","kind":"allow_always"},
+        {"optionId":"reject-02de","name":"Reject","kind":"reject_once"}]})
+}
+
+#[tokio::test]
+async fn permissions_are_codex_approvals_answered_with_the_agents_own_option() {
+    let home = tempfile::tempdir().unwrap();
+    let mut rig = Rig::open(home.path());
+    let (thread, mut agent) = rig.start(json!({}), json!({"sessionId":"s1"})).await;
+    let (turn, prompt) = rig.turn(&mut agent, &thread, "clean up").await;
+    let mark = rig.helper.log.len();
+
+    // A command, allowed once.
+    let call = json!({"toolCallId":"call-1","title":"`rm -rf build`","kind":"execute","status":"pending",
+        "rawInput":{"command":"rm -rf build","description":"Remove the build directory"}});
+    agent.ask(7, "session/request_permission", permission("s1", call)).await;
+    let asked = rig.helper.event("item/commandExecution/requestApproval").await;
+    assert!(asked["id"].is_u64(), "a request of the helper: {asked}");
+    let item = rig.helper.said(mark, "item/started")[0]["item"].clone();
+    assert_eq!((&item["type"], &item["command"], &item["status"]), (&json!("commandExecution"), &json!("rm -rf build"), &json!("inProgress")));
+    assert_eq!(asked["params"], json!({"threadId":thread,"turnId":turn,"itemId":item["id"],"command":"rm -rf build","cwd":rig.cwd,
+        "reason":"Remove the build directory","availableDecisions":["accept","acceptForSession","decline","cancel"]}));
+    assert_eq!(rig.helper.said(mark, "thread/status/changed")[0]["status"], json!({"type":"active","activeFlags":["waitingOnApproval"]}));
+    let waiting = rig.helper.call("thread/read", json!({"threadId":thread,"includeTurns":true})).await;
+    assert_eq!(waiting["thread"]["status"]["activeFlags"], json!(["waitingOnApproval"]));
+    assert_eq!(waiting["thread"]["turns"][0]["status"], "inProgress");
+
+    rig.helper.answer(&asked, json!({"decision":"accept"})).await;
+    let allowed = agent.next().await;
+    assert_eq!(allowed, json!({"jsonrpc":"2.0","id":7,"result":{"outcome":{"outcome":"selected","optionId":"allow-7f3a"}}}));
+    let resolved = rig.helper.event("serverRequest/resolved").await;
+    assert_eq!(resolved["params"], json!({"threadId":thread,"requestId":asked["id"]}));
+    agent.update(json!({"sessionUpdate":"tool_call_update","toolCallId":"call-1","status":"completed","rawOutput":{"output":"removed\n","metadata":{"exit":0}}})).await;
+
+    // A change to a file, turned down.
+    let call = json!({"toolCallId":"call-2","title":"Write notes.txt","kind":"edit","status":"pending",
+        "content":[{"type":"diff","path":"/work/notes.txt","oldText":null,"newText":"fresh\n"}]});
+    agent.ask(8, "session/request_permission", permission("s1", call)).await;
+    let asked = rig.helper.event("item/fileChange/requestApproval").await;
+    let change = rig.helper.said(mark, "item/started")[1]["item"].clone();
+    assert_eq!(change["changes"], json!([{"path":"/work/notes.txt","kind":{"type":"add"},"diff":"@@ -0,0 +1,1 @@\n+fresh\n"}]));
+    assert_eq!(asked["params"], json!({"threadId":thread,"turnId":turn,"itemId":change["id"],"reason":null,"grantRoot":null,
+        "changes":[{"path":"/work/notes.txt"}],"availableDecisions":["accept","acceptForSession","decline","cancel"]}));
+    rig.helper.answer(&asked, json!({"decision":"decline"})).await;
+    assert_eq!(agent.next().await["result"], json!({"outcome":{"outcome":"selected","optionId":"reject-02de"}}));
+    agent.update(json!({"sessionUpdate":"tool_call_update","toolCallId":"call-2","status":"failed"})).await;
+
+    // Any other tool is asked for by its title, and "for this session" is the agent's "always".
+    let call = json!({"toolCallId":"call-3","title":"Fetch https://example.com","kind":"fetch","status":"pending",
+        "rawInput":{"url":"https://example.com"},"_meta":{"claudeCode":{"toolName":"WebFetch"}}});
+    agent.ask(9, "session/request_permission", json!({"sessionId":"s1","toolCall":call,"options":[
+        {"optionId":"always-91bc","name":"Always allow","kind":"allow_always"},{"optionId":"never-4c","name":"Never","kind":"reject_always"}]})).await;
+    let asked = rig.helper.event("item/commandExecution/requestApproval").await;
+    assert_eq!(asked["params"]["command"], "Fetch https://example.com");
+    assert_eq!(asked["params"]["reason"], "WebFetch");
+    assert_eq!(asked["params"]["availableDecisions"], json!(["acceptForSession","decline","cancel"]));
+    rig.helper.answer(&asked, json!({"decision":"acceptForSession"})).await;
+    assert_eq!(agent.next().await["result"]["outcome"]["optionId"], "always-91bc");
+    agent.update(json!({"sessionUpdate":"tool_call_update","toolCallId":"call-3","status":"completed","content":content("<html>")})).await;
+
+    agent.reply(&prompt, json!({"stopReason":"end_turn"})).await;
+    rig.helper.event("turn/completed").await;
+    let items = rig.helper.completed(mark);
+    assert_eq!((&items[0]["status"], &items[0]["exitCode"], &items[0]["aggregatedOutput"]), (&json!("completed"), &json!(0), &json!("removed\n")));
+    assert_eq!((&items[1]["type"], &items[1]["status"]), (&json!("fileChange"), &json!("declined")));
+    assert_eq!((&items[2]["type"], &items[2]["tool"], &items[2]["status"]), (&json!("mcpToolCall"), &json!("WebFetch"), &json!("completed")));
+    assert_eq!(rig.helper.said(mark, "serverRequest/resolved").len(), 3);
+    let idle = rig.helper.call("thread/read", json!({"threadId":thread,"includeTurns":false})).await;
+    assert_eq!(idle["thread"]["status"], json!({"type":"idle"}));
+}
+
+#[tokio::test]
+async fn an_interrupt_cancels_the_prompt_and_what_it_was_waiting_for() {
+    let home = tempfile::tempdir().unwrap();
+    let mut rig = Rig::open(home.path());
+    let (thread, mut agent) = rig.start(json!({}), json!({"sessionId":"s1"})).await;
+    let (turn, prompt) = rig.turn(&mut agent, &thread, "run the long thing").await;
+    let mark = rig.helper.log.len();
+    agent.says("agent_message_chunk", "Starting.").await;
+    agent.update(json!({"sessionUpdate":"tool_call","toolCallId":"call-1","title":"sleep 600","kind":"execute","status":"in_progress"})).await;
+    let call = json!({"toolCallId":"call-2","title":"`make install`","kind":"execute","status":"pending","rawInput":{"command":"make install"}});
+    agent.ask(5, "session/request_permission", permission("s1", call)).await;
+    let asked = rig.helper.event("item/commandExecution/requestApproval").await;
+
+    assert_eq!(rig.helper.call("turn/interrupt", json!({"threadId":thread,"turnId":turn})).await, json!({}));
+    let cancel = agent.expect("session/cancel").await;
+    assert_eq!(cancel["params"], json!({"sessionId":"s1"}));
+    assert!(cancel.get("id").is_none(), "session/cancel is a notification");
+    assert_eq!(agent.next().await, json!({"jsonrpc":"2.0","id":5,"result":{"outcome":{"outcome":"cancelled"}}}));
+    assert_eq!(rig.helper.event("serverRequest/resolved").await["params"]["requestId"], asked["id"]);
+    // The turn is over when the agent says so, not before.
+    let still = rig.helper.call("thread/read", json!({"threadId":thread,"includeTurns":false})).await;
+    assert_eq!(still["thread"]["status"]["type"], "active");
+
+    agent.reply(&prompt, json!({"stopReason":"cancelled"})).await;
+    let done = rig.helper.event("turn/completed").await;
+    assert_eq!((&done["params"]["turn"]["id"], &done["params"]["turn"]["status"]), (&json!(turn), &json!("interrupted")));
+    assert_eq!(done["params"]["turn"]["error"], Value::Null);
+    let items = rig.helper.completed(mark);
+    assert_eq!((&items[0]["type"], &items[0]["phase"]), (&json!("agentMessage"), &json!("commentary")));
+    assert_eq!((&items[1]["command"], &items[1]["status"]), (&json!("sleep 600"), &json!("interrupted")));
+    assert_eq!((&items[2]["command"], &items[2]["status"]), (&json!("make install"), &json!("interrupted")));
+    let read = rig.helper.call("thread/read", json!({"threadId":thread,"includeTurns":true})).await;
+    assert_eq!(read["thread"]["status"], json!({"type":"idle"}));
+    assert_eq!(read["thread"]["turns"][0]["status"], "interrupted");
+    // Stopping what has stopped is not an error, and the conversation goes on.
+    assert_eq!(rig.helper.call("turn/interrupt", json!({"threadId":thread,"turnId":turn})).await, json!({}));
+    let (_, prompt) = rig.turn(&mut agent, &thread, "never mind").await;
+    agent.reply(&prompt, json!({"stopReason":"end_turn"})).await;
+    assert_eq!(rig.helper.event("turn/completed").await["params"]["turn"]["status"], "completed");
+
+    // "Cancel the task" on an approval stops the turn the same way.
+    let (_, prompt) = rig.turn(&mut agent, &thread, "once more").await;
+    let call = json!({"toolCallId":"call-9","title":"`make install`","kind":"execute","status":"pending","rawInput":{"command":"make install"}});
+    agent.ask(6, "session/request_permission", permission("s1", call)).await;
+    let asked = rig.helper.event("item/commandExecution/requestApproval").await;
+    rig.helper.answer(&asked, json!({"decision":"cancel"})).await;
+    assert_eq!(agent.next().await["result"], json!({"outcome":{"outcome":"cancelled"}}));
+    agent.expect("session/cancel").await;
+    agent.reply(&prompt, json!({"stopReason":"cancelled"})).await;
+    assert_eq!(rig.helper.event("turn/completed").await["params"]["turn"]["status"], "interrupted");
+}
+
+#[tokio::test]
+async fn an_agent_nobody_is_signed_in_to_says_so() {
+    let home = tempfile::tempdir().unwrap();
+    let mut rig = Rig::open(home.path());
+    let id = rig.helper.send("thread/start", json!({"cwd":rig.cwd})).await;
+    let mut agent = rig.agent().await;
+    agent.greet(json!({})).await;
+    let new = agent.expect("session/new").await;
+    agent.fail(&new, -32000, "Authentication required").await;
+    let error = rig.helper.reply(id).await["error"].clone();
+    assert_eq!(error["code"], -32000);
+    assert_eq!(error["message"], "Claude Code is not signed in on this computer");
+    assert_eq!(error["data"]["reason"], "auth_required");
+    assert_eq!(rig.helper.call("thread/list", json!({})).await["data"], json!([]), "a thread that never opened is not kept");
+
+    // The same from a prompt: the turn fails with the same words.
+    let id = rig.helper.send("thread/start", json!({"cwd":rig.cwd})).await;
+    let new = agent.expect("session/new").await;
+    agent.reply(&new, json!({"sessionId":"s1"})).await;
+    let thread = rig.helper.reply(id).await["result"]["thread"]["id"].as_str().unwrap().to_owned();
+    let (turn, prompt) = rig.turn(&mut agent, &thread, "hello").await;
+    agent.fail(&prompt, -32000, "Authentication required").await;
+    let done = rig.helper.event("turn/completed").await["params"]["turn"].clone();
+    assert_eq!((&done["id"], &done["status"]), (&json!(turn), &json!("failed")));
+    assert_eq!(done["error"]["message"], "Claude Code is not signed in on this computer");
+    let read = rig.helper.call("thread/read", json!({"threadId":thread,"includeTurns":true})).await;
+    assert_eq!(read["thread"]["turns"][0]["error"]["message"], "Claude Code is not signed in on this computer");
+    assert_eq!(read["thread"]["status"], json!({"type":"idle"}));
+
+    // A turn that ends for a reason of the agent's own fails with that reason in words.
+    let (_, prompt) = rig.turn(&mut agent, &thread, "again").await;
+    agent.reply(&prompt, json!({"stopReason":"max_tokens"})).await;
+    let done = rig.helper.event("turn/completed").await["params"]["turn"].clone();
+    assert_eq!(done["status"], "failed");
+    assert!(done["error"]["message"].as_str().unwrap().contains("output limit"), "{done}");
+}
+
+#[tokio::test]
+async fn an_agent_that_is_not_installed_is_an_error_and_not_a_wait() {
+    use pocket_acp_adapter::{AgentConfig, Options, ProcessLauncher};
+    let home = tempfile::tempdir().unwrap();
+    let config = AgentConfig { command: "pocket-no-such-agent-4f1c".into(), ..support::config() };
+    let launcher = std::sync::Arc::new(ProcessLauncher { config: config.clone(), home: home.path().to_path_buf() });
+    let (_unused, launched) = tokio::sync::mpsc::unbounded_channel();
+    let mut rig = Rig::with(Options { home: home.path().to_path_buf(), config, launcher }, launched);
+    let error = rig.helper.refused("thread/start", json!({"cwd":rig.cwd})).await;
+    assert_eq!(error["code"], -32001);
+    assert_eq!(error["data"]["reason"], "agent_unavailable");
+    let message = error["message"].as_str().unwrap();
+    assert!(message.starts_with("Claude Code could not be started") && message.contains("pocket-no-such-agent-4f1c"), "{message}");
+    // The list of models needs the agent too, and says the same rather than nothing.
+    let error = rig.helper.refused("model/list", json!({"limit":100})).await;
+    assert!(error["message"].as_str().unwrap().starts_with("Claude Code could not be started"));
+    assert_eq!(rig.helper.call("thread/list", json!({})).await["data"], json!([]));
+    assert_eq!(rig.helper.refused("thread/start", json!({"cwd":"Z:/no/such/place"})).await["code"], -32602);
+
+    // No agent.json at all: the adapter still answers, and says what is wrong.
+    let home = tempfile::tempdir().unwrap();
+    let (_unused, launched) = tokio::sync::mpsc::unbounded_channel();
+    let options = Options::process(home.path().to_path_buf());
+    let mut rig = Rig::with(options, launched);
+    let hello = rig.helper.call("initialize", json!({})).await;
+    assert!(hello["userAgent"].as_str().unwrap().starts_with("pocket-acp-unconfigured/"));
+    let error = rig.helper.refused("thread/start", json!({"cwd":rig.cwd})).await;
+    assert!(error["message"].as_str().unwrap().contains("no agent is configured"), "{error}");
+}
+
+#[tokio::test]
+async fn what_was_said_is_read_again_after_the_process_is_gone() {
+    let home = tempfile::tempdir().unwrap();
+    let mut rig = Rig::open(home.path());
+    let (thread, mut agent) = rig.start(json!({"loadSession":true}), json!({"sessionId":"sess-1"})).await;
+    let (first, prompt) = rig.turn(&mut agent, &thread, "what is in the notes?").await;
+    agent.says("agent_message_chunk", "Three lines.").await;
+    agent.update(json!({"sessionUpdate":"session_info_update","title":"Notes, read"})).await;
+    agent.reply(&prompt, json!({"stopReason":"end_turn"})).await;
+    rig.helper.event("turn/completed").await;
+    let (second, _unanswered) = rig.turn(&mut agent, &thread, "and the fourth?").await;
+    agent.update(json!({"sessionUpdate":"tool_call","toolCallId":"call-1","title":"cat notes.txt","kind":"execute","status":"in_progress"})).await;
+    agent.update(json!({"sessionUpdate":"tool_call_update","toolCallId":"call-1","status":"completed","content":content("one\n")})).await;
+    agent.says("agent_message_chunk", "There is no fou").await;
+    agent.settle().await;
+    rig.helper.settle().await;
+    // The process dies here, with the turn running and nothing put away. Its agent is kept
+    // from noticing: a process that is gone records nothing more.
+    rig.serving.abort();
+    let _ = (&mut rig.serving).await;
+    let _gone = (rig, agent);
+    std::fs::write(home.path().join("index.json"), b"{\"version\":1,\"thr").unwrap();
+
+    let mut rig = Rig::open(home.path());
+    let listed = rig.helper.call("thread/list", json!({"limit":30,"archived":false,"sortKey":"updated_at",
+        "sourceKinds":["cli","vscode","appServer","unknown"],"modelProviders":[]})).await;
+    assert_eq!(listed["nextCursor"], Value::Null);
+    let row = &listed["data"][0];
+    assert_eq!(listed["data"].as_array().unwrap().len(), 1);
+    assert_eq!((&row["id"], &row["name"], &row["preview"]), (&json!(thread), &json!("Notes, read"), &json!("what is in the notes?")));
+    assert_eq!((&row["status"], &row["cwd"], &row["source"]), (&json!({"type":"notLoaded"}), &json!(rig.cwd), &json!("appServer")));
+    assert!(row["updatedAt"].as_i64().is_some_and(|at| at > 1_600_000_000));
+    assert_eq!(rig.helper.call("thread/loaded/list", json!({"limit":100})).await, json!({"data":[],"nextCursor":null}));
+
+    let read = rig.helper.call("thread/read", json!({"threadId":thread,"includeTurns":true})).await["thread"].clone();
+    let turns = read["turns"].as_array().unwrap();
+    assert_eq!(turns.len(), 2);
+    assert_eq!((&turns[0]["id"], &turns[0]["status"]), (&json!(first), &json!("completed")));
+    assert_eq!(turns[0]["items"][1]["text"], "Three lines.");
+    assert_eq!((&turns[1]["id"], &turns[1]["status"]), (&json!(second), &json!("interrupted")), "not running for ever");
+    let kept: Vec<&str> = turns[1]["items"].as_array().unwrap().iter().filter_map(|item| item["type"].as_str()).collect();
+    assert_eq!(kept, ["userMessage", "commandExecution"], "what had finished was on disk; the half-written reply was not");
+    assert!(rig.no_agent(), "reading starts nothing");
+
+    // Taking the thread up again restores its session, and what the agent replays of it is not said twice.
+    let mark = rig.helper.log.len();
+    let id = rig.helper.send("thread/resume", json!({"threadId":thread,"excludeTurns":true})).await;
+    let mut agent = rig.agent().await;
+    agent.session = "sess-1".into();
+    agent.greet(json!({"loadSession":true})).await;
+    let load = agent.expect("session/load").await;
+    assert_eq!(load["params"], json!({"sessionId":"sess-1","cwd":rig.cwd,"mcpServers":[]}));
+    agent.says("user_message_chunk", "what is in the notes?").await;
+    agent.says("agent_message_chunk", "Three lines.").await;
+    agent.reply(&load, json!({})).await;
+    let resumed = rig.helper.reply(id).await["result"].clone();
+    assert_eq!((&resumed["thread"]["id"], &resumed["thread"]["status"]), (&json!(thread), &json!({"type":"idle"})));
+    assert_eq!(resumed["thread"]["turns"], json!([]));
+    assert_eq!(rig.helper.call("thread/loaded/list", json!({})).await["data"], json!([thread]));
+    let (_, prompt) = rig.turn(&mut agent, &thread, "thanks").await;
+    agent.reply(&prompt, json!({"stopReason":"end_turn"})).await;
+    rig.helper.event("turn/completed").await;
+    assert!(rig.helper.said(mark, "item/agentMessage/delta").is_empty(), "the replayed history leaked");
+    let read = rig.helper.call("thread/read", json!({"threadId":thread,"includeTurns":true})).await;
+    assert_eq!(read["thread"]["turns"].as_array().unwrap().len(), 3);
+    assert_eq!(read["thread"]["name"], "Notes, read");
+}
+
+#[tokio::test]
+async fn models_are_the_agents_own_and_a_change_reaches_it_before_the_prompt() {
+    let home = tempfile::tempdir().unwrap();
+    let mut rig = Rig::open(home.path());
+    let opened = json!({"sessionId":"s1","configOptions":options("sonnet", "medium"),
+        "modes":{"currentModeId":"default","availableModes":[{"id":"default","name":"Default"},{"id":"plan","name":"Plan"}]}});
+    let id = rig.helper.send("thread/start", json!({"cwd":rig.cwd})).await;
+    let mut agent = rig.agent().await;
+    agent.greet(json!({"promptCapabilities":{"image":true}})).await;
+    let new = agent.expect("session/new").await;
+    agent.reply(&new, opened).await;
+    let started = rig.helper.reply(id).await["result"].clone();
+    let thread = started["thread"]["id"].as_str().unwrap().to_owned();
+    assert_eq!((&started["model"], &started["reasoningEffort"], &started["modelProvider"]), (&json!("sonnet"), &json!("medium"), &json!("claude")));
+    assert_eq!(started["thread"]["model"], "sonnet");
+
+    let listed = rig.helper.call("model/list", json!({"limit":100})).await;
+    assert_eq!(listed["nextCursor"], Value::Null);
+    assert_eq!(listed["data"], json!([
+        {"id":"sonnet","model":"sonnet","displayName":"Sonnet 4.5","description":"Balanced","hidden":false,"isDefault":true,
+         "supportedReasoningEfforts":[{"reasoningEffort":"low","description":"Low"},{"reasoningEffort":"medium","description":"Medium"},{"reasoningEffort":"high","description":"High"}],
+         "defaultReasoningEffort":"medium","inputModalities":["text","image"]},
+        {"id":"opus","model":"opus","displayName":"Opus 4.1","description":"","hidden":false,"isDefault":false,
+         "supportedReasoningEfforts":[{"reasoningEffort":"low","description":"Low"},{"reasoningEffort":"medium","description":"Medium"},{"reasoningEffort":"high","description":"High"}],
+         "defaultReasoningEffort":"medium","inputModalities":["text","image"]}]));
+    let page = rig.helper.call("model/list", json!({"limit":1})).await;
+    assert_eq!((page["data"].as_array().unwrap().len(), &page["nextCursor"]), (1, &json!("1")));
+    assert_eq!(rig.helper.call("model/list", json!({"limit":1,"cursor":"1"})).await["data"][0]["id"], "opus");
+
+    // The phone sends its choice with the turn: the session is set first, then prompted.
+    let mark = rig.helper.log.len();
+    let input = json!([{"type":"text","text":"think hard"}]);
+    let id = rig.helper.send("turn/start", json!({"threadId":thread,"input":input,"model":"opus","effort":"high"})).await;
+    let set = agent.expect("session/set_config_option").await;
+    assert_eq!(set["params"], json!({"sessionId":"s1","configId":"model","value":"opus"}));
+    agent.reply(&set, json!({"configOptions":options("opus", "medium")})).await;
+    let set = agent.expect("session/set_config_option").await;
+    assert_eq!(set["params"], json!({"sessionId":"s1","configId":"thinking","value":"high"}));
+    agent.reply(&set, json!({"configOptions":options("opus", "high")})).await;
+    let prompt = agent.expect("session/prompt").await;
+    assert!(rig.helper.reply(id).await.get("result").is_some());
+    assert_eq!(rig.helper.said(mark, "thread/settings/updated"), [json!({"threadId":thread,"threadSettings":{"model":"opus","effort":"high"}})]);
+    agent.reply(&prompt, json!({"stopReason":"end_turn"})).await;
+    rig.helper.event("turn/completed").await;
+    let read = rig.helper.call("thread/read", json!({"threadId":thread,"includeTurns":false})).await;
+    assert_eq!((&read["thread"]["model"], &read["thread"]["reasoningEffort"]), (&json!("opus"), &json!("high")));
+
+    // Unchanged choices ask the agent nothing; an effort it does not have is passed over;
+    // a collaboration preset names the model and sets the agent's own plan mode.
+    let preset = json!({"mode":"plan","settings":{"model":"opus","reasoning_effort":"xhigh","developer_instructions":null}});
+    let id = rig.helper.send("turn/start", json!({"threadId":thread,"input":input,"model":"sonnet","effort":"high","collaborationMode":preset})).await;
+    let mode = agent.expect("session/set_mode").await;
+    assert_eq!(mode["params"], json!({"sessionId":"s1","modeId":"plan"}));
+    agent.reply(&mode, json!({})).await;
+    let prompt = agent.expect("session/prompt").await;
+    rig.helper.reply(id).await;
+    agent.reply(&prompt, json!({"stopReason":"end_turn"})).await;
+    rig.helper.event("turn/completed").await;
+
+    // A model the agent does not offer is refused, and no turn starts.
+    let error = rig.helper.refused("turn/start", json!({"threadId":thread,"input":input,"model":"gpt-9"})).await;
+    assert_eq!(error["code"], -32602);
+    assert!(error["message"].as_str().unwrap().contains("gpt-9"));
+    let read = rig.helper.call("thread/read", json!({"threadId":thread,"includeTurns":true})).await;
+    assert_eq!(read["thread"]["turns"].as_array().unwrap().len(), 2);
+
+    // The agent changing its own settings is said too, and the list keeps the agent's default.
+    agent.update(json!({"sessionUpdate":"config_option_update","configOptions":options("sonnet", "low")})).await;
+    let changed = rig.helper.event("thread/settings/updated").await;
+    assert_eq!(changed["params"]["threadSettings"], json!({"model":"sonnet","effort":"low"}));
+    let listed = rig.helper.call("model/list", json!({})).await;
+    assert_eq!((&listed["data"][0]["isDefault"], &listed["data"][0]["defaultReasoningEffort"]), (&json!(true), &json!("medium")));
+
+    // Known to the next process before it has any session.
+    let mut next = Rig::open(home.path());
+    assert_eq!(next.helper.call("model/list", json!({"limit":100})).await["data"][1]["displayName"], "Opus 4.1");
+    assert!(next.no_agent());
+}
+
+#[tokio::test]
+async fn models_are_learned_before_any_conversation_and_from_older_agents() {
+    let home = tempfile::tempdir().unwrap();
+    let mut rig = Rig::open(home.path());
+    // Nothing is known yet: one session is opened in the adapter's own directory to ask.
+    let id = rig.helper.send("model/list", json!({"limit":100})).await;
+    let mut agent = rig.agent().await;
+    agent.greet(json!({"sessionCapabilities":{"close":{}}})).await;
+    let new = agent.expect("session/new").await;
+    assert_eq!(new["params"]["cwd"], home.path().to_string_lossy().as_ref());
+    let models = json!({"currentModelId":"m1","availableModels":[{"modelId":"m1","name":"One"},{"modelId":"m2","name":"Two","description":"Bigger"}]});
+    agent.reply(&new, json!({"sessionId":"probe","models":models})).await;
+    let close = agent.expect("session/close").await;
+    assert_eq!(close["params"], json!({"sessionId":"probe"}));
+    agent.reply(&close, json!({})).await;
+    let listed = rig.helper.reply(id).await["result"]["data"].clone();
+    let rows: Vec<_> = listed.as_array().unwrap().iter().map(|row| (row["id"].as_str().unwrap(), row["isDefault"] == true)).collect();
+    assert_eq!(rows, [("m1", true), ("m2", false)]);
+    assert_eq!(listed[0]["supportedReasoningEfforts"], json!([]));
+    assert_eq!(listed[0]["inputModalities"], json!(["text"]));
+    assert_eq!(rig.helper.call("thread/list", json!({})).await["data"], json!([]), "asking made no conversation");
+    rig.helper.call("model/list", json!({})).await;
+
+    // An older agent: `models` in the session, `session/set_model` to change.
+    let id = rig.helper.send("thread/start", json!({"cwd":rig.cwd,"model":"m2"})).await;
+    let new = agent.expect("session/new").await;
+    assert_eq!(new["params"]["cwd"], rig.cwd.as_str(), "the second list asked the agent nothing");
+    agent.reply(&new, json!({"sessionId":"s1","models":models})).await;
+    let set = agent.expect("session/set_model").await;
+    assert_eq!(set["params"], json!({"sessionId":"s1","modelId":"m2"}));
+    agent.reply(&set, json!({})).await;
+    let started = rig.helper.reply(id).await["result"].clone();
+    assert_eq!((&started["model"], &started["reasoningEffort"]), (&json!("m2"), &Value::Null));
+    let thread = started["thread"]["id"].as_str().unwrap().to_owned();
+    let (_, prompt) = rig.turn(&mut agent, &thread, "hello").await;
+    agent.reply(&prompt, json!({"stopReason":"end_turn"})).await;
+    rig.helper.event("turn/completed").await;
+
+    // An agent with no choice of model is still one model, under its own name.
+    let other = tempfile::tempdir().unwrap();
+    let mut rig = Rig::open(other.path());
+    let (thread, mut agent) = rig.start(json!({}), json!({"sessionId":"s1"})).await;
+    let listed = rig.helper.call("model/list", json!({})).await["data"].clone();
+    assert_eq!(listed.as_array().unwrap().len(), 1);
+    assert_eq!((&listed[0]["id"], &listed[0]["displayName"], &listed[0]["isDefault"]), (&json!("default"), &json!("Claude Code"), &json!(true)));
+    let input = json!([{"type":"text","text":"hi"}]);
+    let id = rig.helper.send("turn/start", json!({"threadId":thread,"input":input,"model":"default","effort":null})).await;
+    agent.expect("session/prompt").await;
+    assert!(rig.helper.reply(id).await.get("result").is_some());
+}
+
+#[tokio::test]
+async fn what_the_adapter_does_not_know_is_passed_over() {
+    let home = tempfile::tempdir().unwrap();
+    let mut rig = Rig::open(home.path());
+    let (thread, mut agent) = rig.start(json!({}), json!({"sessionId":"s1"})).await;
+    let (_, prompt) = rig.turn(&mut agent, &thread, "hello").await;
+    let mark = rig.helper.log.len();
+    agent.raw("npm warn this is not a message").await;
+    agent.raw("").await;
+    agent.update(json!({"sessionUpdate":"hologram_update","frames":[1, 2, 3]})).await;
+    agent.update(json!({"sessionUpdate":"available_commands_update","availableCommands":[{"name":"review","description":"Review"}]})).await;
+    agent.says("user_message_chunk", "hello").await;
+    agent.update(json!({"sessionUpdate":"current_mode_update","currentModeId":"plan"})).await;
+    agent.update(json!({"sessionUpdate":"agent_message_chunk","content":{"type":"audio","data":"AAAA","mimeType":"audio/wav"}})).await;
+    agent.update(json!({"sessionUpdate":"tool_call_update","status":"completed"})).await;
+    agent.raw(&json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"someone-else","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"not ours"}}}}).to_string()).await;
+    agent.raw(&json!({"jsonrpc":"2.0","method":"telemetry/event","params":{"n":1}}).to_string()).await;
+    // What it was never offered, it refuses: the agent then does that work itself.
+    agent.ask(31, "fs/read_text_file", json!({"sessionId":"s1","path":"/etc/passwd"})).await;
+    let refused = agent.next().await;
+    assert_eq!((&refused["id"], &refused["error"]["code"]), (&json!(31), &json!(-32601)));
+    agent.ask(32, "terminal/create", json!({"sessionId":"s1","command":"sh"})).await;
+    assert_eq!(agent.next().await["error"]["code"], -32601);
+    // A permission asked for a session that is not ours is not left hanging either.
+    agent.ask(33, "session/request_permission", permission("someone-else", json!({"toolCallId":"x"}))).await;
+    assert_eq!(agent.next().await["result"], json!({"outcome":{"outcome":"cancelled"}}));
+    agent.says("agent_message_chunk", "Hello.").await;
+    agent.reply(&prompt, json!({"stopReason":"some_reason_of_tomorrow","_meta":{"x":1}})).await;
+    rig.helper.event("turn/completed").await;
+    assert_eq!(rig.helper.events(mark), ["item/started", "item/agentMessage/delta", "item/completed", "turn/completed"]);
+    assert_eq!(rig.helper.completed(mark)[0]["text"], "Hello.");
+    rig.helper.settle().await;
+}
+
+#[tokio::test]
+async fn an_agent_that_dies_fails_its_turn_and_is_started_again_when_needed() {
+    let home = tempfile::tempdir().unwrap();
+    let mut rig = Rig::open(home.path());
+    let capabilities = json!({"loadSession":true,"sessionCapabilities":{"resume":{}}});
+    let (thread, mut agent) = rig.start(capabilities.clone(), json!({"sessionId":"s1","configOptions":options("sonnet", "medium")})).await;
+    let (turn, _prompt) = rig.turn(&mut agent, &thread, "long work").await;
+    agent.update(json!({"sessionUpdate":"tool_call","toolCallId":"call-1","title":"cargo build","kind":"execute","status":"in_progress"})).await;
+    agent.settle().await;
+    let mark = rig.helper.log.len();
+    drop(agent);
+    let done = rig.helper.event("turn/completed").await["params"]["turn"].clone();
+    assert_eq!((&done["id"], &done["status"]), (&json!(turn), &json!("failed")));
+    assert_eq!(done["error"]["message"], "Claude Code stopped unexpectedly");
+    assert_eq!(rig.helper.event("thread/closed").await["params"], json!({"threadId":thread}));
+    assert_eq!(rig.helper.event("thread/status/changed").await["params"]["status"], json!({"type":"notLoaded"}));
+    assert_eq!(rig.helper.completed(mark)[0]["status"], "failed");
+    assert_eq!(rig.helper.call("thread/loaded/list", json!({})).await["data"], json!([]));
+
+    // Sending again starts the agent again and resumes the session, in preference to loading it.
+    let input = json!([{"type":"text","text":"still there?"}]);
+    let id = rig.helper.send("turn/start", json!({"threadId":thread,"input":input})).await;
+    let mut agent = rig.agent().await;
+    agent.greet(capabilities.clone()).await;
+    let resume = agent.expect("session/resume").await;
+    assert_eq!(resume["params"], json!({"sessionId":"s1","cwd":rig.cwd,"mcpServers":[]}));
+    agent.reply(&resume, json!({"configOptions":options("sonnet", "medium")})).await;
+    let prompt = agent.expect("session/prompt").await;
+    assert!(rig.helper.reply(id).await.get("result").is_some());
+    assert_eq!(rig.helper.event("thread/started").await["params"]["thread"]["id"], thread.as_str());
+    agent.reply(&prompt, json!({"stopReason":"end_turn"})).await;
+    rig.helper.event("turn/completed").await;
+    drop(agent);
+    rig.helper.event("thread/closed").await;
+
+    // An agent that no longer has the session gets a new one, set as the thread was set.
+    rig.helper.call("thread/unsubscribe", json!({"threadId":thread})).await;
+    let id = rig.helper.send("thread/resume", json!({"threadId":thread})).await;
+    let mut agent = rig.agent().await;
+    agent.greet(capabilities).await;
+    let resume = agent.expect("session/resume").await;
+    agent.fail(&resume, -32002, "Resource not found").await;
+    let load = agent.expect("session/load").await;
+    agent.fail(&load, -32002, "Resource not found").await;
+    let new = agent.expect("session/new").await;
+    agent.session = "s2".into();
+    agent.reply(&new, json!({"sessionId":"s2","configOptions":options("opus", "low")})).await;
+    let set = agent.expect("session/set_config_option").await;
+    assert_eq!(set["params"], json!({"sessionId":"s2","configId":"model","value":"sonnet"}));
+    agent.reply(&set, json!({"configOptions":options("sonnet", "low")})).await;
+    let set = agent.expect("session/set_config_option").await;
+    assert_eq!(set["params"], json!({"sessionId":"s2","configId":"thinking","value":"medium"}));
+    agent.reply(&set, json!({"configOptions":options("sonnet", "medium")})).await;
+    let resumed = rig.helper.reply(id).await["result"].clone();
+    assert_eq!((&resumed["model"], &resumed["reasoningEffort"]), (&json!("sonnet"), &json!("medium")));
+    assert_eq!(resumed["thread"]["turns"].as_array().unwrap().len(), 2, "a resume without excludeTurns carries the history");
+    assert_eq!(rig.helper.call("thread/unsubscribe", json!({"threadId":thread})).await, json!({"status":"unsubscribed"}));
+    let (_, prompt) = rig.turn(&mut agent, &thread, "on the new session").await;
+    agent.reply(&prompt, json!({"stopReason":"end_turn"})).await;
+    rig.helper.event("turn/completed").await;
+}
+
+#[tokio::test]
+async fn conversations_are_listed_newest_first_in_pages_and_can_be_named_and_put_away() {
+    let home = tempfile::tempdir().unwrap();
+    let mut rig = Rig::open(home.path());
+    let (first, mut agent) = rig.start(json!({}), json!({"sessionId":"s1"})).await;
+    let mut threads = vec![first];
+    for session in ["s2", "s3"] {
+        let id = rig.helper.send("thread/start", json!({"cwd":rig.cwd})).await;
+        let new = agent.expect("session/new").await;
+        agent.reply(&new, json!({"sessionId":session})).await;
+        threads.push(rig.helper.reply(id).await["result"]["thread"]["id"].as_str().unwrap().to_owned());
+    }
+    // Each gets a turn, so each has a name; the order of the list is then set by hand.
+    for (thread, (session, words)) in threads.iter().zip([("s1", "alpha report"), ("s2", "beta notes"), ("s3", "gamma report")]) {
+        agent.session = session.into();
+        let (_, prompt) = rig.turn(&mut agent, thread, words).await;
+        agent.reply(&prompt, json!({"stopReason":"end_turn"})).await;
+        rig.helper.event("turn/completed").await;
+    }
+    let listed = rig.helper.call("thread/list", json!({"limit":2,"sortKey":"created_at","sortDirection":"asc"})).await;
+    let ids = |page: &Value| -> Vec<String> { page["data"].as_array().unwrap().iter().map(|row| row["id"].as_str().unwrap().to_owned()).collect() };
+    let mut seen = ids(&listed);
+    let cursor = listed["nextCursor"].as_str().expect("a second page").to_owned();
+    let rest = rig.helper.call("thread/list", json!({"limit":2,"sortKey":"created_at","sortDirection":"asc","cursor":cursor})).await;
+    assert_eq!(rest["nextCursor"], Value::Null);
+    seen.extend(ids(&rest));
+    let mut all = threads.clone();
+    all.sort();
+    let mut paged = seen.clone();
+    paged.sort();
+    assert_eq!((seen.len(), paged), (3, all), "every thread once across the pages");
+    let newest = rig.helper.call("thread/list", json!({})).await;
+    let times: Vec<i64> = newest["data"].as_array().unwrap().iter().map(|row| row["updatedAt"].as_i64().unwrap()).collect();
+    assert!(times.windows(2).all(|pair| pair[0] >= pair[1]), "{times:?}");
+    assert!(newest["data"].as_array().unwrap().iter().all(|row| row["turns"] == json!([]) && row["status"]["type"] == "idle"));
+
+    let found = rig.helper.call("thread/list", json!({"searchTerm":"REPORT"})).await;
+    assert_eq!(found["data"].as_array().unwrap().len(), 2);
+    assert_eq!(rig.helper.call("thread/list", json!({"cwd":"C:/elsewhere"})).await["data"], json!([]));
+    assert_eq!(rig.helper.call("thread/list", json!({"cwd":rig.cwd})).await["data"].as_array().unwrap().len(), 3);
+    assert_eq!(rig.helper.call("thread/list", json!({"modelProviders":["openai"]})).await["data"], json!([]));
+
+    // A name the reader gives stays, whatever title the agent thinks of afterwards.
+    assert_eq!(rig.helper.call("thread/name/set", json!({"threadId":threads[1],"name":"Beta, renamed"})).await, json!({}));
+    assert_eq!(rig.helper.event("thread/name/updated").await["params"], json!({"threadId":threads[1],"threadName":"Beta, renamed"}));
+    agent.session = "s2".into();
+    agent.update(json!({"sessionUpdate":"session_info_update","title":"A title of the agent's"})).await;
+    agent.settle().await;
+    let read = rig.helper.call("thread/read", json!({"threadId":threads[1]})).await;
+    assert_eq!(read["thread"]["name"], "Beta, renamed");
+    assert_eq!(rig.helper.call("thread/list", json!({"searchTerm":"renamed"})).await["data"][0]["id"], threads[1].as_str());
+
+    assert_eq!(rig.helper.call("thread/archive", json!({"threadId":threads[2]})).await, json!({}));
+    assert_eq!(rig.helper.event("thread/archived").await["params"], json!({"threadId":threads[2]}));
+    assert_eq!(rig.helper.call("thread/list", json!({"archived":false})).await["data"].as_array().unwrap().len(), 2);
+    assert_eq!(ids(&rig.helper.call("thread/list", json!({"archived":true})).await), [threads[2].clone()]);
+    rig.helper.call("thread/unarchive", json!({"threadId":threads[2]})).await;
+    rig.helper.event("thread/unarchived").await;
+    assert_eq!(rig.helper.call("thread/list", json!({})).await["data"].as_array().unwrap().len(), 3);
+    let mut loaded = threads.clone();
+    loaded.sort();
+    assert_eq!(rig.helper.call("thread/loaded/list", json!({"limit":100})).await["data"], json!(loaded));
+    // All of it is there for the next process.
+    let mut next = Rig::open(home.path());
+    assert_eq!(next.helper.call("thread/read", json!({"threadId":threads[1]})).await["thread"]["name"], "Beta, renamed");
+    assert_eq!(next.helper.call("thread/list", json!({})).await["data"].as_array().unwrap().len(), 3);
+}
+
+#[tokio::test]
+async fn a_step_is_said_once_it_can_be_told_what_it_is() {
+    let home = tempfile::tempdir().unwrap();
+    let mut rig = Rig::open(home.path());
+    let (thread, mut agent) = rig.start(json!({"promptCapabilities":{"image":true}}), json!({"sessionId":"s1"})).await;
+
+    // A picture goes to the agent as data, a mention as a link; the item keeps what was sent.
+    let picture = home.path().join("shot.png");
+    std::fs::write(&picture, [0x89, b'P', b'N', b'G', 13, 10, 26, 10, 1, 2, 3]).unwrap();
+    let input = json!([{"type":"text","text":"look at this","text_elements":[]},{"type":"localImage","path":picture},
+        {"type":"mention","name":"notes.txt","path":"/work/my notes.txt"}]);
+    let id = rig.helper.send("turn/start", json!({"threadId":thread,"input":input,"clientUserMessageId":"c9"})).await;
+    let prompt = agent.expect("session/prompt").await;
+    assert_eq!(prompt["params"]["prompt"], json!([{"type":"text","text":"look at this"},
+        {"type":"image","data":"iVBORw0KGgoBAgM=","mimeType":"image/png"},
+        {"type":"resource_link","name":"notes.txt","uri":"file:///work/my%20notes.txt"}]));
+    rig.helper.reply(id).await;
+    assert_eq!(rig.helper.event("item/completed").await["params"]["item"]["content"], input);
+    let mark = rig.helper.log.len();
+
+    // As Claude Code streams a command: announced before its arguments, which is too early to show.
+    agent.update(json!({"sessionUpdate":"tool_call","toolCallId":"call-1","title":"Terminal","kind":"execute","status":"pending","rawInput":{},
+        "_meta":{"claudeCode":{"toolName":"Bash"}}})).await;
+    agent.settle().await;
+    rig.helper.settle().await;
+    assert!(rig.helper.said(mark, "item/started").is_empty(), "shown before it could be told what it runs");
+    agent.update(json!({"sessionUpdate":"tool_call_update","toolCallId":"call-1","title":"`cargo test`","rawInput":{"command":"cargo test","description":"Run the tests"},
+        "content":content("Run the tests")})).await;
+    agent.update(json!({"sessionUpdate":"tool_call_update","toolCallId":"call-1","status":"failed","content":content("```console\n1 test failed\n```"),
+        "rawOutput":{"exit_code":101}})).await;
+    // An edit that never shows a diff is a tool like any other; a delete with one is a file change.
+    agent.update(json!({"sessionUpdate":"tool_call","toolCallId":"call-2","title":"Edit notebook","kind":"edit","status":"in_progress","rawInput":{"cell":3}})).await;
+    agent.update(json!({"sessionUpdate":"tool_call_update","toolCallId":"call-2","status":"completed","rawOutput":"cell 3 replaced"})).await;
+    agent.update(json!({"sessionUpdate":"tool_call","toolCallId":"call-3","title":"Delete old.txt","kind":"delete","status":"completed",
+        "content":[{"type":"diff","path":"/work/old.txt","oldText":"gone\n","newText":""}]})).await;
+    // A tool that fails says why; one with very long output is cut, not dropped.
+    agent.update(json!({"sessionUpdate":"tool_call","toolCallId":"call-4","title":"Search the web","kind":"fetch","status":"failed","content":content("network unreachable")})).await;
+    agent.update(json!({"sessionUpdate":"tool_call","toolCallId":"call-5","title":"cat huge.log","kind":"execute","status":"completed","content":content(&"x".repeat(5 * 1024 * 1024))})).await;
+    agent.reply(&prompt, json!({"stopReason":"end_turn","usage":{"inputTokens":900,"outputTokens":80,"cachedReadTokens":300,"totalTokens":980}})).await;
+    rig.helper.event("turn/completed").await;
+
+    let started = rig.helper.said(mark, "item/started");
+    assert_eq!((&started[0]["item"]["command"], &started[0]["item"]["aggregatedOutput"]), (&json!("cargo test"), &Value::Null));
+    let items = rig.helper.completed(mark);
+    assert_eq!((&items[0]["status"], &items[0]["exitCode"], &items[0]["aggregatedOutput"]), (&json!("failed"), &json!(101), &json!("1 test failed\n")));
+    assert_eq!((&items[1]["type"], &items[1]["tool"], &items[1]["arguments"]), (&json!("mcpToolCall"), &json!("Edit notebook"), &json!({"cell":3})));
+    assert_eq!(items[1]["result"]["content"][0]["text"], "cell 3 replaced");
+    assert_eq!(items[2]["changes"], json!([{"path":"/work/old.txt","kind":{"type":"delete"},"diff":"@@ -1,1 +0,0 @@\n-gone\n"}]));
+    assert_eq!((&items[3]["status"], &items[3]["error"], &items[3]["result"]), (&json!("failed"), &json!({"message":"network unreachable"}), &Value::Null));
+    assert_eq!(items[4]["pocketOutputTruncated"], true);
+    assert!(items[4]["aggregatedOutput"].as_str().unwrap().len() < 300 * 1024);
+    let usage = rig.helper.said(mark, "thread/tokenUsage/updated")[0]["tokenUsage"].clone();
+    assert_eq!(usage["total"], json!({"inputTokens":900,"cachedInputTokens":300,"outputTokens":80,"reasoningOutputTokens":0,"totalTokens":980}));
+    // Every frame stayed within what the Runtime Host accepts, and the whole turn can be read.
+    assert!(rig.helper.log.iter().all(|frame| frame.to_string().len() < 4 * 1024 * 1024));
+    let read = rig.helper.call("thread/read", json!({"threadId":thread,"includeTurns":true})).await;
+    assert_eq!(read["thread"]["turns"][0]["items"].as_array().unwrap().len(), 6);
+
+    // An agent that takes no pictures is not sent one.
+    let other = tempfile::tempdir().unwrap();
+    let mut rig = Rig::open(other.path());
+    let (thread, _agent) = rig.start(json!({}), json!({"sessionId":"s1"})).await;
+    let error = rig.helper.refused("turn/start", json!({"threadId":thread,"input":[{"type":"localImage","path":picture}]})).await;
+    assert_eq!(error["code"], -32602);
+    assert!(rig.helper.refused("turn/start", json!({"threadId":thread,"input":[]})).await["message"].is_string());
+}

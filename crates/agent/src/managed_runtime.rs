@@ -13,7 +13,7 @@ mod installation;
 #[path = "managed_runtime/registry.rs"]
 mod registry;
 pub use crate::native::host::Cursor;
-pub use installation::{Installation, current_layout, packaged};
+pub use installation::{Installation, adapter_filename, current_layout, packaged};
 pub use registry::Registry;
 
 /// Local authority from an explicitly selected runtime or first-install discovery.
@@ -22,11 +22,12 @@ pub use registry::Registry;
 pub struct SelectedProfile {
     home: PathBuf,
     binary: PathBuf,
+    component: bool,
 }
 impl SelectedProfile {
     pub fn from_runtime(runtime: &crate::native::Connected) -> Result<Self> {
         ensure!(
-            runtime.source == "cli",
+            runtime.source == "cli" && runtime.role.agent().is_none(),
             "Selected runtime must be a locally authorized CLI runtime"
         );
         let process = runtime
@@ -43,7 +44,16 @@ impl SelectedProfile {
         let binary = installation::physical(native_binary.as_ref(), false)?;
         // Host starts native via stdio. The separate CLI daemon's socket must
         // not constrain this physical configuration and executable identity.
-        Ok(Self { home, binary })
+        Ok(Self { home, binary, component: false })
+    }
+    /// A home run by a program of this installation. Each installed generation has its own
+    /// directory, so the program a Host of that home was started from is the same component
+    /// under an earlier path: it is known by its file name, not by where it stood.
+    pub fn component(config_home: impl AsRef<Path>, installed_binary: impl AsRef<Path>) -> Result<Self> {
+        Ok(Self { component: true, ..Self::new(config_home, installed_binary)? })
+    }
+    pub(crate) fn replaces(&self, recorded: &Path) -> bool {
+        self.component && recorded.file_name().is_some() && recorded.file_name() == self.binary.file_name()
     }
     pub fn config_home(&self) -> &Path {
         &self.home

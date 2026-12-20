@@ -3,7 +3,8 @@ use super::*;
 impl Broker {
     pub(super) async fn history_homes(&self) -> BTreeMap<String,PathBuf> {
         let mut homes=self.config.codex_homes.clone();
-        homes.extend(self.state.lock().await.runtimes.values().map(|r|r.config_home.clone()));
+        // An agent's home holds no Codex history: it is never read as a profile.
+        homes.extend(self.state.lock().await.runtimes.values().filter(|r|r.role.agent().is_none()).map(|r|r.config_home.clone()));
         homes.into_iter().filter_map(|home|storage::config_store(&home).ok().map(|id|(id,home))).collect()
     }
     pub(super) async fn persisted_history(&self, device:&str, p:&Value)->Result<Value> {

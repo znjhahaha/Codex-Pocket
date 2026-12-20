@@ -10,6 +10,8 @@ use std::{
 
 pub const HOST_FILENAME: &str = if cfg!(windows) { "pocket-runtime-host.exe" } else { "pocket-runtime-host" };
 pub const MANIFEST_FILENAME: &str = if cfg!(windows) { "windows-manifest.json" } else { "runtime-manifest.json" };
+const ADAPTER_FILENAME: &str = if cfg!(windows) { "pocket-acp-adapter.exe" } else { "pocket-acp-adapter" };
+const PACKAGED_ADAPTER_FILENAME: &str = "libpocket-acp-adapter.so";
 const PACKAGED_AGENT_FILENAME: &str = "libpocket-agent.so";
 const PACKAGED_HOST_FILENAME: &str = "libpocket-runtime-host.so";
 const PACKAGED_MANIFEST_FILENAME: &str = "libpocket-runtime-manifest.so";
@@ -27,6 +29,10 @@ pub fn layout_names(executable: Option<&Path>) -> (&'static str, &'static str) {
 /// Whether this process runs from an Android package's native library directory.
 pub fn packaged() -> bool {
     current_layout().0 == PACKAGED_HOST_FILENAME
+}
+/// The program that makes another coding agent look like Codex to a Runtime Host.
+pub fn adapter_filename() -> &'static str {
+    if packaged() { PACKAGED_ADAPTER_FILENAME } else { ADAPTER_FILENAME }
 }
 /// File names of the installation this process was started from.
 pub fn current_layout() -> (&'static str, &'static str) {
@@ -69,8 +75,15 @@ impl Installation {
         &self.generation
     }
     pub fn verify(&self) -> Result<PathBuf> {
+        self.verified(current_layout().0, "Runtime Host")
+    }
+    /// The adapter other agents run through, checked the way the Host is.
+    pub fn adapter(&self) -> Result<PathBuf> {
+        self.verified(adapter_filename(), "Agent adapter")
+    }
+    fn verified(&self, filename: &str, name: &str) -> Result<PathBuf> {
         physical(&self.bin, true)?;
-        let (host_filename, manifest_filename) = current_layout();
+        let manifest_filename = current_layout().1;
         let manifest = self.bin.join(manifest_filename);
         physical(&manifest, false)?;
         let bytes = crate::storage::read_physical(&manifest, 1024 * 1024)?;
@@ -103,15 +116,15 @@ impl Installation {
         let host = manifest
             .files
             .iter()
-            .find(|f| f.path == host_filename)
-            .context("Installation lacks the runtime host; repair the installed package")?;
-        let path = self.bin.join(host_filename);
+            .find(|f| f.path == filename)
+            .with_context(|| format!("Installation lacks the {}; repair the installed package", name.to_lowercase()))?;
+        let path = self.bin.join(filename);
         physical(&path, false)?;
         let mut file = File::open(&path)?;
         crate::storage::verify_physical_file(&path, &file)?;
         ensure!(
             file.metadata()?.is_file() && host.bytes > 0 && file.metadata()?.len() == host.bytes,
-            "Runtime Host size mismatch; repair installation"
+            "{name} size mismatch; repair installation"
         );
         let mut hash = Sha256::new();
         let mut buffer = [0u8; 65536];
@@ -124,7 +137,7 @@ impl Installation {
         }
         ensure!(
             format!("{:x}", hash.finalize()) == host.sha256.to_lowercase(),
-            "Runtime Host SHA256 mismatch; repair installation"
+            "{name} SHA256 mismatch; repair installation"
         );
         Ok(path)
     }
@@ -258,4 +271,27 @@ mod layout_tests {
         assert_eq!(layout_names(None), standard);
     }
 
+    #[test]
+    fn the_adapter_is_vouched_for_by_the_manifest_as_the_host_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let (host, manifest_name) = current_layout();
+        let adapter = adapter_filename();
+        let install = |listed: &[&str]| {
+            let entries: Vec<_> = [(host, "host"), (adapter, "adapter")].into_iter().filter(|(name, _)| listed.contains(name)).map(|(name, bytes)| {
+                std::fs::write(dir.path().join(name), bytes).unwrap();
+                serde_json::json!({"path":name,"bytes":bytes.len(),"sha256":format!("{:x}", Sha256::digest(bytes))})
+            }).collect();
+            let manifest = serde_json::to_vec(&serde_json::json!({"schema":1,"product":"Codex Pocket","version":"1.0.0","files":entries})).unwrap();
+            std::fs::write(dir.path().join(manifest_name), &manifest).unwrap();
+            Installation::new(dir.path(), format!("{:x}", Sha256::digest(&manifest))).unwrap()
+        };
+        let installation = install(&[host, adapter]);
+        assert_eq!(installation.adapter().unwrap(), physical(&dir.path().join(adapter), false).unwrap());
+        std::fs::write(dir.path().join(adapter), "changed").unwrap();
+        assert_eq!(installation.adapter().unwrap_err().to_string(), "Agent adapter SHA256 mismatch; repair installation");
+        assert!(installation.verify().is_ok(), "the Host is still the installed one");
+        // A file that only stands beside the helper is not part of the installation.
+        let unlisted = install(&[host]);
+        assert_eq!(unlisted.adapter().unwrap_err().to_string(), "Installation lacks the agent adapter; repair the installed package");
+    }
 }

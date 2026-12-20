@@ -62,6 +62,29 @@ class PocketClientTest {
             assertEquals(LinkState.ONLINE, client.state.value)
         } }
     }
+    @Test fun helloKeepsWhatTheApplicationDeclaresBesideTheTransportCapabilities() = runBlocking {
+        Relay().use { relay -> PocketClient(relay).use { client ->
+            client.connect(relay.config)
+            client.request("hello", buildJsonObject {
+                put("protocol", 1)
+                put("capabilities", buildJsonArray { add("agents.v1"); add(P2pCandidate.CAPABILITY); add(ReplyChunks.CAPABILITY); add(7) })
+            })
+            val offered = relay.requests.single()["params"]!!.jsonObject["capabilities"]!!.jsonArray.map { it.jsonPrimitive.content }
+            assertTrue("agents.v1" in offered)
+            assertTrue(ReplyChunks.CAPABILITY in offered && ReplyChunks.ZLIB_CAPABILITY in offered && ReplyChunks.BINARY_CAPABILITY in offered)
+            assertEquals(offered.distinct(), offered)
+            // A transport capability is this library's to offer: the application cannot add one it withheld.
+            assertEquals(DataChannelTransport.available(), P2pCandidate.CAPABILITY in offered)
+            assertFalse("7" in offered)
+        } }
+    }
+    @Test fun aRefusedAgentStartIsADefiniteAnswerNotAnUnknownOutcome() = runBlocking {
+        Relay(errorCode = "agent_start_failed").use { relay -> PocketClient(relay).use { client ->
+            client.connect(relay.config)
+            val failure = runCatching { client.request("runtime/ensure", buildJsonObject { put("source", "cli"); put("agent", "claude") }, commandId = "command") }.exceptionOrNull()
+            assertEquals("agent_start_failed", (failure as WireException).code)
+        } }
+    }
     @Test fun zlibWithoutServerNegotiationFailsClosed() = runBlocking {
         Relay(chunkReplies = true, zlibReplies = true, advertiseZlib = false).use { relay -> PocketClient(relay).use { client ->
             client.connect(relay.config)
