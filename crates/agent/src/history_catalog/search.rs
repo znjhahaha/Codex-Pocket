@@ -514,6 +514,53 @@ pub(crate) fn search(home: &Path, p: &Value, bounds: &Bounds) -> Result<Value> {
     Ok(json!({"data":data,"nextCursor":next,"truncated":truncated,"skipped":skipped}))
 }
 
+/// The same search over the conversations of another agent: its adapter's own journals in
+/// `home`, newest conversation first. The cursor is the place of the last conversation read.
+pub(crate) fn search_agent(home: &Path, p: &Value, bounds: &Bounds) -> Result<Value> {
+    let needle = needle(p).context("Search needs 2 to 200 characters")?;
+    let archived = p["archived"].as_bool().unwrap_or(false);
+    let limit = p["limit"].as_u64().unwrap_or(30).clamp(1, 100) as usize;
+    let after = match p["cursor"].as_str() {
+        None => None,
+        Some(cursor) => Some(
+            cursor
+                .split_once(':')
+                .and_then(|(at, id)| Some((at.parse::<i64>().ok()?, id.to_owned())))
+                .ok_or_else(|| classify(anyhow::anyhow!("Search cursor does not match query"), Code::InvalidParams))?,
+        ),
+    };
+    let store = pocket_acp_adapter::store::Store::open(home)?;
+    let mut metas: Vec<_> = store.metas.values().filter(|meta| meta.archived == archived).collect();
+    metas.sort_by(|a, b| (b.updated_at, &b.id).cmp(&(a.updated_at, &a.id)));
+    let mut data = Vec::new();
+    let (mut next, mut truncated, mut last) = (None, false, None);
+    for meta in metas {
+        if after.as_ref().is_some_and(|(at, id)| (meta.updated_at, meta.id.as_str()) >= (*at, id.as_str())) {
+            continue;
+        }
+        if data.len() == limit || bounds.spent() {
+            truncated = data.len() < limit;
+            next = last.or_else(|| after.as_ref().map(|(at, id)| format!("{at}:{id}"))).or(Some(format!("{}:{}", i64::MAX, "\u{10ffff}")));
+            break;
+        }
+        last = Some(format!("{}:{}", meta.updated_at, meta.id));
+        let mut found = Found::default();
+        for turn in store.turns(&meta.id) {
+            for item in turn["items"].as_array().into_iter().flatten() {
+                let Some((role, text)) = message(item) else { continue };
+                let text = pocket_acp_adapter::digest::without_context(&text);
+                let at = item["completedAtMs"].as_i64().or(item["startedAtMs"].as_i64());
+                found.add(role, text, &needle, turn["id"].as_str(), item["id"].as_str(), at);
+            }
+        }
+        if found.count > 0 {
+            data.push(json!({"id":meta.id,"source":"cli","name":meta.name,"cwd":meta.cwd,"updatedAt":meta.updated_at,
+                "archived":meta.archived,"hits":found.hits,"hitCount":found.count}));
+        }
+    }
+    Ok(json!({"data":data,"nextCursor":next,"truncated":truncated,"skipped":0}))
+}
+
 #[cfg(test)]
 #[path = "search_tests.rs"]
 mod tests;

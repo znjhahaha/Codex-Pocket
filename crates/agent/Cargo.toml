@@ -37,6 +37,7 @@ codex-cli-adapter = {path="../cli-adapter"}
 pocket-tunnel = {path="../tunnel"}
 pocket-network = {path="../network"}
 pocket-p2p = {path="../p2p"}
+pocket-acp-adapter = {path="../acp-adapter"}
 mdns-sd = "=0.21.7"
 chrono = "0.4"
 chrono-tz = "0.10"

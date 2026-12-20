@@ -405,8 +405,9 @@ async fn an_agent_runs_behind_one_host_that_a_helper_starting_again_takes_up() {
     let id = ready["runtimeId"].as_str().unwrap().to_owned();
     let store = storage::config_store(&home).unwrap();
     assert_eq!(ready, json!({"phase":"ready","runtimeId":id,"configStoreId":store,"source":"cli","agent":"claude"}));
-    assert_eq!(serde_json::from_slice::<Value>(&std::fs::read(home.join("agent.json")).unwrap()).unwrap(),
-        json!({"id":"claude","name":"Claude Code","command":adapter.to_str().unwrap(),"args":["--acp"],"env":{}}));
+    let mut launch = serde_json::from_slice::<Value>(&std::fs::read(home.join("agent.json")).unwrap()).unwrap();
+    assert!(launch.as_object_mut().unwrap().remove("collab").is_some());
+    assert_eq!(launch, json!({"id":"claude","name":"Claude Code","command":adapter.to_str().unwrap(),"args":["--acp"],"env":{}}));
     let (first_connection, rpc, process, role) = attached(&b, &id).await;
     assert_eq!((role.agent(), role.agent_name()), (Some("claude"), Some("Claude Code")));
     assert!(process.is_some() && rpc.managed_host_cursor().is_some());
@@ -458,9 +459,19 @@ async fn an_agent_runs_behind_one_host_that_a_helper_starting_again_takes_up() {
     assert_eq!(restarted, ready, "the home keeps its runtime id and config store");
     let (_, rpc, replaced, _) = attached(&b, &id).await;
     assert!(replaced.is_some() && replaced != process && initialized() == 2);
-    std::fs::write(home.join("fixture-stop"), b"stop fake peer").unwrap();
+
+    // Stopped from a phone: a Host with nothing under way ends, and its agent with it. Its home stays, and so
+    // does what it is known by: asked for again, it would be started in the same place.
+    assert_eq!(code(b.agents_stop(&json!({"agent":"Claude"})).await), "invalid_params");
+    assert_eq!(code(b.agents_stop(&json!({"agent":"claude","force":true})).await), "invalid_params");
+    assert_eq!(b.agents_stop(&json!({"agent":"gemini"})).await.unwrap(), json!({"stopped":true}), "one that is not running is stopped already");
+    assert_eq!(b.stop_agent_with("claude", &home, &moved, &f.controller).await.unwrap(), json!({"stopped":true}));
     tokio::time::timeout(Duration::from_secs(10), async { while rpc.online() || !replaced.as_ref().unwrap().terminated() { tokio::time::sleep(Duration::from_millis(20)).await; } }).await.unwrap();
     ended(&pocket_runtime_ipc::load_descriptor(&f.registry.profile_directory(&SelectedProfile::component(&home, &moved).unwrap()).unwrap().join("descriptor.json"), &home).unwrap()).await;
+    let listed = b.agents_list(&json!({})).await.unwrap();
+    let row = listed["data"].as_array().unwrap().iter().find(|row| row["id"] == "claude").unwrap();
+    assert_eq!((&row["online"], &row["configStoreId"]), (&json!(false), &json!(store)));
+    assert!(b.attach_agent("claude", "Claude Code", &home, &moved, &f.controller, &f.registry, false).await.is_err(), "it stays stopped until it is asked for");
     events.abort();
 }
 
@@ -538,4 +549,212 @@ async fn an_agent_nobody_is_signed_in_to_is_said_as_that_and_in_no_words_of_its_
     let agent = refusing(agent, json!({"code":-32001,"message":"Claude Code could not be started","data":{"reason":"agent_unavailable"}}));
     assert_eq!(code(b.request_as("phone", "codex/request", start("agent-host", "start-3"), true).await), "agent_start_failed");
     agent.abort();
+}
+
+/// A runtime with conversations: a read gives `thread` under the id asked for, a start begins
+/// `fresh`, which is then loaded, and a turn is accepted as `turn-1`.
+fn serve_talking(mut native: Peer, thread: Value, loaded: &[&str], fresh: &str) -> Served {
+    let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen = asked.clone();
+    let (stop, mut stopped) = tokio::sync::oneshot::channel();
+    let (mut loaded, fresh): (Vec<String>, String) = (loaded.iter().map(|id| (*id).to_owned()).collect(), fresh.to_owned());
+    let task = tokio::spawn(async move {
+        loop {
+            let request = tokio::select! { _ = &mut stopped => return native, request = native.recv() => request };
+            seen.lock().unwrap().push(request.clone());
+            let result = match request["method"].as_str() {
+                Some("thread/loaded/list") => json!({"data":loaded,"nextCursor":null}),
+                Some("thread/list") => json!({"data":[],"nextCursor":null}),
+                Some("thread/read") => {
+                    let mut thread = thread.clone();
+                    thread["id"] = request["params"]["threadId"].clone();
+                    if thread["cwd"].is_null() { thread["cwd"] = json!("C:/work"); }
+                    json!({"thread":thread})
+                }
+                Some("thread/start") => {
+                    loaded.push(fresh.clone());
+                    json!({"thread":{"id":fresh,"cwd":request["params"]["cwd"],"status":{"type":"idle"}}})
+                }
+                Some("thread/resume") => json!({"thread":{"id":request["params"]["threadId"],"status":{"type":"idle"}}}),
+                Some("turn/start") => json!({"turn":{"id":"turn-1","items":[],"status":"inProgress","error":null}}),
+                _ => json!({}),
+            };
+            native.reply(&request, result).await;
+        }
+    });
+    Served { task, stop, asked }
+}
+/// The next `collab/changed` whose link stands as `status`.
+async fn changed(events: &mut broadcast::Receiver<Value>, status: &str) -> Value {
+    tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            let event = events.recv().await.unwrap();
+            if event["method"] == "collab/changed" && event["params"]["link"]["status"] == status {
+                return event["params"]["link"].clone();
+            }
+        }
+    }).await.unwrap_or_else(|_| panic!("no link came to stand as {status}"))
+}
+fn talked() -> Value {
+    json!({"cwd":"C:/work","name":"Fix the login page","preview":"Fix the login page","status":{"type":"idle"},"turns":[{"id":"t1","status":"completed","items":[
+        {"type":"userMessage","id":"u1","content":[{"type":"text","text":"Fix the submit button of the login page"}]},
+        {"type":"agentMessage","id":"m1","text":"The button works now; the tests are still to write.","phase":"final_answer"}]}]})
+}
+
+#[tokio::test]
+async fn a_conversation_is_handed_to_another_agent_with_what_was_said_and_the_link_follows_the_far_end() {
+    let (_dir, b) = fixture().await;
+    let codex = serve_talking(peer(&b, "codex-cli", "cli").await, talked(), &["c1"], "c2");
+    let (agent, store) = agent_peer(&b, "agent-host", "claude").await;
+    let agent = serve_talking(agent, json!({}), &[], "a1");
+    let mut events = b.notifications.subscribe();
+    let asked = json!({"runtimeId":"codex-cli","threadId":"c1","agent":"claude","kind":"handoff","note":"Write the tests"});
+    assert_eq!(code(b.request("phone", "collab/start", asked.clone()).await), "unsupported", "only for a connection that is told of other agents");
+    assert_eq!(code(b.request("phone", "agents/stop", json!({"agent":"claude"})).await), "unsupported");
+    for bad in [json!({"runtimeId":"codex-cli","threadId":"c1","agent":"claude","kind":"merge"}), json!({"runtimeId":"codex-cli","threadId":"c1","agent":"Not An Id","kind":"handoff"}),
+        json!({"runtimeId":"codex-cli","threadId":"c1","agent":"claude","kind":"delegate","note":"  "})] {
+        assert_eq!(code(b.request_as("phone", "collab/start", bad, true).await), "invalid_params");
+    }
+    let link = b.request_as("phone", "collab/start", asked, true).await.unwrap()["link"].clone();
+    assert_eq!((&link["kind"], &link["by"], &link["status"], &link["turn"], &link["note"]),
+        (&json!("handoff"), &json!("user"), &json!("running"), &json!("turn-1"), &json!("Write the tests")));
+    assert_eq!((&link["from"]["thread"], &link["from"]["agent"], &link["from"]["name"], &link["from"]["title"]),
+        (&json!("c1"), &json!("codex"), &json!("Codex"), &json!("Fix the login page")));
+    assert_eq!(link["to"], json!({"store":store,"thread":"a1","agent":"claude","name":"Claude Code","title":"Fix the login page"}));
+    assert_eq!(changed(&mut events, "starting").await["id"], link["id"]);
+    assert_eq!(changed(&mut events, "running").await["to"]["thread"], "a1");
+
+    // The far end is begun as a phone would begin it, in the same folder, known by the work it goes on with.
+    assert_eq!(agent.asked("thread/start").iter().map(|asked| asked["cwd"].clone()).collect::<Vec<_>>(), [json!("C:/work")]);
+    assert_eq!(agent.asked("thread/name/set"), [json!({"threadId":"a1","name":"Fix the login page"})]);
+    let sent = agent.asked("turn/start")[0].clone();
+    assert_eq!(sent["threadId"], "a1");
+    let text = sent["input"][0]["text"].as_str().unwrap();
+    assert!(text.starts_with("<pocket-context kind=\"handoff\" from=\"Codex\" agent=\"codex\" title=\"Fix the login page\">\nThis conversation is handed over to you from Codex"), "{text}");
+    assert!(text.contains("User: Fix the submit button of the login page\nAssistant: The button works now; the tests are still to write."), "{text}");
+    assert!(text.ends_with("</pocket-context>\n\nWrite the tests"), "{text}");
+    // The conversation handed over is read, and nothing is written to it.
+    assert_eq!(codex.asked("thread/read"), [json!({"threadId":"c1","includeTurns":true})]);
+    assert!(codex.asked("turn/start").is_empty() && codex.asked("thread/start").is_empty());
+
+    // What the far end does is how the link stands; what it says on the way is kept, not announced.
+    let mut agent = agent.stop().await;
+    let said = |text: &str| json!({"method":"item/completed","params":{"threadId":"a1","turnId":"turn-1","item":{"type":"agentMessage","id":"m","text":text}}});
+    agent.send(json!({"method":"item/commandExecution/requestApproval","id":7,"params":{"threadId":"a1","turnId":"turn-1","itemId":"i","command":"cargo test"}})).await;
+    assert_eq!(changed(&mut events, "waiting").await["id"], link["id"]);
+    agent.send(json!({"method":"serverRequest/resolved","params":{"threadId":"a1","requestId":7}})).await;
+    changed(&mut events, "running").await;
+    agent.send(said("The tests are written and pass.")).await;
+    agent.send(json!({"method":"turn/completed","params":{"threadId":"a1","turn":{"id":"turn-1","status":"completed"}}})).await;
+    let done = changed(&mut events, "completed").await;
+    assert_eq!(done["result"], "The tests are written and pass.");
+    let listed = b.request_as("phone", "collab/list", json!({}), true).await.unwrap();
+    assert_eq!(listed["data"], json!([done]));
+    assert_eq!(code(b.request("phone", "collab/list", json!({})).await), "unsupported");
+    // Kept for the helper that starts next.
+    assert_eq!(serde_json::to_value(collab::Collab::open(&b.state_dir).links()).unwrap(), listed["data"]);
+    // A reader's own next turn there is the link's too.
+    agent.send(json!({"method":"turn/started","params":{"threadId":"a1","turn":{"id":"turn-2"}}})).await;
+    assert_eq!(changed(&mut events, "running").await["turn"], "turn-2");
+}
+
+#[tokio::test]
+async fn nothing_is_handed_over_from_a_conversation_in_which_nothing_was_said_and_a_far_end_that_cannot_begin_says_so() {
+    let (_dir, b) = fixture().await;
+    let _codex = serve_talking(peer(&b, "codex-cli", "cli").await, json!({"cwd":"C:/work","turns":[]}), &["c1"], "c2");
+    let (agent, _) = agent_peer(&b, "agent-host", "claude").await;
+    let agent = serve_talking(agent, json!({}), &[], "a1");
+    let empty = b.request_as("phone", "collab/start", json!({"runtimeId":"codex-cli","threadId":"c1","agent":"claude","kind":"handoff"}), true).await.unwrap()["link"].clone();
+    assert_eq!((&empty["status"], &empty["error"]), (&json!("failed"), &json!("rejected")));
+    assert!(agent.asked("thread/start").is_empty(), "nothing was begun");
+    // An agent that is not installed: the link says why, in a refusal's own word.
+    let missing = b.request_as("phone", "collab/start", json!({"runtimeId":"codex-cli","threadId":"c1","agent":"gemini","kind":"delegate","note":"Look into it"}), true).await.unwrap()["link"].clone();
+    assert_eq!((&missing["status"], &missing["error"], &missing["to"]["thread"]), (&json!("failed"), &json!("agent_not_installed"), &json!("")));
+}
+
+#[tokio::test]
+async fn an_agent_gives_a_task_to_codex_through_pockets_tools_and_reads_what_came_of_it() {
+    let (_dir, b) = fixture().await;
+    let codex = serve_talking(peer(&b, "codex-cli", "cli").await, json!({}), &[], "c9");
+    let (agent, store) = agent_peer(&b, "agent-host", "claude").await;
+    let agent = serve_talking(agent, json!({"cwd":"C:/work","name":"Ship the release"}), &["a1"], "a2");
+    let mut events = b.notifications.subscribe();
+    let ask = |method: &'static str, mut params: Value| {
+        let b = b.clone();
+        async move {
+            params["agent"] = json!("claude");
+            params["thread"] = json!("a1");
+            b.collab_local(method, &params).await
+        }
+    };
+    let agents = ask("collab/agents", json!({})).await.unwrap();
+    assert_eq!(agents["data"][0], json!({"id":"codex","name":"Codex"}));
+    // No phone has written to the conversation: there is nobody to begin a task for.
+    assert_eq!(code(ask("collab/delegate", json!({"to":"codex","task":"Review the diff"})).await), "rejected");
+    b.collab.drove(&store, "a1", "phone");
+    assert_eq!(code(ask("collab/delegate", json!({"to":"codex","task":""})).await), "invalid_params");
+    assert_eq!(code(b.collab_local("collab/tasks", &json!({"agent":"gemini","thread":"a1"})).await), "runtime_offline");
+
+    let begun = ask("collab/delegate", json!({"to":"codex","task":"Review the diff of src/login.rs\nand say what is wrong"})).await.unwrap()["task"].clone();
+    assert_eq!((&begun["status"], &begun["agent"], &begun["result"]), (&json!("starting"), &json!("codex"), &Value::Null));
+    let running = changed(&mut events, "running").await;
+    assert_eq!((&running["id"], &running["kind"], &running["by"]), (&begun["task_id"], &json!("delegate"), &json!("agent")));
+    assert_eq!((&running["from"]["thread"], &running["from"]["agent"], &running["from"]["title"]), (&json!("a1"), &json!("claude"), &json!("Ship the release")));
+    assert_eq!((&running["to"]["thread"], &running["to"]["agent"], &running["to"]["title"]), (&json!("c9"), &json!("codex"), &json!("Review the diff of src/login.rs")));
+    assert_eq!(agent.asked("thread/read"), [json!({"threadId":"a1","includeTurns":false})], "a task an agent gives says all that is needed");
+    assert_eq!(codex.asked("thread/start").iter().map(|asked| asked["cwd"].clone()).collect::<Vec<_>>(), [json!("C:/work")]);
+    let text = codex.asked("turn/start")[0]["input"][0]["text"].as_str().unwrap().to_owned();
+    assert!(text.starts_with("<pocket-context kind=\"task\" from=\"Claude Code\" agent=\"claude\" title=\"Ship the release\">\nThis task is given to you by Claude Code"), "{text}");
+    assert!(text.ends_with("</pocket-context>\n\nReview the diff of src/login.rs\nand say what is wrong"), "{text}");
+
+    // The task is the giver's to read, and not another conversation's.
+    let id = begun["task_id"].clone();
+    assert_eq!(ask("collab/read", json!({"taskId":id})).await.unwrap()["task"]["status"], "running");
+    assert_eq!(code(b.collab_local("collab/read", &json!({"agent":"claude","thread":"a7","taskId":id})).await), "not_found");
+    assert_eq!(code(ask("collab/send", json!({"taskId":id,"message":"Also the tests"})).await), "operation_in_progress");
+    let mut codex = codex.stop().await;
+    codex.send(json!({"method":"item/completed","params":{"threadId":"c9","turnId":"turn-1","item":{"type":"agentMessage","id":"m","text":"Line 12 never returns the error."}}})).await;
+    codex.send(json!({"method":"turn/completed","params":{"threadId":"c9","turn":{"id":"turn-1","status":"completed"}}})).await;
+    changed(&mut events, "completed").await;
+    let tasks = ask("collab/tasks", json!({})).await.unwrap();
+    assert_eq!(tasks["data"], json!([{"task_id":id,"agent":"codex","agent_name":"Codex","title":"Review the diff of src/login.rs","status":"completed",
+        "result":"Line 12 never returns the error.","error":null}]));
+}
+
+#[tokio::test]
+async fn what_was_said_to_another_agent_is_found_only_by_a_connection_that_is_told_of_agents() {
+    let (_dir, b) = fixture().await;
+    let home = agent_home(&b, "claude");
+    let store = storage::config_store(&home).unwrap();
+    let thread = uuid::Uuid::new_v4().to_string();
+    {
+        use pocket_acp_adapter::store::{Meta, Store};
+        let mut journal = Store::open(&home).unwrap();
+        journal.put(Meta { id: thread.clone(), cwd: "C:/work".into(), created_at: 10, updated_at: 20, name: Some("Release notes".into()), ..Meta::default() }).unwrap();
+        journal.append(&thread, &[
+            json!({"k":"turn","turn":{"id":"t1","status":"inProgress","startedAt":10}}),
+            json!({"k":"item","turnId":"t1","item":{"id":"u1","type":"userMessage","completedAtMs":11000,
+                "content":[{"type":"text","text":"<pocket-context kind=\"handoff\" from=\"Codex\">\nold quokka words\n</pocket-context>\n\nDraft the notes about the quokka release"}]}}),
+            json!({"k":"item","turnId":"t1","item":{"id":"m1","type":"agentMessage","text":"The Quokka release notes are drafted.","completedAtMs":12000}}),
+            json!({"k":"end","turnId":"t1","status":"completed","completedAt":12,"durationMs":5}),
+        ]).unwrap();
+        journal.save_index();
+    }
+    let unaware = b.request("phone", "threads/search", json!({"query":"quokka"})).await.unwrap();
+    assert_eq!(unaware["data"], json!([]));
+    let found = b.request_as("phone", "threads/search", json!({"query":"quokka"}), true).await.unwrap();
+    assert_eq!(found["data"].as_array().unwrap().len(), 1, "{found}");
+    let row = &found["data"][0];
+    assert_eq!((&row["id"], &row["agent"], &row["configStoreId"], &row["name"], &row["hitCount"]), (&json!(thread), &json!("claude"), &json!(store), &json!("Release notes"), &json!(2)));
+    assert_eq!(row["runtimeId"], format!("history:{store}"), "the agent is not running: the conversation has no runtime yet");
+    let hits = row["hits"].as_array().unwrap();
+    assert_eq!((&hits[0]["role"], &hits[0]["turnId"], &hits[0]["itemId"], &hits[0]["at"]), (&json!("user"), &json!("t1"), &json!("u1"), &json!(11000)));
+    assert!(hits[0]["snippet"].as_str().unwrap().starts_with("Draft the notes about the quokka release"), "what Pocket put ahead of the message is not what was said");
+    assert_eq!(hits[1]["role"], "assistant");
+    assert_eq!(found["nextCursor"], Value::Null);
+    // With the agent running, the row says where the conversation lives.
+    let (_agent, _) = agent_peer(&b, "agent-host", "claude").await;
+    let live = b.request_as("phone", "threads/search", json!({"query":"QUOKKA release"}), true).await.unwrap();
+    assert_eq!(live["data"][0]["runtimeId"], "agent-host");
+    assert_eq!(b.request_as("phone", "threads/search", json!({"query":"wombat"}), true).await.unwrap()["data"], json!([]));
 }

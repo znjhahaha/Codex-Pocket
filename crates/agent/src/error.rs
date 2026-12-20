@@ -23,6 +23,7 @@ pub enum Code {
     AgentAdapterMissing,
     AgentStartFailed,
     AgentAuthRequired,
+    AgentBusy,
 }
 impl Code {
     pub fn as_str(self) -> &'static str {
@@ -49,6 +50,7 @@ impl Code {
             Self::AgentAdapterMissing => "agent_adapter_missing",
             Self::AgentStartFailed => "agent_start_failed",
             Self::AgentAuthRequired => "agent_auth_required",
+            Self::AgentBusy => "agent_busy",
         }
     }
     pub fn message(self) -> &'static str {
@@ -75,6 +77,7 @@ impl Code {
             Self::AgentAdapterMissing => "This installation cannot run other agents; update or repair Codex Pocket on the computer",
             Self::AgentStartFailed => "The agent could not be started on the computer",
             Self::AgentAuthRequired => "Nobody is signed in to this agent on the computer; sign in there first",
+            Self::AgentBusy => "The agent is at work; it can be stopped once its turns have ended",
         }
     }
 }

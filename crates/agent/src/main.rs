@@ -42,6 +42,7 @@ impl Args {
         let allowed: &[&str] = match command {
             "status" | "health" | "devices" | "pair" | "run" | "prepare-state" => &["--state"],
             "revoke" => &["--state", "--device-id"],
+            "collab-mcp" => &["--state", "--agent", "--thread"],
             "init" => &[
                 "--state",
                 "--relay",
@@ -197,6 +198,12 @@ async fn execute(args: Args) -> Result<()> {
         "prepare-state" => {
             storage::private_directory(&state)?;
             println!("Private helper state directory ready.");
+        }
+        // Pocket's tools for an agent, spoken as MCP on the standard streams: nothing else is written there.
+        "collab-mcp" => {
+            let agent = args.option("--agent").context("Missing agent")?.to_owned();
+            let thread = args.option("--thread").context("Missing thread")?.to_owned();
+            pocket_agent::collab_mcp::serve(state, agent, thread).await?;
         }
         "init" => {
             let _lock = local::try_lock(&state)?.context("Helper already running")?;

@@ -69,7 +69,7 @@ impl Broker {
     }
     /// What was said in every persisted conversation, newest conversation first. It reads only what the helper's own
     /// reader can, on a blocking thread and for a bounded time; nothing here loads or resumes a conversation.
-    pub(super) async fn threads_search(&self, device:&str, p:&Value)->Result<Value> {
+    pub(super) async fn threads_search(&self, device:&str, p:&Value, agents:bool)->Result<Value> {
         use crate::history_catalog::search;
         let known=p.as_object().is_some_and(|o|o.keys().all(|k|matches!(k.as_str(),"query"|"limit"|"cursor"|"archived")));
         let cursor=p["cursor"].is_null()||p["cursor"].as_object().is_some_and(|c|c.values().all(|v|v.is_string()||*v==false));
@@ -82,18 +82,24 @@ impl Broker {
         }
         let searching=Searching{broker:self,device,stop:stop.clone()};
         let deadline=std::time::Instant::now()+search::BUDGET;
-        let homes=self.history_homes().await;
+        // Codex's profiles, then the homes of the other agents: theirs are read from their adapters' own journals,
+        // and only for a connection that is told of other agents at all.
+        let mut homes:Vec<(String,PathBuf,Option<String>)>=self.history_homes().await.into_iter()
+            .filter(|(_,home)|home.join("state_5.sqlite").is_file()).map(|(store,home)|(store,home,None)).collect();
+        if agents {homes.extend(self.agent_homes().into_iter().map(|(agent,_,home,store)|(store,home,Some(agent))));}
+        let owners:BTreeMap<String,String>=homes.iter().filter_map(|(store,_,agent)|Some((store.clone(),agent.clone()?))).collect();
         let mut found=Vec::new();let mut cursors=serde_json::Map::new();let mut errors=Vec::new();
         let (mut truncated,mut more)=(false,false);
-        for(store,home)in homes{
-            if !home.join("state_5.sqlite").is_file(){continue}
+        for(store,home,agent)in homes{
             let previous=p["cursor"][&store].clone();
             if previous==false{cursors.insert(store,Value::Bool(false));continue}
             let mut query=json!({"query":p["query"],"limit":p["limit"],"archived":p["archived"]});
             if previous.is_string(){query["cursor"]=previous;}
             let token=stop.clone();
-            let result=tokio::task::spawn_blocking(move||search::search(&home,&query,
-                &search::Bounds{deadline,thread_bytes:search::THREAD_BYTES,stop:&token})).await?;
+            let result=tokio::task::spawn_blocking(move||{
+                let bounds=search::Bounds{deadline,thread_bytes:search::THREAD_BYTES,stop:&token};
+                if agent.is_some(){search::search_agent(&home,&query,&bounds)}else{search::search(&home,&query,&bounds)}
+            }).await?;
             let result=match result{
                 Ok(r)=>r,
                 Err(e)if crate::error::classification(&e)==Some(Code::InvalidParams)=>return Err(e),
@@ -117,8 +123,11 @@ impl Broker {
                     let owner=directory.resolve_write(&ThreadKey{computer_id:self.config.computer_id.clone(),config_store_id:store.clone(),native_thread_id:id.into()});
                     let mut row=thread.clone();
                     row["configStoreId"]=json!(store);
-                    row["runtimeId"]=json!(owner.as_ref().ok().map(|o|o.runtime_id.clone()).unwrap_or_else(||format!("history:{store}")));
+                    // Another agent's conversation lives in that agent's one runtime, loaded or not; with the agent stopped it has none.
+                    let home=owners.get(store).and_then(|agent|s.runtimes.iter().find(|(_,r)|r.rpc.online()&&r.role.agent()==Some(agent.as_str())).map(|(id,_)|id.clone()));
+                    row["runtimeId"]=json!(owner.as_ref().ok().map(|o|o.runtime_id.clone()).or(home).unwrap_or_else(||format!("history:{store}")));
                     row["source"]=json!(if thread["source"]=="cli"{"cli"}else{"desktop"});
+                    if let Some(agent)=owners.get(store){row["agent"]=json!(agent);}
                     data.push(row);
                 }
             }

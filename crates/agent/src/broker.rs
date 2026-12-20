@@ -48,6 +48,7 @@ mod preview_evaluate;
 mod desktop_control;
 mod idle_yield;
 mod agent_hosts;
+mod collab;
 #[cfg(test)]
 mod resilience_tests;
 mod history_settings;
@@ -611,6 +612,8 @@ pub struct Broker {
     cli_launch: Mutex<()>,
     /// Other coding agents hosted as runtimes, and who is told of them.
     agents: agent_hosts::AgentHosts,
+    /// Conversations handed on to, or given a task by, another.
+    collab: collab::Collab,
     /// Per config store: no CLI daemon start for session recovery before this.
     cli_start_retry: std::sync::Mutex<HashMap<String, std::time::Instant>>,
     /// Wakes discovery early when a phone queued work it is waiting for.
@@ -2036,6 +2039,7 @@ impl Broker {
                 desktop_launch: Mutex::new(None),
                 cli_launch: Mutex::new(()),
                 agents: agent_hosts::AgentHosts::open(&state_dir),
+                collab: collab::Collab::open(&state_dir),
                 cli_start_retry: Default::default(),
                 discovery_wake: tokio::sync::Notify::new(),
                 scan_wake: tokio::sync::Notify::new(),
@@ -2486,7 +2490,7 @@ impl Broker {
         );
         // Other agents are spoken of only by an installation that has the adapter they run through.
         if cfg!(test) || Self::agent_adapter().is_some() {
-            capabilities.extend([crate::agents::CAPABILITY, "agents/list"].into_iter().map(str::to_owned));
+            capabilities.extend([crate::agents::CAPABILITY, "agents/list", "agents/stop", "collab.v1", "threads.search.agents"].into_iter().map(str::to_owned));
         }
         #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
         capabilities.insert("runtime.ensure.cli".to_owned());
@@ -3492,6 +3496,9 @@ impl Broker {
                     if state.runtimes.get(&runtime_id).is_some_and(|r| r.role.is_auxiliary()) {
                         continue;
                     }
+                    if let Some(link) = state.runtimes.get(&runtime_id).and_then(|r| self.collab.observe(&r.store, &value)) {
+                        let _ = self.notifications.send(json!({"method":"collab/changed","params":{"link":link}}));
+                    }
                     // Resolutions may contain only a native request ID. Bind
                     // them before removing Pending so replay retains identity.
                     let event_thread = broker_assistant::CoordinatorVisibility::event_thread(&value)
@@ -3763,6 +3770,9 @@ impl Broker {
                 return Ok(found);
             }
             "agents/list" => return self.agents_list(&p).await,
+            "agents/stop" => return self.agents_stop(&p).await,
+            "collab/list" => return self.collab_list(&p),
+            "collab/start" => return self.collab_start(device, &p).await,
             "usage/read" | "usage/sources" | "usage/dashboard/read" | "usage/requests/read" => return self.usage_request(device, method, &p).await,
             "usage/v2/sources" | "usage/v2/read" | "usage/v2/requests/read" => return self.usage_v2_request(device, method, &p).await,
             "assistant/read" | "assistant/v2/read" => return self.assistant_read(&p).await,
@@ -3930,7 +3940,7 @@ impl Broker {
             "sync" => return self.sync_as(&p, agents).await,
             "threads/list" => return self.threads_from(&p, true, agents).await,
             "threads/history/read" => return self.persisted_history(device,&p).await,
-            "threads/search" => return self.threads_search(device,&p).await,
+            "threads/search" => return self.threads_search(device,&p,agents).await,
             "threads/takeover/status" => return self.migration_status(&p).await,
             "assistant/artifact/read" => return self.assistant_artifact_read(&p).await,
             _ => {}
@@ -4865,6 +4875,11 @@ impl Broker {
                 anyhow::anyhow!("Native fork did not return a distinct identity"),
                 Code::Unknown,
             ));
+        }
+        if matches!(method, "turn/start" | "turn/steer" | "thread/queue/add")
+            && let Some(thread) = p["params"]["threadId"].as_str()
+        {
+            self.collab.drove(&r.store, thread, device);
         }
         if matches!(method, "thread/start" | "thread/resume" | "thread/fork")
             && let Some(id) = result["thread"]["id"].as_str()

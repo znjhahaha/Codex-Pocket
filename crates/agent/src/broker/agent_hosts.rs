@@ -98,6 +98,10 @@ impl Broker {
             }
             return Some(value);
         }
+        // Links between conversations are said to those that can show them.
+        if value["method"] == "collab/changed" {
+            return None;
+        }
         let hidden = value["params"]["runtimeId"].as_str().is_some_and(|id| self.agents.runtime(id));
         (!hidden).then_some(value)
     }
@@ -106,7 +110,7 @@ impl Broker {
     /// conversation to Codex Desktop: none of that is an agent's.
     pub(super) fn agent_gate(&self, method: &str, p: &Value, agents: bool) -> Result<()> {
         let unsupported = || Err(classify(anyhow::anyhow!("Not available for an agent"), Code::Unsupported));
-        if method == "agents/list" || (method == "runtime/ensure" && p.get("agent").is_some()) {
+        if matches!(method, "agents/list" | "agents/stop") || method.starts_with("collab/") || (method == "runtime/ensure" && p.get("agent").is_some()) {
             return if agents { Ok(()) } else { unsupported() };
         }
         let named = ["runtimeId", "sourceRuntimeId"].iter().filter_map(|key| p[*key].as_str())
@@ -145,7 +149,7 @@ impl Broker {
         }
         agents::Search::current()
     }
-    async fn agent_catalogue(&self, refresh: bool) -> Arc<Vec<Agent>> {
+    pub(super) async fn agent_catalogue(&self, refresh: bool) -> Arc<Vec<Agent>> {
         if !refresh && let Some((at, found)) = &*held(&self.agents.catalogue) && at.elapsed() < CATALOGUE_AGE {
             return found.clone();
         }
@@ -155,7 +159,7 @@ impl Broker {
         found
     }
     /// The homes agents were started in, each now known by its config store.
-    fn agent_homes(&self) -> Vec<(String, String, PathBuf, String)> {
+    pub(super) fn agent_homes(&self) -> Vec<(String, String, PathBuf, String)> {
         agents::homes(&self.state_dir).into_iter().filter_map(|(agent, name, home)| {
             let store = storage::config_store(&home).ok()?;
             self.agents.known(None, &store, &agent);
@@ -188,6 +192,34 @@ impl Broker {
             row
         }).collect();
         Ok(json!({"data":data}))
+    }
+    /// `{agent}`: stops the agent's Host, and the agent with it, while nothing runs in it. Its
+    /// conversations stay where they are and it is started again when one is opened or begun.
+    /// A Host with a turn under way refuses and keeps running (`agent_busy`).
+    pub(super) async fn agents_stop(&self, p: &Value) -> Result<Value> {
+        let id = p["agent"].as_str().filter(|id| crate::agents::valid_id(id) && p.as_object().is_some_and(|o| o.len() == 1))
+            .ok_or_else(|| classify(anyhow::anyhow!("Invalid agent"), Code::InvalidParams))?;
+        let _serial = self.agents.launch.lock().await;
+        self.check_write_fence()?;
+        let running = self.state.lock().await.runtimes.values().any(|r| r.rpc.online() && r.role.agent() == Some(id));
+        let home = self.agent_homes().into_iter().find(|(agent, ..)| agent == id).map(|(_, _, home, _)| home);
+        let (Some(home), true) = (home, running) else { return Ok(json!({"stopped":true})) };
+        let adapter = Self::agent_adapter().context("Agent adapter is not installed").map_err(|error| classify(error, Code::AgentAdapterMissing))?;
+        let generation = crate::installation::current()["generation"].as_str().context("Installed generation unavailable")?.to_owned();
+        let installation = Installation::new(adapter.parent().context("Missing installation")?, generation)?;
+        let registry = Registry::existing(self.state_dir.join("managed-runtimes"))?;
+        self.stop_agent_with(id, &home, &adapter, &Controller::new(installation, registry)).await
+    }
+    pub(super) async fn stop_agent_with(&self, id: &str, home: &Path, adapter: &Path, controller: &Controller) -> Result<Value> {
+        if !controller.retire_idle(&SelectedProfile::component(home, adapter)?).await? {
+            return Err(classify(anyhow::anyhow!("Agent is at work"), Code::AgentBusy));
+        }
+        // It stays stopped until a phone asks for the agent: nothing here starts it again.
+        held(&self.agents.retry).remove(id);
+        let mut state = self.state.lock().await;
+        self.release_terminated_owners(&mut state)?;
+        let _ = self.notifications.send(json!({"method":"runtimes/changed","params":{"data":self.public_runtime_values(&state)}}));
+        Ok(json!({"stopped":true}))
     }
     pub(super) fn agent_adapter() -> Option<PathBuf> {
         let adapter = std::env::current_exe().ok()?.parent()?.join(adapter_filename());

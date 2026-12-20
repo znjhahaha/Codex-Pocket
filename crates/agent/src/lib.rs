@@ -10,6 +10,7 @@ pub mod config;
 pub mod connection;
 pub mod chunks;
 mod cli_daemon;
+pub mod collab_mcp;
 pub mod context_usage;
 pub mod error;
 pub mod extensions;

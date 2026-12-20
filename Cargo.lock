@@ -1296,6 +1296,7 @@ dependencies = [
  "libc",
  "mdns-sd",
  "png",
+ "pocket-acp-adapter",
  "pocket-bridge",
  "pocket-core",
  "pocket-network",

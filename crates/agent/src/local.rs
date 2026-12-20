@@ -181,6 +181,7 @@ impl Server {
                                 }
                             }
                             Some("devices") => Ok(broker.devices().await),
+                            Some(method) if method.starts_with("collab/") => broker.collab_local(method, &request["params"]).await,
                             Some("pair") => broker.local_pair().await,
                             Some("revoke") => {
                                 match request["deviceId"].as_str().filter(|id| valid_device(id)) {
@@ -381,6 +382,32 @@ pub async fn execute_with_params(
         }
         _ => bail!("Live helper control unavailable; no offline changes performed"),
     }
+}
+
+/// Asks the running helper, and only it: nothing here is done offline. For what has no meaning
+/// without one (`collab/*`, asked by Pocket's MCP server).
+pub async fn live(state: &Path, method: &str, device: Option<&str>, params: Value) -> Result<Value> {
+    let asked = async {
+        let endpoint: Value = serde_json::from_slice(&std::fs::read(state.join("control.json"))?)?;
+        let port = endpoint["port"].as_u64().filter(|p| *p > 0 && *p <= 65535).context("Invalid local endpoint")?;
+        let token = endpoint["token"].as_str().filter(|s| s.len() == 64).context("Invalid local endpoint")?;
+        let mut stream = TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, port as u16)).await?;
+        write(&mut stream, &json!({"token":token,"method":method,"deviceId":device,"params":params})).await?;
+        let reply = read(&mut stream).await?;
+        if reply.get("error").is_some() {
+            use crate::error::{Code, classify};
+            let code = match reply["error"]["code"].as_str() {
+                Some("invalid_params") => Code::InvalidParams,
+                Some("not_found") => Code::NotFound,
+                Some("operation_in_progress") => Code::OperationInProgress,
+                Some("unsupported") => Code::Unsupported,
+                _ => Code::Rejected,
+            };
+            return Err(classify(anyhow::anyhow!("Local command rejected"), code));
+        }
+        reply.get("result").cloned().context("Invalid local reply")
+    };
+    tokio::time::timeout(Duration::from_secs(22), asked).await.context("Live helper control timed out")?
 }
 
 pub fn pair_files(state: &Path) -> Result<Value> {

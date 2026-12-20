@@ -243,10 +243,20 @@ pub fn catalogue(state: &Path, search: &Search) -> Vec<Agent> {
 pub fn home(state: &Path, id: &str) -> PathBuf {
     state.join("agents").join(id)
 }
+/// Pocket's own tools for an agent: this helper's program, speaking MCP for the conversation
+/// that asks (`collab_mcp`). The adapter gives it to every session it opens.
+fn collab(state: &Path) -> Option<Value> {
+    let program = std::env::current_exe().ok()?;
+    Some(json!({"command":program.to_str()?,"args":["collab-mcp","--state",state.to_str()?]}))
+}
 /// The agent's own home, holding what the adapter is to run before anything is started in it.
 pub fn prepare_home(state: &Path, agent: &Agent) -> Result<PathBuf> {
     ensure!(valid_id(&agent.id), "Invalid agent identity");
-    let launch = serde_json::to_vec_pretty(&agent.launch().context("Agent is not installed")?)?;
+    let mut launch = agent.launch().context("Agent is not installed")?;
+    if let Some(collab) = collab(state) {
+        launch["collab"] = collab;
+    }
+    let launch = serde_json::to_vec_pretty(&launch)?;
     let home = home(state, &agent.id);
     storage::private_directory(&state.join("agents"))?;
     storage::private_directory(&home)?;
@@ -406,7 +416,12 @@ mod tests {
         let home = prepare_home(dir.path(), agent).unwrap();
         assert_eq!(home, dir.path().join("agents").join("opencode"));
         let written = || serde_json::from_slice::<Value>(&std::fs::read(home.join("agent.json")).unwrap()).unwrap();
-        assert_eq!(written(), json!({"id":"opencode","name":"OpenCode","command":program.to_str().unwrap(),"args":["acp"],"env":{}}));
+        let mut launch = written();
+        let collab = launch.as_object_mut().unwrap().remove("collab").unwrap();
+        assert_eq!(launch, json!({"id":"opencode","name":"OpenCode","command":program.to_str().unwrap(),"args":["acp"],"env":{}}));
+        // The adapter is told how to reach this helper's own tools for the agent.
+        assert_eq!(collab["args"], json!(["collab-mcp", "--state", dir.path().to_str().unwrap()]));
+        assert!(std::path::Path::new(collab["command"].as_str().unwrap()).is_absolute());
         assert_eq!(std::fs::read_dir(&home).unwrap().count(), 1, "nothing of Codex is put in an agent's home");
         let before = std::fs::metadata(home.join("agent.json")).unwrap().modified().unwrap();
         prepare_home(dir.path(), agent).unwrap();
