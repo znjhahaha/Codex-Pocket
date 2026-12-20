@@ -91,6 +91,8 @@ internal fun mergeContentMatches(shown: List<ContentMatch>, next: List<ContentMa
  * query takes the place of the one before it, whose answer is then dropped. A request already sent is never
  * cancelled (cancelling an admitted request can close the whole connection): the computer ends the older search
  * itself when the newer one arrives. Nothing is asked of a computer that does not advertise [CAPABILITY].
+ * The computer stops reading when its time for one request is up, long before a large history is read through: it is
+ * asked to go on by itself, [ROUNDS] requests in all, before the reader has to ask. What it finds is shown as it comes.
  */
 internal class ContentSearch(
     private val scope: CoroutineScope,
@@ -145,27 +147,34 @@ internal class ContentSearch(
 
     private suspend fun read(round: Long, query: String, archived: Boolean, from: JsonElement?) {
         val computerId = computer()
-        val reply = try {
-            // In the repository's own lifetime: this coroutine can be replaced while the request is on its way.
-            scope.async {
-                request(buildJsonObject { put("query", query); put("archived", archived); put("limit", LIMIT); from?.let { put("cursor", it) } })
-            }.await()
-        } catch (cancelled: CancellationException) { throw cancelled }
-        catch (_: Exception) {
-            synchronized(gate) {
-                if (round != generation) return
-                failed = true
-                cursor = from
-                _state.update { it.copy(loading = false) }
+        var at = from
+        repeat(ROUNDS) { asked ->
+            val reply = try {
+                // In the repository's own lifetime: this coroutine can be replaced while the request is on its way.
+                scope.async {
+                    request(buildJsonObject { put("query", query); put("archived", archived); put("limit", LIMIT); at?.let { put("cursor", it) } })
+                }.await()
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) {
+                synchronized(gate) {
+                    if (round != generation) return
+                    failed = true
+                    cursor = at
+                    _state.update { it.copy(loading = false) }
+                }
+                return
             }
-            return
-        }
-        synchronized(gate) {
-            if (round != generation || computer() != computerId) return
-            val found = contentMatches(reply, computerId)
-            cursor = reply["nextCursor"]?.takeUnless { it is JsonNull }
-            _state.update { it.copy(matches = if (from == null) found else mergeContentMatches(it.matches, found), loading = false,
-                truncated = reply.flag("truncated"), more = cursor != null) }
+            synchronized(gate) {
+                if (round != generation || computer() != computerId) return
+                val found = contentMatches(reply, computerId)
+                cursor = reply["nextCursor"]?.takeUnless { it is JsonNull }
+                val truncated = reply.flag("truncated")
+                val goesOn = truncated && cursor != null && asked < ROUNDS - 1
+                _state.update { it.copy(matches = if (at == null) found else mergeContentMatches(it.matches, found), loading = goesOn,
+                    truncated = truncated, more = cursor != null) }
+                if (!goesOn) return
+                at = cursor
+            }
         }
     }
 
@@ -175,6 +184,8 @@ internal class ContentSearch(
         const val MIN_CHARACTERS = 2
         const val MAX_CHARACTERS = 200
         const val LIMIT = 30
+        /** Requests one search, or one "go on", makes of a computer that keeps stopping for its time. */
+        const val ROUNDS = 4
         const val HITS = 3
     }
 }

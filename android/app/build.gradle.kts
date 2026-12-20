@@ -139,6 +139,8 @@ android {
             // Gradle resolves and caches SDKs before testing; Robolectric never downloads mid-test.
             it.dependsOn(prepareRobolectricSdks)
             it.systemProperty("robolectric.dependency.dir", robolectricSdkDirectory.get().asFile.absolutePath)
+            // One JVM runs every class; what Robolectric keeps between them outgrew the default 512 MB at about 2,500 tests.
+            it.maxHeapSize = "2g"
         }
     }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
