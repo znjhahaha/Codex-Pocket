@@ -185,6 +185,8 @@ pub(crate) mod settings;
 
 #[path="history_catalog/lineage.rs"]
 mod lineage;
+#[path="history_catalog/search.rs"]
+pub(crate) mod search;
 
 #[cfg(test)]
 #[path="history_catalog/lineage_tests.rs"]

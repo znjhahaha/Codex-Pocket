@@ -469,6 +469,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 删除这个服务	Delete this service
 删除这条灵感	Delete this idea
 删除这条记忆？	Delete this memory?
+到 GitHub 提交，附带版本信息，不含对话内容	Opens GitHub with version details attached; no conversation content
 刷新	Refresh
 刷新上下文	Refresh context
 刷新后读取当前筛选范围。	Refresh to read the current filter range.
@@ -549,9 +550,11 @@ tok/s · 输出 {0}	tok/s · output {0}
 原请求已结束，未提交回答。	The original request has ended. No answer was submitted.
 原请求状态尚未确认，请先核对结果。	The original request's state is not confirmed yet. Check the result first.
 原附件已无法读取，暂不能安全重发此消息	The original attachments can no longer be read, so this message cannot be safely sent again for now
+去 GitHub 提交	Open on GitHub
 去安装	Install
 去掉第 {0} 处	Remove mark {0}
 参考对话	Reference conversation
+反馈问题	Report a problem
 发出去的消息也能改	Sent messages can be edited too
 发布的版本信息无法读取，可以打开发布页查看	The published version information could not be read. You can open the release page to look
 发布的版本信息暂时不可用，可以打开发布页查看	The published version information is unavailable for now. You can open the release page to look
@@ -688,6 +691,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 备注	Note
 复制一份	Duplicate
 复制会话链接	Copy conversation link
+复制信息	Copy details
 复制完整计划	Copy the whole plan
 复制完整路径	Copy full path
 复制工具内容	Copy tool content
@@ -835,6 +839,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 已启用模型	Enabled models
 已在其他端回答	Answered elsewhere
 已处理	Handled
+已复制	Copied
 已复制会话链接	Conversation link copied
 已安排任务	Tasks arranged
 已完成	Done
@@ -1133,6 +1138,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 推荐	Recommended
 提交修改	Submit changes
 提交回答	Submit answer
+提交时会带上下面这些信息。里面只有版本和连接状态，没有电脑名、路径或对话内容。	These details go with the report. They hold only versions and whether the computer is reachable: no computer name, paths or conversation content.
 提交的回答：	Answer submitted: 
 提出修改…	Suggest changes…
 提到的灵感	Ideas mentioned

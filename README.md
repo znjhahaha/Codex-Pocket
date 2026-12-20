@@ -3,14 +3,23 @@
   <h1>Codex Pocket</h1>
   <p><strong>把电脑上的 Codex 任务装进口袋。</strong><br />用 Android 手机随手记下灵感、一键交给 Codex 实施，实时看进度、审代码 Diff、审批命令、调整模型与方向；项目代码与模型凭据始终留在你的设备上。</p>
   <p>
-    <a href="https://github.com/znjhahaha/Codex-Pocket/releases">下载安装</a> ·
+    <a href="README.en.md">English</a> ·
+    <a href="https://codex-pocket.pages.dev">官网</a> ·
+    <a href="https://github.com/znjhahaha/Codex-Pocket/releases/latest">下载安装</a> ·
     <a href="#功能一览">功能一览</a> ·
+    <a href="#近期版本新增">近期新增</a> ·
     <a href="#2-灵感想到就记交给-codex-实施">灵感</a> ·
     <a href="#三步快速连接">三步连接</a> ·
     <a href="#多端执行位置">执行位置</a> ·
     <a href="#全栈开源架构">开源架构</a> ·
     <a href="#常见问题">常见问题</a> ·
     <a href="#社区认可">社区认可</a>
+  </p>
+  <p>
+    <a href="https://github.com/znjhahaha/Codex-Pocket/releases/latest"><img src="https://img.shields.io/github/v/release/znjhahaha/Codex-Pocket?label=%E6%9C%80%E6%96%B0%E6%AD%A3%E5%BC%8F%E7%89%88" alt="最新正式版" /></a>
+    <a href="LICENSE"><img src="https://img.shields.io/github/license/znjhahaha/Codex-Pocket" alt="MIT License" /></a>
+    <img src="https://img.shields.io/badge/Android-9%2B-3DDC84" alt="Android 9 及以上" />
+    <img src="https://img.shields.io/badge/Windows-0078D4" alt="Windows" />
   </p>
   <p><sub>社区个人开源项目（MIT License），与 OpenAI 官方产品没有任何隶属关系。连接电脑使用时，电脑需保持开机并联网。</sub></p>
 </div>
@@ -103,6 +112,20 @@
 
 ---
 
+## 近期版本新增
+
+- **终端与页面预览**：对话里显示 Codex 正在运行的终端，可在手机上停止；电脑上 `localhost` 的页面可在手机上预览，点选或框选元素写说明，连同截图交给 Codex；「让 Codex 看看」由一个独立的只读 Codex 对照项目代码检查页面。
+- **跟进一件事**：在自己发出的消息上选择「跟进这件事」，从首页的任务中心查看进度，任务结束后继续提修改意见或确认完成。
+- **交互式回答与画面对比**：支持的回答可以直接调参数看预览；网页预览可保存修改前的画面，与当前页面拖动对比；多条消息可分享为图片，分享前遮挡敏感内容。
+- **阅读**：原生渲染代码评审批注卡片和离线公式排版；回复生成时文字按均匀速度写出。
+- **界面语言**：简体中文、English 或跟随系统；长按应用图标可从快捷方式打开最近的对话。
+- **对话占用**：手机离开对话页后，空闲的对话会归还给电脑，Codex 桌面端可以正常打开它。
+- **Windows 管理窗口**：侧栏分区和 Ctrl+K 命令面板，可开启「任务运行时保持唤醒」，安装失败时显示出错步骤和原因。
+
+每个版本的完整说明见 [Releases](https://github.com/znjhahaha/Codex-Pocket/releases)。
+
+---
+
 ## 下载与安装
 
 前往 [GitHub Releases](https://github.com/znjhahaha/Codex-Pocket/releases) 下载**同一版本**的电脑端与手机端安装包：
@@ -111,7 +134,10 @@
 - **Android `APK`**：安装到 Android 9（API 28）及以上手机；升级直接覆盖安装，自动保留已有配对记录与本地草稿。
 - **Windows 便携 ZIP / 源码归档 / SHA-256 清单**：随 Release 一并提供。
 
-> 最新正式版为 **1.0.0**（Release 标签 `v1.0.0`，Android `versionCode 90`）；手机端可在 设置 › 关于 › 检查更新 里直接下载安装新版本，正式对外版本请以 [Releases](https://github.com/znjhahaha/Codex-Pocket/releases) 中已公开发布的版本为准。Windows 安装器暂未购买商用 Authenticode 代码签名证书，首次运行系统可能提示未知发布者；项目全部源码与构建脚本均已公开，也支持自行源码编译。
+> 最新正式版见 [Releases](https://github.com/znjhahaha/Codex-Pocket/releases/latest)；手机端可在 设置 › 关于 › 检查更新 里直接下载安装新版本。Windows 安装器暂未购买商用 Authenticode 代码签名证书，首次运行系统可能提示未知发布者；项目全部源码与构建脚本均已公开，也支持自行源码编译。
+
+- **用 Obtainium 跟随更新**：在 [Obtainium](https://github.com/ImranR98/Obtainium) 里添加本仓库地址 `https://github.com/znjhahaha/Codex-Pocket`，它会从 Releases 里取最新的 APK。
+- **iPhone 与 Mac**：目前只有预览版（`v1.0.1-preview.2`），需要自行签名安装，尚未随正式版更新；说明见 [apple/IOS-PREVIEW.zh-CN.md](apple/IOS-PREVIEW.zh-CN.md)。
 
 ---
 
@@ -230,6 +256,12 @@ Fast 需要同时满足三个条件：原生运行时开放了对应设置接口
 - [通信协议与错误处理](docs/WIRE.md)
 - [CI 与发布流程](docs/V06-RELEASE.md) · [项目历史状态与验收记录](docs/STATUS.md)
 - [MIT 开源许可](LICENSE) · [第三方开源授权说明](THIRD_PARTY_NOTICES.md)
+
+---
+
+## 反馈与参与
+
+遇到问题或有想要的功能，请到 [Issues](https://github.com/znjhahaha/Codex-Pocket/issues) 提交。报告问题时请附上手机端版本（设置 › 关于）、电脑端版本（Windows 管理窗口）和复现步骤。
 
 ---
 

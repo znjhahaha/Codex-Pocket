@@ -43,10 +43,13 @@ object PreviewOffers {
 
     /** [turn] ended well and changed files: the page the conversation serves is worth another look. */
     fun changed(timeline: NativeTimeline, turn: String): Boolean = timeline.turns[turn]?.status == "completed" && timeline.items.values.any { item ->
-        item.turnId == turn && when (item.type) {
-            "fileChange" -> item.complete && item.status !in setOf("failed", "declined", "interrupted", "inProgress") && item.raw.array("changes").isNotEmpty()
-            "turn/diff/updated" -> item.diff.isNotBlank()
-            else -> false
-        }
+        item.turnId == turn && edited(item)
+    }
+
+    /** [item] records files that were changed. */
+    fun edited(item: TimelineItem): Boolean = when (item.type) {
+        "fileChange" -> item.complete && item.status !in setOf("failed", "declined", "interrupted", "inProgress") && item.raw.array("changes").isNotEmpty()
+        "turn/diff/updated" -> item.diff.isNotBlank()
+        else -> false
     }
 }

@@ -28,7 +28,7 @@ png = "0.17"
 url = "2"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 rquickjs = "0.8"
-rusqlite = { version = "0.32", features = ["bundled"] }
+rusqlite = { version = "0.32", features = ["bundled", "blob"] }
 toml = "0.8"
 pocket-core = {path="../core"}
 pocket-bridge = {path="../bridge"}
