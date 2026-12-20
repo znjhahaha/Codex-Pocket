@@ -119,7 +119,10 @@ private val homeProtocolPreview = Regex(
 )
 
 internal fun homeSafePreview(raw: String): String {
-    val text = homeUnwrapPreview(raw.trim())
+    // A conversation another one led to begins with what Pocket carried over; a preview cut off inside that says nothing.
+    val said = dev.codexpocket.app.data.PocketContext.strip(raw.trim())
+    if (said.startsWith(dev.codexpocket.app.data.PocketContext.OPEN)) return ""
+    val text = homeUnwrapPreview(said)
     if (text.isEmpty() || text.length > 16_384 || text.startsWith('{') || text.startsWith('[') || homeProtocolPreview.containsMatchIn(text)) return ""
     return text.filter { !it.isISOControl() || it.isWhitespace() }.replace(Regex("\\s+"), " ").take(160)
 }

@@ -125,7 +125,8 @@ internal enum class ConversationEditor { None, Rename, Goal, Fork, SideChat }
 
 @Composable
 internal fun ConversationPanel(s: PocketState, repo: PocketRepository, anchor: Rect?, onDismiss: () -> Unit, onFiles: (() -> Unit)?, initialEditor: ConversationEditor = ConversationEditor.None,
-    onStash: (() -> Unit)? = null, pages: Int = 0, onPages: (() -> Unit)? = null, onFind: (() -> Unit)? = null) {
+    onStash: (() -> Unit)? = null, pages: Int = 0, onPages: (() -> Unit)? = null, onFind: (() -> Unit)? = null,
+    onCollab: ((String) -> Unit)? = null) {
     var showAccess by rememberSaveable(s.selected?.key?.encoded) { mutableStateOf(false) }
     var editor by rememberSaveable(s.selected?.key?.encoded, initialEditor) { mutableStateOf(initialEditor) }
     var text by rememberSaveable(editor, s.selected?.key?.encoded) { mutableStateOf(when (editor) {
@@ -194,7 +195,13 @@ internal fun ConversationPanel(s: PocketState, repo: PocketRepository, anchor: R
                 }
             } else {
                 val access = s.accessFor()
-                if (agent != null) ConversationAgentLine(s.selected?.agent.orEmpty(), agent, s.computerName, s.online && s.selected?.let { s.agentRuntime(it)?.id == it.runtimeId } == true)
+                if (agent != null) {
+                    val id = s.selected?.agent.orEmpty()
+                    val running = s.online && s.selected?.let { s.agentRuntime(it)?.id == it.runtimeId } == true
+                    // Its background program can be stopped from here once the computer can do that; it starts again when it is next needed.
+                    ConversationAgentLine(id, agent, s.computerName, running,
+                        onStop = if (running && AgentStopCapability in s.capabilities) ({ repo.stopAgent(id); onDismiss() }) else null)
+                }
                 else PocketMenuItem(access?.let { "${it.mode.label} · ${it.phase.label}" } ?: "会话接手", PocketIcons.Computer,
                     { showAccess = true; repo.refreshThreadAccess() },
                     hint = if (!s.supports(BrokerCapability.AccessRead)) "电脑助手待更新" else null)
@@ -218,6 +225,14 @@ internal fun ConversationPanel(s: PocketState, repo: PocketRepository, anchor: R
                     PocketMenuItem(label, when(page) { ConversationEditor.Rename -> PocketIcons.Edit; ConversationEditor.Goal -> PocketIcons.Checklist; else -> PocketIcons.CallSplit },
                         { editor = page }, enabled = reason == null, hint = reason)
                 }
+                // Working with another agent: the conversation handed on, or a task given out. Both begin a conversation of their own.
+                if (onCollab != null && s.collaborates && s.selected?.isSubagent != true) {
+                    val reason = when { s.canCollaborate() -> null; !s.online -> "连接电脑后可用"; s.collabPending -> "正在交接"; else -> "这条对话现在不能交接" }
+                    PocketMenuItem("交给其他 Agent", PocketIcons.Handoff, { onDismiss(); onCollab("handoff") }, Modifier.testTag("conversation-menu-handoff"),
+                        enabled = reason == null, hint = reason ?: "带着说过的内容，换人接着做")
+                    PocketMenuItem("派一个任务", PocketIcons.Delegate, { onDismiss(); onCollab("delegate") }, Modifier.testTag("conversation-menu-delegate"),
+                        enabled = reason == null, hint = reason ?: "另开一条对话去做，结果可以带回来")
+                }
                 if (agent == null) PocketMenuItem("在电脑上继续", PocketIcons.Computer, { repo.resume(); onDismiss() }, enabled = actionUnavailableReason(s, "thread/resume") == null)
                 val archived = s.selected?.archived == true
                 val archiveReason = s.archiveUnavailableReason()
@@ -234,7 +249,7 @@ internal fun ConversationPanel(s: PocketState, repo: PocketRepository, anchor: R
 
 /** Whose conversation this is and where it runs, said where Codex's says which side holds it. There is nothing to hand over, so it is not a button. */
 @Composable
-private fun ConversationAgentLine(agentId: String, agent: String, computer: String, running: Boolean) {
+private fun ConversationAgentLine(agentId: String, agent: String, computer: String, running: Boolean, onStop: (() -> Unit)? = null) {
     val c = Pocket.colors
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 12.dp, vertical = 8.dp).testTag("conversation-agent-line"),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -244,6 +259,7 @@ private fun ConversationAgentLine(agentId: String, agent: String, computer: Stri
             PText(agent, style = Pocket.type.body, maxLines = 1, translate = false)
             PText(if (running) "在「$computer」上运行" else "「$computer」上没有在运行", style = Pocket.type.caption, color = c.inkMuted, maxLines = 2)
         }
+        if (onStop != null) PTextAction("停止后台", onStop, Modifier.testTag("conversation-agent-stop"), tint = c.inkMuted, leading = PocketIcons.StopCircle)
     }
 }
 

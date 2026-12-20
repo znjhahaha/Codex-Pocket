@@ -119,6 +119,11 @@ internal object PocketIcons {
     val RefreshCw: ImageVector by lazy { icon("RefreshCw", "M20 9a8 8 0 0 0-14-3L3 9M3 3v6h6M4 15a8 8 0 0 0 14 3l3-3M15 15h6v6") }
     val Mic: ImageVector by lazy { icon("Mic", "M12 3.5a3 3 0 0 1 3 3v5a3 3 0 0 1-6 0v-5a3 3 0 0 1 3-3z", "M6 11.5a6 6 0 0 0 12 0M12 17.5v3M9 20.5h6") }
     val Share: ImageVector by lazy { icon("Share", "M12 15V3.5M7.5 8L12 3.5 16.5 8", "M5 12v6.5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V12") }
+    /** One hands on to the next: a conversation given to another agent to go on with. */
+    val Handoff: ImageVector by lazy { icon("Handoff", "M8.5 12H15M12.5 9.5L15 12l-2.5 2.5", "M7 12a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0z", "M22 12a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0z") }
+    /** One gives work out: a task sent to another agent, whose result comes back. */
+    val Delegate: ImageVector by lazy { icon("Delegate", "M6 12h3c3.5 0 3-6 6.5-6H17M9 12c3.5 0 3 6 6.5 6H17", "M6 12a2 2 0 1 1-4 0 2 2 0 0 1 4 0z", "M21 6a2 2 0 1 1-4 0 2 2 0 0 1 4 0z", "M21 18a2 2 0 1 1-4 0 2 2 0 0 1 4 0z") }
+    val Reply: ImageVector by lazy { icon("Reply", "M9 14L4 9l5-5", "M4 9h10a6 6 0 0 1 6 6v4") }
     val Play: ImageVector by lazy { icon("Play", "M8 5.5v13l10.5-6.5z") }
     val Pause: ImageVector by lazy { icon("Pause", "M8.5 5.5v13M15.5 5.5v13") }
     val Download: ImageVector by lazy { icon("Download", "M12 4v11M7.5 10.5L12 15l4.5-4.5", "M5 19.5h14") }

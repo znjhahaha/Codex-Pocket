@@ -90,8 +90,10 @@ tok/s · 输出 {0}	tok/s · output {0}
 {0} 副本	{0} copy
 {0} 副本 {1}	{0} copy {1}
 {0} 加	{0} added
+{0} 在电脑上没有运行	{0} is not running on the computer
 {0} 在等你确认	{0} is waiting for you
 {0} 在等你确认 {1} 项	{0} is waiting for you on {1} [item|items]
+{0} 在等你确认一步操作，打开那条对话处理。	{0} is waiting for you to confirm a step. Open that conversation to answer.
 {0} 天	{0} [day|days]
 {0} 天 {1} 小时	{0} [day|days] {1} h
 {0} 天前	{0} [day|days] ago
@@ -113,10 +115,15 @@ tok/s · 输出 {0}	tok/s · output {0}
 {0} 次	{0} [call|calls]
 {0} 次费用未记录	{0} with no cost recorded
 {0} 正在工作	{0} is working
+{0} 正在工作，等这一轮结束后再停	{0} is working. Stop it once this turn ends
+{0} 没有启动起来	{0} did not start
+{0} 派来的任务	Task from {0}
 {0} 的模式	{0} modes
 {0} 秒	{0} s
+{0} 自己派的	Given by {0} itself
 {0} 行 · {1}	{0} [line|lines] · {1}
 {0} 起的页面，左滑打开	A page {0} started. Swipe left to open
+{0} 还没有登录，请先在电脑上登录	{0} is not signed in. Sign in on the computer first
 {0} 需要一个电脑上已有的目录	{0} needs a folder that exists on the computer
 {0} 项分工：{1} 已完成 · {2} 执行中 · {3} 待处理	{0} [assignment|assignments]: {1} done · {2} running · {3} pending
 {0} 项工作进行中	{0} [piece|pieces] of work in progress
@@ -251,12 +258,14 @@ tok/s · 输出 {0}	tok/s · output {0}
 二进制文件差异无法按行预览	A binary file's differences cannot be previewed line by line
 交互	Interaction
 交互式回答	Interactive reply
+交代的话	What was asked
 交办新目标，或继续聊	Hand over a new goal, or keep chatting
 交办的工作会保留在这里。	Work you hand over is kept here.
 交接受阻	Handover blocked
 交接失败	Handover failed
 交接已取消	Handover cancelled
 交给 {0}	Hand to {0}
+交给其他 Agent	Hand to another agent
 亲切自然、轻松好懂。	Warm and natural, easy to follow.
 人格描述不能为空，最多 8KiB	The persona cannot be empty and is at most 8 KiB
 仅加入当前草稿，由你确认发送。	Only added to the current draft. You decide when to send.
@@ -375,6 +384,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 候选目录未能加载，请重试	Could not load the candidate folders. Try again
 停止	Stop
 停止会结束手机上正在进行的任务；会话记录和登录信息会保留，再次选择“此手机”即可继续。	Stopping ends the tasks running on the phone. Conversation records and sign-in are kept; choose This phone again to go on.
+停止后台	Stop background
 停止听写	Stop dictation
 停止在此手机上运行	Stop running on this phone
 停止当前回复	Stop this reply
@@ -598,6 +608,8 @@ tok/s · 输出 {0}	tok/s · output {0}
 口癖最多 1024 UTF-8 字节，不能包含空字符	A catchphrase is at most 1024 UTF-8 bytes and cannot contain null characters
 口癖（可选）	Catchphrase (optional)
 口袋助理	Pocket Assistant
+另开一条对话去做一件事，做完可以把结果带回这里。	Starts another conversation for one piece of work. Its result can be brought back here.
+另开一条对话去做，结果可以带回来	Runs in another conversation; the result can be brought back
 另有 {0} 条消息匹配	{0} more [message matches|messages match]
 只保存在这台手机上	Saved on this phone only
 只显示符合筛选的灵感	Showing only ideas that match the filter
@@ -812,6 +824,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 展开 {0} 行未改动上下文	Expand {0} unchanged [line|lines] of context
 展开任务步骤	Expand task steps
 展开任务组	Expand task group
+展开全文	Show all
 展开完整计划	Expand the whole plan
 展开对话缩略图	Expand conversation minimap
 展开执行步骤	Expand run steps
@@ -850,6 +863,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 已保存到相册	Saved to photos
 已保留部分成果，查看问题后继续	Some results were kept. Look at the problem and continue
 已停止	Stopped
+已停止 {0} 的后台；再发消息时会重新启动	Stopped {0} in the background. It starts again with your next message
 已停用	Disabled
 已关闭	Closed
 已切换运行版本	Engine version switched
@@ -937,6 +951,10 @@ tok/s · 输出 {0}	tok/s · output {0}
 已选择私钥 · 更换	Private key chosen · change
 已错过 · 已记录	Missed · recorded
 希望助理如何协助你	How you would like the assistant to help
+带回结果	Bring result back
+带着说过的内容，换人接着做	Carries over what was said, for another agent to go on
+带着这条对话说过的内容，换一个 Agent 接着做。原对话不动。	Another agent goes on from what was said here. This conversation stays as it is.
+带过去的内容	What was carried over
 帮助	Help
 帮我抓住重点，审阅成果后先讲结论和影响，再给必要的依据与建议。	Help me get to the point: once you have reviewed the results, give conclusions and impact first, then the grounds and advice that are needed.
 帮我记住：	Remember this for me: 
@@ -1101,6 +1119,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 打开发布页	Open the release page
 打开口袋助理	Open Pocket Assistant
 打开口袋助理，有待确认事项	Open Pocket Assistant, items waiting for confirmation
+打开对话	Open conversation
 打开工作对话	Open work conversation
 打开开发服务器的页面，标出要改的地方	Open a dev server's page and mark what to change
 打开文件	Open file
@@ -1159,9 +1178,12 @@ tok/s · 输出 {0}	tok/s · output {0}
 换模型	Change model
 排版	Layout
 排队中	Queued
+接下来做什么（可不填）	What to do next (optional)
+接力	Hand over
 接口	API
 接口地址需要以 https:// 开头；http:// 只能用于数字 IP 地址。	The API address must start with https://; http:// is only for numeric IP addresses.
 接口地址（Base URL）	API address (Base URL)
+接自 {0}	From {0}
 推荐	Recommended
 提交修改	Submit changes
 提交回答	Submit answer
@@ -1408,6 +1430,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 最近交付	Recently delivered
 最近使用	Recently used
 最近保存 · {0} · {1} 次记录	Last saved · {0} · {1} [record|records]
+最近的回答	Latest answer
 最近结果已过期，等待刷新	The latest result has expired. Waiting for a refresh
 最近获取：{0}	Last fetched: {0}
 最近请求	Recent requests
@@ -1556,6 +1579,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 正在下载 {0}	Downloading {0}
 正在下载引擎 · {0}%	Downloading engine · {0}%
 正在下载手机运行环境	Downloading the phone's runtime
+正在交接	Handing over
 正在使用 {0}	Using {0}
 正在使用「{0}」，对话会发往 {1}。	Using "{0}"; conversations go to {1}.
 正在保存目录…	Saving the folder…
@@ -1593,6 +1617,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 正在安装 Codex 和 Linux 工具	Installing Codex and the Linux tools
 正在完成{0}	Finishing {0}
 正在建立加密连接	Setting up an encrypted connection
+正在开始	Starting
 正在思考	Thinking
 正在恢复会话	Restoring the conversation
 正在恢复原会话，模型、权限和目录保持不变。	Restoring the original conversation; its model, permissions and folder stay the same.
@@ -1748,6 +1773,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 每隔多少分钟	Every how many minutes
 没成功	Did not succeed
 没有别的要改的地方了	Nothing else to change
+没有匹配的命令	No matching commands
 没有匹配的命令或技能	No matching commands or skills
 没有匹配的引用	No matching references
 没有匹配的文件	No matching files
@@ -1756,6 +1782,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 没有可打开此链接的应用	No app can open this link
 没有可用的引擎更新	No engine updates available
 没有在运行的终端	No terminals running
+没有完成	Not finished
 没有录到声音	No sound was recorded
 没有待处理工作	No pending work
 没有找到这条消息	Couldn't find that message
@@ -1765,11 +1792,16 @@ tok/s · 输出 {0}	tok/s · output {0}
 没有需要合入的改动	No changes to merge
 没有麦克风权限	No microphone permission
 没有麦克风权限，可以在系统设置里打开	No microphone permission. You can turn it on in system settings
+没能停止 {0} 的后台	Could not stop {0} in the background
 没能完成	Could not finish
+没能开始	Could not start
 没读到项目代码，只看了页面	The project's code could not be read; only the page was looked at
 沿用电脑默认 · 首次使用为 Pocket 专用目录	Follows the computer's default · Pocket's own folder on first use
 沿用电脑默认目录	Follow the computer's default folder
 注册未完成，可重新尝试	Registration did not finish. You can try again
+派一个任务	Give a task
+派任务	Give task
+派给 {0}	Task for {0}
 浅色	Light
 浅色、深色或跟随系统，液态玻璃可以关掉	Light, dark or following the system; the liquid glass can be turned off
 测试这个模型	Test this model
@@ -1861,6 +1893,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 电脑上已有目录的完整路径	Full path of a folder on the computer
 电脑上找不到这条会话的记录文件，无法继续执行。	This conversation's record file was not found on the computer, so it cannot go on running.
 电脑上未安装	Not installed on the computer
+电脑上未安装 {0}	{0} is not installed on the computer
 电脑上未登录	Not signed in on the computer
 电脑上没有可用的 Codex。	No Codex is available on the computer.
 电脑上的 Codex 不提供这个模型或推理强度，请刷新模型列表后重选	Codex on the computer does not offer this model or reasoning effort. Refresh the model list and choose again
@@ -1905,6 +1938,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 电脑正在处理别的请求，稍后再试。	The computer is busy with another request. Try again later.
 电脑没有及时回应，稍后再试。	The computer did not answer in time. Try again later.
 电脑没有完成这次请求	The computer did not complete this request
+电脑没有接受这次请求	The computer did not accept this request
 电脑没有提供模型列表	The computer gave no model list
 电脑状态同步超过 15 秒，可重新核验连接与会话归属	Syncing the computer's state took over 15 seconds. You can verify the connection and conversation ownership again
 电脑的 {0} 端口上没有程序在运行。	Nothing is running on port {0} of the computer.
@@ -2131,6 +2165,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 补执行一次	Run it once now
 补拍	Taken later
 要做的事，一行一件	Things to do, one per line
+要它做什么	What should it do
 要紧	Important
 观察用时 	Observed for 
 视口 	viewport 
@@ -2348,6 +2383,8 @@ tok/s · 输出 {0}	tok/s · output {0}
 这台电脑上没有安装 {0}	{0} is not installed on this computer
 这是原任务给出的文件引用，尚未获取内容。保存和分享文件需先通过电脑文件权限核验。	This is a file reference given by the original task; its content has not been fetched. Saving and sharing the file needs the computer's file permission check first.
 这是测试版；安装包会装成正式版，和这个测试版并存	This is a test build; the package installs as the release app, alongside this test build
+这条对话现在不能交接	This conversation cannot be handed over now
+这条对话里还没有可以交接的内容	Nothing has been said here to hand over yet
 这条消息关于	This message is about
 这条消息尚未开始	This message has not started
 这条消息已保存	This message was saved

@@ -1,7 +1,9 @@
 package dev.codexpocket.app.data
 
 data class MentionedFile(val name: String, val path: String, val image: Boolean)
-data class UserMessage(val request: String, val files: List<MentionedFile>)
+data class UserMessage(val request: String, val files: List<MentionedFile>,
+    /** What Pocket put ahead of the message, where the conversation was begun by another one: not the reader's words. */
+    val context: PocketContext? = null)
 
 /**
  * Codex desktop prefixes a user turn that carries attachments with a Markdown wrapper:
@@ -23,6 +25,8 @@ object UserMessageParsing {
     private const val REQUEST_HEADER = "## My request:"
 
     fun parse(text: String): UserMessage {
+        // A conversation another one led to begins with where it comes from; what follows is parsed as any message.
+        PocketContext.split(text)?.let { (context, rest) -> return parse(rest).copy(context = context) }
         val trimmed = text.trimStart()
         if (!trimmed.startsWith(FILES_HEADER)) return UserMessage(text, emptyList())
         val requestAt = trimmed.lastIndexOf("\n$REQUEST_HEADER")

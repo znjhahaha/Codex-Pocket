@@ -727,7 +727,9 @@ impl State {
             .filter(|part| part["type"] == "text")
             .filter_map(|part| part["text"].as_str())
             .collect();
+        // What Pocket put ahead of a message is not what the conversation is known by.
         let text = text.join("\n");
+        let text = digest::without_context(&text);
         let mut meta = self.store.metas.get(thread)?.clone();
         meta.updated_at = at;
         if meta.preview.is_empty() {

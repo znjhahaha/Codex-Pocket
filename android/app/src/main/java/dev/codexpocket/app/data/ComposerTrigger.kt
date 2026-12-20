@@ -31,8 +31,9 @@ internal fun composerTrigger(text: String, selectionStart: Int, selectionEnd: In
     var end = cursor
     while (end < text.length && !composerTokenBoundary(text[end])) end++
     val token = text.substring(start + 1, end)
+    // An agent names its commands itself: some carry a colon or a dot (a plugin's, a server's).
     if ('@' in token || '$' in token || (kind == ComposerTriggerKind.Command &&
-            token.any { !it.isLetterOrDigit() && it !in "-_" })) return null
+            token.any { !it.isLetterOrDigit() && it !in "-_:." })) return null
     if (composerInCode(text, start)) return null
     return ComposerTrigger(kind, text.substring(start + 1, cursor), ComposerTriggerRange(start, end), cursor, text)
 }
@@ -114,6 +115,8 @@ internal data class ComposerSuggestionsState(
     val stash: List<StashNote> = emptyList(),
     /** Skills and plugin references are Codex's: what another agent lacks of them is not remarked on. */
     val codex: Boolean = true,
+    /** What another agent's session takes after a slash, as that agent lists it. */
+    val commands: List<AgentCommand> = emptyList(),
 )
 
 internal data class ComposerSuggestion(
@@ -151,6 +154,12 @@ internal fun composerSuggestionGroups(trigger: ComposerTrigger, state: ComposerS
             listOf(it.command, it.title, it.aliases).any { text -> text.contains(query, ignoreCase = true) } }
             .forEach { candidates += ComposerSuggestion("command:${it.command}", ComposerSuggestionGroup.Commands,
                 "/${it.command}", "${it.title} · ${it.detail}", action = it) }
+        // The agent's own commands are written into the message and sent as the reader sends anything; one that Pocket
+        // does itself under the same name (compacting) is offered once, as Pocket's.
+        val taken = ComposerAction.entries.filter { it in state.actions }.map { it.command }.toSet()
+        state.commands.filter { it.name !in taken && (it.name.contains(query, ignoreCase = true) || it.description.contains(query, ignoreCase = true)) }
+            .forEach { candidates += ComposerSuggestion("agent-command:${it.name}", ComposerSuggestionGroup.Commands, "/${it.name}",
+                listOfNotNull(it.description.takeIf(String::isNotBlank), it.hint).joinToString(" · "), token = "/${it.name}") }
     }
     if (trigger.kind == ComposerTriggerKind.Reference) {
         state.stash.filter { note -> note.status != StashStatus.Done && (query.isBlank() || note.id.toString() == query.removePrefix("#") ||

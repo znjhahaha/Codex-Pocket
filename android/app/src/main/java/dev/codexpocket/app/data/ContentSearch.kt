@@ -22,7 +22,9 @@ data class ContentHit(val role: String, val snippet: String, val start: Int, val
 
 /** A conversation in which something said matches, as the computer found it. */
 data class ContentMatch(val key: ThreadKey, val runtimeId: String, val source: String, val title: String, val cwd: String,
-    val updatedAt: Long, val archived: Boolean, val hits: List<ContentHit>, val hitCount: Int)
+    val updatedAt: Long, val archived: Boolean, val hits: List<ContentHit>, val hitCount: Int,
+    /** Whose conversation it is: Codex's, or another agent's the computer read from that agent's own record. */
+    val agent: String = CodexAgent)
 
 /**
  * What the computer found said in conversations. [query] is what is being looked for; [matches] are of the last
@@ -70,7 +72,7 @@ internal fun contentMatches(reply: JsonObject, computerId: String): List<Content
     if (store.isBlank() || o.string("id").isBlank() || hits.isEmpty()) return@mapNotNull null
     ContentMatch(ThreadKey(computerId, store, o.string("id")), o.string("runtimeId", "history:$store"), o.string("source", "desktop"),
         o.string("name"), o.string("cwd"), o.number("updatedAt"), o.flag("archived"), hits.take(ContentSearch.HITS),
-        o.number("hitCount", hits.size.toLong()).toInt().coerceAtLeast(hits.size))
+        o.number("hitCount", hits.size.toLong()).toInt().coerceAtLeast(hits.size), o.string("agent").ifBlank { CodexAgent })
 }
 
 /** A conversation the computer stopped in the middle of comes again when it goes on: one row keeps both parts. */

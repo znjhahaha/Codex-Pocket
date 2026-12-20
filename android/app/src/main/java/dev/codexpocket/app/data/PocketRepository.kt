@@ -92,6 +92,12 @@ data class PocketState(
     /** What each conversation with another agent offers as modes, as read or told on this connection. */
     val agentModes: Map<ThreadKey, AgentModes> = emptyMap(),
     val agentModePending: Set<ThreadKey> = emptySet(),
+    /** What each conversation with another agent takes after a slash, as read or told on this connection. */
+    val agentCommands: Map<ThreadKey, List<AgentCommand>> = emptyMap(),
+    /** Conversations handed on to, or given a task by, another (`collab/list`), in the order they were begun. */
+    val collab: List<CollabLink> = emptyList(),
+    /** A hand-over or a task asked for from this phone is being begun on the computer. */
+    val collabPending: Boolean = false,
     val extensions: ExtensionManagementState = ExtensionManagementState(),
     val messageEdit: MessageEditState? = null,
     val pushConfigured: Boolean = dev.codexpocket.app.push.PushRegistration.configured, val pushStatus: String = "unconfigured",
@@ -1445,7 +1451,7 @@ class PocketRepository(
                     resolvedApprovalKeys.clear()
                     resyncRequested = false; resyncCount = 0
                     signedOutAgents.clear()
-                    _state.update { it.copy(agentStatuses = emptyMap(), resolvedRequests = emptyMap(), agentModes = emptyMap()) }
+                    _state.update { it.copy(agentStatuses = emptyMap(), resolvedRequests = emptyMap(), agentModes = emptyMap(), agentCommands = emptyMap(), collabPending = false) }
                     coroutineScope {
                         val buffered = Channel<JsonObject>(512)
                         launch {
@@ -1502,6 +1508,7 @@ class PocketRepository(
                         launch { runCatching { registerPush() } }
                         launch { runCatching { refreshRuntimes(); refreshChats(); pendingNotification?.let { openNotification(it) } } }
                         refreshAgents()
+                        refreshCollab()
                         launch {
                             try {
                                 restoredSelection?.takeIf { isSelected(it, restoredSelectionGeneration) }?.let { chat ->
@@ -2337,6 +2344,7 @@ class PocketRepository(
                 var timeline = parsed.withObservedTurns(timelineBase(chat.key))
                 var goal = thread["goal"] as? JsonObject
                 var modes = AgentModes.from(thread["agentModes"])
+                var commands = AgentCommand.list(thread["agentCommands"])
                 var usage = thread["tokenUsage"] as? JsonObject ?: _state.value.contextSnapshot.usage
                 val metadataCursor = metadata.obj("pocketCursor").let { o -> o.string("epoch").takeIf(String::isNotBlank)?.let { Cursor(it, o.number("sequence")) } }
                 for (envelope in capture.events) {
@@ -2348,6 +2356,7 @@ class PocketRepository(
                         "thread/goal/updated" -> goal = params["goal"] as? JsonObject
                         "thread/goal/cleared" -> goal = null
                         AgentModeUpdated -> modes = AgentModes.from(params["agentModes"])
+                        AgentCommandsUpdated -> commands = AgentCommand.list(params["agentCommands"])
                     }
                     if (watermark != null && eventCursor.epoch == watermark.epoch && eventCursor.sequence > watermark.sequence) {
                         if (event["id"] == null) timeline = NativeReducer.reduce(timeline, event, "${eventCursor.epoch}:${eventCursor.sequence}")
@@ -2367,7 +2376,7 @@ class PocketRepository(
                 verifiedHistoryLinks[chat.key] = linkGeneration
                 _state.update { if (current()) it.copy(timeline = withOutgoing(chat.key, timeline), nextTurns = next, historyExhausted = page != null && next == null,
                     conversationLoadState = ConversationLoadState.Ready, conversationLoadError = null, conversationCached = true, conversationReadSource = "native",
-                    stopping = stopKey(chat.key, timeline.activeTurn) in stoppingTurns, agentModes = it.agentModes.holding(chat, modes),
+                    stopping = stopKey(chat.key, timeline.activeTurn) in stoppingTurns, agentModes = it.agentModes.holding(chat, modes), agentCommands = it.agentCommands.holding(chat, commands),
                     advanced = it.advanced.copy(goal = goal, usage = usage,
                         asyncQuestions = pendingAsyncQuestions(chat.key, timeline))) else it }
                 // The selected state may already belong to another thread after publication.
@@ -3266,7 +3275,7 @@ class PocketRepository(
         conversationWindows[chat.key] = ConversationWindow(chat.runtimeId, chat.conflict, null, true, ConversationLoadState.Ready)
         _state.update { it.copy(conversationLoadState = ConversationLoadState.Ready, conversationLoadError = null, conversationCached = true,
             selected = chat, messageEdit = null, timeline = timeline, draft = draft, attachments = emptyList(), models = catalogOverride(chat)?.saved.orEmpty(), modelCatalogState = if (it.online) ModelCatalogState.Idle else ModelCatalogState.Offline, modelCatalogError = null, model = null, effort = null, modes = emptyList(), mode = null,
-            agentModes = it.agentModes.holding(chat, AgentModes.from(response["agentModes"])), nextTurns = null, historyExhausted = true, historyLoading = false, unknownHistoryInspected = false, stopping = false, nativeQueue = emptyList(), queueSupported = null, resolvedPlans = emptySet(), permissions = PermissionState(), contextSnapshot = ContextSnapshot(), advanced = AdvancedConversationState()) }
+            agentModes = it.agentModes.holding(chat, AgentModes.from(response["agentModes"])), agentCommands = it.agentCommands.holding(chat, AgentCommand.list(response["agentCommands"])), nextTurns = null, historyExhausted = true, historyLoading = false, unknownHistoryInspected = false, stopping = false, nativeQueue = emptyList(), queueSupported = null, resolvedPlans = emptySet(), permissions = PermissionState(), contextSnapshot = ContextSnapshot(), advanced = AdvancedConversationState()) }
         restoreSelectedSettings(chat)
         loadThreadAccess(chat)
         refreshPermissions(chat, generation)
@@ -4110,8 +4119,9 @@ class PocketRepository(
     /** What `thread/resume` answered: the thread as it is now loaded, and with it the modes its agent offers. */
     private fun resumed(chat: ChatEntity, answer: JsonElement) {
         if (chat.isCodex) return
-        val modes = AgentModes.from(answer.asObject().obj("thread")["agentModes"])
-        _state.update { it.copy(agentModes = it.agentModes.holding(chat, modes)) }
+        val thread = answer.asObject().obj("thread")
+        val modes = AgentModes.from(thread["agentModes"])
+        _state.update { it.copy(agentModes = it.agentModes.holding(chat, modes), agentCommands = it.agentCommands.holding(chat, AgentCommand.list(thread["agentCommands"]))) }
     }
 
     fun editDraft(text: String) {
@@ -4983,6 +4993,12 @@ class PocketRepository(
                 }
             }
             "codex/event" -> consumeEvent(notification.obj("params"))
+            CollabChanged -> CollabLink.from(notification.obj("params")["link"])?.let { link ->
+                val known = _state.value.collab.any { it.id == link.id && it.to.begun }
+                _state.update { it.copy(collab = it.collab.holding(link)) }
+                // A conversation begun on the computer (an agent gave the task itself) is one the list has yet to tell of.
+                if (!known && link.to.begun) directoryRefresh.trySend(Unit)
+            }
             "assistant/changed" -> assistantChanged()
             "assistant/stream" -> {
                 // Same ownership rule as quota/updated: a cancelled pipeline cannot feed the next connection.
@@ -5143,6 +5159,11 @@ class PocketRepository(
         if (key != null && threadId.isNotBlank() && requestId == null && method == AgentModeUpdated) dao.chat(key)?.takeIf { it.runtimeId == runtime }?.let { chat ->
             val modes = AgentModes.from(params["agentModes"])
             _state.update { it.copy(agentModes = it.agentModes.holding(chat, modes)) }
+        }
+        // An agent lists what it takes after a slash once a session is open, and again whenever that changes.
+        if (key != null && threadId.isNotBlank() && requestId == null && method == AgentCommandsUpdated) dao.chat(key)?.takeIf { it.runtimeId == runtime }?.let { chat ->
+            val commands = AgentCommand.list(params["agentCommands"])
+            _state.update { it.copy(agentCommands = it.agentCommands.holding(chat, commands)) }
         }
         db.withTransaction {
             val watermark = key?.let { snapshotCursors[it] ?: dao.snapshot(it)?.let { row -> Cursor(row.epoch, row.sequence).also { c -> snapshotCursors[key] = c } } }
@@ -5701,6 +5722,65 @@ class PocketRepository(
                 _state.update { it.copy(fastPending = it.fastPending - chat.key) }
             }
         }
+    }
+    /** The links between conversations as the computer keeps them; none with a helper that links none. */
+    fun refreshCollab(): Job = scope.launch {
+        val transport = client ?: return@launch
+        val link = connectionGeneration.get()
+        if (!_state.value.collaborates) return@launch
+        try {
+            val links = CollabLink.list(transport.request("collab/list").asObject()["data"])
+            _state.update { if (client === transport && connectionGeneration.get() == link) it.copy(collab = links) else it }
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (failure: Exception) { connectionDiagnostics.record(link, "collab", (failure as? WireException)?.code ?: "unknown", failure) }
+    }
+    /**
+     * Hands the open conversation to [agent] (`handoff`), or gives [agent] a task from it (`delegate`), with [note]:
+     * what to go on with, or the task. The computer begins the other conversation; the link says how that went.
+     */
+    fun collaborate(kind: String, agent: String, note: String): Job {
+        val chat = selected()
+        return action(lock = null, statusKey = "collab") {
+            val transport = client ?: throw WireException("offline", "Offline")
+            check(_state.value.canCollaborate(chat)) { "This conversation cannot be handed on now" }
+            _state.update { it.copy(collabPending = true) }
+            try {
+                val answer = transport.request("collab/start", buildJsonObject {
+                    put("runtimeId", chat.runtimeId); put("threadId", chat.key.nativeId); put("agent", agent); put("kind", kind); put("note", note.trim())
+                }, timeoutMillis = 90_000).asObject()
+                CollabLink.from(answer["link"])?.let { link -> _state.update { it.copy(collab = it.collab.holding(link)) } }
+            } finally { _state.update { it.copy(collabPending = false) } }
+            // The conversation just begun is one more in the list, and its agent may have been started for it.
+            runCatching { refreshRuntimes(); refreshChats() }
+            refreshAgents()
+        }
+    }
+    /** Opens the conversation at [end] of a link: one already listed, or one the list has yet to tell of. */
+    fun openCollab(end: CollabEnd): Job = scope.launch {
+        val computer = pair?.computerId ?: return@launch
+        if (!end.begun) return@launch
+        val key = end.key(computer)
+        var chat = dao.chat(key)
+        if (chat == null) { runCatching { refreshChats() }; chat = dao.chat(key) }
+        if (chat == null) {
+            // Known from the link alone until the list tells of it: it lives where its agent runs.
+            val runtime = _state.value.runtimes.firstOrNull { it.online && it.agent == end.agent && it.configStoreId == end.store }
+            chat = ChatEntity(key, runtime?.id ?: "history:${end.store}", runtime?.source ?: "cli", end.title.ifBlank { words.getString(R.string.untitled_chat) },
+                "", "", System.currentTimeMillis() / 1000, "", false, agent = end.agent).also { dao.putChat(it) }
+        }
+        openSelected(chat)
+    }
+    /** Stops [agent]'s background program on the computer while nothing runs in it. Its conversations stay, and it is started again when one is opened. */
+    fun stopAgent(agent: String): Job = action(lock = null, statusKey = "agent-stop", globalBusy = false, reportGlobalError = false) {
+        val name = _state.value.agentName(agent)
+        try {
+            request("agents/stop", buildJsonObject { put("agent", agent) })
+            alerts.tryEmit(AgentStopNotice.stopped(name))
+        } catch (refused: WireException) {
+            alerts.tryEmit(if (refused.code == "agent_busy") AgentStopNotice.busy(name) else AgentStopNotice.failed(name))
+        }
+        runCatching { refreshRuntimes() }
+        refreshAgents()
     }
     /**
      * Another of the modes the conversation's agent offers. Nothing is shown ahead of the agent: its own notice of the
@@ -6435,7 +6515,7 @@ class PocketRepository(
         if (match.key.computerId != pair?.computerId) return@launch
         // A conversation further down than the list has been read is known only from the search itself.
         val chat = dao.chat(match.key) ?: ChatEntity(match.key, match.runtimeId, match.source, match.title.ifBlank { words.getString(R.string.untitled_chat) },
-            "", match.cwd, match.updatedAt, "", false, match.archived).also { dao.putChat(it) }
+            "", match.cwd, match.updatedAt, "", false, match.archived, agent = match.agent).also { dao.putChat(it) }
         _conversationJump.value = hit?.takeIf { query.isNotBlank() }?.let {
             ConversationJump(match.key, it.role, query, it.turnId, it.itemId, jumpSerial.incrementAndGet())
         }

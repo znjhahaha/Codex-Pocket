@@ -310,7 +310,8 @@ internal fun PocketComposer(text: String, model: String, detail: String, running
             editorReferences = inserted.spans
             savedStart = updated.selection.start
             savedEnd = updated.selection.end
-        } else if (candidate.group == ComposerSuggestionGroup.Stash) {
+        } else if (candidate.action == null && candidate.token != null) {
+            // A note of the reader's, or a command of the agent's: its words go into the message and nothing is run.
             updateEditor(updated)
         } else {
             val action = candidate.action ?: return@select

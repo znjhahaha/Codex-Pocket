@@ -42,7 +42,7 @@ internal fun ComposerSuggestions(
         connecting -> "正在连接电脑"
         !state.online -> if (state.codex) "连接 Codex 后可用" else "连接电脑后可用"
         searching -> "正在查找引用…"
-        sections.isEmpty() -> if (trigger.kind == ComposerTriggerKind.Command) "没有匹配的命令或技能" else "没有匹配的引用"
+        sections.isEmpty() -> if (trigger.kind == ComposerTriggerKind.Command) (if (state.codex) "没有匹配的命令或技能" else "没有匹配的命令") else "没有匹配的引用"
         else -> null
     }
     val unsupported = if (state.codex && state.online && current && !state.loading && state.error == null) {
@@ -57,7 +57,7 @@ internal fun ComposerSuggestions(
                 PIcon(if (trigger.kind == ComposerTriggerKind.Command) PocketIcons.Command else PocketIcons.AlternateEmail,
                     null, Modifier.size(18.dp), tint = Pocket.colors.inkMuted)
                 Spacer(Modifier.width(8.dp))
-                PText(if (trigger.kind == ComposerTriggerKind.Command) "命令与技能" else "引用",
+                PText(if (trigger.kind == ComposerTriggerKind.Command) (if (state.codex) "命令与技能" else "命令") else "引用",
                     Modifier.weight(1f), style = Pocket.type.label)
                 Box(Modifier.size(48.dp).focusProperties { canFocus = false }
                     .clickable(role = Role.Button, onClick = onDismiss).semantics { contentDescription = tr("关闭建议") },
@@ -117,8 +117,9 @@ private fun ComposerSuggestionRow(candidate: ComposerSuggestion, onClick: () -> 
                 if (source != null) PText(source, Modifier.widthIn(max = 96.dp), style = Pocket.type.caption,
                     color = Pocket.colors.inkMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            PText(candidate.detail, style = Pocket.type.caption, color = Pocket.colors.inkMuted,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            // What an agent says of its own command is the agent's, shown as given.
+            if (candidate.detail.isNotBlank()) PText(candidate.detail, style = Pocket.type.caption, color = Pocket.colors.inkMuted,
+                maxLines = 1, overflow = TextOverflow.Ellipsis, translate = !candidate.key.startsWith("agent-command:"))
         }
     }
 }

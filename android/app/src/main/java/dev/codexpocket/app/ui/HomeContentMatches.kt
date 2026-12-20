@@ -98,6 +98,9 @@ internal fun ContentHomeRow(match: ContentMatch, onOpen: (ContentHit) -> Unit, m
             .clickable(interactionSource = interaction, indication = null, role = Role.Button) { onOpen(hit) }
             .testTag("home-content-${match.key.encoded}").padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.Center) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                // Found in another agent's conversation: it says whose, as its row in the list does.
+                if (match.agent != dev.codexpocket.app.data.CodexAgent) PAgentTag(match.agent, dev.codexpocket.app.data.agentDisplayName(match.agent),
+                    Modifier.testTag("home-content-agent-${match.key.encoded}"))
                 PText(title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = Pocket.type.body,
                     fontWeight = FontWeight.Medium, translate = false)
                 if (more > 0) PText("+$more", Modifier.clip(PocketRadii.capsule).background(c.fillStrong).padding(horizontal = 7.dp, vertical = 1.dp)

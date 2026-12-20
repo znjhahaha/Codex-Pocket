@@ -97,6 +97,8 @@ internal fun TranscriptRowView(row: TranscriptRow, messageScope: String, expande
             // Being edited, the bubble is its own editor: no dialog, no panel, the text changes where it is.
             val editing = LocalMessageEdit.current?.takeIf { it.owns(item) }
             if (editing != null) { MessageEditBubble(editing); return@Column }
+            // What Pocket put ahead of the message for the agent is not the reader's words: it is where the conversation comes from.
+            message.context?.let { PocketContextCard(it) }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.End) {
             outgoing?.let { OutgoingMessageStatus(it, online, { onRetrySend(it.clientId) }, onCheckSend) }
             if (prose.isNotBlank() || hasImages) PSurface(shape = RoundedCornerShape(22.dp), color = Pocket.colors.fillStrong,

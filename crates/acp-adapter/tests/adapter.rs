@@ -942,6 +942,23 @@ async fn an_agent_with_no_command_for_it_is_compacted_by_a_new_session_told_what
 }
 
 #[tokio::test]
+async fn a_conversation_another_led_to_is_known_by_what_was_asked_and_not_by_what_pocket_put_ahead_of_it() {
+    let home = tempfile::tempdir().unwrap();
+    let mut rig = Rig::open(home.path());
+    let (thread, mut agent) = rig.start(json!({}), json!({"sessionId":"s1"})).await;
+    let sent = "<pocket-context kind=\"handoff\" from=\"Codex\" agent=\"codex\" title=\"Fix the login page\">\nWhat was said there follows.\n</pocket-context>\n\nWrite the tests\nfor the form";
+    let id = rig.helper.send("turn/start", json!({"threadId":thread,"input":said(sent)})).await;
+    // The agent is given all of it; the reader's list shows what was asked.
+    let prompt = prompted(&mut agent, sent).await;
+    assert!(rig.helper.reply(id).await.get("result").is_some());
+    assert_eq!(rig.helper.event("thread/name/updated").await["params"]["threadName"], "Write the tests");
+    let read = rig.helper.call("thread/read", json!({"threadId":thread,"includeTurns":true})).await;
+    assert_eq!((&read["thread"]["name"], &read["thread"]["preview"]), (&json!("Write the tests"), &json!("Write the tests\nfor the form")));
+    assert_eq!(read["thread"]["turns"][0]["items"][0]["content"], said(sent), "the message itself is kept as it was sent");
+    agent.reply(&prompt, json!({"stopReason":"end_turn"})).await;
+}
+
+#[tokio::test]
 async fn every_session_is_given_pockets_own_tools_where_the_helper_offers_them() {
     let home = tempfile::tempdir().unwrap();
     let (launcher, launched) = tokio::sync::mpsc::unbounded_channel();

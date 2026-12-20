@@ -241,6 +241,7 @@ internal fun ChatScreen(s: PocketState, repo: PocketRepository, onModels: () -> 
             data = if (queryMatches) s.advanced.references else emptyList(),
             error = if (queryMatches) s.advanced.referencesError else null,
             unsupported = s.advanced.referencesUnsupported, actions = suggestionActions, codex = agentName == null,
+            commands = s.agentCommandsFor(chat),
             stash = LocalStash.current?.store?.notes?.collectAsState()?.value.orEmpty())
         var capture by rememberSaveable { mutableStateOf<String?>(null) }
         val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { success ->
@@ -539,6 +540,21 @@ internal fun ChatScreen(s: PocketState, repo: PocketRepository, onModels: () -> 
                 onSubmitFeedback = { repo.submitPlanFeedback(dockPlan) }, onCancelFeedback = { repo.cancelPlanFeedback(dockPlan) },
                 onDismiss = { repo.dismissPlan(dockPlan) },
                 modifier = Modifier.align(Alignment.CenterHorizontally).widthIn(max = 720.dp).padding(horizontal = 16.dp, vertical = 6.dp))
+            // The conversations this one works with: what it was handed on to, the tasks it gave, where it came from.
+            val links = remember(s.collab, chat.key) { s.collabFor(chat) }
+            var shownLink by rememberSaveable(chat.key.encoded) { mutableStateOf<String?>(null) }
+            androidx.compose.animation.AnimatedVisibility(links.isNotEmpty() && messageEdit == null,
+                enter = fadeIn(tween(pocketMotionMillis(160))) + androidx.compose.animation.expandVertically(tween(pocketMotionMillis(200)), expandFrom = Alignment.Bottom),
+                exit = fadeOut(tween(pocketMotionMillis(110))) + androidx.compose.animation.shrinkVertically(tween(pocketMotionMillis(180)), shrinkTowards = Alignment.Bottom)) {
+                CollabStrip(links, chat, Modifier.padding(top = 2.dp)) { shownLink = it.id }
+            }
+            links.firstOrNull { it.id == shownLink }?.let { link ->
+                CollabDetailSheet(link, chat, { shownLink = null }, onOpen = { repo.openCollab(it) }, onTakeBack = { result ->
+                    // What the task came to leads the next message here, for the reader to say what to do with it.
+                    val lead = "${link.to.name}：\n$result"
+                    repo.editDraft(listOf(s.draft?.text.orEmpty().trimEnd(), lead).filter(String::isNotBlank).joinToString("\n\n") + "\n\n")
+                })
+            }
             // Queued messages: inline rows directly above the input, never a separate screen.
             androidx.compose.animation.AnimatedVisibility(s.nativeQueue.isNotEmpty(), Modifier.align(Alignment.CenterHorizontally),
                 enter = fadeIn(tween(pocketMotionMillis(160))) + androidx.compose.animation.expandVertically(tween(pocketMotionMillis(200)), expandFrom = Alignment.Bottom),

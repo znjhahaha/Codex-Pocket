@@ -150,6 +150,68 @@ class AgentRepositoryTest {
         assertTrue(nativeCalls("thread/start").isEmpty())
     }
 
+    @Test fun whatTheAgentTakesAfterASlashIsReadWithItsThreadAndFollowedAsItChanges() = runBlocking<Unit> {
+        server.commands = buildJsonArray { addJsonObject { put("name", "review"); put("description", "Review a pull request") } }
+        start()
+        open()
+        assertEquals(listOf(AgentCommand("review", "Review a pull request")), await { it.agentCommandsFor().isNotEmpty() }.agentCommandsFor())
+        // The agent lists them again whenever they change: a session just opened says them a moment after it opens.
+        server.event(AgentCommandsUpdated, buildJsonObject { put("threadId", agentKey.nativeId); putJsonArray("agentCommands") {
+            addJsonObject { put("name", "compact"); put("description", "Keep a summary"); put("hint", "[instructions]") }
+            addJsonObject { put("name", "review"); put("description", "Review a pull request") } } })
+        assertEquals(listOf("compact", "review"), await { it.agentCommandsFor().size == 2 }.agentCommandsFor().map { it.name })
+        assertEquals("[instructions]", repo.state.value.agentCommandsFor().first().hint)
+        server.event(AgentCommandsUpdated, buildJsonObject { put("threadId", agentKey.nativeId); put("agentCommands", buildJsonArray {}) })
+        await { it.agentCommandsFor().isEmpty() }
+        // Codex's conversation has none of an agent's.
+        assertTrue(repo.state.value.agentCommandsFor(repo.state.value.chats.first { it.key == codexKey }).isEmpty())
+    }
+
+    @Test fun theLinksBetweenConversationsAreReadOnConnectingFollowedAsTheyChangeAndBegunFromThePhone() = runBlocking<Unit> {
+        server.collab += server.link("earlier", "completed")
+        start()
+        assertTrue(repo.state.value.collaborates)
+        assertEquals(listOf("earlier"), await { it.collab.isNotEmpty() }.collab.map { it.id })
+        val codex = repo.state.value.chats.first { it.key == codexKey }
+        repo.select(codex).join()
+        await { it.selected?.key == codexKey }
+        assertEquals("the conversation in front has the link", listOf("earlier"), repo.state.value.collabFor().map { it.id })
+        // Told of a change, the link is as the computer now has it.
+        server.note(CollabChanged, buildJsonObject { put("link", JsonObject(server.link("earlier", "running") + ("result" to JsonPrimitive("half way")))) })
+        assertEquals("running", await { it.collab.first().status == "running" }.collab.first().status)
+
+        // Handed on from the phone: one request, which the computer answers once the other conversation is begun.
+        repo.collaborate("handoff", "claude", " go on ").join()
+        val asked = server.calls.single { it.method == "collab/start" }.params
+        assertEquals(buildJsonObject { put("runtimeId", "codex-rt"); put("threadId", "codex-thread"); put("agent", "claude"); put("kind", "handoff"); put("note", "go on") }, asked)
+        val s = await { st -> st.collab.any { it.id == "asked" && it.status == "running" } && !st.collabPending }
+        assertEquals(listOf("earlier", "asked"), s.collab.map { it.id })
+        assertEquals("the notice of its start, which came first, does not undo the answer", "handed-thread", s.collab.last().to.thread)
+        assertTrue("nothing was sent from the phone itself", nativeCalls("thread/start").isEmpty())
+        // Refused, nothing is left pending and the reader is told.
+        server.refusal = "runtime_offline"
+        repo.collaborate("delegate", "claude", "look into it").join()
+        assertFalse(repo.state.value.collabPending)
+        assertEquals(2, repo.state.value.collab.size)
+        assertNotNull(repo.state.value.actionStatus["collab"]?.error)
+    }
+
+    @Test fun anAgentsBackgroundProgramIsStoppedFromThePhoneUnlessItIsAtWork() = runBlocking<Unit> {
+        start()
+        val said = CopyOnWriteArrayList<String>()
+        val listening = launch(Dispatchers.Unconfined) { repo.alerts.collect { said += it } }
+        server.busy = true
+        repo.stopAgent("claude").join()
+        assertEquals(listOf("Claude Code 正在工作，等这一轮结束后再停"), said.toList())
+        assertTrue(repo.state.value.agents.first().online)
+        server.busy = false
+        repo.stopAgent("claude").join()
+        assertEquals("已停止 Claude Code 的后台；再发消息时会重新启动", said.last())
+        assertEquals(listOf(buildJsonObject { put("agent", "claude") }), server.calls.filter { it.method == "agents/stop" }.map { it.params }.distinct())
+        assertFalse("what is running is read again", await { !it.agents.first().online }.agents.first().online)
+        listening.cancel()
+    }
+
     @Test fun anAgentNobodyIsSignedInToIsSaidSoByNameWhereTheThreadFindsItOut() = runBlocking<Unit> {
         // Its Host starts all the same: beginning the thread is what the computer refuses.
         start(running = false)
@@ -328,6 +390,12 @@ class AgentRepositoryTest {
         @Volatile var failRead = false
         /** What `thread/resume` says the modes are, where that is not what `thread/read` says. */
         @Volatile var resumed: JsonObject? = null
+        /** What the agent's sessions take after a slash, as its threads say it. */
+        @Volatile var commands: JsonArray? = null
+        /** The links the computer keeps, as `collab/list` gives them. */
+        val collab = CopyOnWriteArrayList<JsonObject>()
+        /** The agent has a turn under way: its background program cannot be stopped. */
+        @Volatile var busy = false
 
         fun native() = calls.filter { it.method == "codex/request" }.map { it.params.string("method") }
         fun connection() = Link().also { links += it }
@@ -357,7 +425,15 @@ class AgentRepositoryTest {
         private fun thread(id: String, agent: Boolean, modes: JsonObject? = modes(current)) = buildJsonObject {
             put("id", id); put("name", id); put("cwd", "D:/work"); put("status", buildJsonObject { put("type", "idle") }); put("turns", buildJsonArray {})
             if (agent && modes != null) put("agentModes", modes)
+            if (agent) commands?.let { put("agentCommands", it) }
         }
+        fun link(id: String, status: String, to: String = "handed-thread") = buildJsonObject {
+            put("id", id); put("kind", "handoff"); put("by", "user"); put("note", "go on"); put("status", status); put("createdAt", 5); put("updatedAt", 5)
+            putJsonObject("from") { put("store", "store"); put("thread", "codex-thread"); put("agent", "codex"); put("name", "Codex"); put("title", "Codex thread") }
+            putJsonObject("to") { put("store", "claude-store"); put("thread", to); put("agent", "claude"); put("name", "Claude Code"); put("title", "Codex thread") }
+        }
+        /** A notification of the helper's own, not an event of a runtime. */
+        suspend fun note(method: String, params: JsonObject) = links.last().notes.send(buildJsonObject { put("method", method); put("params", params) })
         suspend fun event(method: String, params: JsonObject) {
             val at = buildJsonObject { put("epoch", "agents-epoch"); put("sequence", sequence.incrementAndGet()) }
             links.last().notes.send(buildJsonObject { put("method", "codex/event"); put("params", buildJsonObject {
@@ -377,8 +453,8 @@ class AgentRepositoryTest {
                 return when (method) {
                     "hello" -> buildJsonObject {
                         put("protocol", 1); put("computerId", Computer); put("runtimes", runtimes())
-                        put("capabilities", names(AgentsCapability, "runtime/ensure", "runtime.ensure.cli", "thread/access/read", "thread/access/update",
-                            "thread/permissions/read", "threads/history/read", "threads/takeover", "threads/control/read"))
+                        put("capabilities", names(AgentsCapability, CollabCapability, AgentStopCapability, "runtime/ensure", "runtime.ensure.cli", "thread/access/read",
+                            "thread/access/update", "thread/permissions/read", "threads/history/read", "threads/takeover", "threads/control/read"))
                     }
                     "sync" -> buildJsonObject { put("events", buildJsonArray {}); put("pendingRequests", buildJsonArray {})
                         put("cursors", buildJsonObject { put("codex-rt", cursor()); put("claude-rt", cursor()) }) }
@@ -408,6 +484,20 @@ class AgentRepositoryTest {
                     "thread/context/read" -> buildJsonObject { put("runtimeId", params.string("runtimeId")); put("threadId", id); put("status", "unsupported") }
                     "thread/permissions/read" -> buildJsonObject { put("runtimeId", params.string("runtimeId")); put("threadId", id); put("status", "unsupported") }
                     "codex/request" -> native(params.string("runtimeId") == "claude-rt", params.string("method"), params.obj("params"), commandId)
+                    "collab/list" -> buildJsonObject { put("data", JsonArray(collab.toList())) }
+                    // The computer begins the other conversation itself and answers with the link as it then stands.
+                    "collab/start" -> {
+                        check(timeoutMillis >= 60_000) { "Beginning a conversation may take longer than a read" }
+                        refusal?.let { throw WireException(it, "refused") }
+                        val begun = link("asked", "running").also { collab += it }
+                        note(CollabChanged, buildJsonObject { put("link", link("asked", "starting", to = "")) })
+                        buildJsonObject { put("link", begun) }
+                    }
+                    "agents/stop" -> {
+                        if (busy) throw WireException("agent_busy", "The agent is at work")
+                        agentRunning = false
+                        buildJsonObject { put("stopped", true) }
+                    }
                     else -> buildJsonObject {}
                 }
             }

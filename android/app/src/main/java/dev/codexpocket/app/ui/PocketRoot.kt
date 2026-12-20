@@ -118,6 +118,8 @@ private fun PocketContent(s: PocketState, repo: PocketRepository) {
     var conversationMenuAnchor by remember { mutableStateOf<Rect?>(null) }
     var conversationInitialEditor by remember { mutableStateOf(ConversationEditor.None) }
     var confirmCompact by remember { mutableStateOf(false) }
+    // Handing the open conversation on, or giving a task from it: which of the two the sheet opens on.
+    var collabKind by rememberSaveable { mutableStateOf<String?>(null) }
     var readingHistory by remember { mutableStateOf(false) }
     var homeScrolled by remember { mutableStateOf(false) }
     var rename by rememberSaveable { mutableStateOf(false) }
@@ -466,7 +468,11 @@ private fun PocketContent(s: PocketState, repo: PocketRepository) {
         onFiles = if (canListFiles) ({ projectFiles = true; repo.browseProjectFiles() }) else null, initialEditor = conversationInitialEditor,
         onStash = if (stash == null) null else ({ s.selected?.let { chat -> stashScope.launch {
             stashOpen = stash.store.draft(project = chat.cwd.takeIf(String::isNotBlank), sourceChat = chat.key.encoded, sourceTitle = chat.title.ifBlank { null })
-        } } }), pages = keptPages.size, onPages = { pageTimeline = true }, onFind = conversationFind::open)
+        } } }), pages = keptPages.size, onPages = { pageTimeline = true }, onFind = conversationFind::open, onCollab = { collabKind = it })
+    collabKind?.let { kind ->
+        if (s.selected != null) CollabSheet(s, kind, { collabKind = null }) { asked, agent, note -> repo.collaborate(asked, agent, note) }
+        else collabKind = null
+    }
     if (pageTimeline) s.selected?.let { chat ->
         ComparePicker(null, { pageTimeline = false }, PageTimelineLink(captures = keptPages,
             picture = { capture, side -> readPagePicture(repo.pages.file(chat.key, capture), side) }), opened = true) { note, pictures ->
