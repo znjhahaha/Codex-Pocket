@@ -54,7 +54,9 @@ impl ChildJob{
 /// Current-user authenticated broker control. Never dispatches a native model request.
 pub fn local_control(state:&std::path::Path,method:&str,params:serde_json::Value)->Result<serde_json::Value>{
     use std::io::Write;
-    if !["status","diagnostics","devices","routes/read","assistant/status","assistant/prepare","assistant/storage/read","assistant/storage/clean","session/preferences/read","session/preferences/update","runtime/ensure","team/list","team/stop","team/members","team/template/save","team/template/delete"].contains(&method){bail!("Unsupported desktop control method")}
+    if !["status","diagnostics","devices","routes/read","assistant/status","assistant/prepare","assistant/storage/read","assistant/storage/clean","session/preferences/read","session/preferences/update","runtime/ensure","team/list","team/stop","team/members","team/unqueue","team/held","team/template/save","team/template/delete"].contains(&method){bail!("Unsupported desktop control method")}
+    // An ask that was not started is only ever forgotten from here: starting it is decided on a phone.
+    if method=="team/held"&&params.get("start")!=Some(&serde_json::Value::Bool(false)){bail!("Unsupported desktop control method")}
     let mut file=crate::supervisor::maintenance::open_agent_private(&state.join("control.json"))?;
     let mut endpoint=Vec::new();Read::by_ref(&mut file).take(4097).read_to_end(&mut endpoint)?;
     if endpoint.len()>4096{bail!("Control endpoint exceeds limit")}
@@ -85,6 +87,19 @@ pub fn local_control(state:&std::path::Path,method:&str,params:serde_json::Value
   let result=local_control(state.path(),"session/preferences/update",json!({"mode":"desktop","knownRevision":3,"commandId":"fixture-operation"})).unwrap();assert_eq!(result["revision"],4);worker.join().unwrap();
   assert!(local_control(state.path(),"turn/start",json!({})).is_err());
   // A team is spoken to from a phone: this window stops members and keeps the parts, and has no way to say anything to one.
-  assert!(local_control(state.path(),"team/send",json!({})).is_err()&&local_control(state.path(),"team/save",json!({})).is_err());
+  for refused in ["team/send","team/save","team/retry","team/reset"]{
+   assert_eq!(local_control(state.path(),refused,json!({})).unwrap_err().to_string(),"Unsupported desktop control method","{refused}");
+  }
+  // What waits for a member and what was not started can be forgotten; a held ask is never started from here.
+  for start in [json!({"roomId":"r","start":true}),json!({"roomId":"r"}),json!({"roomId":"r","start":"false"})]{
+   assert_eq!(local_control(state.path(),"team/held",start).unwrap_err().to_string(),"Unsupported desktop control method");
+  }
+  let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+  crate::storage::atomic(&state.path().join("control.json"),&json!({"protocol":1,"port":listener.local_addr().unwrap().port(),"token":"fixture-secret"})).unwrap();
+  let worker=thread::spawn(move||for _ in 0..2{let(mut socket,_)=listener.accept().unwrap();let mut n=[0;4];socket.read_exact(&mut n).unwrap();let mut bytes=vec![0;u32::from_be_bytes(n) as usize];socket.read_exact(&mut bytes).unwrap();let request:serde_json::Value=serde_json::from_slice(&bytes).unwrap();let reply=serde_json::to_vec(&json!({"result":{"method":request["method"],"params":request["params"]}})).unwrap();socket.write_all(&(reply.len() as u32).to_be_bytes()).unwrap();socket.write_all(&reply).unwrap();});
+  for(allowed,params) in [("team/unqueue",json!({"roomId":"r","member":"前端","id":"a-1"})),("team/held",json!({"roomId":"r","start":false}))]{
+   assert_eq!(local_control(state.path(),allowed,params.clone()).unwrap(),json!({"method":allowed,"params":params}));
+  }
+  worker.join().unwrap();
  }
 }

@@ -598,7 +598,7 @@ fn team_id(id:&str)->bool{!id.is_empty()&&id.len()<=64&&id.bytes().all(|b|b.is_a
 pub async fn team_stop(context:State<'_,Context>,room_id:String,member:Option<String>)->Result<Value,OperationError>{
     let c=context.inner().clone();
     tauri::async_runtime::spawn_blocking(move||{
-        if !team_id(&room_id)||member.as_deref().is_some_and(|name|name.is_empty()||name.chars().count()>24||name.chars().any(char::is_control)){
+        if !team_id(&room_id)||member.as_deref().is_some_and(|name|!team_name(name)){
             return Err(OperationError::new("teams","invalid_params",false));
         }
         preflight(&c)?;
@@ -607,13 +607,55 @@ pub async fn team_stop(context:State<'_,Context>,room_id:String,member:Option<St
         process::local_control(&c.state,"team/stop",params).map_err(|e|fail("teams",e))
     }).await.map_err(join_error)?
 }
+fn team_name(name:&str)->bool{!name.is_empty()&&name.chars().count()<=24&&!name.chars().any(char::is_control)}
+/// What names one thing kept in a room (something that waits for a member, an ask that was not started).
+fn team_ref(id:&str)->bool{!id.is_empty()&&id.len()<=64&&id.bytes().all(|b|b.is_ascii_alphanumeric()||b"-_.:".contains(&b))}
+/// A room's rules as the helper takes them: three switches and how deep work is passed on, and nothing else.
+fn team_rules(rules:&Value)->bool{
+    rules.as_object().is_some_and(|set|!set.is_empty()&&set.iter().all(|(key,value)|match key.as_str(){
+        "delegate"|"relay"|"conclude"=>value.is_boolean(),
+        "depth"=>value.as_u64().is_some_and(|depth|(1..=3).contains(&depth)),
+        _=>false,
+    }))
+}
+/// The members of a room as they now are, and its rules when they are given. Seating is the same request on the
+/// helper, so the list goes back whole even when only a rule changed.
 #[tauri::command]
-pub async fn team_members(context:State<'_,Context>,room_id:String,members:Value)->Result<Value,OperationError>{
+pub async fn team_members(context:State<'_,Context>,room_id:String,members:Value,rules:Option<Value>)->Result<Value,OperationError>{
     let c=context.inner().clone();
     tauri::async_runtime::spawn_blocking(move||{
-        if !team_id(&room_id)||members.as_array().is_none_or(|listed|listed.is_empty()||listed.len()>8){return Err(OperationError::new("teams","invalid_params",false))}
+        if !team_id(&room_id)||members.as_array().is_none_or(|listed|listed.is_empty()||listed.len()>8)||rules.as_ref().is_some_and(|rules|!team_rules(rules)){
+            return Err(OperationError::new("teams","invalid_params",false));
+        }
         preflight(&c)?;
-        process::local_control(&c.state,"team/members",json!({"roomId":room_id,"members":members})).map_err(|e|fail("teams",e))
+        let mut params=json!({"roomId":room_id,"members":members});
+        if let Some(rules)=rules{params["rules"]=rules;}
+        process::local_control(&c.state,"team/members",params).map_err(|e|fail("teams",e))
+    }).await.map_err(join_error)?
+}
+/// Forgets one thing that waits for a member to be free, or all of it. Nothing is started by this.
+#[tauri::command]
+pub async fn team_unqueue(context:State<'_,Context>,room_id:String,member:String,id:Option<String>)->Result<Value,OperationError>{
+    let c=context.inner().clone();
+    tauri::async_runtime::spawn_blocking(move||{
+        if !team_id(&room_id)||!team_name(&member)||id.as_deref().is_some_and(|id|!team_ref(id)){return Err(OperationError::new("teams","invalid_params",false))}
+        preflight(&c)?;
+        let mut params=json!({"roomId":room_id,"member":member});
+        if let Some(id)=id{params["id"]=json!(id);}
+        process::local_control(&c.state,"team/unqueue",params).map_err(|e|fail("teams",e))
+    }).await.map_err(join_error)?
+}
+/// Forgets an ask that was not started because of a rule, or all of them. Whether one is started after all is
+/// decided on a phone: this command has no way to ask for that (`start` is never anything but false).
+#[tauri::command]
+pub async fn team_held_forget(context:State<'_,Context>,room_id:String,id:Option<String>)->Result<Value,OperationError>{
+    let c=context.inner().clone();
+    tauri::async_runtime::spawn_blocking(move||{
+        if !team_id(&room_id)||id.as_deref().is_some_and(|id|!team_ref(id)){return Err(OperationError::new("teams","invalid_params",false))}
+        preflight(&c)?;
+        let mut params=json!({"roomId":room_id,"start":false});
+        if let Some(id)=id{params["id"]=json!(id);}
+        process::local_control(&c.state,"team/held",params).map_err(|e|fail("teams",e))
     }).await.map_err(join_error)?
 }
 #[tauri::command]
@@ -1158,5 +1200,16 @@ mod activity_tests {
         std::fs::write(&elsewhere,b"{}").unwrap();
         assert_eq!(exported_diagnostics(root.path(),&elsewhere),None);
         assert_eq!(exported_diagnostics(root.path(),&root.path().join("sub").join("..").join("diagnostics-1800000000.json")),None);
+    }
+    #[test]
+    fn what_is_asked_of_a_team_is_checked_before_it_reaches_the_helper(){
+        assert!(team_id("0f8c2a4e-7d1b-4c3a-9e5f-6b7a8c9d0e1f")&&!team_id("")&&!team_id("room/1")&&!team_id(&"a".repeat(65)));
+        assert!(team_name("前端")&&team_name(&"名".repeat(24))&&!team_name("")&&!team_name(&"名".repeat(25))&&!team_name("a\nb"));
+        assert!(team_ref("h-1")&&team_ref("held:0f8c_2a.4e")&&!team_ref("")&&!team_ref("a b")&&!team_ref("问")&&!team_ref(&"a".repeat(65)));
+        for rules in [json!({"delegate":true,"relay":false,"conclude":true,"depth":3}),json!({"depth":1}),json!({"relay":true})]{assert!(team_rules(&rules),"{rules}");}
+        // Nothing but the three switches and a depth of one to three: no rule can carry a request to start something.
+        for rules in [json!({}),json!(null),json!([]),json!({"depth":0}),json!({"depth":4}),json!({"depth":"2"}),json!({"depth":2.5}),json!({"delegate":"yes"}),json!({"delegate":true,"start":true})]{
+            assert!(!team_rules(&rules),"{rules}");
+        }
     }
 }
