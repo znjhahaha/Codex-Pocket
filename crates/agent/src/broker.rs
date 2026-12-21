@@ -49,6 +49,7 @@ mod desktop_control;
 mod idle_yield;
 mod agent_hosts;
 mod collab;
+mod team;
 #[cfg(test)]
 mod resilience_tests;
 mod history_settings;
@@ -614,6 +615,7 @@ pub struct Broker {
     agents: agent_hosts::AgentHosts,
     /// Conversations handed on to, or given a task by, another.
     collab: collab::Collab,
+    teams: team::Teams,
     /// Per config store: no CLI daemon start for session recovery before this.
     cli_start_retry: std::sync::Mutex<HashMap<String, std::time::Instant>>,
     /// Wakes discovery early when a phone queued work it is waiting for.
@@ -2040,6 +2042,7 @@ impl Broker {
                 cli_launch: Mutex::new(()),
                 agents: agent_hosts::AgentHosts::open(&state_dir),
                 collab: collab::Collab::open(&state_dir),
+                teams: team::Teams::open(&state_dir),
                 cli_start_retry: Default::default(),
                 discovery_wake: tokio::sync::Notify::new(),
                 scan_wake: tokio::sync::Notify::new(),
@@ -2490,7 +2493,7 @@ impl Broker {
         );
         // Other agents are spoken of only by an installation that has the adapter they run through.
         if cfg!(test) || Self::agent_adapter().is_some() {
-            capabilities.extend([crate::agents::CAPABILITY, "agents/list", "agents/stop", "collab.v1", "threads.search.agents"].into_iter().map(str::to_owned));
+            capabilities.extend([crate::agents::CAPABILITY, "agents/list", "agents/stop", "collab.v1", "team.v1", "threads.search.agents"].into_iter().map(str::to_owned));
         }
         #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
         capabilities.insert("runtime.ensure.cli".to_owned());
@@ -3499,6 +3502,11 @@ impl Broker {
                     if let Some(link) = state.runtimes.get(&runtime_id).and_then(|r| self.collab.observe(&r.store, &value)) {
                         let _ = self.notifications.send(json!({"method":"collab/changed","params":{"link":link}}));
                     }
+                    if let Some(observed) = state.runtimes.get(&runtime_id).and_then(|r| self.teams.observe(&r.store, &value)) {
+                        let _ = self.notifications.send(json!({"method":"team/changed","params":{"room":observed.room}}));
+                        // Whom an answer addressed is started off the event loop: it may take an agent's start.
+                        tokio::spawn(self.clone().team_follow(observed));
+                    }
                     // Resolutions may contain only a native request ID. Bind
                     // them before removing Pending so replay retains identity.
                     let event_thread = broker_assistant::CoordinatorVisibility::event_thread(&value)
@@ -3773,6 +3781,12 @@ impl Broker {
             "agents/stop" => return self.agents_stop(&p).await,
             "collab/list" => return self.collab_list(&p),
             "collab/start" => return self.collab_start(device, &p).await,
+            "team/list" => return self.team_list(&p),
+            "team/save" => return self.team_save(device, &p).await,
+            "team/send" => return self.team_send(device, &p).await,
+            "team/stop" => return self.team_stop(device, &p).await,
+            "team/template/save" => return self.team_template_save(&p),
+            "team/template/delete" => return self.team_template_delete(&p),
             "usage/read" | "usage/sources" | "usage/dashboard/read" | "usage/requests/read" => return self.usage_request(device, method, &p).await,
             "usage/v2/sources" | "usage/v2/read" | "usage/v2/requests/read" => return self.usage_v2_request(device, method, &p).await,
             "assistant/read" | "assistant/v2/read" => return self.assistant_read(&p).await,
@@ -4835,6 +4849,10 @@ impl Broker {
                 self.request_times.lock().unwrap_or_else(|e| e.into_inner()).record(format!("codex:{method}.{name}"), started.elapsed(), true);
             }
         };
+        // A turn in a conversation that leads a team is told of its members and of what they said.
+        if method == "turn/start" && let Some(thread) = watched_thread.as_deref() {
+            self.team_lead_turn(runtime, thread, device, &mut params).await;
+        }
         let native_started = std::time::Instant::now();
         let result = crate::native_history_compat::call(&rpc, method, params, &history_cursor).await
             .map_err(|error| self.agent_refusal(runtime, error))?;

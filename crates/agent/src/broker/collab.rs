@@ -86,12 +86,12 @@ fn place(store: &str, thread: &str) -> String {
 }
 
 /// A name or title inside the context's opening tag: one line, nothing that would end the tag.
-fn attribute(text: &str) -> String {
+pub(super) fn attribute(text: &str) -> String {
     let plain: String = text.chars().map(|c| if c.is_control() || matches!(c, '"' | '<' | '>') { ' ' } else { c }).collect();
     plain.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(80).collect()
 }
 
-fn clipped(text: &str, limit: usize) -> String {
+pub(super) fn clipped(text: &str, limit: usize) -> String {
     pocket_acp_adapter::store::clip(text.trim(), limit).0
 }
 
@@ -129,7 +129,7 @@ fn opening(link: &Link, said: Option<&str>) -> String {
 }
 
 /// What a conversation is called: its name, else the first line of what began it.
-fn titled(thread: &Value) -> String {
+pub(super) fn titled(thread: &Value) -> String {
     let named = thread["name"].as_str().map(str::trim).filter(|name| !name.is_empty());
     let first = || digest::without_context(thread["preview"].as_str().unwrap_or("")).lines().map(str::trim).find(|line| !line.is_empty());
     named.or_else(first).unwrap_or("").chars().take(80).collect()
@@ -239,8 +239,17 @@ impl Broker {
         }
         Ok(json!({"data":self.collab.links()}))
     }
+    /// The runtime a conversation a phone names is read through. One shown from what was saved
+    /// (`history:<store>`) has no runtime of its own: any Codex runtime of its store reads it.
+    pub(super) async fn collab_source(&self, runtime: &str) -> Result<String> {
+        let Some(store) = runtime.strip_prefix("history:") else { return Ok(runtime.to_owned()) };
+        let state = self.state.lock().await;
+        let codex = |r: &&Runtime| r.rpc.online() && r.store == store && r.role.agent().is_none() && !r.role.is_auxiliary() && !r.role.assistant_private();
+        let found = state.runtimes.iter().filter(|(_, r)| codex(r)).max_by_key(|(_, r)| r.role.serves_cli_sessions());
+        found.map(|(id, _)| id.clone()).ok_or_else(|| classify(anyhow::anyhow!("Runtime offline"), Code::RuntimeOffline))
+    }
     /// Whose a runtime's conversations are: `codex`, or the agent it hosts, with the name shown for it.
-    async fn collab_owner(&self, runtime: &str) -> Result<(String, String, String)> {
+    pub(super) async fn collab_owner(&self, runtime: &str) -> Result<(String, String, String)> {
         let state = self.state.lock().await;
         let r = state.runtimes.get(runtime).filter(|r| r.rpc.online()).ok_or_else(|| classify(anyhow::anyhow!("Runtime offline"), Code::RuntimeOffline))?;
         let agent = r.role.agent().unwrap_or("codex").to_owned();
@@ -248,7 +257,7 @@ impl Broker {
         Ok((r.store.clone(), agent, name))
     }
     /// The name an agent goes by.
-    async fn collab_name(&self, agent: &str) -> String {
+    pub(super) async fn collab_name(&self, agent: &str) -> String {
         if agent == "codex" {
             return "Codex".into();
         }
@@ -266,16 +275,7 @@ impl Broker {
         if !known || note.len() > NOTE || !crate::settings::valid_thread(thread) || (kind == "delegate" && note.is_empty()) {
             return Err(invalid());
         }
-        // A conversation shown from what was saved has no runtime of its own: any Codex runtime of its store reads it.
-        let source = match runtime.strip_prefix("history:") {
-            Some(store) => {
-                let state = self.state.lock().await;
-                let codex = |r: &&Runtime| r.rpc.online() && r.store == store && r.role.agent().is_none() && !r.role.is_auxiliary() && !r.role.assistant_private();
-                let found = state.runtimes.iter().filter(|(_, r)| codex(r)).max_by_key(|(_, r)| r.role.serves_cli_sessions());
-                found.map(|(id, _)| id.clone()).ok_or_else(|| classify(anyhow::anyhow!("Runtime offline"), Code::RuntimeOffline))?
-            }
-            None => runtime.to_owned(),
-        };
+        let source = self.collab_source(runtime).await?;
         self.reject_coordinator_access(&source, Some(thread)).await?;
         let (store, agent, name) = self.collab_owner(&source).await?;
         let from = End { store, thread: thread.to_owned(), agent, name, title: String::new() };
@@ -331,7 +331,7 @@ impl Broker {
     }
     /// Where a conversation of Codex's is begun: in the runtime the source is in where that is
     /// Codex's, else where Pocket's own sessions run, started if need be, else the desktop's.
-    async fn collab_codex(&self, source: &str) -> Result<String> {
+    pub(super) async fn collab_codex(&self, source: &str) -> Result<String> {
         let found = {
             let state = self.state.lock().await;
             let codex = |r: &Runtime| r.rpc.online() && r.role.agent().is_none() && !r.role.is_auxiliary() && !r.role.assistant_private();
@@ -399,7 +399,7 @@ impl Broker {
         Ok(())
     }
     /// The runtime a conversation at the far end of a link is in now.
-    async fn collab_runtime(&self, end: &End) -> Result<String> {
+    pub(super) async fn collab_runtime(&self, end: &End) -> Result<String> {
         let state = self.state.lock().await;
         let online = |r: &&Runtime| r.rpc.online() && r.store == end.store && !r.role.is_auxiliary();
         let loaded = state.runtimes.iter().find(|(_, r)| online(r) && r.loaded.contains(&end.thread));

@@ -13,7 +13,7 @@ fn agent_home(b: &Broker, agent: &str) -> PathBuf {
     home
 }
 /// An adapter's Host as the broker holds it, answered by the test.
-async fn agent_peer(b: &Broker, id: &str, agent: &str) -> (Peer, String) {
+pub(in crate::broker) async fn agent_peer(b: &Broker, id: &str, agent: &str) -> (Peer, String) {
     let home = agent_home(b, agent);
     let store = storage::config_store(&home).unwrap();
     let (mut connected, native) = test_peer::connect(id, "cli", &home, b.native_events.clone()).await;
@@ -64,7 +64,7 @@ fn serve_loaded(mut native: Peer, threads: Value, loaded: Value) -> Served {
     });
     Served { task, stop, asked }
 }
-fn code(result: Result<Value>) -> &'static str {
+pub(in crate::broker) fn code(result: Result<Value>) -> &'static str {
     crate::error::code(&result.unwrap_err()).as_str()
 }
 fn ids(rows: &Value) -> Vec<&str> {
@@ -595,7 +595,7 @@ async fn changed(events: &mut broadcast::Receiver<Value>, status: &str) -> Value
         }
     }).await.unwrap_or_else(|_| panic!("no link came to stand as {status}"))
 }
-fn talked() -> Value {
+pub(in crate::broker) fn talked() -> Value {
     json!({"cwd":"C:/work","name":"Fix the login page","preview":"Fix the login page","status":{"type":"idle"},"turns":[{"id":"t1","status":"completed","items":[
         {"type":"userMessage","id":"u1","content":[{"type":"text","text":"Fix the submit button of the login page"}]},
         {"type":"agentMessage","id":"m1","text":"The button works now; the tests are still to write.","phase":"final_answer"}]}]})

@@ -99,7 +99,7 @@ impl Broker {
             return Some(value);
         }
         // Links between conversations are said to those that can show them.
-        if value["method"] == "collab/changed" {
+        if matches!(value["method"].as_str(), Some("collab/changed" | "team/changed" | "team/templates/changed")) {
             return None;
         }
         let hidden = value["params"]["runtimeId"].as_str().is_some_and(|id| self.agents.runtime(id));
@@ -110,7 +110,7 @@ impl Broker {
     /// conversation to Codex Desktop: none of that is an agent's.
     pub(super) fn agent_gate(&self, method: &str, p: &Value, agents: bool) -> Result<()> {
         let unsupported = || Err(classify(anyhow::anyhow!("Not available for an agent"), Code::Unsupported));
-        if matches!(method, "agents/list" | "agents/stop") || method.starts_with("collab/") || (method == "runtime/ensure" && p.get("agent").is_some()) {
+        if matches!(method, "agents/list" | "agents/stop") || method.starts_with("collab/") || method.starts_with("team/") || (method == "runtime/ensure" && p.get("agent").is_some()) {
             return if agents { Ok(()) } else { unsupported() };
         }
         let named = ["runtimeId", "sourceRuntimeId"].iter().filter_map(|key| p[*key].as_str())
@@ -358,4 +358,4 @@ impl Broker {
 mod host_fixture;
 #[cfg(test)]
 #[path = "agent_hosts_tests.rs"]
-mod tests;
+pub(super) mod tests;
