@@ -45,7 +45,7 @@ test('four management pages use native commands and preserve pending readiness',
  });
  await page.goto('/');
  const nav=page.getByRole('navigation',{name:'主导航'});
- await expect(nav.getByRole('button')).toHaveCount(4);
+ await expect(nav.getByRole('button')).toHaveCount(5);
  await expect(page.getByText('等待初始化',{exact:true})).toBeVisible();
  await expect(page.getByText('官方桌面正在运行 · 26.1111.2228.0 · 实时控制未核验。')).toBeVisible();
  await expect(page.getByText('CLI 正在运行 · 未连接共享服务。')).toBeVisible();

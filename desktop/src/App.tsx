@@ -11,22 +11,26 @@ import {upgradeRecovery,recoveryBlocksMutations} from './upgradeRecovery';
 import {ConnectionSettings} from './ConnectionSettings';
 import {ConnectionWizard} from './ConnectionWizard';
 import {StorageManagementPanel} from './StorageManagementPanel';
+import {TeamsPanel} from './TeamsPanel';
 import {CommandPalette,type PaletteCommand} from './CommandPalette';
 import {composing,shortcutFor} from './paletteCommands';
 import {ActionTile,Button,Keys,PocketMark,Section,SettingRow,Status,useModalKeyboard} from './ui';
 import type {ConnectionMethod} from './connectionGuide';
 import {invoke} from '@tauri-apps/api/core';
 import {QRCodeSVG} from 'qrcode.react';
-import {ArrowDownToLine,Check,CheckCheck,ChevronRight,Command,Computer,Description,FolderOpen,Info,Link2,LoaderCircle,Monitor,Moon,PlayCircle,Plus,Power,QrCodeScanner,RefreshCw,Search,ShieldCheck,Smartphone,Sun,Settings,Unplug,Wifi,X,type PocketIcon} from './PocketIcons';
+import {ArrowDownToLine,Check,CheckCheck,ChevronRight,Command,Computer,Description,FolderOpen,Info,Link2,LoaderCircle,Monitor,Moon,PlayCircle,Plus,Power,QrCodeScanner,RefreshCw,Search,ShieldCheck,Smartphone,Sun,Settings,Unplug,Users,Wifi,X,type PocketIcon} from './PocketIcons';
 import {health,connectionReady,pairingComplete,remainingSeconds,operationError,operationDetails,diagnosticRuntimeStatus,activitySummary,currentActivity,type OperationError,type Pairing,type Snapshot,type Theme} from './domain';
 
-type Page='overview'|'devices'|'diagnosis'|'settings';
+type Page='overview'|'devices'|'teams'|'diagnosis'|'settings';
 const pages:{id:Page;label:string;icon:PocketIcon;keywords:string}[]=[
  {id:'overview',label:'概览',icon:Monitor,keywords:'overview home 首页 状态 连接'},
  {id:'devices',label:'设备与连接',icon:Smartphone,keywords:'devices 手机 线路 网络 局域网 中转'},
+ {id:'teams',label:'小组',icon:Users,keywords:'teams members agents 成员 分工 前端 后端 协作 多 agent'},
  {id:'diagnosis',label:'更新与修复',icon:RefreshCw,keywords:'update 诊断 修复 版本 升级'},
  {id:'settings',label:'设置',icon:Settings,keywords:'settings 偏好 主题 开机 存储 快捷键'},
 ];
+/** The pages by their number key. The four that were there keep theirs; the one added since takes the next. */
+const numbered:Page[]=['overview','devices','diagnosis','settings','teams'];
 const initial:Snapshot={computerName:'此电脑',desired:false,supervisor:{phase:'unknown',updatedAt:0,failures:0},relay:{state:'unknown',host:''},devices:[],processes:[],version:'0.6.0',startup:false};
 const labels:Record<string,string>={connected:'已连接',reconnecting:'正在连接',stopped:'已暂停',stopping:'正在暂停远控',waiting_restart:'等待重启生效',unavailable:'助手未响应',starting:'正在启动',connecting:'连接中',failed:'连接需要处理',setup_required:'先设置连接方式',ready:'线路已就绪'};
 /** How long a pairing code lasts, for the bar under it. A code that lasts longer only starts with a full bar. */
@@ -85,7 +89,7 @@ export default function App(){
    if(!shortcut)return;
    e.preventDefault();
    if(shortcut.kind==='palette')setPalette(open=>!open);
-   else if(shortcut.kind==='page'){setPalette(false);go(pages[shortcut.index].id)}
+   else if(shortcut.kind==='page'){setPalette(false);go(numbered[shortcut.index])}
    else void refresh();
   };window.addEventListener('keydown',listener);return()=>window.removeEventListener('keydown',listener)},[refresh]);
  useEffect(()=>{if(!('__TAURI_EVENT_PLUGIN_INTERNALS__' in window))return;const pending=listen<string>('pocket-action',event=>{if(event.payload==='codex')void action(async()=>{await invoke('open_codex')});if(event.payload==='pair')void beginPair();if(event.payload==='pause')setStop(true);if(event.payload==='resume'){setPage('overview');openWizard()}});return()=>{void pending.then(unlisten=>unlisten())}},[]);
@@ -132,7 +136,7 @@ export default function App(){
  const needsCare=!!data.issues?.length||(loaded&&recovery.visible&&recovery.tone==='attention')||['staged','waiting_idle','waiting_cold_start','failed'].includes(updatePhase);
  // Built only while the palette is open, and anew on every pass: each entry acts on what is true now.
  const commands:PaletteCommand[]=!palette?[]:[
-  ...pages.map((p,i)=>({id:`page-${p.id}`,group:'前往',title:p.label,keywords:p.keywords,icon:p.icon,shortcut:`Ctrl ${i+1}`,run:()=>go(p.id)})),
+  ...pages.map(p=>({id:`page-${p.id}`,group:'前往',title:p.label,keywords:p.keywords,icon:p.icon,shortcut:`Ctrl ${numbered.indexOf(p.id)+1}`,run:()=>go(p.id)})),
   {id:'pair',group:'操作',title:'配对新手机',hint:'生成配对二维码',keywords:'pair qr 扫码 添加设备 连接新设备',icon:QrCodeScanner,disabled:locked,run:()=>void beginPair()},
   {id:'codex',group:'操作',title:'打开 Codex 桌面',keywords:'open codex 桌面',icon:Command,disabled:busy,run:openCodex},
   {id:'remote',group:'操作',title:data.desired?'暂停远程连接':'开启远程连接',hint:data.desired?'手机暂时无法连接，Codex 任务继续运行':'按连接引导开启',keywords:'pause resume 暂停 恢复 开启 远控',icon:data.desired?Unplug:Power,disabled:busy||!loaded||(!data.desired&&recoveryLocked),run:()=>data.desired?setStop(true):openWizard()},
@@ -208,8 +212,9 @@ export default function App(){
     <details className="advanced-connection" open={advanced||undefined} onToggle={e=>setAdvanced(e.currentTarget.open)}><summary>高级连接设置</summary>{advanced&&<ConnectionSettings data={data} busy={locked} action={action}/>}</details>
     <RuntimeReadinessPanel readiness={data.runtimeReadiness} now={now}/>
     <Section title="Pocket 已接入的运行时" action={<span className="subtle">{data.processes.filter(p=>p.state==='在线').length} 个在线</span>}><div className="runtime-list">{data.processes.length?data.processes.map((p,i)=><div className="runtime" key={i}><span className="runtime-icon"><Command size={20}/></span><div><strong>{p.role==='agentHost'?(p.agentName||'其他 Agent'):p.role==='managedHost'?'电脑助理':p.name==='desktop'?'Codex 桌面':'Codex CLI'}</strong><p>{p.role==='agentHost'?'手机发起的对话 · 独立宿主连接':p.role==='managedHost'?'助理任务 · 独立宿主连接':`${p.name==='desktop'?'桌面应用中的会话':'终端中的会话'} · Bridge ${reportedVersion(p.bridgeVersion)}`} · Helper {reportedVersion(p.helperVersion||data.helperVersion)}{p.bridgeUpdatePending?' · 重开此运行环境后更新':''}</p></div><Status good={p.state==='在线'}>{p.state}</Status></div>):<div className="empty-line">当前没有通过 Pocket 核验的会话连接。官方桌面的运行状态见上方「Codex 接入」。</div>}</div></Section>
-   </>:<><div className="page-heading"><div><h1>{page==='devices'?'设备与连接':page==='diagnosis'?'更新与修复':'偏好设置'}</h1><p>{page==='devices'?'管理可以连接这台电脑的手机。':page==='diagnosis'?'查看更新进度，恢复后台与助理。':'让 Pocket 按你的习惯运行。'}</p></div>{page==='devices'?<Button icon={Plus} primary onClick={()=>void beginPair()} disabled={locked}>添加设备</Button>:page==='diagnosis'?<Button icon={RefreshCw} onClick={()=>void refresh()}>重新检查</Button>:null}</div>
+   </>:<><div className="page-heading"><div><h1>{page==='devices'?'设备与连接':page==='teams'?'小组':page==='diagnosis'?'更新与修复':'偏好设置'}</h1><p>{page==='devices'?'管理可以连接这台电脑的手机。':page==='teams'?'一条对话里的多个成员：谁在做什么，各自的分工。':page==='diagnosis'?'查看更新进度，恢复后台与助理。':'让 Pocket 按你的习惯运行。'}</p></div>{page==='devices'?<Button icon={Plus} primary onClick={()=>void beginPair()} disabled={locked}>添加设备</Button>:page==='diagnosis'?<Button icon={RefreshCw} onClick={()=>void refresh()}>重新检查</Button>:null}</div>
    {page==='devices'&&<><Section title="已授权设备" action={<span className="count">{data.devices.length}</span>}><div className="settings-list">{data.devices.length?data.devices.map(d=><SettingRow key={d.id} icon={Smartphone} title={d.name||'手机'} description={d.createdAt?`配对于 ${new Date(d.createdAt*1000).toLocaleDateString('zh-CN')}`:'已授权访问此电脑'}><Button onClick={()=>setRevoke(d.id)} disabled={busy}>移除</Button></SettingRow>):<div className="empty-line">还没有配对设备。点击“添加设备”开始。</div>}</div></Section><ConnectionSettings data={data} busy={locked} action={action}/></>}
+   {page==='teams'&&<TeamsPanel disabled={!loaded||recoveryLocked}/>}
    {page==='diagnosis'&&<><UpdatesPanel status={data.updates} runningVersion={data.installation?.helper?.runningVerified?data.installation.helper.version:undefined} installedVersion={data.installation?.installedVersion} busy={busy} onCheck={checkUpdates} onRestart={operationId=>void action(async()=>{await invoke('restart_update',{operationId});say('已安排重启更新，正在保存工作并核对后台')})} onAutomatic={setAutomatic}/>{loaded&&<UpgradeRecoveryPanel snapshot={data} now={now} busy={busy} onAction={recover} onRefresh={()=>void refresh()} onDiagnostics={()=>setPage('diagnosis')}/>}<Section title="助理准备"><div className="settings-list"><SettingRow icon={Computer} title={data.assistantReadiness?.runtimeReady?'运行时已就绪':'运行时等待准备'} description={assistantPreparationMessage(data.assistantReadiness)}><Button disabled={assistantLocked} onClick={repairAssistant}>重新准备助理</Button></SettingRow></div></Section><details className="diagnostic-disclosure"><summary>诊断详情 · 运行环境与安装记录</summary><RuntimeReadinessPanel readiness={data.runtimeReadiness} now={now}/><InstallationPanel showDiagnostics={false} status={data.installation} onRefresh={()=>void refresh()} onDiagnostics={exportLogs} busy={busy} blockMutations={recoveryLocked} upgradeHistorical={recovery.upgradeHistorical} action={action} onUpgrade={recovery.action==='request_upgrade'?recover:undefined}/><Section title="连接状态"><div className="diagnostic-list">{[{icon:ShieldCheck,title:'安装与状态',description:data.installation?.consistent===false?'请从 Windows 开始菜单重新打开连接助手':'安装文件与实际状态目录一致',ok:data.installation?.consistent!==false,state:data.installation?.consistent===false?'需要处理':'一致'},{icon:Monitor,title:'后台监督',description:'负责在助手异常退出后恢复运行',ok:diagnosticRuntimeStatus(data,'supervisor',now).good,state:diagnosticRuntimeStatus(data,'supervisor',now).label},{icon:Computer,title:'电脑助手',description:data.installation?.helper?.runningVerified?`运行进程已核验 · ${data.installation.helper.pid}`:'尚未取得有效的助手运行进程证据',ok:diagnosticRuntimeStatus(data,'helper',now).good,state:diagnosticRuntimeStatus(data,'helper',now).label},{icon:Wifi,title:'连接线路',description:data.relay.host||'局域网、Cloudflare 或自有中转的实际可用状态',ok:ready,state:online?'已连接':ready?'线路已就绪':'待连接'},{icon:Command,title:'Codex 运行时',description:'桌面与 CLI 保留各自的会话和权限',ok:data.processes.some(p=>p.state==='在线'),state:`${data.processes.filter(p=>p.state==='在线').length} 个在线`}].map((item,index)=><div className="diagnostic-item" key={item.title}><span className="step-number">0{index+1}</span><item.icon size={21}/><div><strong>{item.title}</strong><p>{item.description}</p></div><Status good={item.ok}>{item.state}</Status></div>)}</div></Section>{data.connection?.lastSuccessAt&&<p className="subtle">最近中转活动：{new Date(data.connection.lastSuccessAt*1000).toLocaleString('zh-CN')}</p>}{data.issues?.map(issue=><div className="notice error" key={issue.stage}><Info size={16}/><span>{issue.message}<small className="error-stage">{operationDetails(issue)}</small></span></div>)}<StartupFailurePanel failure={data.supervisor.startupFailure}/><BackgroundFailureDetails supervisor={data.supervisor}/>{!!data.operationFailures?.length&&<Section title="最近操作失败"><div className="diagnostic-list">{data.operationFailures.slice().reverse().map(entry=><div className="diagnostic-item" key={entry.operationId}><Info size={16}/><div><strong>{operationDetails(entry)}</strong><p>已保存操作边界；原因需结合此操作诊断核对。</p></div></div>)}</div></Section>}</details><div className="export-row"><div><h3>分享诊断信息</h3><p>仅包含运行状态，不包含聊天内容与密钥。</p></div><Button icon={ArrowDownToLine} onClick={exportLogs} disabled={busy||!loaded}>导出诊断</Button></div></>}
    {page==='settings'&&<><Section title="运行方式"><div className="settings-list">
      <SettingRow icon={Power} title="登录后自动运行" description={startupDescription(data.startupStatus,data.startup)}><StartupControl status={data.startupStatus} enabled={data.startup} disabled={locked} onCheck={checkStartup} onOpenSettings={data.platform==='macos'?loginSettings:undefined} onToggle={toggleStartup}/></SettingRow>
@@ -218,7 +223,7 @@ export default function App(){
     </div></Section>
     <Section title="外观"><div className="settings-list"><SettingRow icon={Sun} title="界面主题" description="选择适合当前环境的外观"><div className="theme-picker">{(['system','light','dark'] as const).map((v,i)=><button key={v} aria-pressed={theme===v} className={theme===v?'selected':''} onClick={()=>chooseTheme(v)}>{['自动','浅色','深色'][i]}</button>)}</div></SettingRow></div></Section>
     <Section title="远程访问"><div className="settings-list"><SettingRow icon={Unplug} title={data.desired?'暂停远程连接':'远程连接已暂停'} description="暂停后，直到你再次开启前，手机将无法连接"><Button disabled={busy||!loaded||(!data.desired&&recoveryLocked)} onClick={()=>data.desired?setStop(true):setWizard(true)}>{data.desired?'暂停连接':'开启连接'}</Button></SettingRow></div></Section>
-    <Section title="快捷键"><dl className="shortcut-list">{[['Ctrl K','搜索并执行任何操作'],['Ctrl 1','概览'],['Ctrl 2','设备与连接'],['Ctrl 3','更新与修复'],['Ctrl 4','设置'],['Ctrl R','刷新状态'],['Esc','关闭弹窗或退出引导']].map(([combo,what])=><div key={combo}><dt><Keys combo={combo}/></dt><dd>{what}</dd></div>)}</dl></Section>
+    <Section title="快捷键"><dl className="shortcut-list">{[['Ctrl K','搜索并执行任何操作'],['Ctrl 1','概览'],['Ctrl 2','设备与连接'],['Ctrl 3','更新与修复'],['Ctrl 4','设置'],['Ctrl 5','小组'],['Ctrl R','刷新状态'],['Esc','关闭弹窗或退出引导']].map(([combo,what])=><div key={combo}><dt><Keys combo={combo}/></dt><dd>{what}</dd></div>)}</dl></Section>
    </>}
    {page==='settings'&&<StorageManagementPanel disabled={locked}/>}
    </>}

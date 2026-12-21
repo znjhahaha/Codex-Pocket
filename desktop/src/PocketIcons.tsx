@@ -64,6 +64,7 @@ export const Command=icon(["M5 4.5h14a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H5a2 2 0 0 1
 export const Monitor=icon(["M6 4.5h12a2.5 2.5 0 0 1 2.5 2.5v8a2.5 2.5 0 0 1-2.5 2.5H6A2.5 2.5 0 0 1 3.5 15V7A2.5 2.5 0 0 1 6 4.5z", "M3.5 13.5h17M12 17.5v3M8.5 20.5h7"]);
 export const Smartphone=icon(["M8 3.5h8A2.5 2.5 0 0 1 18.5 6v12a2.5 2.5 0 0 1-2.5 2.5H8A2.5 2.5 0 0 1 5.5 18V6A2.5 2.5 0 0 1 8 3.5z", "M10 6h4M11 18h2"]);
 export const Plus=icon(["M12 5v14M5 12h14"]);
+export const Users=icon(["M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M13 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0z", "M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"]);
 export const X=icon(["M6.5 6.5l11 11M17.5 6.5l-11 11"]);
 export const Link2=icon(["M10 8l2-2a4.2 4.2 0 0 1 6 6l-2 2M14 16l-2 2a4.2 4.2 0 0 1-6-6l2-2M8.5 15.5l7-7"]);
 export const RefreshCw=icon(["M20 9a8 8 0 0 0-14-3L3 9M3 3v6h6M4 15a8 8 0 0 0 14 3l3-3M15 15h6v6"]);

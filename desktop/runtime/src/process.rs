@@ -54,7 +54,7 @@ impl ChildJob{
 /// Current-user authenticated broker control. Never dispatches a native model request.
 pub fn local_control(state:&std::path::Path,method:&str,params:serde_json::Value)->Result<serde_json::Value>{
     use std::io::Write;
-    if !["status","diagnostics","devices","routes/read","assistant/status","assistant/prepare","assistant/storage/read","assistant/storage/clean","session/preferences/read","session/preferences/update","runtime/ensure"].contains(&method){bail!("Unsupported desktop control method")}
+    if !["status","diagnostics","devices","routes/read","assistant/status","assistant/prepare","assistant/storage/read","assistant/storage/clean","session/preferences/read","session/preferences/update","runtime/ensure","team/list","team/stop","team/members","team/template/save","team/template/delete"].contains(&method){bail!("Unsupported desktop control method")}
     let mut file=crate::supervisor::maintenance::open_agent_private(&state.join("control.json"))?;
     let mut endpoint=Vec::new();Read::by_ref(&mut file).take(4097).read_to_end(&mut endpoint)?;
     if endpoint.len()>4096{bail!("Control endpoint exceeds limit")}
@@ -84,5 +84,7 @@ pub fn local_control(state:&std::path::Path,method:&str,params:serde_json::Value
   let worker=thread::spawn(move||{let(mut socket,_)=listener.accept().unwrap();let mut n=[0;4];socket.read_exact(&mut n).unwrap();let mut bytes=vec![0;u32::from_be_bytes(n) as usize];socket.read_exact(&mut bytes).unwrap();let request:serde_json::Value=serde_json::from_slice(&bytes).unwrap();assert_eq!(request["token"],"fixture-secret");assert_eq!(request["method"],"session/preferences/update");assert_eq!(request["params"]["knownRevision"],3);let reply=serde_json::to_vec(&json!({"result":{"defaultMode":"desktop","revision":4}})).unwrap();socket.write_all(&(reply.len() as u32).to_be_bytes()).unwrap();socket.write_all(&reply).unwrap();});
   let result=local_control(state.path(),"session/preferences/update",json!({"mode":"desktop","knownRevision":3,"commandId":"fixture-operation"})).unwrap();assert_eq!(result["revision"],4);worker.join().unwrap();
   assert!(local_control(state.path(),"turn/start",json!({})).is_err());
+  // A team is spoken to from a phone: this window stops members and keeps the parts, and has no way to say anything to one.
+  assert!(local_control(state.path(),"team/send",json!({})).is_err()&&local_control(state.path(),"team/save",json!({})).is_err());
  }
 }

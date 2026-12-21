@@ -583,6 +583,49 @@ pub async fn assistant_storage_read(context:State<'_,Context>)->Result<Value,Ope
     }).await.map_err(join_error)?
 }
 
+/// The conversations with a team in them and the teams kept to be used again. A team is begun and spoken to
+/// from a phone: this window reads them, stops a member and keeps the parts, and has no way to say anything to one.
+#[tauri::command]
+pub async fn teams(context:State<'_,Context>)->Result<Value,OperationError>{
+    let c=context.inner().clone();
+    tauri::async_runtime::spawn_blocking(move||{
+        preflight(&c)?;
+        process::local_control(&c.state,"team/list",json!({})).map_err(|e|fail("teams",e))
+    }).await.map_err(join_error)?
+}
+fn team_id(id:&str)->bool{!id.is_empty()&&id.len()<=64&&id.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'-')}
+#[tauri::command]
+pub async fn team_stop(context:State<'_,Context>,room_id:String,member:Option<String>)->Result<Value,OperationError>{
+    let c=context.inner().clone();
+    tauri::async_runtime::spawn_blocking(move||{
+        if !team_id(&room_id)||member.as_deref().is_some_and(|name|name.is_empty()||name.chars().count()>24||name.chars().any(char::is_control)){
+            return Err(OperationError::new("teams","invalid_params",false));
+        }
+        preflight(&c)?;
+        let mut params=json!({"roomId":room_id});
+        if let Some(name)=member{params["member"]=json!(name);}
+        process::local_control(&c.state,"team/stop",params).map_err(|e|fail("teams",e))
+    }).await.map_err(join_error)?
+}
+#[tauri::command]
+pub async fn team_members(context:State<'_,Context>,room_id:String,members:Value)->Result<Value,OperationError>{
+    let c=context.inner().clone();
+    tauri::async_runtime::spawn_blocking(move||{
+        if !team_id(&room_id)||members.as_array().is_none_or(|listed|listed.is_empty()||listed.len()>8){return Err(OperationError::new("teams","invalid_params",false))}
+        preflight(&c)?;
+        process::local_control(&c.state,"team/members",json!({"roomId":room_id,"members":members})).map_err(|e|fail("teams",e))
+    }).await.map_err(join_error)?
+}
+#[tauri::command]
+pub async fn team_template_delete(context:State<'_,Context>,id:String)->Result<Value,OperationError>{
+    let c=context.inner().clone();
+    tauri::async_runtime::spawn_blocking(move||{
+        if !team_id(&id){return Err(OperationError::new("teams","invalid_params",false))}
+        preflight(&c)?;
+        process::local_control(&c.state,"team/template/delete",json!({"id":id})).map_err(|e|fail("teams",e))
+    }).await.map_err(join_error)?
+}
+
 #[derive(serde::Deserialize)]
 #[serde(rename_all="camelCase",deny_unknown_fields)]
 pub struct StorageCleanRequest {command_id:String,conversation_ids:Vec<String>,cache:bool}
