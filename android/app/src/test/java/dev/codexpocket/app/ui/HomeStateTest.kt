@@ -163,6 +163,24 @@ class HomeStateTest {
         assertTrue(homeProjects(listOf(old, recent), "different-pc", null, null).isEmpty())
     }
 
+    @Test fun oneFolderIsOneProjectWhicheverWayItsPathIsWritten() {
+        // Codex writes a Windows folder as the system gives its full name; another agent keeps the spelling it was given.
+        val codex = chat("codex", cwd = "\\\\?\\D:\\Work\\Shop", updated = 20)
+        val claude = chat("claude", cwd = "D:/Work/Shop/", updated = 10)
+        val other = chat("other", cwd = "D:/Work/shop", updated = 5)
+        val rows = listOf(codex, claude, other)
+        assertEquals(listOf(HomeProject("pc", codex.cwd), HomeProject("pc", other.cwd)), homeProjects(rows, "pc", null, null))
+        assertEquals("the spelling first met is the one shown", "\\\\?\\D:\\Work\\Shop", homeProjects(rows, "pc", null, null).first().cwd)
+        assertEquals(listOf(listOf(codex, claude), listOf(other)), homeProjectGroups(rows).map { it.chats })
+        assertEquals(listOf(codex, claude), homeFilteredChats(rows, "pc", null, HomeProject("pc", claude.cwd), "", false))
+        assertEquals(HomeProject("pc", "D:/Work/Shop").id, HomeProject("pc", "D:\\Work\\Shop").id)
+        assertEquals(listOf("C:\\", "C:\\a", "/home/me/a/", "relative/a", "", "D:"), listOf("C:/", "C:/a/", "/home/me/a/", "relative/a", "", "D:").map(::homeFolder))
+        assertEquals("D:\\Work\\Shop", homeFolder("\\\\?\\D:\\Work\\Shop\\"))
+        // A share is written with the same prefix and is not a folder on a drive.
+        assertEquals("\\\\?\\UNC\\server\\share", homeFolder("\\\\?\\UNC\\server\\share"))
+        assertNotEquals("its case is its own", HomeProject("pc", "D:/Work/Shop"), HomeProject("pc", "D:/work/shop"))
+    }
+
     @Test fun blankDirectoryIsOneRealProjectAndNeverAllProjects() {
         val unassigned = chat("blank", cwd = "")
         val other = chat("other")

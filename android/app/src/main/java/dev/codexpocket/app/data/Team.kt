@@ -1,0 +1,206 @@
+package dev.codexpocket.app.data
+
+import kotlinx.serialization.json.*
+
+/** The computer keeps teams in conversations (`team/list`, `team/save`, `team/send`, `team/stop`, `team/changed`). */
+const val TeamCapability = "team.v1"
+const val TeamChanged = "team/changed"
+const val TeamTemplatesChanged = "team/templates/changed"
+
+/**
+ * A part in a team: what it is called, the agent that plays it, and what it is to do. The name is what stands after
+ * an `@`, so it is one word with nothing in it that would end an address.
+ */
+data class TeamRole(val name: String, val agent: String = CodexAgent, val model: String? = null, val brief: String = "") {
+    fun json() = buildJsonObject { put("name", name.trim()); put("agent", agent); model?.takeIf(String::isNotBlank)?.let { put("model", it) }; put("brief", brief.trim()) }
+    companion object {
+        const val NameLimit = 24
+        const val BriefLimit = 2000
+        private const val Barred = "@`\"'<>,，、：:;；()（）[]"
+        fun from(raw: JsonElement?): TeamRole? {
+            val o = raw as? JsonObject ?: return null
+            val name = o.string("name").takeIf(String::isNotBlank) ?: return null
+            return TeamRole(name, o.string("agent").ifBlank { CodexAgent }, o.string("model").takeIf(String::isNotBlank), o.string("brief"))
+        }
+        /** Whether [name] can be a member's: the computer refuses any other, so it is said before it is asked. */
+        fun validName(name: String): Boolean {
+            val said = name.trim()
+            return said.isNotEmpty() && said.codePointCount(0, said.length) <= NameLimit && said.none { it.isWhitespace() || it.isISOControl() || it in Barred } &&
+                !said.equals("lead", ignoreCase = true) && !said.equals("user", ignoreCase = true)
+        }
+    }
+}
+
+/**
+ * One member of a conversation's team, as the computer keeps it. Its own conversation ([store], [thread]) is begun the
+ * first time it is addressed; [status] is `idle`, `starting`, `running`, `waiting` (on the reader) or `failed`, with
+ * [error] saying why it could not be started; [waiting] is how many things asked of it wait for it to be free.
+ */
+data class TeamMember(val name: String, val agent: String, val agentName: String, val model: String?, val brief: String, val store: String, val thread: String,
+    val status: String, val turn: String?, val error: String?, val waiting: Int) {
+    val begun get() = thread.isNotEmpty() && store.isNotEmpty()
+    val busy get() = status in setOf("starting", "running", "waiting")
+    val role get() = TeamRole(name, agent, model, brief)
+    fun key(computerId: String) = ThreadKey(computerId, store, thread)
+    companion object {
+        fun from(raw: JsonElement?): TeamMember? {
+            val o = raw as? JsonObject ?: return null
+            val name = o.string("name").takeIf(String::isNotBlank) ?: return null
+            val agent = o.string("agent").ifBlank { CodexAgent }
+            return TeamMember(name, agent, o.string("agentName").ifBlank { agentDisplayName(agent) }, o.string("model").takeIf(String::isNotBlank), o.string("brief"),
+                o.string("store"), o.string("thread"), o.string("status", "idle"), o.string("turn").takeIf(String::isNotBlank), o.string("error").takeIf(String::isNotBlank),
+                (o["waiting"] as? JsonPrimitive)?.intOrNull ?: 0)
+        }
+    }
+}
+
+/**
+ * A conversation with a team in it: the conversation itself, whose agent leads, and its members. [notice] is
+ * `chain_limit` when members were not started because work had been passed on far enough without the reader.
+ */
+data class TeamRoom(val id: String, val leadStore: String, val leadThread: String, val leadAgent: String, val leadName: String, val cwd: String, val title: String,
+    val members: List<TeamMember>, val notice: String? = null, val updatedAt: Long = 0) {
+    fun leads(chat: ChatEntity?) = chat != null && chat.key.nativeId == leadThread && chat.key.configStoreId == leadStore
+    fun member(name: String) = members.firstOrNull { it.name == name }
+    val working get() = members.filter { it.busy }
+    companion object {
+        fun from(raw: JsonElement?): TeamRoom? {
+            val o = raw as? JsonObject ?: return null
+            val id = o.string("id").takeIf(String::isNotBlank) ?: return null
+            val lead = o.obj("lead")
+            val agent = lead.string("agent").ifBlank { CodexAgent }
+            return TeamRoom(id, lead.string("store"), lead.string("thread"), agent, lead.string("name").ifBlank { agentDisplayName(agent) }, o.string("cwd"), o.string("title"),
+                (o["members"] as? JsonArray).orEmpty().mapNotNull(TeamMember::from).distinctBy { it.name }, o.string("notice").takeIf(String::isNotBlank), o.number("updatedAt"))
+        }
+        fun list(raw: JsonElement?): List<TeamRoom> = (raw as? JsonArray).orEmpty().mapNotNull(::from).distinctBy { it.id }
+    }
+}
+
+/** A team kept to be used again, for any project or for the one at [cwd]. */
+data class TeamTemplate(val id: String, val name: String, val cwd: String?, val roles: List<TeamRole>) {
+    companion object {
+        fun list(raw: JsonElement?): List<TeamTemplate> = (raw as? JsonArray).orEmpty().mapNotNull { row ->
+            val o = row as? JsonObject ?: return@mapNotNull null
+            val id = o.string("id").takeIf(String::isNotBlank) ?: return@mapNotNull null
+            TeamTemplate(id, o.string("name"), o.string("cwd").takeIf(String::isNotBlank), (o["roles"] as? JsonArray).orEmpty().mapNotNull(TeamRole::from))
+        }
+    }
+}
+
+/** These with the room the computer just told of: as it now stands, or gone where its conversation has no team any more. */
+internal fun List<TeamRoom>.holding(raw: JsonElement?): List<TeamRoom> {
+    val o = raw as? JsonObject ?: return this
+    val id = o.string("id")
+    if ((o["removed"] as? JsonPrimitive)?.booleanOrNull == true) return filterNot { it.id == id }
+    val room = TeamRoom.from(o) ?: return this
+    return if (any { it.id == room.id }) map { if (it.id == room.id) room else it } else this + room
+}
+
+/** Whether conversations can have teams: the computer keeps them, and tells this phone of other agents. */
+val PocketState.teams get() = TeamCapability in capabilities && hostsAgents
+
+/** The team in [chat], where it has one. */
+fun PocketState.teamFor(chat: ChatEntity? = selected): TeamRoom? = chat?.let { open -> teamRooms.firstOrNull { it.leads(open) } }
+
+/** The members' own conversations. They are read in the conversation they are members of, and listed nowhere else. */
+fun PocketState.teamMemberKeys(): Set<ThreadKey> {
+    val computer = computerId ?: return emptySet()
+    return teamRooms.flatMap { room -> room.members.filter { it.begun }.map { it.key(computer) } }.toSet()
+}
+
+/** The team that the conversation [member] is a member's own in, if it is one. */
+fun PocketState.teamOf(member: ThreadKey): TeamRoom? = teamRooms.firstOrNull { room -> room.members.any { it.begun && it.key(member.computerId) == member } }
+
+/**
+ * What a member's own conversation is called where it is opened alone: the member, and the conversation it is a member
+ * of. Its own title is whatever its agent made of the first thing it was told, which is Pocket's words and not a name.
+ */
+fun PocketState.memberTitle(chat: ChatEntity? = selected): String? {
+    val own = chat ?: return null
+    val room = teamOf(own.key) ?: return null
+    val member = room.members.firstOrNull { it.begun && it.key(own.key.computerId) == own.key } ?: return null
+    return listOf(member.name, room.title).filter(String::isNotBlank).joinToString(" · ")
+}
+
+/**
+ * A conversation's title as it is shown. Codex titles a conversation nobody named by the first thing said in it, and
+ * where that began with what Pocket put ahead of the reader's words (a team's lead told of its members) it is no name.
+ */
+fun String.shownTitle(): String = if (trimStart().startsWith(PocketContext.OPEN)) "" else this
+
+/** The conversations a list shows: all but the members' own. */
+fun PocketState.listedChats(): List<ChatEntity> = teamMemberKeys().let { members -> if (members.isEmpty()) chats else chats.filterNot { it.key in members } }
+
+/**
+ * Whether a team can be put in [chat] or changed there now: the computer keeps teams, it is reached, the conversation
+ * is an ordinary one of its own (not a member's, not a subagent's), and where it runs is reached too.
+ */
+fun PocketState.canTeam(chat: ChatEntity? = selected): Boolean {
+    if (chat == null || !teams || !online || chat.archived || chat.isSubagent || teamPending || chat.key in teamMemberKeys()) return false
+    return runtimes.any { it.online && (it.id == chat.runtimeId || chat.isCodex && it.isCodex && chat.runtimeId == "history:${it.configStoreId}") }
+}
+
+/**
+ * What the reader says to members, on its way: shown at once, until the members' own conversations tell of it.
+ * [failed] once the computer has answered and none of the members it was for could be started: no conversation will
+ * ever tell of it, so it stays, saying so, until it is said again or taken away.
+ */
+data class TeamOutgoing(val id: String, val lead: ThreadKey, val text: String, val at: Long, val members: List<String>, val dispatch: String? = null,
+    val failed: Boolean = false)
+
+object TeamMentions {
+    /**
+     * The members a reader's message addresses with an `@`, in the order it names them: anywhere in it but inside code,
+     * where the `@` does not follow a letter or digit (an address is not a part of another word). The computer reads a
+     * message the same way; this only decides which way the message goes.
+     */
+    fun addressed(text: String, names: List<String>): List<String> {
+        val ordered = names.sortedByDescending { it.codePointCount(0, it.length) }
+        val found = mutableListOf<String>()
+        var fenced = false
+        text.lineSequence().forEach { line ->
+            val trimmed = line.trimStart()
+            if (trimmed.startsWith("```") || trimmed.startsWith("~~~")) fenced = !fenced
+            if (fenced) return@forEach
+            var code = false
+            var before = ' '
+            line.forEachIndexed { index, c ->
+                if (c == '`') code = !code
+                else if (c == '@' && !code && !(before.isAsciiLetterOrDigit() || before in "._-/\\")) {
+                    val rest = line.substring(index + 1)
+                    ordered.firstOrNull { name ->
+                        val next = rest.getOrNull(name.length)
+                        rest.startsWith(name, ignoreCase = true) && !(name.last().isAsciiLetterOrDigit() && next != null && (next.isAsciiLetterOrDigit() || next == '_' || next == '-'))
+                    }?.let { if (it !in found) found += it }
+                }
+                before = c
+            }
+        }
+        return found
+    }
+    private fun Char.isAsciiLetterOrDigit() = this in 'a'..'z' || this in 'A'..'Z' || this in '0'..'9'
+    /** [text] with every member's address taken out, for where the words are shown beside who they were for. */
+    fun without(text: String, names: List<String>): String {
+        var said = text
+        names.sortedByDescending { it.length }.forEach { name -> said = said.replace(Regex("(?i)(^|(?<![A-Za-z0-9._/\\\\-]))@" + Regex.escape(name) + "[ \\t]?"), "") }
+        return said.trim()
+    }
+}
+
+/** A part a team often has, to begin a member from. What it says of the part is the reader's to change. */
+data class TeamPreset(val name: String, val brief: String)
+
+val TeamPresets = listOf(
+    TeamPreset("前端", "负责界面与交互：页面、组件、样式和前端状态。不改后端接口的实现；需要接口变动时说清楚要什么。"),
+    TeamPreset("后端", "负责服务端：接口、数据模型、业务逻辑和它们的测试。不改界面代码；接口有变化时说明字段和用法。"),
+    TeamPreset("测试", "负责验证：补测试、跑测试、复现问题并说明结论。发现问题时指出位置和原因，不替别人大改实现。"),
+    TeamPreset("评审", "负责审阅改动：找出错误、风险和遗漏，按严重程度列出。只读代码和运行检查，不直接修改。"),
+)
+
+/** What a member's turn was begun with, read out of what Pocket put ahead of it. */
+data class TeamAsk(val dispatch: String, val by: String, val member: String, val text: String) {
+    val byReader get() = by == "user"
+    companion object {
+        fun of(context: PocketContext?, text: String): TeamAsk? = context?.takeIf { it.team && it.member.isNotBlank() }?.let { TeamAsk(it.dispatch, it.by.ifBlank { "user" }, it.member, text) }
+    }
+}

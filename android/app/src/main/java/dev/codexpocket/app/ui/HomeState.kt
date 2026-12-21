@@ -3,10 +3,29 @@ package dev.codexpocket.app.ui
 import dev.codexpocket.app.data.*
 import java.util.Locale
 
-/** Exact native paths: a similar-looking path on another computer is another project. */
+/**
+ * Exact native paths: a similar-looking path on another computer is another project. One folder is one project however
+ * its path is spelled, though: [cwd] is the spelling it was first met in, and what makes two the same is [folder].
+ */
 internal data class HomeProject(val computerId: String, val cwd: String) {
-    val id: String get() = homeScopeKey(computerId, cwd)
+    val folder: String = homeFolder(cwd)
+    val id: String get() = homeScopeKey(computerId, folder)
     val title: String get() = projectName(cwd).ifBlank { "无项目" }
+    override fun equals(other: Any?) = other is HomeProject && computerId == other.computerId && folder == other.folder
+    override fun hashCode() = 31 * computerId.hashCode() + folder.hashCode()
+}
+
+/**
+ * The folder [cwd] names, spelled one way. Agents write the same Windows folder differently: Codex as Windows gives a
+ * path's full name (`\\?\D:\work\shop`), another agent as it was given it (`D:/work/shop`), and conversations of both in
+ * one folder are one project. Only that is made alike, the prefix and the slashes of a path on a drive: its case is
+ * its own, and any other path (a share, a path of another system) is left as it is.
+ */
+internal fun homeFolder(cwd: String): String {
+    val path = if (cwd.startsWith("\\\\?\\") && cwd.length >= 7 && cwd[4].isLetter() && cwd[5] == ':') cwd.substring(4) else cwd
+    if (path.length < 3 || path[1] != ':' || !path[0].isLetter() || (path[2] != '/' && path[2] != '\\')) return cwd
+    val native = path.replace('/', '\\').trimEnd('\\')
+    return if (native.length == 2) native + '\\' else native
 }
 
 /**
@@ -48,7 +67,7 @@ internal fun homeFilteredChats(chats: List<ChatEntity>, computerId: String, runt
     return homeOrderedChats(chats.filter {
         (computerId.isBlank() || it.key.computerId == computerId) &&
             (runtimeFilter == null || it.runtimeId == runtimeFilter) && it.archived == archived &&
-            (project == null || (it.key.computerId == project.computerId && it.cwd == project.cwd)) &&
+            (project == null || (it.key.computerId == project.computerId && homeFolder(it.cwd) == project.folder)) &&
             (query.isEmpty() || it.title.contains(query, true) || it.cwd.contains(query, true) || homeSafePreview(it.preview).contains(query, true))
     })
 }

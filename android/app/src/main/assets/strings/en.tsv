@@ -91,9 +91,11 @@ tok/s · 输出 {0}	tok/s · output {0}
 {0} 副本	{0} copy
 {0} 副本 {1}	{0} copy {1}
 {0} 加	{0} added
+{0} 叫的	Asked by {0}
 {0} 在电脑上没有运行	{0} is not running on the computer
 {0} 在等你确认	{0} is waiting for you
 {0} 在等你确认 {1} 项	{0} is waiting for you on {1} [item|items]
+{0} 在等你确认一步操作。	{0} is waiting for you to confirm a step.
 {0} 在等你确认一步操作，打开那条对话处理。	{0} is waiting for you to confirm a step. Open that conversation to answer.
 {0} 天	{0} [day|days]
 {0} 天 {1} 小时	{0} [day|days] {1} h
@@ -179,6 +181,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 上一条消息还没确认送达	The previous message's delivery is not confirmed yet
 上一步	Back
 上一级	Up one level
+上一轮没有完成	The last turn did not finish
 上一页	Previous page
 上一题	Previous question
 上下文	Context
@@ -246,6 +249,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 中午好	Good afternoon
 中断	Interrupt
 中转可用 · 正在尝试直连	Relay available · trying a direct connection
+主持叫的	Asked by the lead
 主机上的 Codex 尚未登录。请在主机终端执行 codex login 后再开始会话；使用自有模型服务的主机可忽略。	Codex on the host is not signed in. Run codex login in the host's terminal before starting a conversation. Hosts using their own model service can ignore this.
 主机上的 Pocket 目录是符号链接，为安全起见没有继续安装。	The Pocket folder on the host is a symbolic link. For safety the installation did not go on.
 主机地址	Host address
@@ -459,6 +463,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 分享成果	Share results
 分享或复制文字	Share or copy the text
 分割线	Divider
+分工	Part
 分支	Branch
 分支 {0} 上	On branch {0}
 分支 · 	Branch · 
@@ -489,6 +494,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 删除	Delete
 删除 #{0}	Delete #{0}
 删除事项	Delete item
+删除常用小组 {0}	Delete saved team {0}
 删除线	Strikethrough
 删除聊天	Delete chat
 删除这个定时事项？	Delete this scheduled item?
@@ -505,9 +511,12 @@ tok/s · 输出 {0}	tok/s · output {0}
 刷新间隔内，显示上次结果	Within the refresh interval; showing the last result
 刷新默认模式	Refresh default mode
 前后对比	Before and after
+前端	Frontend
 剩余 {0} {1}	{0} {1} left
 剪贴板里没有认得出的服务配置。可以粘贴 CC Switch 的分享链接、它导出的 JSON，或 config.toml 里带 base_url 的那几行。	No service configuration was recognized on the clipboard. You can paste a CC Switch share link, the JSON it exports, or the lines of config.toml that carry base_url.
+加入小组	Add to team
 加入草稿	Add to draft
+加几个成员，在这条对话里用 @ 叫他们干活	Add a few members and call them with @ in this conversation
 加标题	Add a heading
 加粗	Bold
 加载历史中	Loading history
@@ -533,6 +542,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 助理设置	Assistant settings
 匹配记录	Matching records
 匹配路径 {0}	Matching path {0}
+单独打开 {0} 的对话	Open {0}'s own conversation
 历史会话	Past conversations
 历史可阅读，执行端尚未连接。	The history can be read; the executing side is not connected yet.
 历史对话	Past conversations
@@ -586,6 +596,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 发布的版本信息暂时不可用，可以打开发布页查看	The published version information is unavailable for now. You can open the release page to look
 发给 {0}	Send to {0}
 发给任务 {0}	Send to task {0}
+发给成员的消息暂时不能带附件	A message to members cannot carry attachments yet
 发送	Send
 发送修改后的消息	Send the edited message
 发送到此任务	Send to this task
@@ -622,6 +633,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 只记下文件名	Note the file name only
 只读预览	Read-only preview
 只需要下载一次；以后更新应用，装好的环境和项目都会留着。	It is downloaded only once. When the app is updated later, the installed environment and your projects stay.
+叫 {0}	Call {0}
 可以更换日期或清除筛选条件。	You can change the date or clear the filters.
 可以用：{0} 毫秒后开始回答。	Works: it started answering after {0} ms.
 可以登录 OpenAI 官方账号，也可以像 CC Switch 那样填写第三方服务的地址和 Key，随时切换。Key 加密保存在这台手机上，仅用于访问你填写的模型服务。	You can sign in with an official OpenAI account, or fill in a third-party service's address and key the way CC Switch does, and switch at any time. The key is stored encrypted on this phone and used only to reach the model service you entered.
@@ -639,12 +651,15 @@ tok/s · 输出 {0}	tok/s · output {0}
 同一会话的重复上报、历史导入与恢复或分叉继承的部分只计一次。	Repeated reports of one conversation, history imports and the parts inherited by a resume or a fork are counted once.
 同意这次	Agree this time
 同步中	Syncing
+名字	Name
+名字里不能有空格、@ 和标点	No spaces, @ or punctuation in a name
 名称	Name
 名称（可选）	Name (optional)
 后台与通知	Background and notifications
 后台监督报告	Supervisor report
 后天	Day after tomorrow
 后天 9:00	Day after tomorrow 9:00
+后端	Backend
 后续回合生效 · 当前审批不变	Takes effect from later turns · the current approval is unchanged
 向这个模型发一句话，看它能不能按 Codex 的方式回答；会用掉几个 token。	Sends this model one sentence to see whether it answers the way Codex needs. It uses a few tokens.
 启动未通过，已恢复原版	Startup failed. Previous version restored.
@@ -695,6 +710,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 在下面写一句，发出去就存好了，不用起标题，也不用想放哪里。之后可以让电脑上的 Codex 帮你说清楚，再交给某个项目去做。	Write a line below and send it: it is saved. No title needed, no need to decide where it goes. Later you can have Codex on the computer spell it out and hand it to a project.
 在助理设置中恢复，已暂停的任务可逐个恢复。	Resume it in the assistant's settings. Paused tasks can be resumed one by one.
 在对话中查找	Find in conversation
+在对话里 @ 它用的名字	The name you @ in the conversation
 在应用私有目录中使用 Bash、Git、Python 和 Node。工具遵循会话中选择的权限；支持的隔离模式会在启动时验证，可在对话的权限菜单中查看。	Use Bash, Git, Python and Node in the app's private folder. Tools follow the permissions chosen in the conversation; supported isolation modes are verified at start and can be seen in the conversation's permission menu.
 在手机上继续 SSH 主机里的对话。	Carry on conversations on the SSH host from your phone.
 在此手机上开始或继续对话。	Start or continue a conversation on this phone.
@@ -713,6 +729,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 在电脑端检查当前账号或自定义提供商配置，再重试准备。	Check the current account or custom provider configuration on the computer, then prepare again.
 在电脑端用现有 Codex 配置登录，再重试准备。	Sign in on the computer with the existing Codex configuration, then prepare again.
 在这台手机上优先显示	Shown first on this phone
+在这条对话里用 @ 叫成员干活；不带 @ 的话还是说给 {0}	Call members with @ in this conversation; without an @ you are still talking to {0}
 在页面上指出	Point at it on the page
 基于成果「{0}」（版本 {1}）继续。	Continue from the result "{0}" (version {1}).
 基于成果继续	Continue from result
@@ -740,6 +757,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 夜深了	It's late
 失败	Failed
 头像	Compare current page
+好	OK
 子代理	Subagent
 子代理 {0}	Subagent {0}
 子代理 {0} · {1}进行中	Subagents {0} · {1} in progress
@@ -753,11 +771,14 @@ tok/s · 输出 {0}	tok/s · output {0}
 子会话尚未出现在当前电脑的会话目录中	The child conversation has not appeared in this computer's conversation list yet
 子会话归属冲突，请刷新后重试	The child conversation's ownership conflicts. Refresh and try again
 字/秒	chars/s
+存下	Save
 存下这段录音	Keep this recording
+存为常用小组	Save as a team to reuse
 存到灵感	Save to Ideas
 存在，未计入	Present, not counted
 存成一段可以回放的录音	Saved as a recording you can play back
 它做了什么，都看得见	Everything it does is in view
+它负责什么、不碰什么。每次叫它时都会告诉它	What it does and what it leaves alone. It is told this every time it is called
 安装	Install
 安装代次与运行代次分别显示；监督进程的报告需结合电脑端进程核验。	The installed and running generations are shown separately; the supervisor's report needs checking against the processes on the computer.
 安装包内的 Linux 运行环境未通过校验，未向主机安装任何内容。请重新安装 Codex Pocket。	The Linux runtime in the package failed verification. Nothing was installed on the host. Reinstall Codex Pocket.
@@ -805,6 +826,8 @@ tok/s · 输出 {0}	tok/s · output {0}
 将聊天标为未读	Mark chat as unread
 小时	hours
 小标题	Subheading
+小组	Team
+小组成员	Team members
 尚无修订记录	No revisions yet
 尚无执行记录	No runs yet
 尚未关联额度来源，可选择已配置账户查看	No quota source linked yet. Choose a configured account to view it
@@ -930,6 +953,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 已知费用小计；未记录费用留空。	Subtotal of known cost; unrecorded cost is left blank.
 已确认	Confirmed
 已经是最新版本	Already the latest version
+已经有叫这个名字的成员	A member already has this name
 已编辑 {0} 个文件	{0} [file|files] edited
 已置顶	Pinned
 已记录为 0 的费用有 {0} 条，定价状态未知；无法确认免费条数。	{0} are recorded with a cost of 0 and their pricing state is unknown, so how many were free cannot be confirmed.
@@ -957,6 +981,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 帮助	Help
 帮我抓住重点，审阅成果后先讲结论和影响，再给必要的依据与建议。	Help me get to the point: once you have reviewed the results, give conclusions and impact first, then the grounds and advice that are needed.
 帮我记住：	Remember this for me: 
+常用小组	Saved teams
 平均每次 {0}s	{0}s per call on average
 平均耗时	Average time
 并排查看	Side by side
@@ -1088,6 +1113,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 成功请求实测性能	Measured performance of successful requests
 成员	Members
 成员、详情与结果	Members, details and results
+成员之间已经接力了两层，接下来叫谁由你来定	Members have passed work on two steps; who is called next is up to you
 成果	Results
 成果-{0}.md	result-{0}.md
 成果内容不可用	Result content unavailable
@@ -1230,6 +1256,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 操作结果待确认，不会重复发送	The result is to be confirmed. It will not be sent again
 支持图片	Supports images
 支持的思考强度	Supported reasoning efforts
+收回这条消息	Take this message back
 收起	Collapse
 收起任务步骤	Collapse task steps
 收起任务组	Collapse task group
@@ -1582,6 +1609,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 正在交接	Handing over
 正在使用 {0}	Using {0}
 正在使用「{0}」，对话会发往 {1}。	Using "{0}"; conversations go to {1}.
+正在保存	Saving
 正在保存目录…	Saving the folder…
 正在修改 {0}	Editing {0}
 正在修改文件	Editing files
@@ -1603,6 +1631,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 正在压缩上下文	Compacting context
 正在发给 {0}	Sending to {0}
 正在发送	Sending
+正在叫 {0}	Calling {0}
 正在同步	Syncing
 正在同步会话	Syncing conversations
 正在同步权限	Syncing permissions
@@ -1616,6 +1645,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 正在处理项目文件	Processing project files
 正在安装 Codex 和 Linux 工具	Installing Codex and the Linux tools
 正在完成{0}	Finishing {0}
+正在工作	Working
 正在建立加密连接	Setting up an encrypted connection
 正在开始	Starting
 正在思考	Thinking
@@ -1771,6 +1801,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 每轮改动后的页面，可任选两张对比	The page after each turn; pick any two to compare
 每轮首条消息可编辑，运行中先停止任务	The first message of each turn can be edited; stop the task first while it runs
 每隔多少分钟	Every how many minutes
+比如前端、后端、测试，各由一个 Agent 来做	Frontend, backend, tests, say: each done by one agent
 没成功	Did not succeed
 没有别的要改的地方了	Nothing else to change
 没有匹配的命令	No matching commands
@@ -1779,8 +1810,10 @@ tok/s · 输出 {0}	tok/s · output {0}
 没有匹配的文件	No matching files
 没有匹配的模型	No matching models
 没有匹配的项目	No matching projects
+没有叫到 {0}	Could not reach {0}
 没有可打开此链接的应用	No app can open this link
 没有可用的引擎更新	No engine updates available
+没有启动	Not started
 没有在运行的终端	No terminals running
 没有完成	Not finished
 没有录到声音	No sound was recorded
@@ -1804,6 +1837,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 派给 {0}	Task for {0}
 浅色	Light
 浅色、深色或跟随系统，液态玻璃可以关掉	Light, dark or following the system; the liquid glass can be turned off
+测试	Tests
 测试这个模型	Test this model
 浏览	Browse
 消息	Messages
@@ -1826,6 +1860,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 添加到草稿	Add to draft
 添加图片	Add image
 添加图片或文本文件	Add an image or text file
+添加成员	Add a member
 添加服务	Add service
 添加磁贴	Add tile
 添加第三方服务	Add a third-party service
@@ -1871,6 +1906,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 现在是 {0}	It is now {0}
 现在没有需要处理的事	Nothing needs handling right now
 生成标题	Generate a title
+用 @ 叫成员，或直接说给 {0}…	Call a member with @, or just tell {0}…
 用 ChatGPT 账号登录	Sign in with a ChatGPT account
 用户名	User name
 用户问题	User question
@@ -2021,6 +2057,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 私钥密码（可选）	Private key passphrase (optional)
 私钥无法读取，请选择 PEM 或 OpenSSH 私钥文件。	The private key cannot be read. Choose a PEM or OpenSSH private key file.
 称呼、语气、模型与权限	Name, tone, model and permissions
+移出 {0}	Remove {0}
 移到已归档，对话内容仍会保留	Moves it to Archived; the conversation's content is kept
 移回最近聊天，保留对话内容	Moves it back to recent chats, keeping the conversation's content
 移除	Remove
@@ -2031,6 +2068,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 稍后刷新重试。	Refresh and retry later.
 稍后送达	Delivered later
 稍等一下	One moment
+空闲	Idle
 窗口 {0} tokens	Window {0} tokens
 端口	Port
 第 {0} 个，共 {1} 个	{0} of {1}
@@ -2101,6 +2139,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 结果尚未确认，不能重复发送	The result is not confirmed yet, so it cannot be sent again
 结果比原文长太多，像是扩写，没有采用	The result is far longer than the original and looks like an expansion; it was not used
 给 {0} 发消息…	Message {0}…
+给这个小组起个名字	Name this team
 统计口径	How it is counted
 统计口径与记录覆盖	How it is counted and what the records cover
 统计请求被拒绝	The statistics request was refused
@@ -2173,6 +2212,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 角色与说话方式	Role and way of speaking
 角色定位	Role
 角色定位不能为空，最多 8KiB	The role cannot be empty and is at most 8 KiB
+解散小组	Disband the team
 警告	Warnings
 计划	Plan
 计划与提醒	Plans and reminders
@@ -2208,6 +2248,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 访问被拒绝，请在电脑端核对目录与会话权限后重试	Access was denied. Check the folder and conversation permissions on the computer and try again
 访问被拒绝，请在电脑端核对目录与会话权限后重试。	Access was denied. Check the folder and conversation permissions on the computer and try again.
 评价 {0}	Review {0}
+评审	Review
 评论	Comments
 评论已展开	Comments expanded
 评论已收起	Comments collapsed
@@ -2293,6 +2334,10 @@ tok/s · 输出 {0}	tok/s · output {0}
 调整聊天所属项目	Change the chat's project
 调用	Calls
 调用统计	Call statistics
+负责审阅改动：找出错误、风险和遗漏，按严重程度列出。只读代码和运行检查，不直接修改。	Reviews changes: finds mistakes, risks and gaps, listed by how serious they are. Reads code and runs checks only; changes nothing directly.
+负责服务端：接口、数据模型、业务逻辑和它们的测试。不改界面代码；接口有变化时说明字段和用法。	Owns the server side: endpoints, data models, business logic and their tests. Leaves UI code alone; says which fields changed and how to use them when an endpoint changes.
+负责界面与交互：页面、组件、样式和前端状态。不改后端接口的实现；需要接口变动时说清楚要什么。	Owns the interface: pages, components, styles and frontend state. Does not change how backend endpoints work; says clearly what is needed when an endpoint must change.
+负责验证：补测试、跑测试、复现问题并说明结论。发现问题时指出位置和原因，不替别人大改实现。	Verifies: adds tests, runs them, reproduces problems and says what was found. Points to where and why something is wrong without rewriting others' work.
 账户额度	Account quota
 费用	Cost
 费用合计	Total cost
@@ -2353,6 +2398,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 返回方案确认	Back to plan confirmation
 返回灵感	Back to Ideas
 返回行内差异	Back to the inline diff
+还有 {0} 件在等	{0} more waiting
 还有 {0} 条	{0} more
 还有 {0} 项	{0} more
 还没有归档的聊天	No archived chats yet
@@ -2385,6 +2431,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 这是原任务给出的文件引用，尚未获取内容。保存和分享文件需先通过电脑文件权限核验。	This is a file reference given by the original task; its content has not been fetched. Saving and sharing the file needs the computer's file permission check first.
 这是测试版；安装包会装成正式版，和这个测试版并存	This is a test build; the package installs as the release app, alongside this test build
 这条对话现在不能交接	This conversation cannot be handed over now
+这条对话现在不能带小组	This conversation cannot have a team now
 这条对话里还没有可以交接的内容	Nothing has been said here to hand over yet
 这条消息关于	This message is about
 这条消息尚未开始	This message has not started

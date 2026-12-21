@@ -86,7 +86,9 @@ internal fun ChatsHome(
         var savedProject by rememberSaveable { mutableStateOf(emptyList<String>()) }
         val project = savedProject.takeIf { it.size == 2 }?.let { HomeProject(it[0], it[1]) }
         val selectProject: (HomeProject?) -> Unit = { savedProject = it?.let { p -> listOf(p.computerId, p.cwd) }.orEmpty() }
-        val projects = remember(s.chats, s.computerId, runtimeFilter, project) { homeProjects(s.chats, s.computerId, runtimeFilter, project) }
+        // The members' own conversations are read in the one they are members of, and are not listed.
+        val listed = remember(s.chats, s.teamRooms, s.computerId) { s.listedChats() }
+        val projects = remember(listed, s.computerId, runtimeFilter, project) { homeProjects(listed, s.computerId, runtimeFilter, project) }
         var showProjects by rememberSaveable { mutableStateOf(false) }
         val projectStates = rememberSaveableStateHolder()
         Column(Modifier.fillMaxSize().padding(top = LocalHomeContentPadding.current.calculateTopPadding())) {
@@ -129,8 +131,9 @@ private fun ColumnScope.HomeProjectSessions(
     var askedCounts by rememberSaveable { mutableStateOf(emptyList<String>()) }
     var olderOpen by rememberSaveable { mutableStateOf(false) }
     var searchExpanded by rememberSaveable { mutableStateOf(false) }
-    val chats = remember(s.chats, s.computerId, runtimeFilter, project, search, archived) {
-        homeFilteredChats(s.chats, s.computerId, runtimeFilter, project, search, archived)
+    val listed = remember(s.chats, s.teamRooms, s.computerId) { s.listedChats() }
+    val chats = remember(listed, s.computerId, runtimeFilter, project, search, archived) {
+        homeFilteredChats(listed, s.computerId, runtimeFilter, project, search, archived)
     }
     val statuses = remember(chats, s.online, s.runtimes, s.approvals, s.submittingApprovalKeys, s.questionDeliveries, s.commands, s.pendingQuestions, s.advanced.asyncQuestions, s.selected?.key, s.timeline.activeTurn, s.timeline.status) {
         chats.associate { it.key.encoded to homeChatStatus(s, it) }
@@ -528,7 +531,7 @@ internal fun ChatHomeRow(
 ) {
     val context = LocalContext.current
     var menu by rememberSaveable(chat.key.encoded) { mutableStateOf(false) }
-    val title = chat.title.ifBlank { stringResource(R.string.untitled_chat) }
+    val title = chat.title.shownTitle().ifBlank { stringResource(R.string.untitled_chat) }
     val actionsLabel = stringResource(R.string.chat_actions_named, title)
     val unreadLabel = stringResource(R.string.v02_unread)
     val rowStatus = if (status == "lastRunning") "上次运行中" else context.stateLabel(status.ifBlank { "idle" })

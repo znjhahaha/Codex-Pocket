@@ -100,7 +100,8 @@ internal enum class ComposerAction(val command: String, val title: String, val d
 
 internal enum class ComposerSuggestionGroup(val label: String) {
     /** [Agent] holds what another agent's session takes after a slash; it is headed by that agent's own name. */
-    Commands("命令"), Agent("Agent 的命令"), Skills("技能"), Files("文件"), Plugins("插件"), Stash("灵感"),
+    /** [Members] are those of the conversation's team: addressed, a member is who the message goes to. */
+    Members("成员"), Commands("命令"), Agent("Agent 的命令"), Skills("技能"), Files("文件"), Plugins("插件"), Stash("灵感"),
 }
 
 /** [trigger] identifies the returned data, not just its query string. Parent owns runtime/generation guards. */
@@ -121,6 +122,8 @@ internal data class ComposerSuggestionsState(
     /** Whose those are: the agent's id, for its mark, and the name it goes by. */
     val agent: String = "",
     val agentName: String = "",
+    /** The members of the conversation's team, offered after an `@` ahead of anything else. */
+    val members: List<TeamMember> = emptyList(),
 )
 
 internal data class ComposerSuggestion(
@@ -131,6 +134,8 @@ internal data class ComposerSuggestion(
     val action: ComposerAction? = null,
     val reference: JsonObject? = null,
     val token: String? = null,
+    /** Whose mark leads the row, where it is a member of a team. */
+    val agent: String? = null,
 )
 internal data class ComposerSuggestionSection(val group: ComposerSuggestionGroup, val candidates: List<ComposerSuggestion>)
 
@@ -174,6 +179,10 @@ internal fun composerSuggestionGroups(trigger: ComposerTrigger, state: ComposerS
                 listOfNotNull(it.description.takeIf(String::isNotBlank), it.hint).joinToString(" · "), token = "/${it.name}") }
     }
     if (trigger.kind == ComposerTriggerKind.Reference) {
+        // A member's name is written into the message as it stands: the computer reads whom a message addresses.
+        state.members.filter { query.isBlank() || it.name.contains(query, ignoreCase = true) }.sortedBy { !it.name.startsWith(query, ignoreCase = true) }
+            .forEach { member -> candidates += ComposerSuggestion("member:${member.name}", ComposerSuggestionGroup.Members, "@${member.name}",
+                listOf(member.agentName, member.brief.lineSequence().firstOrNull().orEmpty()).filter(String::isNotBlank).joinToString(" · "), token = "@${member.name}", agent = member.agent) }
         state.stash.filter { note -> note.status != StashStatus.Done && (query.isBlank() || note.id.toString() == query.removePrefix("#") ||
             note.displayTitle.contains(query, ignoreCase = true) || note.body.contains(query, ignoreCase = true)) }
             .sortedByDescending { it.updated }.take(6)

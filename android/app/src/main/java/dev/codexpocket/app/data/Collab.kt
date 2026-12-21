@@ -104,9 +104,12 @@ fun PocketState.collabAgents(): List<Pair<String, String>> =
  * agent [agent]), what that conversation is called, and what was carried over. It is context for the agent, not the
  * reader's words, and is shown as where the conversation comes from.
  */
-data class PocketContext(val kind: String, val from: String, val agent: String, val title: String, val body: String) {
+data class PocketContext(val kind: String, val from: String, val agent: String, val title: String, val body: String,
+    /** In a team (`team`): which message of the reader's this was begun by, who asked (`user`, `lead`, a member), and which member it is for. */
+    val dispatch: String = "", val by: String = "", val member: String = "") {
     val handoff get() = kind == "handoff"
     val task get() = kind == "task"
+    val team get() = kind == "team"
     companion object {
         const val OPEN = "<pocket-context"
         const val CLOSE = "</pocket-context>"
@@ -120,7 +123,7 @@ data class PocketContext(val kind: String, val from: String, val agent: String, 
             if (head < 0 || end < head) return null
             val said = attribute.findAll(trimmed.substring(OPEN.length, head)).associate { it.groupValues[1] to it.groupValues[2] }
             val context = PocketContext(said["kind"].orEmpty(), said["from"].orEmpty(), said["agent"].orEmpty().ifBlank { CodexAgent }, said["title"].orEmpty(),
-                trimmed.substring(head + 1, end).trim())
+                trimmed.substring(head + 1, end).trim(), said["dispatch"].orEmpty(), said["by"].orEmpty(), said["member"].orEmpty())
             return context to trimmed.substring(end + CLOSE.length).trimStart()
         }
         /** [text] without the context Pocket put ahead of it. */

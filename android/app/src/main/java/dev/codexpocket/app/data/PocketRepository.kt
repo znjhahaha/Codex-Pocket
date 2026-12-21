@@ -98,6 +98,15 @@ data class PocketState(
     val collab: List<CollabLink> = emptyList(),
     /** A hand-over or a task asked for from this phone is being begun on the computer. */
     val collabPending: Boolean = false,
+    /** Conversations with a team in them (`team/list`), and the teams kept to be used again. */
+    val teamRooms: List<TeamRoom> = emptyList(),
+    val teamTemplates: List<TeamTemplate> = emptyList(),
+    /** What the members of the open conversation's team have said and done, each in its own conversation. */
+    val memberTimelines: Map<ThreadKey, NativeTimeline> = emptyMap(),
+    /** What the reader said to members that their conversations have yet to tell of. */
+    val teamOutgoing: List<TeamOutgoing> = emptyList(),
+    /** Something asked of the computer about a team is on its way. */
+    val teamPending: Boolean = false,
     val extensions: ExtensionManagementState = ExtensionManagementState(),
     val messageEdit: MessageEditState? = null,
     val pushConfigured: Boolean = dev.codexpocket.app.push.PushRegistration.configured, val pushStatus: String = "unconfigured",
@@ -1451,7 +1460,7 @@ class PocketRepository(
                     resolvedApprovalKeys.clear()
                     resyncRequested = false; resyncCount = 0
                     signedOutAgents.clear()
-                    _state.update { it.copy(agentStatuses = emptyMap(), resolvedRequests = emptyMap(), agentModes = emptyMap(), agentCommands = emptyMap(), collabPending = false) }
+                    _state.update { it.copy(agentStatuses = emptyMap(), resolvedRequests = emptyMap(), agentModes = emptyMap(), agentCommands = emptyMap(), collabPending = false, teamPending = false, memberTimelines = emptyMap()) }
                     coroutineScope {
                         val buffered = Channel<JsonObject>(512)
                         launch {
@@ -1509,6 +1518,7 @@ class PocketRepository(
                         launch { runCatching { refreshRuntimes(); refreshChats(); pendingNotification?.let { openNotification(it) } } }
                         refreshAgents()
                         refreshCollab()
+                        refreshTeams()
                         launch {
                             try {
                                 restoredSelection?.takeIf { isSelected(it, restoredSelectionGeneration) }?.let { chat ->
@@ -4491,6 +4501,12 @@ class PocketRepository(
     private fun send(steer: Boolean, retry: OutgoingUserMessage?, task: Follow? = null): Job {
         val s = _state.value
         var chat = s.selected ?: return scope.launch {}
+        // What addresses members of the conversation's team goes to them, each in its own conversation, and not to the lead.
+        if (retry == null && task == null) s.teamFor(chat)?.let { room ->
+            val text = s.draft?.takeIf { it.chatKey == chat.key }?.text.orEmpty()
+            val members = TeamMentions.addressed(text, room.members.map { it.name })
+            if (members.isNotEmpty()) return teamSend(chat, text, members)
+        }
         if (task != null && (task.thread != chat.key || s.timeline.activeTurn != null)) return scope.launch {}
         if (s.uncertainSend || (retry == null && s.draft?.text.isNullOrBlank() && s.attachments.isEmpty())) return scope.launch {}
         if (retry != null && (retry.chatKey != chat.key || outgoingMessages[chat.key]?.firstOrNull { it.clientId == retry.clientId }?.phase != "rejected")) return scope.launch {}
@@ -4999,6 +5015,11 @@ class PocketRepository(
                 // A conversation begun on the computer (an agent gave the task itself) is one the list has yet to tell of.
                 if (!known && link.to.begun) directoryRefresh.trySend(Unit)
             }
+            TeamChanged -> {
+                _state.update { it.copy(teamRooms = it.teamRooms.holding(notification.obj("params")["room"])) }
+                followTeam()
+            }
+            TeamTemplatesChanged -> _state.update { it.copy(teamTemplates = TeamTemplate.list(notification.obj("params")["templates"])) }
             "assistant/changed" -> assistantChanged()
             "assistant/stream" -> {
                 // Same ownership rule as quota/updated: a cancelled pipeline cannot feed the next connection.
@@ -5164,6 +5185,13 @@ class PocketRepository(
         if (key != null && threadId.isNotBlank() && requestId == null && method == AgentCommandsUpdated) dao.chat(key)?.takeIf { it.runtimeId == runtime }?.let { chat ->
             val commands = AgentCommand.list(params["agentCommands"])
             _state.update { it.copy(agentCommands = it.agentCommands.holding(chat, commands)) }
+        }
+        // A member of the open conversation's team: what it does is kept beside the conversation it is a member of. What
+        // it writes is taken whole when written, not letter by letter: its conversation is read again as each turn ends.
+        if (key != null && threadId.isNotBlank() && requestId == null && !method.contains("delta", ignoreCase = true)) _state.value.memberTimelines[key]?.let { held ->
+            val told = NativeReducer.reduce(held, event, "${next.epoch}:${next.sequence}")
+            _state.update { if (key in it.memberTimelines) it.copy(memberTimelines = it.memberTimelines + (key to told)) else it }
+            if (method == "turn/completed") _state.value.teamFor()?.members?.firstOrNull { it.begun && it.key(key.computerId) == key }?.let { readMember(key, it) }
         }
         db.withTransaction {
             val watermark = key?.let { snapshotCursors[it] ?: dao.snapshot(it)?.let { row -> Cursor(row.epoch, row.sequence).also { c -> snapshotCursors[key] = c } } }
@@ -5755,6 +5783,125 @@ class PocketRepository(
             refreshAgents()
         }
     }
+    /** The teams as the computer keeps them, and the ones kept to be used again; none with a helper that keeps none. */
+    fun refreshTeams(): Job = scope.launch {
+        val transport = client ?: return@launch
+        val link = connectionGeneration.get()
+        if (!_state.value.teams) return@launch
+        try {
+            val answer = transport.request("team/list").asObject()
+            _state.update { if (client === transport && connectionGeneration.get() == link) it.copy(teamRooms = TeamRoom.list(answer["rooms"]), teamTemplates = TeamTemplate.list(answer["templates"])) else it }
+            followTeam()
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (failure: Exception) { connectionDiagnostics.record(link, "team", (failure as? WireException)?.code ?: "unknown", failure) }
+    }
+    /**
+     * Keeps what the members of the open conversation's team say and do. Each one's own conversation is read whole when
+     * it is first followed and again as each of its turns ends; in between, what it does is taken from its events.
+     */
+    fun followTeam() {
+        val state = _state.value
+        val computer = pair?.computerId
+        val wanted = if (computer == null) emptyMap() else state.teamFor(state.selected)?.members.orEmpty().filter { it.begun }.associateBy { it.key(computer) }
+        val now = System.currentTimeMillis()
+        _state.update { it.copy(memberTimelines = it.memberTimelines.filterKeys { key -> key in wanted } + wanted.keys.filter { key -> key !in it.memberTimelines }.associateWith { NativeTimeline() },
+            teamOutgoing = it.teamOutgoing.filter { sent -> sent.failed || now - sent.at < 10 * 60_000 }) }
+        wanted.filterKeys { it !in state.memberTimelines }.forEach { (key, member) -> readMember(key, member) }
+    }
+    private fun readMember(key: ThreadKey, member: TeamMember): Job = scope.launch {
+        val runtime = _state.value.runtimes.firstOrNull { it.online && it.configStoreId == member.store && it.agent == member.agent } ?: return@launch
+        try {
+            val thread = native(runtime.id, "thread/read", buildJsonObject { put("threadId", member.thread); put("includeTurns", true) }).asObject().obj("thread")
+            val read = withContext(Dispatchers.Default) { NativeReducer.snapshot(thread) }
+            _state.update { if (key in it.memberTimelines) it.copy(memberTimelines = it.memberTimelines + (key to read)) else it }
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { /* What its events told stays; the end of its next turn reads it again. */ }
+    }
+    /** What the reader says to members of the open conversation's team: each one addressed is started with it on the computer. */
+    private fun teamSend(chat: ChatEntity, text: String, members: List<String>, written: Boolean = true): Job {
+        val s = _state.value
+        val transport = client
+        if (!s.online || s.teamPending || transport == null) return scope.launch {}
+        if (written && s.attachments.isNotEmpty()) {
+            _state.update { it.copy(notice = "发给成员的消息暂时不能带附件") }
+            return scope.launch {}
+        }
+        val outgoing = TeamOutgoing(UUID.randomUUID().toString(), chat.key, text.trim(), System.currentTimeMillis(), members)
+        _state.update { it.copy(teamPending = true, teamOutgoing = it.teamOutgoing + outgoing) }
+        if (written) editDraft("")
+        return action(lock = null, statusKey = "team", globalBusy = false) {
+            try {
+                val answer = transport.request("team/send", buildJsonObject {
+                    put("runtimeId", chat.runtimeId); put("threadId", chat.key.nativeId); put("text", outgoing.text); put("commandId", outgoing.id)
+                }, timeoutMillis = 120_000).asObject()
+                // A member that was free is started before the computer answers: where none of them could be, nobody has these words.
+                val begun = TeamRoom.from(answer["room"])?.members.orEmpty().any { it.name in members && it.status != "failed" }
+                _state.update { it.copy(teamRooms = it.teamRooms.holding(answer["room"]),
+                    teamOutgoing = it.teamOutgoing.map { sent -> if (sent.id == outgoing.id) sent.copy(dispatch = answer.string("dispatch"), failed = !begun) else sent }) }
+                followTeam()
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (failure: Exception) {
+                // Nothing was begun: the words go back to where they were written, unless something else has been written there since.
+                _state.update { it.copy(teamOutgoing = it.teamOutgoing.filterNot { sent -> sent.id == outgoing.id }) }
+                if (_state.value.selected?.key == chat.key && _state.value.draft?.text.isNullOrBlank()) editDraft(outgoing.text)
+                throw failure
+            } finally { _state.update { it.copy(teamPending = false) } }
+        }
+    }
+    /** What was said to members none of whom could be started, said to them again. */
+    fun teamRetry(id: String): Job {
+        val sent = _state.value.teamOutgoing.firstOrNull { it.id == id && it.failed } ?: return scope.launch {}
+        val chat = _state.value.selected?.takeIf { it.key == sent.lead } ?: return scope.launch {}
+        if (!_state.value.online || _state.value.teamPending) return scope.launch {}
+        _state.update { it.copy(teamOutgoing = it.teamOutgoing.filterNot { other -> other.id == id }) }
+        return teamSend(chat, sent.text, sent.members, written = false)
+    }
+    /** What was said to members none of whom could be started, taken away: back to where it was written if nothing else is there. */
+    fun teamForget(id: String) {
+        val sent = _state.value.teamOutgoing.firstOrNull { it.id == id && it.failed } ?: return
+        _state.update { it.copy(teamOutgoing = it.teamOutgoing.filterNot { other -> other.id == id }) }
+        if (_state.value.selected?.key == sent.lead && _state.value.draft?.text.isNullOrBlank()) editDraft(sent.text)
+    }
+    /** The open conversation's team as it is to be from now on: [members], all of them. None, and it has no team. */
+    fun teamSave(members: List<TeamRole>): Job {
+        val chat = selected()
+        return action(lock = null, statusKey = "team") {
+            val transport = client ?: throw WireException("offline", "Offline")
+            check(_state.value.canTeam(chat)) { "This conversation cannot have a team now" }
+            _state.update { it.copy(teamPending = true) }
+            try {
+                val answer = transport.request("team/save", buildJsonObject {
+                    put("runtimeId", chat.runtimeId); put("threadId", chat.key.nativeId); putJsonArray("members") { members.forEach { add(it.json()) } }
+                }, timeoutMillis = 30_000).asObject()
+                _state.update { it.copy(teamRooms = it.teamRooms.holding(answer["room"])) }
+                followTeam()
+            } finally { _state.update { it.copy(teamPending = false) } }
+        }
+    }
+    /** Stops what [member] of the open conversation's team is doing, or what all of them are. */
+    fun teamStop(member: String? = null): Job {
+        val room = _state.value.teamFor() ?: return scope.launch {}
+        return action(lock = null, statusKey = "team", globalBusy = false) {
+            val transport = client ?: throw WireException("offline", "Offline")
+            val answer = transport.request("team/stop", buildJsonObject { put("roomId", room.id); member?.let { put("member", it) } }, timeoutMillis = 30_000).asObject()
+            _state.update { it.copy(teamRooms = it.teamRooms.holding(answer["room"])) }
+        }
+    }
+    /** Keeps [roles] as a team to be used again, for any project or for the one at [cwd]. */
+    fun teamTemplateSave(name: String, roles: List<TeamRole>, cwd: String? = null, id: String? = null): Job = action(lock = null, statusKey = "team", globalBusy = false) {
+        val transport = client ?: throw WireException("offline", "Offline")
+        val answer = transport.request("team/template/save", buildJsonObject {
+            id?.let { put("id", it) }; put("name", name.trim()); cwd?.takeIf(String::isNotBlank)?.let { put("cwd", it) }; putJsonArray("roles") { roles.forEach { add(it.json()) } }
+        }).asObject()
+        _state.update { it.copy(teamTemplates = TeamTemplate.list(answer["templates"])) }
+    }
+    fun teamTemplateDelete(id: String): Job = action(lock = null, statusKey = "team", globalBusy = false) {
+        val transport = client ?: throw WireException("offline", "Offline")
+        val answer = transport.request("team/template/delete", buildJsonObject { put("id", id) }).asObject()
+        _state.update { it.copy(teamTemplates = TeamTemplate.list(answer["templates"])) }
+    }
+    /** Opens a member's own conversation, where all it did can be read and it can be spoken to alone. */
+    fun openMember(member: TeamMember): Job = openCollab(CollabEnd(member.store, member.thread, member.agent, member.agentName, member.name))
     /** Opens the conversation at [end] of a link: one already listed, or one the list has yet to tell of. */
     fun openCollab(end: CollabEnd): Job = scope.launch {
         val computer = pair?.computerId ?: return@launch
@@ -6499,7 +6646,10 @@ class PocketRepository(
                 val route = request("push/resolve", buildJsonObject { put("eventId", eventId) }).asObject()
                 val threadId = route.string("threadId"); val runtimeId = route.string("runtimeId")
                 refreshDirectory()
-                val chat = dao.allChats().firstOrNull { it.key.computerId == pair?.computerId && it.key.nativeId == threadId && it.runtimeId == runtimeId }
+                val known = dao.allChats()
+                val told = known.firstOrNull { it.key.computerId == pair?.computerId && it.key.nativeId == threadId && it.runtimeId == runtimeId }
+                // What a member of a team asks or has done is read, and answered, in the conversation it is a member of.
+                val chat = told?.let { member -> _state.value.teamOf(member.key)?.let { room -> known.firstOrNull { it.key.computerId == member.key.computerId && room.leads(it) } } } ?: told
                 if (chat != null && pendingNotification == eventId) { openSelected(chat); pendingNotification = null }
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { _state.update { it.copy(notice = "通知暂不可用，请在会话列表查看") } }

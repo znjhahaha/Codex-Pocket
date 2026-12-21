@@ -128,7 +128,7 @@ internal enum class ConversationEditor { None, Rename, Goal, Fork, SideChat }
 @Composable
 internal fun ConversationPanel(s: PocketState, repo: PocketRepository, anchor: Rect?, onDismiss: () -> Unit, onFiles: (() -> Unit)?, initialEditor: ConversationEditor = ConversationEditor.None,
     onStash: (() -> Unit)? = null, pages: Int = 0, onPages: (() -> Unit)? = null, onFind: (() -> Unit)? = null,
-    onCollab: ((String) -> Unit)? = null) {
+    onCollab: ((String) -> Unit)? = null, onTeam: (() -> Unit)? = null) {
     var showAccess by rememberSaveable(s.selected?.key?.encoded) { mutableStateOf(false) }
     var editor by rememberSaveable(s.selected?.key?.encoded, initialEditor) { mutableStateOf(initialEditor) }
     var text by rememberSaveable(editor, s.selected?.key?.encoded) { mutableStateOf(when (editor) {
@@ -232,8 +232,16 @@ internal fun ConversationPanel(s: PocketState, repo: PocketRepository, anchor: R
                     val reason = when { s.canCollaborate() -> null; !s.online -> "连接电脑后可用"; s.collabPending -> "正在交接"; else -> "这条对话现在不能交接" }
                     PocketMenuItem("交给其他 Agent", PocketIcons.Handoff, { onDismiss(); onCollab("handoff") }, Modifier.testTag("conversation-menu-handoff"),
                         enabled = reason == null, hint = reason ?: "带着说过的内容，换人接着做")
-                    PocketMenuItem("派一个任务", PocketIcons.Delegate, { onDismiss(); onCollab("delegate") }, Modifier.testTag("conversation-menu-delegate"),
+                    // Where the computer keeps teams a task is given to a member, in this conversation: the way out to another one is the hand-over's.
+                    if (!s.teams) PocketMenuItem("派一个任务", PocketIcons.Delegate, { onDismiss(); onCollab("delegate") }, Modifier.testTag("conversation-menu-delegate"),
                         enabled = reason == null, hint = reason ?: "另开一条对话去做，结果可以带回来")
+                }
+                // A team in this very conversation: members with parts of their own, addressed with an @.
+                if (onTeam != null && s.teams && s.selected?.isSubagent != true && s.selected?.key !in s.teamMemberKeys()) {
+                    val seated = s.teamFor()
+                    val reason = when { s.canTeam() -> null; !s.online -> "连接电脑后可用"; s.teamPending -> "正在保存"; else -> "这条对话现在不能带小组" }
+                    PocketMenuItem("小组", PocketIcons.Users, { onDismiss(); onTeam() }, Modifier.testTag("conversation-menu-team"), enabled = reason == null,
+                        hint = reason ?: seated?.members?.joinToString("、") { it.name } ?: "加几个成员，在这条对话里用 @ 叫他们干活")
                 }
                 if (agent == null) PocketMenuItem("在电脑上继续", PocketIcons.Computer, { repo.resume(); onDismiss() }, enabled = actionUnavailableReason(s, "thread/resume") == null)
                 val archived = s.selected?.archived == true

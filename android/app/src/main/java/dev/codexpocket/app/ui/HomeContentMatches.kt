@@ -50,7 +50,7 @@ internal fun homeContentMatches(state: ContentSearchState?, search: String, arch
     if (state == null || query.codePointCount(0, query.length) < ContentSearch.MIN_CHARACTERS || state.query != query || state.archived != archived) return emptyList()
     return state.matches.filter {
         (computerId.isBlank() || it.key.computerId == computerId) && (runtimeFilter == null || it.runtimeId == runtimeFilter) &&
-            (project == null || (it.key.computerId == project.computerId && it.cwd == project.cwd))
+            (project == null || (it.key.computerId == project.computerId && homeFolder(it.cwd) == project.folder))
     }
 }
 

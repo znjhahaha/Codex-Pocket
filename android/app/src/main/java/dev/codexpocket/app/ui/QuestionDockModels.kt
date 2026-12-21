@@ -41,8 +41,11 @@ internal fun questionDockEntries(s: PocketState, receipts: List<QuestionReceipt>
 /** Includes in-flight requests only for draft lifetime; these never count as action items. */
 internal fun questionDockRequests(s: PocketState, receipts: List<QuestionReceipt> = s.questionDeliveries): List<QuestionDockEntry> {
     val chat = s.selected ?: return emptyList()
+    // What a member of the conversation's team asks is asked here too: its own conversation is read in this one.
+    val members = s.teamFor(chat)?.members.orEmpty().filter { it.begun }
     val approvals = s.approvals.filter {
-        it.runtimeId == chat.runtimeId && it.threadId.isNotBlank() && it.threadId == chat.key.nativeId && !ConversationPresentation.hookType(it.method)
+        it.threadId.isNotBlank() && !ConversationPresentation.hookType(it.method) && ((it.runtimeId == chat.runtimeId && it.threadId == chat.key.nativeId) ||
+            members.any { member -> member.thread == it.threadId && s.runtimes.any { runtime -> runtime.id == it.runtimeId && runtime.configStoreId == member.store } })
     }.map { approval ->
         QuestionDockEntry(approval.key,
             if (approval.method == "item/tool/requestUserInput") QuestionBatches.blocking(approval.key, approval.params) else null, approval,

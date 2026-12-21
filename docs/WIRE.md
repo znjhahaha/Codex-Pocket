@@ -428,3 +428,56 @@ timeout_seconds?}`, `read_task {task_id}`, `send_to_task {task_id, message}` and
 link with `by:"agent"`, begun for the device that last wrote to the giving conversation; with none, or for a
 conversation that is itself doing a task, or with six tasks under way, it is refused. Whether the agent may call the
 tool at all is its own mode's to say: where it asks, the approval reaches the phone like any other.
+
+## A conversation with a team in it (2026-12-21)
+
+Helpers advertising `team.v1` keep teams in conversations, for connections that declared `agents.v1` (`unsupported`
+for any other). The conversation is an ordinary one and its agent leads: what is sent to it with `turn/start` goes
+to it as before. A member is a role, `{name, agent, model?, brief}`: `name` is what stands after an `@` (at most 24
+characters, no white space, none of ``@`"'<>,，、：:;；()（）[]``, not `lead` or `user`, unique in the team without
+regard to case), `agent` is `"codex"` or an agent's id, `brief` is its part in the reader's words (at most 2,000
+bytes). Each member has a conversation of its own in the lead's folder, begun the first time it is addressed.
+
+- `team/list {}` -> `{rooms:[room], templates:[template]}`. `room`: `{id, lead:{store, thread, agent, name}, cwd,
+  title, members:[member], notice:string|null, createdAt, updatedAt}`; `member`: the role with `agentName, store,
+  thread` (both empty until it is first addressed), `status` (`idle`, `starting`, `running`, `waiting` for an
+  approval or an answer, `failed`), `turn:string|null`, `error:string|null` (a refusal's code, or `turn_failed`) and
+  `waiting`, the number of things asked of it that wait for it to be free (at most four). `notice` is `chain_limit`
+  after members were not started because work had been passed on far enough.
+- `team/save {runtimeId, threadId, members:[role]}` -> `{room}`: the team of that conversation as it is to be from
+  now on, at most eight members. A member of the same name played by the same agent keeps its conversation. With no
+  members the room is removed (`{room:{id, lead, removed:true}}`) and its members' conversations stay as ordinary
+  ones. A member's own conversation cannot have a team (`rejected`).
+- `team/send {runtimeId, threadId, text, commandId?}` -> `{room, dispatch, members:[name]}`: what the reader says to
+  the members it addresses. A member is addressed by `@name` anywhere in `text` outside code (fenced or inline),
+  where the `@` does not follow a letter, a digit or one of `._-/\`; the longest name that fits is the one meant, and
+  a name ending in a letter or digit must not run on into another. Addressing no member is `invalid_params`: such a
+  message is the lead's and is sent with `turn/start`. Each member addressed is started in turn (its conversation
+  begun and named `<title> · <name>` if it has none), or, where it is at work, given the message when its turn
+  ends. The same `commandId` asked again is answered as it was. Allow more than the usual time for the reply.
+- What a member is started with is `<pocket-context kind="team" dispatch="<id>" by="user"|"lead"|"<member>"
+  member="<name>" from="…" agent="…" title="<room title>">` … `</pocket-context>`, a blank line, then what is asked:
+  the reader's message as written, or `「<name>」 asks you:` (`The lead (<agent>) asks you:`) and the paragraph that
+  addressed it. The context says who the member is, its part, who the others are, how to address another, and what
+  was said in the conversation since its last turn (by the reader, the lead and the other members; at most 8,000
+  bytes, the newest kept). `dispatch` is one id for all the members one message addressed, so that a client shows
+  the reader's words once. A turn of the lead is led by `<pocket-context kind="team" by="user" member="">` when there
+  is something to tell it: who the members are (once, and again when they change) and what they said since its last
+  turn. A client shows neither as the reader's words.
+- A member, or the lead, addresses another member by beginning a line of its final answer with `@name` (after list
+  or quote marks); what is asked is that paragraph. The member is then started for the device that last spoke in
+  the room. From one thing the reader said, work is passed on at most two steps deep and ten members are started in
+  all; past that nothing is started and `notice` says `chain_limit` until the reader speaks again.
+- `team/stop {roomId, member?}` -> `{room}` interrupts the turn of that member, or of every member, and forgets what
+  waited for them.
+- `team/template/save {id?, name, cwd?, roles:[role]}` -> `{template, templates}` and `team/template/delete {id}` ->
+  `{templates}` keep teams to be used again (at most 40), for any project or for the one at `cwd`.
+- Notifications: `team/changed {room}` whenever a member's `status`, `turn` or `waiting` changes, a member answers,
+  or the team itself changes (`{room:{id, lead, removed:true}}` when it is removed); `team/templates/changed
+  {templates}`.
+
+A client reads a member's turns from the member's own conversation (`thread/read`, and its events like any other
+conversation's) and sets them among the lead's by when each began; approvals a member asks for carry the member's
+`threadId` and are answered like any other. The computer's own management window reads `team/list`, stops members,
+rewrites a room's roles (`team/members {roomId, members}`) and keeps templates over the helper's local control
+channel; it has no way to say anything to a member.

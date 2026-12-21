@@ -120,6 +120,7 @@ private fun PocketContent(s: PocketState, repo: PocketRepository) {
     var confirmCompact by remember { mutableStateOf(false) }
     // Handing the open conversation on, or giving a task from it: which of the two the sheet opens on.
     var collabKind by rememberSaveable { mutableStateOf<String?>(null) }
+    var teamSheet by rememberSaveable { mutableStateOf(false) }
     var readingHistory by remember { mutableStateOf(false) }
     var homeScrolled by remember { mutableStateOf(false) }
     var rename by rememberSaveable { mutableStateOf(false) }
@@ -346,7 +347,7 @@ private fun PocketContent(s: PocketState, repo: PocketRepository) {
                                 ), LocalNativeAgentNames provides s.agentChats.associate { it.key.nativeId to it.title }, LocalNativeAgentReader provides openAgent,
                                     LocalInlineDiffComment provides draftComment, LocalAttachmentFilePreview provides openSource,
                                     LocalCodeCommentFileOpen provides openReviewFile) {
-                                    ChatScreen(s, repo, { modelSheet = true }, { detail = it }, { referenceSheet = true }, onReadingHistory = { readingHistory = it }, onAgent = openAgent, find = conversationFind,
+                                    ChatScreen(s, repo, { modelSheet = true }, { detail = it }, { referenceSheet = true }, onReadingHistory = { readingHistory = it }, onAgent = openAgent, find = conversationFind, onTeam = { teamSheet = true },
                                         onComposerAction = { action -> when(action) {
                                             ComposerAction.Goal, ComposerAction.Rename -> {
                                                 conversationInitialEditor = if (action == ComposerAction.Goal) ConversationEditor.Goal else ConversationEditor.Rename
@@ -468,7 +469,12 @@ private fun PocketContent(s: PocketState, repo: PocketRepository) {
         onFiles = if (canListFiles) ({ projectFiles = true; repo.browseProjectFiles() }) else null, initialEditor = conversationInitialEditor,
         onStash = if (stash == null) null else ({ s.selected?.let { chat -> stashScope.launch {
             stashOpen = stash.store.draft(project = chat.cwd.takeIf(String::isNotBlank), sourceChat = chat.key.encoded, sourceTitle = chat.title.ifBlank { null })
-        } } }), pages = keptPages.size, onPages = { pageTimeline = true }, onFind = conversationFind::open, onCollab = { collabKind = it })
+        } } }), pages = keptPages.size, onPages = { pageTimeline = true }, onFind = conversationFind::open, onCollab = { collabKind = it }, onTeam = { teamSheet = true })
+    if (teamSheet) {
+        if (s.selected != null) TeamSheet(s, { teamSheet = false }, onSave = { repo.teamSave(it) }, onKeep = { name, roles, cwd -> repo.teamTemplateSave(name, roles, cwd) },
+            onForget = { repo.teamTemplateDelete(it) })
+        else teamSheet = false
+    }
     collabKind?.let { kind ->
         if (s.selected != null) CollabSheet(s, kind, { collabKind = null }) { asked, agent, note -> repo.collaborate(asked, agent, note) }
         else collabKind = null
@@ -521,7 +527,7 @@ internal fun ConversationHeader(s: PocketState, onBack: () -> Unit, onHost: () -
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     // A title is the conversation's own and is shown as it was given, the way the list shows it; only the
                     // name of a conversation that has none is the app's word.
-                    PText(s.selected?.title?.ifBlank { tr("未命名对话") } ?: "Codex", modifier = Modifier.weight(1f).testTag("conversation-title"), style = Pocket.type.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, translate = false)
+                    PText(s.memberTitle() ?: s.selected?.title?.shownTitle()?.ifBlank { tr("未命名对话") } ?: "Codex", modifier = Modifier.weight(1f).testTag("conversation-title"), style = Pocket.type.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, translate = false)
                     if (compact && syncLabel != null) ConversationSyncStatus(syncLabel, compact = true)
                 }
                 AnimatedVisibility(!compact) {

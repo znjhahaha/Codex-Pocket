@@ -103,6 +103,7 @@ internal fun ComposerSuggestions(
 private fun ComposerSuggestionRow(candidate: ComposerSuggestion, onClick: () -> Unit) {
     val icon = when (candidate.group) {
         ComposerSuggestionGroup.Commands, ComposerSuggestionGroup.Agent -> PocketIcons.Command
+        ComposerSuggestionGroup.Members -> PocketIcons.AlternateEmail
         ComposerSuggestionGroup.Skills -> PocketIcons.Cube
         ComposerSuggestionGroup.Files -> if (candidate.reference?.string("type") == "directory") PocketIcons.Folder else PocketIcons.Description
         ComposerSuggestionGroup.Plugins -> PocketIcons.Link
@@ -116,16 +117,17 @@ private fun ComposerSuggestionRow(candidate: ComposerSuggestion, onClick: () -> 
         .clickable(role = Role.Button, onClick = onClick).testTag("composer-suggestion-${candidate.key}")
         .padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        PIcon(icon, null, Modifier.size(18.dp), tint = Pocket.colors.inkMuted)
+        // A member is known by the mark of the agent that plays it.
+        if (candidate.agent != null) PAgentMark(candidate.agent, Modifier.size(18.dp)) else PIcon(icon, null, Modifier.size(18.dp), tint = Pocket.colors.inkMuted)
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                PText(title, Modifier.weight(1f), style = Pocket.type.body, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                PText(title, Modifier.weight(1f), style = Pocket.type.body, maxLines = 1, overflow = TextOverflow.Ellipsis, translate = candidate.agent == null)
                 if (source != null) PText(source, Modifier.widthIn(max = 96.dp), style = Pocket.type.caption,
                     color = Pocket.colors.inkMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             // What an agent says of its own command is the agent's, shown as given.
             if (candidate.detail.isNotBlank()) PText(candidate.detail, style = Pocket.type.caption, color = Pocket.colors.inkMuted,
-                maxLines = 1, overflow = TextOverflow.Ellipsis, translate = !candidate.key.startsWith("agent-command:"))
+                maxLines = 1, overflow = TextOverflow.Ellipsis, translate = !candidate.key.startsWith("agent-command:") && candidate.agent == null)
         }
     }
 }
