@@ -132,6 +132,8 @@ private fun ColumnScope.HomeProjectSessions(
     var olderOpen by rememberSaveable { mutableStateOf(false) }
     var searchExpanded by rememberSaveable { mutableStateOf(false) }
     val listed = remember(s.chats, s.teamRooms, s.computerId) { s.listedChats() }
+    // The team of each conversation that has one, by the conversation.
+    val teams = remember(s.teamRooms, s.computerId) { s.computerId?.let { computer -> s.teamRooms.associateBy { ThreadKey(computer, it.leadStore, it.leadThread) } }.orEmpty() }
     val chats = remember(listed, s.computerId, runtimeFilter, project, search, archived) {
         homeFilteredChats(listed, s.computerId, runtimeFilter, project, search, archived)
     }
@@ -247,7 +249,7 @@ private fun ColumnScope.HomeProjectSessions(
                     archiveEnabled = s.archiveUnavailableReason(chat) == null, showDivider = index < group.chats.lastIndex,
                     modifier = homeItemMotion(motion).pocketEntrance(entrance, index),
                     projectLabel = if (overview && group.subtitle == null) projectName(chat.cwd).takeIf(String::isNotBlank) else null,
-                    agent = s.agentMark(chat))
+                    agent = s.agentMark(chat), team = teams[chat.key])
             }
             if (expanded && group.initial in 1 until group.chats.size) item(key = "home-more-${group.id}", contentType = "group-more") {
                 val set = { count: Int -> askedCounts = askedCounts.filterNot { it.substringAfter(':') == group.id } + "$count:${group.id}" }
@@ -528,6 +530,8 @@ internal fun ChatHomeRow(
     projectLabel: String? = null,
     // Whose conversation it is, where it is not Codex's: the other agent's name as the computer gives it.
     agent: String? = null,
+    // The team in it, where it has one: who is in it is seen from the list, and whether any of them is at work.
+    team: TeamRoom? = null,
 ) {
     val context = LocalContext.current
     var menu by rememberSaveable(chat.key.encoded) { mutableStateOf(false) }
@@ -574,12 +578,15 @@ internal fun ChatHomeRow(
                     PText(ids.joinToString(" ") { "#$it" }, Modifier.testTag("home-stash-${chat.key.encoded}"), maxLines = 1,
                         style = Pocket.type.labelSmall, color = c.accent)
                 }
+                if (team != null) TeamHomeMark(team, Modifier.testTag("home-team-${chat.key.encoded}"))
                 if (relative.isNotBlank()) PText(relative, maxLines = 1, style = Pocket.type.labelSmall, color = c.inkMuted)
             }
             // The state is the app's word and is said in the language shown; what follows it is the conversation's own.
+            // Members at work while the conversation itself rests are said where its own state would be.
+            val members = team?.let(::teamHomeState)
             val said = when (status) {
                 "failed", "pending", "inProgress", "lastRunning" -> tr(rowStatus) + if (preview.isNotBlank()) " · $preview" else ""
-                else -> preview
+                else -> if (members != null) tr(members) + (if (preview.isNotBlank()) " · $preview" else "") else preview
             }
             // Out of its project's section, a conversation leads its line with the project it is from.
             val line = if (projectLabel == null) said else projectLabel + if (said.isNotBlank()) " · $said" else ""

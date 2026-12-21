@@ -92,6 +92,23 @@ class TeamUiTest {
         assertEquals(listOf("成员互相叫已关闭", "主持派活已关闭", "接力到了上限"), listOf("relay_off", "delegate_off", "chain_limit").map(::teamHeldReason))
     }
 
+    @Test fun aConversationWithATeamSaysSoWhereItIsListedAndWhoIsAtWork() {
+        assertNull(teamHomeState(room(member("前端"), member("后端", "codex"))))
+        assertEquals("前端 在做", teamHomeState(room(member("前端", status = "running"), member("后端", "codex"))))
+        assertEquals("the reader is waited for before anything else", "后端 等你确认",
+            teamHomeState(room(member("前端", status = "running"), member("后端", "codex", status = "waiting"))))
+        assertEquals("1 个请求等你决定", teamHomeState(room(member("前端"), held = listOf(TeamHeld("h1", "lead", "前端", "改标题", "delegate_off")))))
+        val team = room(member("前端", status = "running"), member("后端", "codex"))
+        content { ChatHomeRow(lead, "idle", false, true, {}, {}, {}, team = team) }
+        compose.onNodeWithTag("home-team-${lead.key.encoded}", useUnmergedTree = true).assertIsDisplayed().assertContentDescriptionEquals("小组：前端、后端").assert(stated("前端 在做"))
+        assertTrue("members at work are said where the conversation's own state would be", said("前端 在做"))
+        // The conversation's own state comes first; one without a team has no mark.
+        content { ChatHomeRow(lead, "inProgress", false, true, {}, {}, {}, team = team) }
+        assertFalse(said("前端 在做"))
+        content { ChatHomeRow(lead, "idle", false, true, {}, {}, {}) }
+        assertFalse(exists("home-team-${lead.key.encoded}"))
+    }
+
     @Test fun theDockHasADropForTheTeamAndACapsuleForEachMember() {
         var opened: String? = null
         var managed = 0
@@ -110,6 +127,35 @@ class TeamUiTest {
         compose.onNodeWithTag("team-manage").assert(stated("都空闲"))
     }
 
+    @Test fun theDockFoldsIntoOneCapsuleWhenNothingIsUnderWayAndOpensAtATap() {
+        var opened: String? = null
+        var managed = 0
+        var team by mutableStateOf(room(member("前端"), member("后端", "codex")))
+        content { TeamDock(team, lead, onOpen = { opened = it.name }, onManage = { managed++ }) }
+        // Folded: one thing to tap, which says what it is; the members under it answer no tap of their own.
+        compose.onNodeWithTag("team-unfold").assertIsDisplayed().assertHasClickAction().assertContentDescriptionEquals("展开小组成员")
+        compose.onNodeWithTag("team-chip:前端").assertIsNotEnabled()
+        val folded = compose.onNodeWithTag("team-unfold").fetchSemanticsNode().boundsInRoot.width
+        assertTrue("it is small: $folded", folded < compose.onNodeWithTag("team-strip").fetchSemanticsNode().boundsInRoot.width / 2)
+        compose.onNodeWithTag("team-unfold").performClick()
+        assertFalse(exists("team-unfold"))
+        compose.onNodeWithTag("team-chip:后端").assertIsEnabled().performClick()
+        compose.onNodeWithTag("team-manage").performClick()
+        compose.runOnIdle { assertEquals("后端" to 1, opened to managed) }
+        // Opened by the reader it stays open; it is folded again from the end of the row.
+        compose.onNodeWithTag("team-shut").assertContentDescriptionEquals("收起小组成员").performClick()
+        compose.onNodeWithTag("team-unfold").assertIsDisplayed()
+        // It opens by itself when a member goes to work, and says who is at it if the reader folds it meanwhile.
+        compose.runOnIdle { team = room(member("前端", status = "running"), member("后端", "codex")) }
+        compose.waitForIdle()
+        assertFalse(exists("team-unfold")); compose.onNodeWithTag("team-chip:前端").assertIsEnabled()
+        compose.onNodeWithTag("team-shut").performClick()
+        compose.onNodeWithTag("team-unfold").assert(stated("前端 在做"))
+        // Something that waits to be decided keeps it open too.
+        content { TeamDock(room(member("前端"), held = listOf(TeamHeld("h1", "lead", "前端", "改标题", "delegate_off"))), lead, onOpen = {}, onManage = {}) }
+        assertFalse(exists("team-unfold"))
+    }
+
     @Test fun whatIsAskedIsSeenToTravelInTheDockAndNothingMovesWithMotionOff() {
         compose.mainClock.autoAdvance = false
         motion = true
@@ -126,9 +172,13 @@ class TeamUiTest {
         val flying = pixels("team-strip")
         assertTrue("something is on its way", flying.indices.count { flying[it] != rest[it] } > 150)
         frames(90)
-        // It ends; a droplet goes back to the pool and the dock comes to rest as it was.
+        assertFalse("it opened out while a member works", exists("team-unfold"))
+        // It ends; a droplet goes back to the pool, and a moment later the dock is folded and at rest as it was.
         compose.runOnIdle { team = room(member("前端", asked = TeamAsked("d1", "lead", "做登录页", 1)), back) }
-        frames(140)
+        frames(60)
+        assertFalse("it is not put away the instant the work ends", exists("team-unfold"))
+        frames(260)
+        assertTrue(exists("team-unfold"))
         assertArrayEquals("at rest again", rest, pixels("team-strip"))
         // With motion off the same change is told without anything flying or moving.
         motion = false

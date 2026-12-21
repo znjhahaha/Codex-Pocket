@@ -105,6 +105,35 @@ internal fun TeamDrop(agent: String, status: String, modifier: Modifier = Modifi
     }
 }
 
+/** What a team is at, for where its conversation is listed: who waits for the reader, or who is at work; nothing when all of them rest. */
+internal fun teamHomeState(room: TeamRoom): String? {
+    val waiting = room.members.filter { it.status == "waiting" }
+    val working = room.working
+    return when {
+        waiting.isNotEmpty() -> "${waiting.joinToString("、") { it.name }} 等你确认"
+        working.isNotEmpty() -> "${working.joinToString("、") { it.name }} 在做"
+        room.held.isNotEmpty() -> "${room.held.size} 个请求等你决定"
+        else -> null
+    }
+}
+
+/**
+ * A conversation's team in the least room, where the conversation is listed: its members as drops that run into one
+ * another, each with its agent's mark, at work while the member is. More than four are the first four.
+ */
+@Composable
+internal fun TeamHomeMark(room: TeamRoom, modifier: Modifier = Modifier) {
+    val c = Pocket.colors
+    val shown = room.members.take(4)
+    if (shown.isEmpty()) return
+    val waiting = room.members.any { it.status == "waiting" }
+    val names = room.members.joinToString("、") { it.name }
+    PLiquidCluster(shown.size, modifier.semantics(mergeDescendants = true) { contentDescription = tr("小组：$names"); teamHomeState(room)?.let { stateDescription = tr(it) } },
+        size = 20.dp, step = 13.dp, fill = if (waiting) c.warningSoft else c.fillStrong, active = { index -> shown[index].busy && shown[index].status != "waiting" }) { index ->
+        PAgentMark(shown[index].agent, Modifier.size(11.dp), working = shown[index].busy && shown[index].status != "waiting")
+    }
+}
+
 /** A droplet on its way between two of the dock's capsules; [from] null is the reader's words, rising from where they were written. */
 private class TeamFlight(val from: String?, val to: String) { val progress: Animatable<Float, AnimationVector1D> = Animatable(0f) }
 
@@ -116,6 +145,11 @@ private const val Pool = ""
  * capsule for each member, led by the member's own drop. Members at work beside each other run together. What is
  * asked is seen to travel: the reader's words rise into the members they address, a member that asks another sends
  * a droplet across, and one that has finished sends one back to the pool. A tap on a member opens it.
+ *
+ * It takes no more room than it needs: with nothing under way the members' drops are drawn into the team's own and
+ * the dock is one small capsule, which a tap opens out again. It opens by itself while anyone is at work or something
+ * waits to be decided and folds a moment after, unless the reader opened it (then it stays until they fold it, at the
+ * end of the row) or folded it while members worked (then it stays folded until they are done).
  */
 @Composable
 internal fun TeamDock(room: TeamRoom, chat: ChatEntity, modifier: Modifier = Modifier, onOpen: (TeamMember) -> Unit, onManage: () -> Unit) {
@@ -136,6 +170,29 @@ internal fun TeamDock(room: TeamRoom, chat: ChatEntity, modifier: Modifier = Mod
         }
     }
     val ground = c.fillStrong.copy(alpha = .75f).compositeOver(c.bg)
+    // Open or folded: the reader's choice where they made one ("open", "shut"), else by whether there is anything to see.
+    val live = busy || room.held.isNotEmpty()
+    var choice by androidx.compose.runtime.saveable.rememberSaveable(chat.key.encoded) { mutableStateOf("") }
+    // A team seated a moment ago is shown as it is before it is put away.
+    val seated = room.members.map { it.name }
+    val fresh = remember { System.currentTimeMillis() / 1000 - room.updatedAt in 0..8 }
+    var auto by remember { mutableStateOf(live || fresh) }
+    val first = remember { booleanArrayOf(true) }
+    LaunchedEffect(live, seated) {
+        val began = first[0]
+        first[0] = false
+        if (live) { auto = true; return@LaunchedEffect }
+        // What the reader folded while members worked is theirs to fold only until the work is over.
+        if (choice == "shut") choice = ""
+        if (began && !fresh) return@LaunchedEffect
+        auto = true
+        pocketPause(if (began) 6_000 else 2_600)
+        auto = false
+    }
+    val open = when (choice) { "open" -> true; "shut" -> false; else -> auto }
+    val fold = animateFloatAsState(if (open) 0f else 1f, PocketMotion.fold<Float>().orSnap(motion), label = "team-dock-fold")
+    val scroll = rememberScrollState()
+    LaunchedEffect(open) { if (!open) scroll.animateScrollTo(0) }
     // What changed since the members were last told of sends something on its way.
     val before = remember { HashMap<String, TeamMember>() }
     LaunchedEffect(room.members) {
@@ -151,6 +208,8 @@ internal fun TeamDock(room: TeamRoom, chat: ChatEntity, modifier: Modifier = Mod
                 ended -> TeamFlight(now.name, Pool)
                 else -> return@forEach
             }
+            // Folded by the reader, nothing has anywhere to fly to: the team's drop takes it in.
+            if (choice == "shut") { gulps[Pool] = (gulps[Pool] ?: 0) + 1; return@forEach }
             flights += flight
             scope.launch {
                 try { flight.progress.animateTo(1f, tween(if (flight.from == null) 460 else 640, easing = PocketMotion.EaseInOut)) }
@@ -161,10 +220,18 @@ internal fun TeamDock(room: TeamRoom, chat: ChatEntity, modifier: Modifier = Mod
     }
     val path = remember { Path() }
     val half = with(androidx.compose.ui.platform.LocalDensity.current) { 17.dp.toPx() }
-    Row(modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).testTag("team-strip").padding(horizontal = 16.dp).drawBehind {
+    val step = with(androidx.compose.ui.platform.LocalDensity.current) { 18.dp.toPx() }
+    val lead = with(androidx.compose.ui.platform.LocalDensity.current) { 15.dp.toPx() }
+    Box(modifier.fillMaxWidth()) {
+    Row(Modifier.fillMaxWidth().horizontalScroll(scroll).testTag("team-strip").padding(horizontal = 16.dp).drawBehind {
         val r = 17.dp.toPx()
         val t = phase.value
+        val folded = fold.value
         path.rewind()
+        // Folded, the team's drop is drawn out into a capsule that holds the members' drops.
+        places[Pool]?.takeIf { folded > 0f }?.let { pool ->
+            Liquid.capsule(path, pool.left, pool.center.y - r, pool.right + folded * (room.members.size * step + 14.dp.toPx()), pool.center.y + r)
+        }
         // Neighbours at work lean into each other: the neck between them swells and slackens as they go.
         for (index in 0 until names.size - 1) {
             val join = joins[index].value
@@ -172,7 +239,7 @@ internal fun TeamDock(room: TeamRoom, chat: ChatEntity, modifier: Modifier = Mod
             val a = places[names[index]] ?: continue
             val b = places[names[index + 1]] ?: continue
             Liquid.bridge(path, Offset(a.right - r, a.center.y), r, Offset(b.left + r, b.center.y), r,
-                spread = .5f * join * (.8f + .2f * sin(2.0 * PI * (t + index * .37f)).toFloat()), reach = 1.6f)
+                spread = .5f * join * (1f - folded.coerceIn(0f, 1f)) * (.8f + .2f * sin(2.0 * PI * (t + index * .37f)).toFloat()), reach = 1.6f)
         }
         flights.forEach { flight ->
             val to = places[flight.to] ?: return@forEach
@@ -202,13 +269,28 @@ internal fun TeamDock(room: TeamRoom, chat: ChatEntity, modifier: Modifier = Mod
         }
         room.members.forEachIndexed { index, member -> key(member.name) {
             TeamChip(member, ground, gulps[member.name], index, Modifier.pocketArrival(arrivals, member.name, origin = TransformOrigin(0f, 1f))
-                .onPlaced { places[member.name] = it.boundsInParent() }) { onOpen(member) }
+                .onPlaced { places[member.name] = it.boundsInParent() }, enabled = open, fold = { fold.value },
+                // Where its drop stands in the folded capsule, from where it stands in the row.
+                shift = { val pool = places[Pool]; val own = places[member.name]; if (pool == null || own == null) 0f else pool.right + lead + index * step - (own.left + half) }) { onOpen(member) }
         } }
+        // Folding is asked for at the end of the row, where it is out of the way of the members.
+        val shut = rememberPTaps()
+        Box(Modifier.size(36.dp, 44.dp).graphicsLayer { alpha = 1f - fold.value.coerceIn(0f, 1f) }.clip(CircleShape)
+            .pocketPressable(enabled = open, role = Role.Button, pressedScale = .86f, highlight = false, onClick = shut.then { choice = if (live) "shut" else ""; auto = false })
+            .testTag("team-shut").semantics { contentDescription = tr("收起小组成员") }, contentAlignment = Alignment.Center) {
+            PTapIcon(PocketIcons.ChevronLeft, shut.count, Modifier.size(16.dp), tint = c.inkFaint)
+        }
+    }
+    // Folded, the whole capsule is one thing to tap, and opens the dock out.
+    if (!open) Box(Modifier.padding(start = 16.dp).size(44.dp + 18.dp * room.members.size + 14.dp, 44.dp).clip(PocketRadii.capsule)
+        .pocketPressable(role = Role.Button, pressedScale = .96f, highlight = false) { choice = "open" }
+        .testTag("team-unfold").semantics { contentDescription = tr("展开小组成员"); teamHomeState(room)?.let { stateDescription = tr(it) } })
     }
 }
 
 @Composable
-private fun TeamChip(member: TeamMember, ground: Color, gulp: Int?, seed: Int, modifier: Modifier = Modifier, onClick: () -> Unit) {
+private fun TeamChip(member: TeamMember, ground: Color, gulp: Int?, seed: Int, modifier: Modifier = Modifier, enabled: Boolean = true, fold: () -> Float = { 0f },
+    shift: () -> Float = { 0f }, onClick: () -> Unit) {
     val c = Pocket.colors
     val motion = rememberPocketMotion()
     val waiting = member.status == "waiting"
@@ -224,15 +306,19 @@ private fun TeamChip(member: TeamMember, ground: Color, gulp: Int?, seed: Int, m
     LaunchedEffect(member.busy) { if (was[0] && !member.busy) done++; was[0] = member.busy }
     val status = teamStatus(member)
     // The finger has a full row's height; the capsule that answers it is as tall as the composer's own.
-    Box(modifier.heightIn(min = 44.dp).clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick)
+    // Folded, the capsule and its words give way and the member's drop goes to its place beside the team's: it is moved, never laid out again.
+    Box(modifier.graphicsLayer { translationX = shift() * fold() }.heightIn(min = 44.dp)
+        .clickable(interactionSource = interaction, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
         .testTag("team-chip:${member.name}").semantics(mergeDescendants = true) { contentDescription = member.name; stateDescription = tr(status) },
         contentAlignment = Alignment.Center) {
-        Row(Modifier.height(34.dp).pocketBounce(gulp, depth = .07f).graphicsLayer { scaleX = scale; scaleY = scale }.clip(PocketRadii.capsule).background(fill)
-            .padding(start = 4.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+        Row(Modifier.height(34.dp).pocketBounce(gulp, depth = .07f).graphicsLayer { scaleX = scale; scaleY = scale }.drawBehind {
+            val shown = 1f - fold().coerceIn(0f, 1f)
+            if (shown > 0f) drawRoundRect(fill.copy(alpha = fill.alpha * shown), cornerRadius = androidx.compose.ui.geometry.CornerRadius(size.height / 2f))
+        }.padding(start = 4.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
             TeamDrop(member.agent, member.status, size = 26.dp, ripple = done, seed = seed, well = if (c.dark) c.bg else c.surface)
-            PText(member.name, Modifier.widthIn(max = 140.dp).clearAndSetSemantics { }, style = Pocket.type.label, color = ink, maxLines = 1,
+            PText(member.name, Modifier.widthIn(max = 140.dp).graphicsLayer { alpha = 1f - fold().coerceIn(0f, 1f) }.clearAndSetSemantics { }, style = Pocket.type.label, color = ink, maxLines = 1,
                 overflow = TextOverflow.Ellipsis, translate = false)
-            PSwap(when { failed -> "failed"; member.waiting > 0 -> "queued:${member.waiting}"; else -> "" }, contentAlignment = Alignment.Center,
+            PSwap(when { failed -> "failed"; member.waiting > 0 -> "queued:${member.waiting}"; else -> "" }, Modifier.graphicsLayer { alpha = 1f - fold().coerceIn(0f, 1f) }, contentAlignment = Alignment.Center,
                 blur = 0.dp, scale = .5f, label = "team-chip-status") { shown ->
                 when {
                     shown == "failed" -> PIcon(PocketIcons.ErrorOutline, null, Modifier.size(14.dp), tint = ink)
@@ -373,7 +459,8 @@ internal fun TeamBlockView(block: TeamBlock, timeline: NativeTimeline?, expansio
                     TeamDrop(block.member.agent, when { waiting -> "waiting"; block.running -> "running"; block.failed -> "failed"; else -> "idle" }, size = 26.dp, ripple = done)
                     PText(block.member.name, style = Pocket.type.label, maxLines = 1, translate = false)
                     PText(block.member.agentName, Modifier.weight(1f, fill = false), style = Pocket.type.caption, color = c.inkMuted, maxLines = 1, overflow = TextOverflow.Ellipsis, translate = false)
-                    block.askedBy?.let { PBadge(teamAsker(it), dense = true) }
+                    // Who asked is said where the round begins; here only where it was someone else along the way.
+                    block.askedBy?.takeUnless { round != null && it == round.by }?.let { PBadge(teamAsker(it), dense = true) }
                 }
                 when {
                     block.running && block.member.startedAt != null -> TeamElapsed(block.member.startedAt, Modifier.padding(horizontal = 4.dp))
@@ -544,7 +631,7 @@ internal fun TeamConcludeMark(room: TeamRoom?, lead: String, leadAgent: String, 
         PLiquidCluster(count + 1, size = 26.dp, step = 19.dp, spread = { spread.value }, fill = c.fillStrong) { index ->
             if (index == 0) PAgentMark(leadAgent, Modifier.size(14.dp)) else room?.members?.getOrNull(index - 1)?.let { PAgentMark(it.agent, Modifier.size(14.dp)) }
         }
-        PText("成员做完了，交回给 $lead 汇总", Modifier.weight(1f), style = Pocket.type.caption, color = c.inkMuted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        PText("成员做完了，交回给 $lead 汇总", Modifier.weight(1f).graphicsLayer { translationX = -count * 19.dp.toPx() * (1f - spread.value.coerceIn(0f, 1f)) }, style = Pocket.type.caption, color = c.inkMuted, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }
 

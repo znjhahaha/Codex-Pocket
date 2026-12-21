@@ -84,6 +84,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 {0} 个等待你确认	{0} waiting for you
 {0} 个终端在运行	{0} [terminal|terminals] running
 {0} 个请求没有开始，等你决定	{0} not started: yours to decide
+{0} 个请求等你决定	{0} [request waits|requests wait] for you
 {0} 个附件	{0} [attachment|attachments]
 {0} 份	{0} [copy|copies]
 {0} 位在做，{1} 位做完了	{0} at work, {1} done
@@ -102,6 +103,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 {0} 加	{0} added
 {0} 叫的	Asked by {0}
 {0} 可以派活	{0} may give out work
+{0} 在做	{0} at work
 {0} 在电脑上没有运行	{0} is not running on the computer
 {0} 在等你确认	{0} is waiting for you
 {0} 在等你确认 {1} 项	{0} is waiting for you on {1} [item|items]
@@ -138,6 +140,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 {0} 的改动	the changes of {0}
 {0} 的模式	{0} modes
 {0} 秒	{0} s
+{0} 等你确认	{0} waiting for you
 {0} 自己派的	Given by {0} itself
 {0} 行 · {1}	{0} [line|lines] · {1}
 {0} 让它做	{0} asked for
@@ -864,6 +867,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 小时	hours
 小标题	Subheading
 小组	Team
+小组：{0}	Team: {0}
 尚无修订记录	No revisions yet
 尚无执行记录	No runs yet
 尚未关联额度来源，可选择已配置账户查看	No quota source linked yet. Choose a configured account to view it
@@ -885,6 +889,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 展开全文	Show all
 展开完整计划	Expand the whole plan
 展开对话缩略图	Expand conversation minimap
+展开小组成员	Show the team's members
 展开执行步骤	Expand run steps
 展开编辑	Expand to edit
 展开选项	Expand options
@@ -1307,6 +1312,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 收起任务步骤	Collapse task steps
 收起任务组	Collapse task group
 收起对话缩略图	Collapse conversation minimap
+收起小组成员	Fold the team's members away
 收起工具详情	Collapse tool details
 收起已完成	Collapse finished
 收起执行步骤	Collapse run steps
