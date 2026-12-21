@@ -137,6 +137,12 @@ fn head(text: &str, limit: usize) -> String {
     }
 }
 
+/// A moment kept here (in seconds, as everything this helper keeps) as a room says it: in
+/// milliseconds, which is what a clock counting up from it on a phone or in the window reads.
+fn millis(at: u64) -> u64 {
+    at.saturating_mul(1000)
+}
+
 /// An ask that was not started: a rule of the room said so, or work had been passed on far
 /// enough. It is the reader's to start after all, in the chain kept with it: a new one, the same
 /// for all that one answer asked, so that what they come to is concluded together.
@@ -153,7 +159,7 @@ struct Held {
 
 impl Held {
     fn public(&self) -> Value {
-        json!({"id":self.id,"by":self.ask.by,"to":self.to,"text":head(&self.ask.text, ANSWERED),"reason":self.reason,"at":self.at})
+        json!({"id":self.id,"by":self.ask.by,"to":self.to,"text":head(&self.ask.text, ANSWERED),"reason":self.reason,"at":millis(self.at)})
     }
 }
 
@@ -217,11 +223,12 @@ impl Member {
         (self.busy() && self.chain.as_ref().is_some_and(|own| own.id == chain)) || self.waiting.iter().any(|ask| ask.chain.id == chain)
     }
     fn public(&self) -> Value {
-        let asked = self.asked.as_ref().map(|ask| json!({"id":ask.id,"by":ask.by,"text":head(&ask.text, ASKED),"at":self.asked_at,"intent":ask.intent,"chain":ask.chain.id}));
+        let asked = self.asked.as_ref().map(|ask| json!({"id":ask.id,"by":ask.by,"text":head(&ask.text, ASKED),"at":millis(self.asked_at),"intent":ask.intent,"chain":ask.chain.id}));
+        let said = self.said.as_ref().map(|said| json!({"text":said.text,"at":millis(said.at)}));
         let queued: Vec<Value> = self.waiting.iter().map(|ask| json!({"id":ask.id,"by":ask.by,"text":head(&ask.text, QUEUED)})).collect();
         json!({"name":self.name,"agent":self.agent,"agentName":self.agent_name,"model":self.model,"brief":self.brief,
             "store":self.store,"thread":self.thread,"status":self.status,"turn":self.turn,"error":self.error,"waiting":self.waiting.len(),
-            "asked":asked,"said":self.said,"queued":queued,"startedAt":self.started_at,"turns":self.turns})
+            "asked":asked,"said":said,"queued":queued,"startedAt":self.started_at.map(millis),"turns":self.turns})
     }
 }
 

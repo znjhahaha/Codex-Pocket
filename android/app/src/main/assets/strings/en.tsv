@@ -135,6 +135,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 {0} 没有启动起来	{0} did not start
 {0} 派来的任务	Task from {0}
 {0} 派给 {1}	{0} asked {1}
+{0} 的改动	the changes of {0}
 {0} 的模式	{0} modes
 {0} 秒	{0} s
 {0} 自己派的	Given by {0} itself
@@ -782,6 +783,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 多个运行端声明拥有这段对话，发送已暂停。请在电脑上确认会话归属，再重新核验	More than one runtime claims this conversation, so sending is paused. Confirm on the computer who owns it, then verify again
 多行	Multiple lines
 夜深了	It's late
+大家的改动	everyone's changes
 失败	Failed
 头像	Compare current page
 好	OK
@@ -1740,6 +1742,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 正在获取模型列表…	Fetching the model list…
 正在补齐 Linux 运行依赖	Filling in the Linux runtime's dependencies
 正在让手机上的 Codex 改用所选服务	Switching Codex on the phone to the chosen service
+正在评审	Reviewing
 正在读取	Reading
 正在读取 Codex 操作能力	Reading what Codex can do
 正在读取 · 显示已知记录	Reading · showing known records
@@ -2276,9 +2279,9 @@ tok/s · 输出 {0}	tok/s · output {0}
 让 AI 帮忙	Get AI's help
 让 Codex 在单独的分支和目录里做	Have Codex do it in a separate branch and folder
 让 Codex 看看	Let Codex take a look
+让 {0} 审一下	Have {0} review
 让 {0} 按意见改	Have {0} fix it
 让 {0} 汇总	Have {0} sum up
-让 {0} 评审	Have {0} review
 让 {0} 评审大家的改动	Have {0} review everyone's changes
 让助理记住你的习惯与事实	Let the assistant remember your habits and facts
 让它去	Let it go ahead

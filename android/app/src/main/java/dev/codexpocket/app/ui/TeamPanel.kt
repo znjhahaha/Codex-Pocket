@@ -254,7 +254,8 @@ private fun TeamRulesCard(room: TeamRoom, lead: String, enabled: Boolean, onRule
         TeamRule("$lead 可以派活", "它在回答里 @ 哪个成员，哪个成员就开工", rules.delegate, enabled, "team-rule-delegate") { set(rules.copy(delegate = it)) }
         TeamRule("成员可以互相叫", "一个成员需要另一个帮忙时，直接叫它", rules.relay, enabled, "team-rule-relay") { set(rules.copy(relay = it)) }
         TeamRule("做完后回到 $lead", "它派出去的活都做完后，自动回来汇总", rules.conclude, enabled, "team-rule-conclude") { set(rules.copy(conclude = it)) }
-        Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 14.dp, end = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 14.dp, end = 10.dp, top = 6.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Column(Modifier.weight(1f)) {
                 PText("最多接力几层", style = Pocket.type.label)
                 PText("从你说一句话起，活最多被转手几次", style = Pocket.type.caption, color = c.inkMuted)

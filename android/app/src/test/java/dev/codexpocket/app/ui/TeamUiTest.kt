@@ -156,6 +156,7 @@ class TeamUiTest {
         content { TeamBlockView(done, NativeTimeline(), emptySet(), true, {}, {}, onMember = { tapped = it.name }) }
         compose.onNodeWithTag(done.key).assertIsDisplayed()
         assertTrue(said("前端")); assertTrue(said("Claude Code")); assertTrue(said("后端 叫的")); assertTrue("how long it took", said("30 秒"))
+        assertFalse("an ordinary turn says nothing of reviewing", exists("team-review:前端"))
         // What it answered is rendered off the main thread, and is on the page a moment after its row is.
         compose.waitUntil(5_000) { written("登录页做好了") }
         assertTrue(exists("team-row:answer"))
@@ -276,7 +277,7 @@ class TeamUiTest {
         fun tags(round: TeamRound, s: PocketState = state(listOf(team)), of: TeamRoom = team) = compose.runOnIdle { teamNext(s, of, round, "Codex", repo).map { it.tag } }
         fun labels(round: TeamRound) = compose.runOnIdle { teamNext(state(listOf(team)), team, round, "Codex", repo).map { it.label } }
         assertEquals(listOf("team-next-review", "team-next-sum"), tags(both))
-        assertEquals(listOf("让 评审 评审", "让 Codex 汇总"), labels(both))
+        assertEquals(listOf("让 评审 审一下", "让 Codex 汇总"), labels(both))
         // One that did not finish can be tried again; a computer that takes neither offers only what the reader can send themselves.
         val broken = TeamRound("c1", listOf(both.blocks[0], both.blocks[1].copy(status = "failed")))
         assertEquals(listOf("team-next-again:后端", "team-next-review", "team-next-sum"), tags(broken))
@@ -291,7 +292,9 @@ class TeamUiTest {
             answer("r", "$finding\n\n::review{verdict=\"$verdict\"}"))))
         assertEquals(listOf("team-next-fix:前端", "team-next-fix:后端"), tags(reviewed("changes")))
         assertEquals(listOf("让 前端 按意见改", "让 后端 按意见改"), labels(reviewed("changes")))
-        assertEquals(emptyList<String>(), tags(reviewed("pass")))
+        assertEquals("passed, with something still worth doing", listOf("team-next-fix:前端", "team-next-fix:后端"), tags(reviewed("pass")))
+        val clean = TeamRound("c4", listOf(block(reviewer, "t4", TeamAsk("d4", "user", "评审", "审一下", chain = "c4", intent = "review", of = listOf("前端")), answer("p", "没有问题。\n\n::review{verdict=\"pass\"}"))))
+        assertEquals(emptyList<String>(), tags(clean))
     }
 
     @Test fun aReviewSaysWhatItCameToBesideWhoGaveIt() {
@@ -299,17 +302,17 @@ class TeamUiTest {
         val finding = "::code-comment{title=\"按钮不发请求\" body=\"加上 fetch\" file=\"index.html\" start=3 priority=1}"
         val ask = TeamAsk("d3", "user", "评审", "审一下", chain = "c3", intent = "review", of = listOf("前端"))
         content { TeamBlockView(block(reviewer, "t3", ask, answer("r", "看过了。\n\n$finding\n\n::review{verdict=\"changes\"}")), NativeTimeline(), emptySet(), true, {}, {}, onMember = {}) }
-        assertTrue("it is marked as a review", said("评审") && compose.onAllNodesWithText("评审", useUnmergedTree = true).fetchSemanticsNodes().size >= 2)
+        compose.onNodeWithTag("team-review:评审", useUnmergedTree = true).assertIsDisplayed()
         compose.onNodeWithTag("team-verdict:评审", useUnmergedTree = true).assertIsDisplayed()
-        assertTrue(said("要改 1 处"))
+        assertTrue(said("要改 1 处")); assertTrue("whose work it is of", said("前端 的改动"))
         // Its findings are the cards a review's are, and the line that says its verdict is not shown as words.
         compose.waitUntil(5_000) { exists("code-comment-group") }
         assertTrue(said("按钮不发请求")); assertFalse(compose.onAllNodesWithText("::review", substring = true, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty())
         content { TeamBlockView(block(reviewer, "t4", ask, answer("p", "没有问题。\n\n::review{verdict=\"pass\"}")), NativeTimeline(), emptySet(), true, {}, {}, onMember = {}) }
         assertTrue(said("通过"))
         // Under way, nothing is said of how it will come out.
-        content { TeamBlockView(block(reviewer, "t5", ask, running = true), NativeTimeline(), emptySet(), true, {}, {}, onMember = {}) }
-        assertFalse(exists("team-verdict:评审"))
+        content { TeamBlockView(block(reviewer, "t5", ask.copy(of = emptyList()), running = true), NativeTimeline(), emptySet(), true, {}, {}, onMember = {}) }
+        assertFalse(exists("team-verdict:评审")); assertTrue(said("正在评审")); assertTrue(said("大家的改动"))
     }
 
     @Test fun aTeamIsSeatedFromThePartsATeamOftenHasOrNamedFreely() {

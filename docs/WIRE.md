@@ -494,7 +494,9 @@ member is at. Everything above stays as it is, and what follows is nothing an ol
   `intent` `"review"` or null, `chain` the chain's id); `said: {text, at}|null`, its last final answer (at most 400
   characters); `queued: [{id, by, text}]`, what waits for it (`text` at most 200 characters; `waiting` is still
   their number); `startedAt`, when what it is doing now began (null while it is idle or failed); and `turns`, how
-  many turns of it have ended, however they ended. A text that was cut ends in `…`.
+  many turns of it have ended, however they ended. A text that was cut ends in `…`. Every `at` here and
+  `startedAt` are in milliseconds, for a clock that counts up from them (a room's `createdAt` and `updatedAt` are in
+  seconds, as before).
 - `team/save` takes `rules`: any of the four. One left out stays as it is, and so do all of them when `rules` is
   left out. An unknown key, a switch that is no boolean or a `depth` outside 1 to 3 is `invalid_params`.
 - `team/send` takes `to: [name]` (at most eight, each a member of the room whatever its case, else

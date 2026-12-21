@@ -373,23 +373,31 @@ internal fun TeamBlockView(block: TeamBlock, timeline: NativeTimeline?, expansio
                     TeamDrop(block.member.agent, when { waiting -> "waiting"; block.running -> "running"; block.failed -> "failed"; else -> "idle" }, size = 26.dp, ripple = done)
                     PText(block.member.name, style = Pocket.type.label, maxLines = 1, translate = false)
                     PText(block.member.agentName, Modifier.weight(1f, fill = false), style = Pocket.type.caption, color = c.inkMuted, maxLines = 1, overflow = TextOverflow.Ellipsis, translate = false)
-                    if (block.review) PBadge("评审", tone = PTone.Accent, dense = true)
                     block.askedBy?.let { PBadge(teamAsker(it), dense = true) }
-                    verdict?.let { said ->
-                        val words = when { said.pass == true && said.findings == 0 -> "通过"; said.pass == true -> "通过，${said.findings} 条意见"; said.findings > 0 -> "要改 ${said.findings} 处"; else -> "要改" }
-                        PBadge(words, Modifier.testTag("team-verdict:${block.member.name}"), tone = if (said.pass == true) PTone.Positive else PTone.Warning,
-                            leading = if (said.pass == true) PocketIcons.Check else PocketIcons.ErrorOutline, dense = true)
-                    }
                 }
                 when {
                     block.running && block.member.startedAt != null -> TeamElapsed(block.member.startedAt, Modifier.padding(horizontal = 4.dp))
-                    !block.running && block.elapsedMs != null -> PText(teamTook(block.elapsedMs), Modifier.padding(horizontal = 4.dp), style = Pocket.type.caption, color = c.inkFaint, maxLines = 1)
+                    // Read in full, a turn with steps says how long it took where its steps are folded: it is not said twice.
+                    !block.running && block.elapsedMs != null && (shut || block.rows.none { it.kind == TranscriptKind.Process }) ->
+                        PText(teamTook(block.elapsedMs), Modifier.padding(horizontal = 4.dp), style = Pocket.type.caption, color = c.inkFaint, maxLines = 1)
                 }
                 val turn by animateFloatAsState(if (shut) -90f else 0f, PocketMotion.state<Float>().orSnap(motion), label = "team-block-turn")
                 Box(Modifier.size(40.dp).clip(CircleShape).pocketPressable(role = Role.Button, pressedScale = .88f, highlight = false) { teamFold(block, round, expansions, onExpand) }
                     .testTag("team-fold:${block.member.name}").semantics { contentDescription = tr(if (shut) "展开" else "收起") }, contentAlignment = Alignment.Center) {
                     PIcon(PocketIcons.ExpandMore, null, Modifier.size(18.dp).graphicsLayer { rotationZ = turn }, tint = c.inkFaint)
                 }
+            }
+            // A review says what it is of while it is under way, and what it came to once it is over, ahead of what it found.
+            if (block.review) Row(Modifier.fillMaxWidth().padding(start = 26.dp, top = 2.dp, bottom = 4.dp).testTag("team-review:${block.member.name}"), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val of = block.ask?.of.orEmpty().filter { it != "lead" }
+                PSwap(verdict, contentAlignment = Alignment.CenterStart, blur = 0.dp, scale = .8f, label = "team-verdict") { said ->
+                    if (said == null) PBadge(if (block.running) "正在评审" else "评审", tone = PTone.Accent, leading = PocketIcons.Checklist, dense = true)
+                    else PBadge(when { said.pass == true && said.findings == 0 -> "通过"; said.pass == true -> "通过，${said.findings} 条意见"; said.findings > 0 -> "要改 ${said.findings} 处"; else -> "要改" },
+                        Modifier.testTag("team-verdict:${block.member.name}"), tone = if (said.pass == true) PTone.Positive else PTone.Warning,
+                        leading = if (said.pass == true) PocketIcons.Check else PocketIcons.ErrorOutline, dense = true)
+                }
+                PText(if (of.isEmpty()) "大家的改动" else "${of.joinToString("、")} 的改动", Modifier.weight(1f), style = Pocket.type.caption, color = c.inkMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             val rows = @Composable { shown: List<TranscriptRow> ->
                 Column(Modifier.fillMaxWidth().padding(start = 26.dp)) {
@@ -444,11 +452,11 @@ internal fun teamNext(s: PocketState, room: TeamRoom, round: TeamRound, lead: St
             // A review that found something to fix: whose work it was is asked to put it right. They are told what the review said.
             val verdict = round.blocks.lastOrNull { it.review }?.let { TeamVerdict.of(it.answer) }
             val reviewed = round.blocks.firstOrNull()?.ask?.of.orEmpty().filter { name -> room.member(name) != null }
-            if (verdict != null && verdict.pass != true) reviewed.forEach { name ->
+            if (verdict != null && (verdict.pass != true || verdict.findings > 0)) reviewed.forEach { name ->
                 add(TeamNext(tr("让 $name 按意见改"), PocketIcons.Wrench, "team-next-fix:$name", translate = false) { repo.teamAsk(listOf(name), tr("按 ${names.joinToString("、")} 的评审意见修改")) })
             }
         } else if (round.failed.size < names.size) room.reviewers(names).firstOrNull()?.let { reviewer ->
-            add(TeamNext(tr("让 ${reviewer.name} 评审"), PocketIcons.Checklist, "team-next-review", translate = false) { repo.teamAsk(listOf(reviewer.name), teamReviewWords(names), "review", names) })
+            add(TeamNext(tr("让 ${reviewer.name} 审一下"), PocketIcons.Checklist, "team-next-review", translate = false) { repo.teamAsk(listOf(reviewer.name), teamReviewWords(names), "review", names) })
         }
     }
     // The lead was not there for what the reader gave the members directly: it sums up when asked, which is the reader's to send.
@@ -497,7 +505,9 @@ internal fun TeamRoundTail(round: TeamRound, fresh: Boolean, next: List<TeamNext
                     failed.size == members.size -> "都没有做完"
                     else -> "${failed.joinToString("、")} 没有做完"
                 }
-                PText(round.elapsedMs?.let { "$went · 用时 ${teamTook(it)}" } ?: went, Modifier.weight(1f).testTag("team-round-result:${round.id}"), style = Pocket.type.caption, color = c.inkMuted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                PText(round.elapsedMs?.let { "$went · 用时 ${teamTook(it)}" } ?: went, Modifier.weight(1f)
+                    // The room the drops stood in is not given up (nothing is laid out again): the words move up to the one drop instead.
+                    .graphicsLayer { translationX = -(members.size - 1) * 19.dp.toPx() * (1f - spread.value.coerceIn(0f, 1f)) }.testTag("team-round-result:${round.id}"), style = Pocket.type.caption, color = c.inkMuted, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
         if (next.isNotEmpty()) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = if (round.shared) 4.dp else 10.dp),

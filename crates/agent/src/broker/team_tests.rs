@@ -423,7 +423,7 @@ async fn with_relay_off_what_a_member_asks_of_another_is_held_until_the_reader_s
     let room = room_when(&mut events, "the ask held", |room| held(room) == 1).await;
     let kept = &room["held"][0];
     assert_eq!((&kept["by"], &kept["to"], &kept["text"], &kept["reason"]), (&json!("前端"), &json!("后端"), &json!("@后端 请让 /login 返回 token"), &json!("relay_off")));
-    assert!(kept["at"].as_u64().is_some_and(|at| at > 0) && kept["id"].as_str().is_some_and(|id| !id.is_empty()));
+    assert!(kept["at"].as_u64().is_some_and(|at| at > 1_000_000_000_000) && kept["id"].as_str().is_some_and(|id| !id.is_empty()));
     assert_eq!((&room["notice"], &member(&room, "后端")["status"]), (&Value::Null, &json!("idle")), "a rule is no limit reached");
     assert!(codex.asked("turn/start").is_empty(), "nothing was started");
     // Starting what is not there is not done; whether to start has to be said.
@@ -701,7 +701,8 @@ async fn a_room_says_what_each_member_was_asked_what_it_answered_and_how_long_it
     assert_eq!((&asked["id"], &asked["by"], &asked["intent"]), (&sent["dispatch"], &json!("user"), &Value::Null));
     let text = asked["text"].as_str().unwrap();
     assert!(text.chars().count() == 280 && text.starts_with("@前端 很") && text.ends_with('\u{2026}'), "the head of what was asked, without what Pocket put ahead: {text}");
-    assert!(asked["at"].as_u64().is_some_and(|at| at > 0) && asked["chain"].as_str().is_some_and(|chain| !chain.is_empty()));
+    // Moments are said in milliseconds: a clock on the phone counts up from them.
+    assert!(asked["at"].as_u64().is_some_and(|at| at > 1_000_000_000_000) && asked["chain"].as_str().is_some_and(|chain| !chain.is_empty()));
     assert!(front["startedAt"].as_u64().is_some_and(|at| at >= asked["at"].as_u64().unwrap()));
     assert_eq!((&front["said"], &front["turns"], &front["queued"], &member(&sent["room"], "后端")["asked"]), (&Value::Null, &json!(0), &json!([]), &Value::Null));
     // It answers, and asks 后端: its answer is kept in brief, its turn counted, and 后端 is asked by it in the same chain.
@@ -709,7 +710,7 @@ async fn a_room_says_what_each_member_was_asked_what_it_answered_and_how_long_it
     let room = room_when(&mut events, "后端 begun by 前端", |room| member(room, "后端")["status"] == "running").await;
     let (front, back) = (member(&room, "前端"), member(&room, "后端"));
     let said = front["said"]["text"].as_str().unwrap();
-    assert!(said.chars().count() == 400 && said.starts_with("好了。长") && said.ends_with('\u{2026}') && front["said"]["at"].as_u64().is_some_and(|at| at > 0), "{said}");
+    assert!(said.chars().count() == 400 && said.starts_with("好了。长") && said.ends_with('\u{2026}') && front["said"]["at"].as_u64().is_some_and(|at| at > 1_000_000_000_000), "{said}");
     assert_eq!((&front["turns"], &front["startedAt"], &front["status"], &front["asked"]["id"]), (&json!(1), &Value::Null, &json!("idle"), &sent["dispatch"]));
     assert_eq!((&back["asked"]["by"], &back["asked"]["text"], &back["asked"]["chain"], &back["turns"]), (&json!("前端"), &json!("@后端 出接口"), &asked["chain"], &json!(0)));
     assert!(back["startedAt"].as_u64().is_some() && back["asked"]["id"] != sent["dispatch"]);
