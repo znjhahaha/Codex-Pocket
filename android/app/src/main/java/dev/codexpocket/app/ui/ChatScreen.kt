@@ -51,10 +51,8 @@ import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
 
 @Composable
-internal fun ChatScreen(s: PocketState, repo: PocketRepository, onModels: () -> Unit, onDetail: (TimelineItem) -> Unit, onReferences: () -> Unit, onReadingHistory: (Boolean) -> Unit = {}, onAgent: (String) -> Unit = {}, onComposerAction: (ComposerAction) -> Unit = {}, find: ConversationFindState? = null, onTeam: () -> Unit = {}, header: @Composable () -> Unit = {}) {
+internal fun ChatScreen(s: PocketState, repo: PocketRepository, onModels: () -> Unit, onDetail: (TimelineItem) -> Unit, onReferences: () -> Unit, onReadingHistory: (Boolean) -> Unit = {}, onAgent: (String) -> Unit = {}, onComposerAction: (ComposerAction) -> Unit = {}, find: ConversationFindState? = null, onTeam: (String?) -> Unit = {}, header: @Composable () -> Unit = {}) {
     val context = LocalContext.current
-    // The member of the conversation's team whose sheet is open.
-    var shownMember by rememberSaveable(s.selected?.key?.encoded) { mutableStateOf<String?>(null) }
     val locationKind = LocalExecutionLocation.current?.kind
     val chat = s.selected ?: return
     val tasks = LocalTasks.current
@@ -91,7 +89,9 @@ internal fun ChatScreen(s: PocketState, repo: PocketRepository, onModels: () -> 
             s.memberTimelines[thread]?.let { timeline -> key(thread.encoded) { thread to rememberTranscriptRows("member:${thread.encoded}", timeline, expansions) } }
         }.toMap()
         val blocks = remember(room, s.memberTimelines, memberRows) { room?.let { TeamTranscript.blocks(it, chat.key.computerId, s.memberTimelines, memberRows) }.orEmpty() }
-        val entries = remember(rows, s.timeline.turns, blocks) { TeamTranscript.merge(rows, s.timeline, blocks) }
+        // A round of several that the reader folded away is its head alone.
+        val shutRounds = remember(expansions) { expansions.filter { it.startsWith("team-round-shut:") }.map { it.removePrefix("team-round-shut:") }.toSet() }
+        val entries = remember(rows, s.timeline.turns, blocks, room, shutRounds) { TeamTranscript.merge(rows, s.timeline, blocks, room, shutRounds) }
         val unsent = remember(s.teamOutgoing, chat.key, blocks) { TeamTranscript.unsent(s.teamOutgoing, chat.key, blocks) }
         // Items that have arrived but have not been projected into rows yet are still being read.
         val projecting = (!landed || projection.scope != chat.key.encoded) && s.timeline.items.isNotEmpty()
@@ -403,15 +403,37 @@ internal fun ChatScreen(s: PocketState, repo: PocketRepository, onModels: () -> 
                             }
                         }
                     }
-                    itemsIndexed(entries, key = { _, entry -> entry.key }, contentType = { _, entry -> (entry as? TeamEntry.Row)?.row?.kind ?: "team-block" }) { index, entry ->
-                        if (entry is TeamEntry.Block) {
-                            // A member's turn, read where it happened. Its steps open as they do in its own conversation.
-                            TeamBlockView(entry.block, s.memberTimelines[entry.block.thread], expansions, s.online, repo::toggleExpansion, onDetail,
-                                onMember = { shownMember = it.name }, modifier = Modifier.pocketArrival(arrivals, entry.key, entries.size - index <= 2, origin = TransformOrigin(0f, 1f))
-                                    .graphicsLayer { alpha = aside.value * revealed.value })
+                    itemsIndexed(entries, key = { _, entry -> entry.key }, contentType = { _, entry ->
+                        when (entry) { is TeamEntry.Row -> entry.row.kind; is TeamEntry.Block -> "team-block"; is TeamEntry.Head -> "team-head"; is TeamEntry.Tail -> "team-tail" }
+                    }) { index, entry ->
+                        if (entry !is TeamEntry.Row) {
+                            // What a team did, read where it happened. Only what has just come is seen to part or to come together.
+                            val fresh = remember(entry.key) { arrivals.fresh("liquid:${entry.key}", entries.size - index <= 3) }
+                            val placed = Modifier.then(if (folding && foldMotion) Modifier.animateItem(PocketMotion.enter(), PocketMotion.state(), PocketMotion.exit()) else Modifier)
+                                .pocketArrival(arrivals, entry.key, entries.size - index <= 3, origin = TransformOrigin(0f, 1f)).graphicsLayer { alpha = aside.value * revealed.value }
+                            val leadName = agentName ?: "Codex"
+                            when (entry) {
+                                is TeamEntry.Head -> TeamRoundHead(entry.round, leadName, entry.round.id in shutRounds, fresh, entry.round.blocks.firstOrNull { it.leads }?.let { s.memberTimelines[it.thread] },
+                                    s.online, onDetail, onFold = { folding = true; folds++; repo.toggleExpansion("team-round-shut:${entry.round.id}") },
+                                    onStop = { repo.teamStop(entry.round.working) }, modifier = placed)
+                                // A member's turn. Its steps open as they do in its own conversation.
+                                is TeamEntry.Block -> TeamBlockView(entry.block, s.memberTimelines[entry.block.thread], expansions, s.online, repo::toggleExpansion, onDetail,
+                                    onMember = { onTeam(it.name) }, modifier = placed, round = entry.round, nested = entry.nested)
+                                is TeamEntry.Tail -> TeamRoundTail(entry.round, fresh, if (entry.latest && s.online && room != null) teamNext(s, room, entry.round, leadName, repo) else emptyList(), placed)
+                                else -> Unit
+                            }
                             return@itemsIndexed
                         }
-                        val row = (entry as TeamEntry.Row).row
+                        val row = entry.row
+                        // The turn Pocket begins for the lead when the members it started have finished is nobody's message: it is where they hand back.
+                        val concludes = row.kind == TranscriptKind.User && remember(row.key, row.items.firstOrNull()?.text) {
+                            row.items.firstOrNull()?.text?.let(PocketContext::split)?.let { (context, words) -> context.concludes && words.isBlank() } == true
+                        }
+                        if (concludes) {
+                            val fresh = remember(row.key) { arrivals.fresh("liquid:${row.key}", entries.size - index <= 3) }
+                            TeamConcludeMark(room, agentName ?: "Codex", chat.agent, fresh, Modifier.testTag("transcript-row:${row.key}").graphicsLayer { alpha = aside.value * revealed.value })
+                            return@itemsIndexed
+                        }
                         // Only the tail can be new: a sent message leaves from the composer's corner, a reply rises from the margin.
                         val tail = entries.size - index <= 2
                         val launch = remember(row.key) { flight.take(row.key, tail && row.kind == TranscriptKind.User) }
@@ -585,18 +607,17 @@ internal fun ChatScreen(s: PocketState, repo: PocketRepository, onModels: () -> 
                 enter = fadeIn(tween(pocketMotionMillis(160))) + androidx.compose.animation.expandVertically(tween(pocketMotionMillis(200)), expandFrom = Alignment.Bottom),
                 exit = fadeOut(tween(pocketMotionMillis(110))) + androidx.compose.animation.shrinkVertically(tween(pocketMotionMillis(180)), shrinkTowards = Alignment.Bottom)) {
                 Column {
-                    if (room?.notice == "chain_limit") PText("成员之间已经接力了两层，接下来叫谁由你来定", Modifier.padding(horizontal = 20.dp).testTag("team-notice"),
-                        style = Pocket.type.caption, color = Pocket.colors.inkMuted)
-                    room?.let { TeamStrip(it, chat, Modifier.padding(top = 2.dp), onOpen = { member -> shownMember = member.name }, onManage = onTeam) }
+                    // Asked by one of the team and not started: said here, decided in the team's sheet.
+                    val held = room?.held?.size ?: 0
+                    PExpand(held > 0 || room?.notice == "chain_limit") {
+                        PTextAction({ onTeam(null) }, Modifier.padding(horizontal = 8.dp).testTag("team-notice")) {
+                            PIcon(PocketIcons.PendingActions, null, Modifier.padding(end = 6.dp).size(15.dp), tint = Pocket.colors.warning)
+                            PText(if (held > 0) "$held 个请求没有开始，等你决定" else "成员之间已经接力到了上限，接下来叫谁由你来定", style = Pocket.type.caption, color = Pocket.colors.inkMuted,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                    room?.let { TeamDock(it, chat, Modifier.padding(top = 2.dp), onOpen = { member -> onTeam(member.name) }, onManage = { onTeam(null) }) }
                 }
-            }
-            room?.members?.firstOrNull { it.name == shownMember }?.let { member ->
-                TeamMemberSheet(member, { shownMember = null },
-                    onMention = {
-                        val draft = s.draft?.text.orEmpty()
-                        if (TeamMentions.addressed(draft, listOf(member.name)).isEmpty()) repo.editDraft("@${member.name} $draft")
-                    },
-                    onStop = { repo.teamStop(member.name) }, onOpen = { repo.openMember(member) })
             }
             // Queued messages: inline rows directly above the input, never a separate screen.
             androidx.compose.animation.AnimatedVisibility(s.nativeQueue.isNotEmpty(), Modifier.align(Alignment.CenterHorizontally),

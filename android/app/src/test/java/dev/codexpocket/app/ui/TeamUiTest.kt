@@ -8,10 +8,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import dev.codexpocket.app.MainActivity
 import dev.codexpocket.app.data.*
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -21,8 +24,9 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 /**
- * A conversation's team, on the page: the strip of its members above the composer, what a tap on one says, the sheet
- * that seats the team, and a member's turn as it reads in the conversation it is a member of.
+ * A conversation's team, on the page: the dock of its members above the composer, a round of several as it parts and
+ * comes together in the conversation, a member's turn in full and in brief, a review and what it came to, and the
+ * team's sheet: seating a team, the team at a glance, the rules it works by, and all there is to do about a member.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "zh-rCN-w412dp-h915dp-xxhdpi")
@@ -33,18 +37,25 @@ class TeamUiTest {
     private val claudeRuntime = RuntimeInfo("claude-rt", "cli", "unknown", "claude-store", true, setOf("a"), setOf("thread/start", "thread/read", "turn/start"),
         role = "agentHost", agent = "claude", agentName = "Claude Code")
     private val lead = ChatEntity(ThreadKey("pc", "store", "c"), "codex-rt", "cli", "修复登录页", "", "D:/work", 0, "idle", false)
-    private fun member(name: String, agent: String = "claude", thread: String = "a", status: String = "idle", error: String? = null, waiting: Int = 0, brief: String = "只改 web/ 目录") =
-        TeamMember(name, agent, if (agent == "claude") "Claude Code" else "Codex", null, brief, if (thread.isEmpty()) "" else "claude-store", thread, status, null, error, waiting)
-    private fun room(vararg members: TeamMember, notice: String? = null) = TeamRoom("r1", "store", "c", "codex", "Codex", "D:/work", "修复登录页", members.toList(), notice)
-    private fun state(rooms: List<TeamRoom> = emptyList(), templates: List<TeamTemplate> = emptyList()) = PocketState(initialized = true, paired = true, online = true,
-        computerId = "pc", computerName = "工作电脑", runtimes = listOf(codexRuntime, claudeRuntime), capabilities = setOf(AgentsCapability, CollabCapability, TeamCapability),
+    private fun member(name: String, agent: String = "claude", thread: String = "a", status: String = "idle", error: String? = null, waiting: Int = 0, brief: String = "只改 web/ 目录",
+        asked: TeamAsked? = null, said: TeamSaid? = null, queued: List<TeamQueued> = emptyList()) =
+        TeamMember(name, agent, if (agent == "claude") "Claude Code" else "Codex", null, brief, if (thread.isEmpty()) "" else "claude-store", thread, status, null, error,
+            if (queued.isEmpty()) waiting else queued.size, asked, said, queued)
+    private fun room(vararg members: TeamMember, notice: String? = null, rules: TeamRules = TeamRules(), held: List<TeamHeld> = emptyList()) =
+        TeamRoom("r1", "store", "c", "codex", "Codex", "D:/work", "修复登录页", members.toList(), notice, rules = rules, held = held)
+    private fun state(rooms: List<TeamRoom> = emptyList(), templates: List<TeamTemplate> = emptyList(), ops: Boolean = true) = PocketState(initialized = true, paired = true, online = true,
+        computerId = "pc", computerName = "工作电脑", runtimes = listOf(codexRuntime, claudeRuntime),
+        capabilities = setOfNotNull(AgentsCapability, CollabCapability, TeamCapability, TeamOpsCapability.takeIf { ops }),
         chats = listOf(lead), selected = lead, conversationLoadState = ConversationLoadState.Ready, draft = DraftEntity(lead.key), teamRooms = rooms, teamTemplates = templates,
         agents = listOf(AgentInfo("claude", "Claude Code", installed = true, online = true, runtimeId = "claude-rt", configStoreId = "claude-store"),
             AgentInfo("goose", "Goose", installed = false, online = false)))
+    private lateinit var view: android.view.View
+    private var motion = false
 
     private fun content(block: @Composable () -> Unit) {
         compose.activity.runOnUiThread { compose.activity.setContent { PocketTheme("light") {
-            CompositionLocalProvider(LocalPocketGlass provides false, LocalPocketGlassPreferences provides PocketGlassPreferences(false, false, false)) {
+            view = LocalView.current
+            CompositionLocalProvider(LocalPocketGlass provides false, LocalPocketGlassPreferences provides PocketGlassPreferences(false, false, motion)) {
                 PocketBackdrop { ProvideMarkdownRendering { Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) { block() } } }
             }
         } } }
@@ -52,6 +63,23 @@ class TeamUiTest {
     }
     private fun exists(tag: String) = compose.onAllNodesWithTag(tag, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
     private fun said(text: String) = compose.onAllNodesWithText(text, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+    /** [text] is on the page: as the app's own text, or in the view an answer is written in once it has been rendered. */
+    private fun written(text: String): Boolean = said(text) || compose.runOnIdle {
+        fun holds(view: android.view.View): Boolean = (view as? android.widget.TextView)?.text?.contains(text) == true ||
+            (view as? android.view.ViewGroup)?.let { group -> (0 until group.childCount).any { holds(group.getChildAt(it)) } } == true
+        holds(compose.activity.window.decorView)
+    }
+    private fun stated(text: String) = SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, text)
+    private fun pixels(tag: String): IntArray {
+        val b = compose.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        return compose.runOnIdle {
+            val bitmap = android.graphics.Bitmap.createBitmap(view.width, view.height, android.graphics.Bitmap.Config.ARGB_8888)
+            view.draw(android.graphics.Canvas(bitmap))
+            val width = b.right.toInt() - b.left.toInt(); val height = b.bottom.toInt() - b.top.toInt()
+            IntArray(width * height).also { bitmap.getPixels(it, 0, width, b.left.toInt(), b.top.toInt(), width, height); bitmap.recycle() }
+        }
+    }
+    private fun frames(count: Int) = repeat(count) { compose.mainClock.advanceTimeBy(16); compose.waitForIdle() }
 
     @Test fun aMemberSaysHowItStandsInAWordAndWhyItCouldNotBegin() {
         assertEquals(listOf("空闲", "正在开始", "进行中", "等你确认", "没有启动"), listOf("idle", "starting", "running", "waiting", "failed").map { teamStatus(member("前端", status = it)) })
@@ -60,174 +88,84 @@ class TeamUiTest {
         assertEquals("Claude Code 还没有登录，请先在电脑上登录", teamFailure(member("前端", error = "agent_auth_required")))
         assertEquals("上一轮没有完成", teamFailure(member("前端", error = "turn_failed"))); assertEquals("没能开始", teamFailure(member("前端", error = "whatever")))
         assertEquals("主持叫的", teamAsker("lead")); assertEquals("后端 叫的", teamAsker("后端"))
+        assertEquals(listOf("8 秒", "1 分", "2 分 5 秒", "1 小时 2 分"), listOf(8_900L, 60_000L, 125_000L, 3_725_000L).map(::teamTook))
+        assertEquals(listOf("成员互相叫已关闭", "主持派活已关闭", "接力到了上限"), listOf("relay_off", "delegate_off", "chain_limit").map(::teamHeldReason))
     }
 
-    @Test fun theStripHasACapsuleForEachMemberAndOneForTheTeamItself() {
+    @Test fun theDockHasADropForTheTeamAndACapsuleForEachMember() {
         var opened: String? = null
         var managed = 0
         val team = room(member("前端", status = "running", waiting = 2), member("后端", "codex", thread = "", status = "waiting"), member("评审", status = "failed", error = "agent_not_installed"))
-        content { TeamStrip(team, lead, onOpen = { opened = it.name }, onManage = { managed++ }) }
+        content { TeamDock(team, lead, onOpen = { opened = it.name }, onManage = { managed++ }) }
         listOf("前端", "后端", "评审").forEach { compose.onNodeWithTag("team-chip:$it").assertIsDisplayed().assertContentDescriptionEquals(it) }
-        compose.onNodeWithTag("team-chip:前端").assert(SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.StateDescription, "进行中"))
-        compose.onNodeWithTag("team-chip:后端").assert(SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.StateDescription, "等你确认"))
+        compose.onNodeWithTag("team-chip:前端").assert(stated("进行中"))
+        compose.onNodeWithTag("team-chip:后端").assert(stated("等你确认"))
         assertTrue("what waits for a member at work is counted beside it", said("+2"))
         compose.onNodeWithTag("team-chip:后端").performClick()
         compose.runOnIdle { assertEquals("后端", opened) }
-        compose.onNodeWithTag("team-manage").assertHasClickAction().performClick()
+        // The team's own drop says how many are at it, and opens the team.
+        compose.onNodeWithTag("team-manage").assertHasClickAction().assertContentDescriptionEquals("小组").assert(stated("2 位成员在做")).performClick()
         compose.runOnIdle { assertEquals(1, managed) }
+        content { TeamDock(room(member("前端"), member("后端", "codex")), lead, onOpen = {}, onManage = {}) }
+        compose.onNodeWithTag("team-manage").assert(stated("都空闲"))
     }
 
-    @Test fun aMembersSheetSaysWhoPlaysItAndLetsItBeCalledStoppedOrReadAlone() {
-        val done = mutableListOf<String>()
-        content { TeamMemberSheet(member("前端", status = "running", waiting = 1), { done += "dismiss" }, { done += "mention" }, { done += "stop" }, { done += "open" }) }
-        compose.onNodeWithTag("team-member").assertIsDisplayed()
-        assertTrue(said("Claude Code")); assertTrue(said("进行中")); assertTrue(said("只改 web/ 目录")); assertTrue(said("还有 1 件在等"))
-        compose.onNodeWithTag("team-member-stop").performScrollTo().performClick()
-        compose.runOnIdle { assertEquals(listOf("stop", "dismiss"), done.toList()); done.clear() }
-        compose.onNodeWithTag("team-member-mention").performScrollTo().performClick()
-        compose.onNodeWithTag("team-member-open").performScrollTo().assertIsEnabled().performClick()
-        compose.runOnIdle { assertEquals(listOf("mention", "dismiss", "open", "dismiss"), done.toList()) }
-        // One that is free has nothing to stop; one never addressed has no conversation to open; one that failed says why.
-        content { TeamMemberSheet(member("评审", thread = "", status = "failed", error = "agent_auth_required", brief = ""), {}, {}, {}, {}) }
-        assertFalse(exists("team-member-stop")); assertFalse(exists("team-member-brief"))
-        compose.onNodeWithTag("team-member-open").performScrollTo().assertIsNotEnabled()
-        compose.onNodeWithTag("team-member-failure").assertTextEquals("Claude Code 还没有登录，请先在电脑上登录")
-    }
-
-    @Test fun aTeamIsSeatedMemberByMemberFromThePartsATeamOftenHas() {
-        var saved: List<TeamRole>? = null
-        content { TeamSheet(state(), {}, onSave = { saved = it }, onKeep = { _, _, _ -> }, onForget = {}) }
-        compose.onNodeWithTag("team-sheet").assertIsDisplayed()
-        compose.onNodeWithTag("team-save").performScrollTo().assertIsNotEnabled()
-        compose.onNodeWithTag("team-add").performScrollTo().performClick()
-        compose.onNodeWithTag("team-role-editor").assertIsDisplayed()
-        compose.onNodeWithTag("team-role-done").performScrollTo().assertIsNotEnabled()
-        // A part's own words come with its name.
-        compose.onNodeWithTag("team-preset:前端").performClick()
-        compose.onNodeWithTag("team-role-name").assertTextContains("前端")
-        compose.onNodeWithTag("team-role-agent:claude").performScrollTo().performClick()
-        compose.onNodeWithTag("team-role-done").performScrollTo().assertIsEnabled().performClick()
-        compose.onNodeWithTag("team-role:前端").assertIsDisplayed()
-        // A second of the same name is refused before the computer is asked.
-        compose.onNodeWithTag("team-add").performScrollTo().performClick()
-        compose.onNodeWithTag("team-role-name").performTextInput("前端")
-        compose.onNodeWithTag("team-role-problem").assertTextEquals("已经有叫这个名字的成员")
-        compose.onNodeWithTag("team-role-done").performScrollTo().assertIsNotEnabled()
-        compose.onNodeWithTag("team-role-name").performTextReplacement("后 端")
-        compose.onNodeWithTag("team-role-problem").assertTextEquals("名字里不能有空格、@ 和标点")
-        compose.onNodeWithTag("team-role-name").performTextReplacement("后端")
-        compose.onNodeWithTag("team-role-done").performScrollTo().assertIsEnabled().performClick()
-        compose.onNodeWithTag("team-save").performScrollTo().assertIsEnabled().performClick()
-        compose.runOnIdle {
-            assertEquals(listOf("前端" to "claude", "后端" to "codex"), saved?.map { it.name to it.agent })
-            assertEquals(TeamPresets.first().brief, saved?.first()?.brief); assertEquals("", saved?.last()?.brief)
-        }
-    }
-
-    @Test fun aSeatedTeamCanBeChangedKeptToBeUsedAgainAndTakenOutOfItsConversation() {
-        var saved: List<TeamRole>? = null
-        var kept: Triple<String, List<String>, String?>? = null
-        var forgotten: String? = null
-        val kit = TeamTemplate("t1", "全栈小组", "D:/work", listOf(TeamRole("前端", "claude"), TeamRole("测试")))
-        content { TeamSheet(state(listOf(room(member("前端"), member("后端", "codex", thread = ""))), listOf(kit)), {}, onSave = { saved = it },
-            onKeep = { name, roles, cwd -> kept = Triple(name, roles.map { it.name }, cwd) }, onForget = { forgotten = it }) }
-        compose.onNodeWithTag("team-role:前端").assertIsDisplayed(); compose.onNodeWithTag("team-role:后端").assertIsDisplayed()
-        compose.onNodeWithTag("team-save").performScrollTo().assertIsNotEnabled()
-        // Kept as it stands, under a name, for the project it is in.
-        compose.onNodeWithTag("team-keep").performScrollTo().performClick()
-        compose.onNodeWithTag("team-keep-name").performTextInput("登录页小组")
-        compose.onNodeWithTag("team-keep-save").performClick()
-        compose.runOnIdle { assertEquals(Triple("登录页小组", listOf("前端", "后端"), "D:/work"), kept) }
-        // A team kept before takes the place of the members; removing all of them disbands the team.
-        compose.onNodeWithTag("team-template:t1").performScrollTo().performClick()
-        compose.onNodeWithTag("team-role:测试").assertIsDisplayed()
-        assertFalse(exists("team-role:后端"))
-        compose.onNodeWithContentDescription("删除常用小组 全栈小组").performScrollTo().performClick()
-        compose.runOnIdle { assertEquals("t1", forgotten) }
-        compose.onNodeWithTag("team-role-remove:前端").performClick()
-        compose.onNodeWithTag("team-role-remove:测试").performClick()
-        compose.onNodeWithTag("team-save").performScrollTo().assertTextContains("解散小组").performClick()
-        compose.runOnIdle { assertEquals(emptyList<TeamRole>(), saved) }
-    }
-
-    @Test fun theConversationMenuLeadsToTheTeamWhereTheComputerKeepsTeams() {
-        var s by mutableStateOf(state())
-        var asked = 0
-        content { ConversationPanel(s, (compose.activity.application as dev.codexpocket.app.PocketApplication).repository, null, {}, {}, onCollab = {}, onTeam = { asked++ }) }
-        compose.onNodeWithTag("conversation-menu-team").performScrollTo().assertIsEnabled().performClick()
-        compose.runOnIdle { assertEquals(1, asked) }
-        assertTrue(said("加几个成员，在这条对话里用 @ 叫他们干活"))
-        assertFalse("a task is given to a member, in this conversation", exists("conversation-menu-delegate")); assertTrue(exists("conversation-menu-handoff"))
-        // Seated, the entry names who is in it.
-        compose.runOnIdle { s = state(listOf(room(member("前端"), member("后端", "codex", thread = "")))) }
-        compose.waitForIdle()
-        assertTrue(said("前端、后端"))
-        // Not reached, it waits and says why; an older computer keeps no teams and has the task given out instead.
-        compose.runOnIdle { s = state().copy(online = false) }
-        compose.waitForIdle()
-        compose.onNodeWithTag("conversation-menu-team").performScrollTo().assertIsNotEnabled()
-        compose.runOnIdle { s = state().copy(capabilities = setOf(AgentsCapability, CollabCapability)) }
-        compose.waitForIdle()
-        assertFalse(exists("conversation-menu-team")); assertTrue(exists("conversation-menu-delegate"))
-    }
-
-    @Test fun aConversationInWhichOnlyMembersHaveSpokenShowsWhatTheySaid() {
-        // A new conversation, a team seated in it, and a member addressed before anything was said to the lead itself.
-        val front = member("前端")
-        val asked = "<pocket-context kind=\"team\" dispatch=\"d1\" by=\"user\" member=\"前端\" from=\"x\" agent=\"user\" title=\"修复登录页\">\nYou are 「前端」.\n</pocket-context>\n\n@前端 做登录页"
-        fun native(id: String, type: String, body: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit) =
-            TimelineItem.from("t1", kotlinx.serialization.json.buildJsonObject { put("id", kotlinx.serialization.json.JsonPrimitive(id)); put("type", kotlinx.serialization.json.JsonPrimitive(type)); body() }, true)
-        val said = listOf(
-            native("u1", "userMessage") { put("content", kotlinx.serialization.json.buildJsonArray { add(kotlinx.serialization.json.buildJsonObject {
-                put("type", kotlinx.serialization.json.JsonPrimitive("text")); put("text", kotlinx.serialization.json.JsonPrimitive(asked)) }) }) },
-            native("m1", "agentMessage") { put("text", kotlinx.serialization.json.JsonPrimitive("登录页做好了")) })
-        val own = NativeTimeline(said.associateByTo(linkedMapOf()) { it.key }, completedTurns = setOf("t1"), turns = mapOf("t1" to NativeTurnInfo("t1", status = "completed", startedAtMs = 5)))
-        val s = state(listOf(room(front))).copy(conversationCached = true, memberTimelines = mapOf(front.key("pc") to own))
-        val repo = (compose.activity.application as dev.codexpocket.app.PocketApplication).repository
-        lateinit var view: android.view.View
-        compose.activity.runOnUiThread { compose.activity.setContent { PocketTheme("light") {
-            view = LocalView.current
-            CompositionLocalProvider(LocalPocketGlass provides false, LocalPocketGlassPreferences provides PocketGlassPreferences(false, false, false)) {
-                PocketBackdrop { ProvideMarkdownRendering { key(s.selected?.key) { ChatScreen(s, repo, {}, {}, {}, header = { ConversationHeader(s, {}, {}, {}) }) } } }
-            }
-        } } }
-        compose.waitForIdle()
-        // Rows are projected off the main thread and shown once their layout has come to rest.
-        compose.waitUntil(10_000) { exists("team-speaker:前端") }
-        repeat(120) { compose.mainClock.advanceTimeBy(16); compose.waitForIdle() }
-        assertTrue(exists("team-row:[\"t1\",\"m1\"]")); assertTrue(said("@前端 做登录页"))
-        assertFalse("it is not an empty conversation", said("接下来做点什么？"))
-        // Shown, not only laid out: the member's mark is painted in its agent's colour.
-        val b = compose.onNodeWithTag("team-speaker:前端", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
-        val drawn = compose.runOnIdle {
-            val bitmap = android.graphics.Bitmap.createBitmap(view.width, view.height, android.graphics.Bitmap.Config.ARGB_8888)
-            view.draw(android.graphics.Canvas(bitmap))
-            val width = b.right.toInt() - b.left.toInt(); val height = b.bottom.toInt() - b.top.toInt()
-            IntArray(width * height).also { bitmap.getPixels(it, 0, width, b.left.toInt(), b.top.toInt(), width, height); bitmap.recycle() }.count { it == AgentLooks.Claude.toArgb() }
-        }
-        assertTrue("the member's mark is on the page ($drawn)", drawn > 20)
+    @Test fun whatIsAskedIsSeenToTravelInTheDockAndNothingMovesWithMotionOff() {
+        compose.mainClock.autoAdvance = false
+        motion = true
+        val back = member("后端", "codex")
+        var team by mutableStateOf(room(member("前端"), back))
+        content { TeamDock(team, lead, onOpen = {}, onManage = {}) }
+        frames(30)
+        val rest = pixels("team-strip")
+        frames(10)
+        assertArrayEquals("with nobody at work the dock is still", rest, pixels("team-strip"))
+        // 前端 is started by the lead: a droplet leaves the team's drop for it, and its own drop goes to work.
+        compose.runOnIdle { team = room(member("前端", status = "running", asked = TeamAsked("d1", "lead", "做登录页", 1)), back) }
+        frames(12)
+        val flying = pixels("team-strip")
+        assertTrue("something is on its way", flying.indices.count { flying[it] != rest[it] } > 150)
+        frames(90)
+        // It ends; a droplet goes back to the pool and the dock comes to rest as it was.
+        compose.runOnIdle { team = room(member("前端", asked = TeamAsked("d1", "lead", "做登录页", 1)), back) }
+        frames(140)
+        assertArrayEquals("at rest again", rest, pixels("team-strip"))
+        // With motion off the same change is told without anything flying or moving.
+        motion = false
+        team = room(member("前端"), back)
+        content { TeamDock(team, lead, onOpen = {}, onManage = {}) }
+        frames(6)
+        compose.runOnIdle { team = room(member("前端", status = "running", asked = TeamAsked("d2", "后端", "接一下", 2)), back) }
+        frames(6)
+        val still = pixels("team-strip")
+        frames(30)
+        assertArrayEquals(still, pixels("team-strip"))
+        compose.onNodeWithTag("team-chip:前端").assert(stated("进行中"))
     }
 
     private fun item(turn: String, id: String, type: String, text: String) = TimelineItem(turn, id, type, text, complete = true,
-        raw = kotlinx.serialization.json.buildJsonObject { put("type", kotlinx.serialization.json.JsonPrimitive(type)); put("id", kotlinx.serialization.json.JsonPrimitive(id)); put("text", kotlinx.serialization.json.JsonPrimitive(text)) })
+        raw = buildJsonObject { put("type", JsonPrimitive(type)); put("id", JsonPrimitive(id)); put("text", JsonPrimitive(text)) })
+    private fun answer(key: String, text: String) = TranscriptRow(key, TranscriptKind.Answer, listOf(item("t1", key, "agentMessage", text)))
+    private fun block(member: TeamMember, turn: String, ask: TeamAsk?, vararg rows: TranscriptRow, running: Boolean = false, status: String = "completed", at: Long = 1, took: Long? = 30_000) =
+        TeamBlock("team:${member.name}:$turn", member, member.key("pc"), turn, at, ask, false, null, rows.toList(), running, if (running) "" else status, took.takeUnless { running })
 
     @Test fun aMembersTurnReadsInTheConversationWithWhoIsSpeakingAndWhoAsked() {
         val front = member("前端", status = "running")
-        val answer = TranscriptRow("answer", TranscriptKind.Answer, listOf(item("t1", "m1", "agentMessage", "登录页做好了")))
         var tapped: String? = null
-        val done = TeamBlock("team:a:t1", front, front.key("pc"), "t1", 1, TeamAsk("d1", "后端", "前端", "@前端 接一下"), false, null, listOf(answer), running = false)
+        val done = block(front, "t1", TeamAsk("d1", "后端", "前端", "@前端 接一下"), answer("answer", "登录页做好了"))
         content { TeamBlockView(done, NativeTimeline(), emptySet(), true, {}, {}, onMember = { tapped = it.name }) }
-        compose.onNodeWithTag("team:a:t1").assertIsDisplayed()
-        assertTrue(said("前端")); assertTrue(said("Claude Code")); assertTrue(said("后端 叫的"))
+        compose.onNodeWithTag(done.key).assertIsDisplayed()
+        assertTrue(said("前端")); assertTrue(said("Claude Code")); assertTrue(said("后端 叫的")); assertTrue("how long it took", said("30 秒"))
         // What it answered is rendered off the main thread, and is on the page a moment after its row is.
-        compose.waitUntil(5_000) { said("登录页做好了") }
+        compose.waitUntil(5_000) { written("登录页做好了") }
         assertTrue(exists("team-row:answer"))
         assertFalse("it has answered: nothing says it is still at it", exists("team-working:前端"))
-        compose.onNodeWithTag("team-speaker:前端").performClick()
+        compose.onNodeWithTag("team-speaker:前端").assert(stated("已完成")).performClick()
         compose.runOnIdle { assertEquals("前端", tapped) }
         // At work with nothing to show yet, it says so; waiting on the reader, it says that instead.
         content { TeamBlockView(done.copy(rows = emptyList(), running = true, ask = null), NativeTimeline(), emptySet(), true, {}, {}, onMember = {}) }
         compose.onNodeWithTag("team-working:前端").assertIsDisplayed()
+        compose.onNodeWithTag("team-speaker:前端").assert(stated("进行中"))
         assertTrue(said("正在工作")); assertFalse(said("后端 叫的"))
         content { TeamBlockView(done.copy(rows = emptyList(), running = true, member = member("前端", status = "waiting")), NativeTimeline(), emptySet(), true, {}, {}, onMember = {}) }
         assertTrue(said("等你确认"))
@@ -252,5 +190,364 @@ class TeamUiTest {
         compose.onNodeWithTag("team-sending-retry:o2").performClick()
         compose.onNodeWithTag("team-sending-forget:o2").performClick()
         compose.runOnIdle { assertEquals(listOf("retry", "forget"), asked.toList()) }
+    }
+
+    @Test fun aTurnIsReadInBriefWhileOthersWorkBesideItAndInFullWhenTheReaderOpensIt() {
+        val front = member("前端", status = "running")
+        val step = TranscriptRow("step", TranscriptKind.Commentary, listOf(item("t1", "s1", "agentMessage", "先看一下现有页面")))
+        val latest = TranscriptRow("latest", TranscriptKind.Commentary, listOf(item("t1", "s2", "agentMessage", "正在改按钮")))
+        val working = block(front, "t1", TeamAsk("d1", "user", "前端", "@前端 @后端 开始", chain = "c1"), step, latest, running = true)
+        val round = TeamRound("c1", listOf(working, block(member("后端", "codex"), "t2", TeamAsk("d1", "user", "后端", "@前端 @后端 开始", chain = "c1"), running = true)))
+        // Beside others, a turn under way shows only what it is at now; alone it shows all of it.
+        assertTrue(teamFolded(working, round, emptySet())); assertFalse(teamFolded(working, null, emptySet()))
+        assertFalse("one that is over is read in full", teamFolded(working.copy(running = false), round, emptySet()))
+        var expansions by mutableStateOf(emptySet<String>())
+        val toggle: (String) -> Unit = { key -> expansions = if (key in expansions) expansions - key else expansions + key }
+        content { TeamBlockView(working, NativeTimeline(), expansions, true, toggle, {}, onMember = {}, round = round) }
+        compose.waitUntil(5_000) { exists("team-row:latest") }
+        assertFalse(exists("team-row:step"))
+        compose.onNodeWithTag("team-fold:前端").assertContentDescriptionEquals("展开").performClick()
+        compose.waitUntil(5_000) { exists("team-row:step") }
+        compose.runOnIdle { assertEquals(setOf("team-open:${working.key}"), expansions) }
+        compose.onNodeWithTag("team-fold:前端").assertContentDescriptionEquals("收起").performClick()
+        compose.runOnIdle { assertEquals("back to how it is usually shown: nothing is kept", emptySet<String>(), expansions) }
+        // Over, it is in full; shut by the reader it is how its answer begins, and opens again.
+        val over = working.copy(running = false, rows = listOf(step, answer("done", "按钮改好了，登录页可以用了")), status = "completed", elapsedMs = 42_000)
+        compose.runOnIdle { expansions = emptySet() }
+        content { TeamBlockView(over, NativeTimeline(), expansions, true, toggle, {}, onMember = {}, round = round) }
+        compose.waitUntil(5_000) { exists("team-row:done") }
+        assertFalse(exists("team-brief:前端"))
+        compose.onNodeWithTag("team-fold:前端").performClick()
+        compose.runOnIdle { assertEquals(setOf("team-shut:${over.key}"), expansions) }
+        compose.waitUntil(5_000) { exists("team-brief:前端") }
+        compose.onNodeWithTag("team-brief:前端").assertTextEquals("按钮改好了，登录页可以用了")
+        compose.onNodeWithTag("team-fold:前端").performClick()
+        compose.runOnIdle { assertEquals(emptySet<String>(), expansions) }
+    }
+
+    @Test fun aRoundOfSeveralPartsWhereItBeginsAndComesTogetherWhereItEnds() {
+        val front = member("前端", status = "running"); val back = member("后端", "codex")
+        val ask = { name: String -> TeamAsk("d1", "user", name, "@前端 @后端 开始", chain = "c1") }
+        val a = block(front, "t1", ask("前端"), answer("a", "页面好了"), at = 1_000, took = 20_000)
+        val b = block(back, "t2", ask("后端"), running = true, at = 2_000)
+        var round by mutableStateOf(TeamRound("c1", listOf(a, b)))
+        var folded = 0; var stopped = 0
+        content { TeamRoundHead(round, "Codex", false, false, null, true, {}, onFold = { folded++ }, onStop = { stopped++ }) }
+        compose.onNodeWithTag("team-round:c1").assertIsDisplayed()
+        assertTrue(said("前端、后端")); assertTrue(said("1 位在做，1 位做完了"))
+        compose.onNodeWithTag("team-round-fold:c1").assert(stated("已展开")).performClick()
+        compose.onNodeWithTag("team-round-stop:c1").assertContentDescriptionEquals("停止这一轮").performClick()
+        compose.runOnIdle { assertEquals(1 to 1, folded to stopped) }
+        compose.runOnIdle { round = TeamRound("c1", listOf(a.copy(running = true), b)) }
+        compose.waitUntil(5_000) { said("2 位都在做") }
+        // Over and folded away, the head says how many took part and how long it all took.
+        val done = TeamRound("c1", listOf(a, b.copy(running = false, status = "completed", elapsedMs = 40_000)))
+        content { TeamRoundHead(done, "Codex", true, false, null, true, {}, onFold = {}, onStop = {}) }
+        compose.onNodeWithTag("team-round-fold:c1").assert(stated("已收起"))
+        assertTrue(said("2 位成员 · 用时 41 秒")); assertFalse("nothing is at work: there is nothing to stop", exists("team-round-stop:c1"))
+        // One the lead gave out says so.
+        content { TeamRoundHead(TeamRound("c2", listOf(a.copy(ask = TeamAsk("d2", "lead", "前端", "做", chain = "c2")), b.copy(ask = TeamAsk("d2", "lead", "后端", "做", chain = "c2")))),
+            "Claude Code", false, false, null, true, {}, onFold = {}, onStop = {}) }
+        assertTrue(said("Claude Code 派给 前端、后端"))
+
+        // Where it ends: how it went, and what can be done next while nothing has been said since.
+        val asked = mutableListOf<String>()
+        content { TeamRoundTail(done, false, listOf(TeamNext("让 评审 评审", PocketIcons.Checklist, "team-next-review", false) { asked += "review" },
+            TeamNext("让 Codex 汇总", PocketIcons.AutoAwesome, "team-next-sum", false) { asked += "sum" })) }
+        compose.onNodeWithTag("team-round-result:c1").assertTextEquals("2 位都做完了 · 用时 41 秒")
+        compose.onNodeWithTag("team-next-review").assertHasClickAction().performClick()
+        compose.onNodeWithTag("team-next-sum").performClick()
+        compose.runOnIdle { assertEquals(listOf("review", "sum"), asked.toList()) }
+        content { TeamRoundTail(TeamRound("c1", listOf(a, b.copy(running = false, status = "failed", elapsedMs = 5_000))), false, emptyList()) }
+        compose.onNodeWithTag("team-round-result:c1").assertTextEquals("后端 没有做完 · 用时 20 秒")
+        assertFalse(exists("team-next-review"))
+        // Where the lead's members hand back to it, nobody wrote anything: it is said, not shown as a message.
+        content { TeamConcludeMark(room(front, back), "Codex", "codex", false) }
+        compose.onNodeWithTag("team-conclude").assertIsDisplayed()
+        assertTrue(said("成员做完了，交回给 Codex 汇总"))
+    }
+
+    @Test fun whatCanBeDoneNextDependsOnHowTheRoundWent() {
+        val repo = (compose.activity.application as dev.codexpocket.app.PocketApplication).repository
+        val front = member("前端"); val back = member("后端", "codex"); val reviewer = member("评审", brief = "负责审阅改动")
+        val team = room(front, back, reviewer)
+        val ask = { name: String -> TeamAsk("d1", "user", name, "开始", chain = "c1") }
+        val both = TeamRound("c1", listOf(block(front, "t1", ask("前端"), answer("a", "好了")), block(back, "t2", ask("后端"), answer("b", "好了"))))
+        fun tags(round: TeamRound, s: PocketState = state(listOf(team)), of: TeamRoom = team) = compose.runOnIdle { teamNext(s, of, round, "Codex", repo).map { it.tag } }
+        fun labels(round: TeamRound) = compose.runOnIdle { teamNext(state(listOf(team)), team, round, "Codex", repo).map { it.label } }
+        assertEquals(listOf("team-next-review", "team-next-sum"), tags(both))
+        assertEquals(listOf("让 评审 评审", "让 Codex 汇总"), labels(both))
+        // One that did not finish can be tried again; a computer that takes neither offers only what the reader can send themselves.
+        val broken = TeamRound("c1", listOf(both.blocks[0], both.blocks[1].copy(status = "failed")))
+        assertEquals(listOf("team-next-again:后端", "team-next-review", "team-next-sum"), tags(broken))
+        assertEquals(listOf("team-next-sum"), tags(both, state(listOf(team), ops = false)))
+        // Nobody is there to review but those whose work it is: no review is offered. What the lead gave out, it sums up itself.
+        assertEquals(listOf("team-next-sum"), tags(both, of = room(front, back)))
+        val given = TeamRound("c2", both.blocks.map { it.copy(ask = it.ask!!.copy(by = "lead")) })
+        assertEquals(listOf("team-next-review"), tags(given))
+        // A review that found something to fix: whose work it was is asked to put it right; one that passed asks nothing more.
+        val finding = "::code-comment{title=\"按钮不发请求\" body=\"加上 fetch\" file=\"index.html\" start=3 priority=1}"
+        fun reviewed(verdict: String) = TeamRound("c3", listOf(block(reviewer, "t3", TeamAsk("d3", "user", "评审", "审一下", chain = "c3", intent = "review", of = listOf("前端", "后端")),
+            answer("r", "$finding\n\n::review{verdict=\"$verdict\"}"))))
+        assertEquals(listOf("team-next-fix:前端", "team-next-fix:后端"), tags(reviewed("changes")))
+        assertEquals(listOf("让 前端 按意见改", "让 后端 按意见改"), labels(reviewed("changes")))
+        assertEquals(emptyList<String>(), tags(reviewed("pass")))
+    }
+
+    @Test fun aReviewSaysWhatItCameToBesideWhoGaveIt() {
+        val reviewer = member("评审", brief = "负责审阅改动")
+        val finding = "::code-comment{title=\"按钮不发请求\" body=\"加上 fetch\" file=\"index.html\" start=3 priority=1}"
+        val ask = TeamAsk("d3", "user", "评审", "审一下", chain = "c3", intent = "review", of = listOf("前端"))
+        content { TeamBlockView(block(reviewer, "t3", ask, answer("r", "看过了。\n\n$finding\n\n::review{verdict=\"changes\"}")), NativeTimeline(), emptySet(), true, {}, {}, onMember = {}) }
+        assertTrue("it is marked as a review", said("评审") && compose.onAllNodesWithText("评审", useUnmergedTree = true).fetchSemanticsNodes().size >= 2)
+        compose.onNodeWithTag("team-verdict:评审", useUnmergedTree = true).assertIsDisplayed()
+        assertTrue(said("要改 1 处"))
+        // Its findings are the cards a review's are, and the line that says its verdict is not shown as words.
+        compose.waitUntil(5_000) { exists("code-comment-group") }
+        assertTrue(said("按钮不发请求")); assertFalse(compose.onAllNodesWithText("::review", substring = true, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty())
+        content { TeamBlockView(block(reviewer, "t4", ask, answer("p", "没有问题。\n\n::review{verdict=\"pass\"}")), NativeTimeline(), emptySet(), true, {}, {}, onMember = {}) }
+        assertTrue(said("通过"))
+        // Under way, nothing is said of how it will come out.
+        content { TeamBlockView(block(reviewer, "t5", ask, running = true), NativeTimeline(), emptySet(), true, {}, {}, onMember = {}) }
+        assertFalse(exists("team-verdict:评审"))
+    }
+
+    @Test fun aTeamIsSeatedFromThePartsATeamOftenHasOrNamedFreely() {
+        var saved: List<TeamRole>? = null
+        var forgotten: String? = null
+        val kit = TeamTemplate("t1", "全栈小组", "D:/work", listOf(TeamRole("前端", "claude"), TeamRole("测试")))
+        content { TeamPanel(state(templates = listOf(kit)), null, {}, TeamActions(save = { members, _ -> saved = members }, forget = { forgotten = it })) }
+        compose.onNodeWithTag("team-sheet").assertIsDisplayed()
+        compose.onNodeWithTag("team-save").performScrollTo().assertIsNotEnabled()
+        // A part a team often has is in at a tap, played by whoever leads here, and out again at another.
+        compose.onNodeWithTag("team-quick:前端").performClick()
+        compose.onNodeWithTag("team-role:前端").assertIsDisplayed()
+        compose.onNodeWithTag("team-quick:后端").performClick()
+        compose.onNodeWithTag("team-quick:后端").performClick()
+        assertFalse(exists("team-role:后端"))
+        // One named freely: its name is checked before the computer is asked.
+        compose.onNodeWithTag("team-add").performScrollTo().performClick()
+        compose.onNodeWithTag("team-role-editor").assertIsDisplayed()
+        compose.onNodeWithTag("team-role-done").performScrollTo().assertIsNotEnabled()
+        compose.onNodeWithTag("team-role-name").performTextInput("前端")
+        compose.onNodeWithTag("team-role-problem").assertTextEquals("已经有叫这个名字的成员")
+        compose.onNodeWithTag("team-role-name").performTextReplacement("后 端")
+        compose.onNodeWithTag("team-role-problem").assertTextEquals("名字里不能有空格、@ 和标点")
+        compose.onNodeWithTag("team-role-name").performTextReplacement("数据")
+        compose.onNodeWithTag("team-role-agent:claude").performScrollTo().performClick()
+        compose.onNodeWithTag("team-role-done").performScrollTo().assertIsEnabled().performClick()
+        compose.onNodeWithTag("team-role:数据").assertIsDisplayed()
+        // A tap on one seated changes it; a part's own words come with its name.
+        compose.onNodeWithTag("team-role:数据").performClick()
+        compose.onNodeWithTag("team-preset:测试").performClick()
+        compose.onNodeWithTag("team-role-name").assertTextContains("测试")
+        compose.onNodeWithTag("team-role-done").performScrollTo().performClick()
+        compose.onNodeWithTag("team-save").performScrollTo().assertIsEnabled().performClick()
+        compose.runOnIdle {
+            assertEquals(listOf("前端" to "codex", "测试" to "claude"), saved?.map { it.name to it.agent })
+            assertEquals(TeamPresets.first().brief, saved?.first()?.brief); assertEquals(TeamPresets[2].brief, saved?.last()?.brief)
+        }
+        // A team kept before is taken as it is, and can be forgotten.
+        compose.onNodeWithTag("team-template:t1").performScrollTo().performClick()
+        compose.onNodeWithTag("team-save").performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(listOf("前端" to "claude", "测试" to "codex"), saved?.map { it.name to it.agent }) }
+        compose.onNodeWithContentDescription("删除常用小组 全栈小组").performScrollTo().performClick()
+        compose.runOnIdle { assertEquals("t1", forgotten) }
+    }
+
+    @Test fun theSheetShowsTheTeamAtAGlanceWithWhatWaitsToBeDecidedAndTheRulesItWorksBy() {
+        val team = room(member("前端", status = "running", asked = TeamAsked("d1", "lead", "把登录按钮接到 POST /login", 1), queued = listOf(TeamQueued("q1", "后端", "再接一下"))),
+            member("后端", "codex", said = TeamSaid("接口写好了，在 api.txt", 2)), member("评审", thread = "", brief = ""),
+            held = listOf(TeamHeld("h1", "后端", "前端", "顺手把样式也改了", "relay_off")), rules = TeamRules(relay = false))
+        val asked = mutableListOf<String>()
+        var rules: TeamRules? = null
+        var kept: Triple<String, List<String>, String?>? = null
+        var saved: List<TeamRole>? = null
+        var s by mutableStateOf(state(listOf(team)))
+        content { TeamPanel(s, null, { asked += "dismiss" }, TeamActions(save = { members, _ -> saved = members }, rules = { rules = it },
+            keep = { name, roles, cwd -> kept = Triple(name, roles.map { it.name }, cwd) }, stop = { asked += "stop:$it" }, held = { id, start -> asked += "held:$id:$start" })) }
+        compose.onNodeWithTag("team-sheet").assertIsDisplayed()
+        // Each member says what it is at: what it was asked, what it last said, or that it has not been called.
+        listOf("前端", "后端", "评审").forEach { compose.onNodeWithTag("team-role:$it").assertIsDisplayed() }
+        assertTrue(said("把登录按钮接到 POST /login")); assertTrue(said("接口写好了，在 api.txt")); assertTrue(said("还没有叫过它")); assertTrue(said("+1"))
+        compose.onNodeWithTag("team-lane-stop:前端").assertContentDescriptionEquals("停止 前端").performClick()
+        compose.runOnIdle { assertEquals(listOf("stop:前端"), asked.toList()) }
+        assertFalse("one at work is not all of them", exists("team-stop-all"))
+        // What one of the team asked and was not started is the reader's to decide.
+        compose.onNodeWithTag("team-held:h1").performScrollTo().assertIsDisplayed()
+        assertTrue(said("后端 想叫 前端")); assertTrue(said("顺手把样式也改了")); assertTrue(said("成员互相叫已关闭"))
+        compose.onNodeWithTag("team-held-start:h1").performClick()
+        compose.onNodeWithTag("team-held-drop:h1").performClick()
+        compose.runOnIdle { assertEquals(listOf("stop:前端", "held:h1:true", "held:h1:false"), asked.toList()) }
+        // The rules are kept the moment they are changed.
+        compose.onNodeWithTag("team-rule-relay").performScrollTo().assertIsOff().performClick()
+        compose.runOnIdle { assertEquals(TeamRules(relay = true), rules) }
+        compose.onNodeWithTag("team-rule-delegate").assertIsOn(); compose.onNodeWithTag("team-rule-conclude").assertIsOn()
+        compose.onNodeWithTag("team-depth:3").performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(TeamRules(relay = true, depth = 3), rules) }
+        // Kept as it stands, under a name, for the project it is in.
+        compose.onNodeWithTag("team-keep").performScrollTo().performClick()
+        compose.onNodeWithTag("team-keep-name").performTextInput("登录页小组")
+        compose.onNodeWithTag("team-keep-save").performClick()
+        compose.runOnIdle { assertEquals(Triple("登录页小组", listOf("前端", "后端", "评审"), "D:/work"), kept) }
+        // Taken out of its conversation only after it is asked again.
+        compose.onNodeWithTag("team-leave").performScrollTo().performClick()
+        compose.runOnIdle { assertNull(saved) }
+        compose.onNodeWithText("解散").performClick()
+        compose.runOnIdle { assertEquals(emptyList<TeamRole>(), saved); assertEquals("dismiss", asked.last()) }
+        // A computer that keeps no rules shows none; two at work can be stopped together.
+        compose.runOnIdle { s = state(listOf(room(member("前端", status = "running"), member("后端", "codex", status = "starting"))), ops = false) }
+        compose.waitForIdle()
+        assertFalse(exists("team-rules"))
+        compose.onNodeWithTag("team-stop-all").performScrollTo().performClick()
+        compose.runOnIdle { assertEquals("stop:null", asked.last()) }
+    }
+
+    @Test fun aMembersPageHasAllThereIsToDoAboutItAndTheMembersAreSwitchedBetweenAtTheTop() {
+        val front = member("前端", status = "running", asked = TeamAsked("d1", "user", "@前端 做登录页", 1), said = TeamSaid("上次把首页做完了", 0),
+            queued = listOf(TeamQueued("q1", "后端", "再接一下"), TeamQueued("q2", "lead", "改标题")))
+        val back = member("后端", "codex", thread = "b", status = "failed", error = "turn_failed", asked = TeamAsked("d2", "前端", "出接口", 2))
+        val reviewer = member("评审", thread = "", brief = "")
+        val done = mutableListOf<String>()
+        var s by mutableStateOf(state(listOf(room(front, back, reviewer))))
+        content { TeamPanel(s, "前端", { done += "dismiss" }, TeamActions(mention = { done += "mention:$it" }, stop = { done += "stop:$it" }, again = { done += "again:$it" },
+            unqueue = { name, id -> done += "unqueue:$name:$id" }, reset = { done += "reset:$it" }, review = { who, of -> done += "review:$who:$of" }, open = { done += "open:${it.name}" },
+            save = { members, _ -> done += "save:${members.map { it.name }}" })) }
+        compose.onNodeWithTag("team-member").assertIsDisplayed()
+        compose.onNodeWithTag("team-switch:前端").assertIsSelected()
+        assertTrue(said("Claude Code")); assertTrue(said("进行中")); assertTrue(said("只改 web/ 目录"))
+        // What it is at and what it last said, in the words they were said in.
+        assertTrue(said("你 让它做")); assertTrue(said("@前端 做登录页")); assertTrue(said("它上次说")); assertTrue(said("上次把首页做完了"))
+        compose.onNodeWithTag("team-member-stop").performScrollTo().performClick()
+        compose.onNodeWithTag("team-member-mention").performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(listOf("stop:前端", "mention:前端", "dismiss"), done.toList()); done.clear() }
+        // What waits for it can be dropped, one thing or all of it.
+        assertTrue(said("排着队的 2 件")); assertTrue(said("后端 叫的")); assertTrue(said("Codex 叫的"))
+        compose.onNodeWithTag("team-queued-drop:q1").performScrollTo().performClick()
+        compose.onNodeWithTag("team-queue-clear").performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(listOf("unqueue:前端:q1", "unqueue:前端:null"), done.toList()); done.clear() }
+        // Its work is reviewed by whoever is there to review; at work it cannot be given a new conversation.
+        compose.onNodeWithTag("team-member-review").performScrollTo().assertIsEnabled().performClick()
+        compose.runOnIdle { assertEquals(listOf("review:评审:[前端]", "dismiss"), done.toList()); done.clear() }
+        compose.onNodeWithTag("team-member-reset").performScrollTo().assertIsNotEnabled()
+        compose.onNodeWithTag("team-member-open").performScrollTo().assertIsEnabled().performClick()
+        compose.runOnIdle { assertEquals(listOf("open:前端", "dismiss"), done.toList()); done.clear() }
+
+        // Another member is a tap away: one that failed says why, and can be tried again or given a new conversation.
+        compose.onNodeWithTag("team-switch:后端").performScrollTo().assert(stated("没有启动")).performClick()
+        compose.waitUntil(5_000) { said("上一轮没有完成") }
+        compose.onNodeWithTag("team-switch:后端").assertIsSelected()
+        compose.onNodeWithTag("team-member-failure").assertTextEquals("上一轮没有完成")
+        assertFalse(exists("team-member-stop")); assertTrue(said("上次 前端 让它做"))
+        compose.onNodeWithTag("team-member-again").assertTextContains("重试").performClick()
+        compose.onNodeWithTag("team-member-reset").performScrollTo().assertIsEnabled().performClick()
+        compose.runOnIdle { assertEquals("asked again before anything is done", listOf("again:后端"), done.toList()) }
+        compose.onNodeWithText("换新对话").performClick()
+        compose.runOnIdle { assertEquals(listOf("again:后端", "reset:后端"), done.toList()); done.clear() }
+        // The one that reviews is asked to review everyone's; never called, it has no conversation to open.
+        compose.onNodeWithTag("team-switch:评审").performScrollTo().performClick()
+        compose.waitUntil(5_000) { said("让 评审 评审大家的改动") }
+        compose.onNodeWithTag("team-member-open").performScrollTo().assertIsNotEnabled()
+        assertFalse(exists("team-member-again"))
+        compose.onNodeWithTag("team-member-review").performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(listOf("review:评审:[]", "dismiss"), done.toList()); done.clear() }
+        // Its part is changed where it stands, and it is taken out of the team from there.
+        compose.onNodeWithTag("team-member-part").performScrollTo().performClick()
+        compose.onNodeWithTag("team-role-editor").assertIsDisplayed()
+        compose.onNodeWithTag("team-role-brief").performScrollTo().performTextInput("只读代码")
+        compose.onNodeWithTag("team-role-done").performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(listOf("save:[前端, 后端, 评审]"), done.toList()); done.clear() }
+        compose.onNodeWithTag("team-member-part").performScrollTo().performClick()
+        compose.onNodeWithTag("team-role-remove").performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(listOf("save:[前端, 后端]"), done.toList()); done.clear() }
+        // Back at the team as a whole; a member is added from the end of the row.
+        compose.onNodeWithTag("team-switch-all").performScrollTo().performClick()
+        compose.waitUntil(5_000) { exists("team-sheet") }
+        compose.onNodeWithTag("team-add").performScrollTo().performClick()
+        compose.onNodeWithTag("team-role-editor").assertIsDisplayed()
+        // A computer that takes none of the rest offers only what it always did.
+        compose.runOnIdle { s = state(listOf(room(front.copy(status = "idle"), back)), ops = false) }
+        content { TeamPanel(s, "前端", {}, TeamActions()) }
+        assertFalse(exists("team-member-again")); assertFalse(exists("team-member-reset")); assertFalse(exists("team-member-review"))
+        assertTrue(exists("team-member-mention")); assertTrue(exists("team-member-open"))
+    }
+
+    @Test fun theConversationMenuLeadsToTheTeamWhereTheComputerKeepsTeams() {
+        var s by mutableStateOf(state())
+        var asked = 0
+        content { ConversationPanel(s, (compose.activity.application as dev.codexpocket.app.PocketApplication).repository, null, {}, {}, onCollab = {}, onTeam = { asked++ }) }
+        compose.onNodeWithTag("conversation-menu-team").performScrollTo().assertIsEnabled().performClick()
+        compose.runOnIdle { assertEquals(1, asked) }
+        assertTrue(said("加几个成员，在这条对话里用 @ 叫他们干活"))
+        assertFalse("a task is given to a member, in this conversation", exists("conversation-menu-delegate")); assertTrue(exists("conversation-menu-handoff"))
+        // Seated, the entry names who is in it.
+        compose.runOnIdle { s = state(listOf(room(member("前端"), member("后端", "codex", thread = "")))) }
+        compose.waitForIdle()
+        assertTrue(said("前端、后端"))
+        // Not reached, it waits and says why; an older computer keeps no teams and has the task given out instead.
+        compose.runOnIdle { s = state().copy(online = false) }
+        compose.waitForIdle()
+        compose.onNodeWithTag("conversation-menu-team").performScrollTo().assertIsNotEnabled()
+        compose.runOnIdle { s = state().copy(capabilities = setOf(AgentsCapability, CollabCapability)) }
+        compose.waitForIdle()
+        assertFalse(exists("conversation-menu-team")); assertTrue(exists("conversation-menu-delegate"))
+    }
+
+    private fun native(turn: String, id: String, type: String, body: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit) =
+        TimelineItem.from(turn, buildJsonObject { put("id", JsonPrimitive(id)); put("type", JsonPrimitive(type)); body() }, true)
+    private fun words(turn: String, id: String, text: String) = native(turn, id, "userMessage") { put("content", kotlinx.serialization.json.buildJsonArray { add(buildJsonObject {
+        put("type", JsonPrimitive("text")); put("text", JsonPrimitive(text)) }) }) }
+    private fun chat(s: PocketState) {
+        val repo = (compose.activity.application as dev.codexpocket.app.PocketApplication).repository
+        compose.activity.runOnUiThread { compose.activity.setContent { PocketTheme("light") {
+            view = LocalView.current
+            CompositionLocalProvider(LocalPocketGlass provides false, LocalPocketGlassPreferences provides PocketGlassPreferences(false, false, false)) {
+                PocketBackdrop { ProvideMarkdownRendering { key(s.selected?.key) { ChatScreen(s, repo, {}, {}, {}, header = { ConversationHeader(s, {}, {}, {}) }) } } }
+            }
+        } } }
+        compose.waitForIdle()
+    }
+
+    @Test fun aConversationInWhichOnlyMembersHaveSpokenShowsWhatTheySaid() {
+        // A new conversation, a team seated in it, and a member addressed before anything was said to the lead itself.
+        val front = member("前端")
+        val asked = "<pocket-context kind=\"team\" dispatch=\"d1\" by=\"user\" member=\"前端\" from=\"x\" agent=\"user\" title=\"修复登录页\">\nYou are 「前端」.\n</pocket-context>\n\n@前端 做登录页"
+        val said = listOf(words("t1", "u1", asked), native("t1", "m1", "agentMessage") { put("text", JsonPrimitive("登录页做好了")) })
+        val own = NativeTimeline(said.associateByTo(linkedMapOf()) { it.key }, completedTurns = setOf("t1"), turns = mapOf("t1" to NativeTurnInfo("t1", status = "completed", startedAtMs = 5)))
+        chat(state(listOf(room(front))).copy(conversationCached = true, memberTimelines = mapOf(front.key("pc") to own)))
+        // Rows are projected off the main thread and shown once their layout has come to rest.
+        compose.waitUntil(10_000) { exists("team-speaker:前端") }
+        repeat(120) { compose.mainClock.advanceTimeBy(16); compose.waitForIdle() }
+        assertTrue(exists("team-row:[\"t1\",\"m1\"]")); assertTrue(said("@前端 做登录页"))
+        assertFalse("it is not an empty conversation", said("接下来做点什么？"))
+        assertFalse("one member alone is no round: there is nothing to part or to come together", exists("team-round:d1"))
+        // Shown, not only laid out: the member's mark is painted in its agent's colour.
+        val drawn = pixels("team-speaker:前端").count { it == AgentLooks.Claude.toArgb() }
+        assertTrue("the member's mark is on the page ($drawn)", drawn > 20)
+    }
+
+    @Test fun aRoundOfTwoIsReadInTheConversationUnderOneHeadAndFoldsAway() {
+        val front = member("前端"); val back = member("后端", "codex", thread = "b").copy(store = "store")
+        fun asked(name: String) = "<pocket-context kind=\"team\" dispatch=\"d1\" by=\"user\" member=\"$name\" from=\"x\" agent=\"user\" title=\"修复登录页\" chain=\"c1\" depth=\"0\">\nYou are 「$name」.\n</pocket-context>\n\n@前端 @后端 开始"
+        fun own(turn: String, name: String, answer: String, at: Long) = NativeTimeline(listOf(words(turn, "u", asked(name)), native(turn, "m", "agentMessage") { put("text", JsonPrimitive(answer)) })
+            .associateByTo(linkedMapOf()) { it.key }, completedTurns = setOf(turn), turns = mapOf(turn to NativeTurnInfo(turn, status = "completed", startedAtMs = at, completedAtMs = at + 20_000)))
+        val s = state(listOf(room(front, back))).copy(conversationCached = true,
+            memberTimelines = mapOf(front.key("pc") to own("ta", "前端", "页面好了", 1_000), back.key("pc") to own("tb", "后端", "接口好了", 2_000)))
+        chat(s)
+        compose.waitUntil(10_000) { exists("team-round:c1") && exists("team-speaker:后端") }
+        repeat(120) { compose.mainClock.advanceTimeBy(16); compose.waitForIdle() }
+        // The reader's words stand once, at the head; each member's turn under it; and where it ends says how it went.
+        assertEquals(1, compose.onAllNodesWithText("@前端 @后端 开始", useUnmergedTree = true).fetchSemanticsNodes().size)
+        assertTrue(exists("team-speaker:前端")); assertTrue(exists("team-row:[\"ta\",\"m\"]")); assertTrue(exists("team-row:[\"tb\",\"m\"]"))
+        compose.onNodeWithTag("team-round-result:c1", useUnmergedTree = true).assertTextEquals("2 位都做完了 · 用时 21 秒")
+        // Nothing has been said since: the lead can be asked to sum up, from where the round ends.
+        assertTrue(exists("team-next-sum"))
+        // Folded away (which is kept with the conversation's other folds), the round is its head.
+        compose.onNodeWithTag("team-round-fold:c1").assertHasClickAction()
+        chat(s.copy(draft = DraftEntity(lead.key, expansions = "[\"team-round-shut:c1\"]")))
+        compose.waitUntil(10_000) { exists("team-round:c1") }
+        repeat(60) { compose.mainClock.advanceTimeBy(16); compose.waitForIdle() }
+        assertFalse(exists("team-speaker:前端")); assertFalse(exists("team-round-end:c1"))
+        assertEquals(1, compose.onAllNodesWithText("@前端 @后端 开始", useUnmergedTree = true).fetchSemanticsNodes().size)
     }
 }

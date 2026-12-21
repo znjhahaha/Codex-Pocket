@@ -9,8 +9,10 @@ internal data class AnswerContent(val text: String, val files: List<MentionedFil
  */
 internal object AnswerDirectives {
     // `::browser-complete{title="..."}` is what Codex ends a turn in the browser with; the desktop hides it too.
-    private val directive = Regex(""":{1,3}codex-([a-z0-9-]+)\{([^}\n]*)\}|::browser-complete\{title="(?:\\.|[^"\\\n])*"\}""")
+    // `::review{verdict="..."}` is what a team's member ends a review with; the block it stands in says it (`TeamVerdict`).
+    private val directive = Regex(""":{1,3}codex-([a-z0-9-]+)\{([^}\n]*)\}|::browser-complete\{title="(?:\\.|[^"\\\n])*"\}|::review\{\s*verdict\s*=\s*"[a-z]*"\s*\}""")
     private const val BROWSER = "::browser-complete{"
+    private const val REVIEW = "::review{"
     private val attribute = Regex("""([A-Za-z_][\w-]*)\s*=\s*"([^"]*)"""")
     private val imageExtensions = setOf("png", "jpg", "jpeg", "gif", "webp", "bmp", "svg", "heic")
 
@@ -27,7 +29,7 @@ internal object AnswerDirectives {
     }
 
     private fun stripLegacy(text: String, files: MutableList<MentionedFile>, seen: MutableSet<String>): String {
-        if (!text.contains("codex-") && !text.contains(BROWSER)) return text
+        if (!text.contains("codex-") && !text.contains(BROWSER) && !text.contains(REVIEW)) return text
         var fence: String? = null
         val lines = text.split('\n').mapNotNull { line ->
             val trimmed = line.trimStart()
@@ -37,7 +39,7 @@ internal object AnswerDirectives {
                 return@mapNotNull line
             }
             // A broken or still streaming review is text, including apparent directives inside its attributes.
-            if (fence != null || trimmed.startsWith(CodeComments.PREFIX) || (!line.contains("codex-") && !line.contains(BROWSER))) return@mapNotNull line
+            if (fence != null || trimmed.startsWith(CodeComments.PREFIX) || (!line.contains("codex-") && !line.contains(BROWSER) && !line.contains(REVIEW))) return@mapNotNull line
             var found = false
             val stripped = directive.replace(line) { match ->
                 found = true

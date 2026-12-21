@@ -4,6 +4,8 @@ import kotlinx.serialization.json.*
 
 /** The computer keeps teams in conversations (`team/list`, `team/save`, `team/send`, `team/stop`, `team/changed`). */
 const val TeamCapability = "team.v1"
+/** The computer also keeps a team's rules and what was not started, tells what each member is at, and takes more from a phone (`team/retry`, `team/unqueue`, `team/reset`, `team/held`). */
+const val TeamOpsCapability = "team.v2"
 const val TeamChanged = "team/changed"
 const val TeamTemplatesChanged = "team/templates/changed"
 
@@ -32,15 +34,58 @@ data class TeamRole(val name: String, val agent: String = CodexAgent, val model:
 }
 
 /**
+ * How far a team works by itself: whether the lead may start members ([delegate]), whether members may start one
+ * another ([relay]), how many steps deep work is passed on from one thing the reader said ([depth]), and whether the
+ * lead is given a turn to conclude once the members it started have finished ([conclude]).
+ */
+data class TeamRules(val delegate: Boolean = true, val relay: Boolean = true, val conclude: Boolean = true, val depth: Int = 2) {
+    fun json() = buildJsonObject { put("delegate", delegate); put("relay", relay); put("conclude", conclude); put("depth", depth.coerceIn(1, 3)) }
+    companion object {
+        fun from(raw: JsonElement?): TeamRules {
+            val o = raw as? JsonObject ?: return TeamRules()
+            fun flag(name: String) = (o[name] as? JsonPrimitive)?.booleanOrNull ?: true
+            return TeamRules(flag("delegate"), flag("relay"), flag("conclude"), ((o["depth"] as? JsonPrimitive)?.intOrNull ?: 2).coerceIn(1, 3))
+        }
+    }
+}
+
+/** What a member was last started with: who asked (`user`, `lead`, a member), the words, and whether it is a review. */
+data class TeamAsked(val id: String, val by: String, val text: String, val at: Long, val intent: String? = null, val chain: String = "") {
+    val review get() = intent == "review"
+    companion object {
+        fun from(raw: JsonElement?): TeamAsked? {
+            val o = raw as? JsonObject ?: return null
+            return TeamAsked(o.string("id"), o.string("by").ifBlank { "user" }, o.string("text"), o.number("at"), o.string("intent").takeIf(String::isNotBlank), o.string("chain"))
+        }
+    }
+}
+
+/** A member's last answer, in brief. */
+data class TeamSaid(val text: String, val at: Long)
+
+/** Something asked of a member that waits for it to be free. */
+data class TeamQueued(val id: String, val by: String, val text: String)
+
+/**
+ * Something one of the team asked of a member that was not started: work had been passed on far enough
+ * (`chain_limit`), or the team's rules say the lead (`delegate_off`) or members (`relay_off`) start nobody by themselves.
+ */
+data class TeamHeld(val id: String, val by: String, val to: String, val text: String, val reason: String)
+
+/**
  * One member of a conversation's team, as the computer keeps it. Its own conversation ([store], [thread]) is begun the
  * first time it is addressed; [status] is `idle`, `starting`, `running`, `waiting` (on the reader) or `failed`, with
  * [error] saying why it could not be started; [waiting] is how many things asked of it wait for it to be free.
  */
 data class TeamMember(val name: String, val agent: String, val agentName: String, val model: String?, val brief: String, val store: String, val thread: String,
-    val status: String, val turn: String?, val error: String?, val waiting: Int) {
+    val status: String, val turn: String?, val error: String?, val waiting: Int,
+    /** What it is at, or was last: told by a computer that tells it, else unknown. */
+    val asked: TeamAsked? = null, val said: TeamSaid? = null, val queued: List<TeamQueued> = emptyList(), val startedAt: Long? = null, val turns: Int = 0) {
     val begun get() = thread.isNotEmpty() && store.isNotEmpty()
     val busy get() = status in setOf("starting", "running", "waiting")
     val role get() = TeamRole(name, agent, model, brief)
+    /** Whether its name or its part says it is there to review what others did. */
+    val reviews get() = listOf(name, brief.lineSequence().firstOrNull().orEmpty()).any { said -> ReviewWords.any { said.contains(it, ignoreCase = true) } }
     fun key(computerId: String) = ThreadKey(computerId, store, thread)
     companion object {
         fun from(raw: JsonElement?): TeamMember? {
@@ -49,7 +94,10 @@ data class TeamMember(val name: String, val agent: String, val agentName: String
             val agent = o.string("agent").ifBlank { CodexAgent }
             return TeamMember(name, agent, o.string("agentName").ifBlank { agentDisplayName(agent) }, o.string("model").takeIf(String::isNotBlank), o.string("brief"),
                 o.string("store"), o.string("thread"), o.string("status", "idle"), o.string("turn").takeIf(String::isNotBlank), o.string("error").takeIf(String::isNotBlank),
-                (o["waiting"] as? JsonPrimitive)?.intOrNull ?: 0)
+                (o["waiting"] as? JsonPrimitive)?.intOrNull ?: 0, TeamAsked.from(o["asked"]),
+                (o["said"] as? JsonObject)?.let { said -> TeamSaid(said.string("text"), said.number("at")) }?.takeIf { it.text.isNotBlank() },
+                (o["queued"] as? JsonArray).orEmpty().mapNotNull { row -> (row as? JsonObject)?.let { TeamQueued(it.string("id"), it.string("by").ifBlank { "user" }, it.string("text")) } },
+                o.number("startedAt").takeIf { it > 0 }, (o["turns"] as? JsonPrimitive)?.intOrNull ?: 0)
         }
     }
 }
@@ -59,10 +107,15 @@ data class TeamMember(val name: String, val agent: String, val agentName: String
  * `chain_limit` when members were not started because work had been passed on far enough without the reader.
  */
 data class TeamRoom(val id: String, val leadStore: String, val leadThread: String, val leadAgent: String, val leadName: String, val cwd: String, val title: String,
-    val members: List<TeamMember>, val notice: String? = null, val updatedAt: Long = 0) {
+    val members: List<TeamMember>, val notice: String? = null, val updatedAt: Long = 0, val rules: TeamRules = TeamRules(), val held: List<TeamHeld> = emptyList()) {
     fun leads(chat: ChatEntity?) = chat != null && chat.key.nativeId == leadThread && chat.key.configStoreId == leadStore
     fun member(name: String) = members.firstOrNull { it.name == name }
     val working get() = members.filter { it.busy }
+    /**
+     * The members a review would be asked of, likeliest first: the ones whose name or part says they review, then the
+     * rest. Never one of [of], whose own work it is.
+     */
+    fun reviewers(of: Collection<String> = emptyList()): List<TeamMember> = members.filterNot { it.name in of }.sortedByDescending { it.reviews }
     companion object {
         fun from(raw: JsonElement?): TeamRoom? {
             val o = raw as? JsonObject ?: return null
@@ -70,7 +123,10 @@ data class TeamRoom(val id: String, val leadStore: String, val leadThread: Strin
             val lead = o.obj("lead")
             val agent = lead.string("agent").ifBlank { CodexAgent }
             return TeamRoom(id, lead.string("store"), lead.string("thread"), agent, lead.string("name").ifBlank { agentDisplayName(agent) }, o.string("cwd"), o.string("title"),
-                (o["members"] as? JsonArray).orEmpty().mapNotNull(TeamMember::from).distinctBy { it.name }, o.string("notice").takeIf(String::isNotBlank), o.number("updatedAt"))
+                (o["members"] as? JsonArray).orEmpty().mapNotNull(TeamMember::from).distinctBy { it.name }, o.string("notice").takeIf(String::isNotBlank), o.number("updatedAt"),
+                TeamRules.from(o["rules"]), (o["held"] as? JsonArray).orEmpty().mapNotNull { row ->
+                    (row as? JsonObject)?.let { TeamHeld(it.string("id"), it.string("by"), it.string("to"), it.string("text"), it.string("reason")) }?.takeIf { it.id.isNotBlank() && it.to.isNotBlank() }
+                })
         }
         fun list(raw: JsonElement?): List<TeamRoom> = (raw as? JsonArray).orEmpty().mapNotNull(::from).distinctBy { it.id }
     }
@@ -96,8 +152,13 @@ internal fun List<TeamRoom>.holding(raw: JsonElement?): List<TeamRoom> {
     return if (any { it.id == room.id }) map { if (it.id == room.id) room else it } else this + room
 }
 
+private val ReviewWords = listOf("评审", "审阅", "审查", "review")
+
 /** Whether conversations can have teams: the computer keeps them, and tells this phone of other agents. */
 val PocketState.teams get() = TeamCapability in capabilities && hostsAgents
+
+/** Whether the computer keeps a team's rules and takes the rest of what a phone can ask about a member. */
+val PocketState.teamOps get() = teams && TeamOpsCapability in capabilities
 
 /** The team in [chat], where it has one. */
 fun PocketState.teamFor(chat: ChatEntity? = selected): TeamRoom? = chat?.let { open -> teamRooms.firstOrNull { it.leads(open) } }
@@ -198,9 +259,29 @@ val TeamPresets = listOf(
 )
 
 /** What a member's turn was begun with, read out of what Pocket put ahead of it. */
-data class TeamAsk(val dispatch: String, val by: String, val member: String, val text: String) {
+data class TeamAsk(val dispatch: String, val by: String, val member: String, val text: String,
+    /** All that came of one thing said is one chain; [depth] is how many times it had been passed on when this was asked. */
+    val chain: String = "", val depth: Int = 0, val intent: String? = null, val of: List<String> = emptyList()) {
     val byReader get() = by == "user"
+    val review get() = intent == "review"
     companion object {
-        fun of(context: PocketContext?, text: String): TeamAsk? = context?.takeIf { it.team && it.member.isNotBlank() }?.let { TeamAsk(it.dispatch, it.by.ifBlank { "user" }, it.member, text) }
+        fun of(context: PocketContext?, text: String): TeamAsk? = context?.takeIf { it.team && it.member.isNotBlank() }?.let {
+            TeamAsk(it.dispatch, it.by.ifBlank { "user" }, it.member, text, it.chain, it.depth, it.intent.takeIf(String::isNotBlank), it.of.split(',').map(String::trim).filter(String::isNotBlank))
+        }
+    }
+}
+
+/**
+ * What a review came to, read from the answer of the member that was asked for it: whether anything must be fixed,
+ * and how many findings it lists. An answer that says neither is no review.
+ */
+data class TeamVerdict(val pass: Boolean?, val findings: Int) {
+    companion object {
+        private val line = Regex("""(?m)^ {0,3}::review\{\s*verdict\s*=\s*"(pass|changes)"\s*\}[ \t]*$""")
+        fun of(text: String): TeamVerdict? {
+            val said = line.findAll(text).lastOrNull()?.groupValues?.get(1)
+            val findings = CodeComments.split(text)?.sumOf { (it as? CodeCommentPart.Group)?.comments?.size ?: 0 } ?: 0
+            return if (said == null && findings == 0) null else TeamVerdict(said?.let { it == "pass" }, findings)
+        }
     }
 }

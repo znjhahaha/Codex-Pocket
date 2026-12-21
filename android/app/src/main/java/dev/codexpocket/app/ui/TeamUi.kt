@@ -3,7 +3,10 @@ package dev.codexpocket.app.ui
 import dev.codexpocket.app.tr
 import dev.codexpocket.app.ui.kit.*
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -11,32 +14,39 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.boundsInParent
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.codexpocket.app.data.*
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.math.PI
+import kotlin.math.min
+import kotlin.math.sin
 
 /** How a member stands, in a word. */
 internal fun teamStatus(member: TeamMember): String = when (member.status) {
@@ -61,56 +71,170 @@ internal fun teamFailure(member: TeamMember): String? = when (member.error) {
 /** Who asked a member, as it is said beside its name: the lead, or another member. */
 internal fun teamAsker(by: String): String = if (by == "lead") "主持叫的" else "$by 叫的"
 
+/** How long something took, in the largest two units that say it. */
+internal fun teamTook(millis: Long): String {
+    val seconds = (millis / 1000).coerceAtLeast(0)
+    return when {
+        seconds < 60 -> "$seconds 秒"
+        seconds < 3600 -> if (seconds % 60 == 0L) "${seconds / 60} 分" else "${seconds / 60} 分 ${seconds % 60} 秒"
+        else -> "${seconds / 3600} 小时 ${seconds % 3600 / 60} 分"
+    }
+}
+
+/** The colour a member's drop takes from the agent that plays it: the agent's own, or the app's accent. */
+@Composable
+internal fun teamTint(agent: String): Color = AgentLooks.accent(agent) ?: Pocket.colors.accent
+
 /**
- * The members of the conversation's team, above the composer: one capsule each, led by the mark of the agent that
- * plays it, which is at work while the member is. A tap opens what there is to say of the member; the last capsule
- * opens the team itself.
+ * A member as a drop: the mark of the agent that plays it, in a body that is round at rest, never quite round while
+ * the member works, draws breath while it waits for the reader, and is the colour of what went wrong when it failed.
+ * [status] is a member's (`idle`, `starting`, `running`, `waiting`, `failed`).
  */
 @Composable
-internal fun TeamStrip(room: TeamRoom, chat: ChatEntity, modifier: Modifier = Modifier, onOpen: (TeamMember) -> Unit, onManage: () -> Unit) {
+internal fun TeamDrop(agent: String, status: String, modifier: Modifier = Modifier, size: Dp = 28.dp, ripple: Any? = null, seed: Int = 0, well: Color = Pocket.colors.fillStrong) {
+    val c = Pocket.colors
+    val tint = teamTint(agent)
+    val working = status == "running" || status == "starting"
+    PLiquidDrop(modifier, size, fill = when (status) {
+        "waiting" -> c.warningSoft
+        "failed" -> c.dangerSoft
+        "running", "starting" -> tint.copy(alpha = .22f).compositeOver(well)
+        else -> well
+    }, halo = tint.copy(alpha = .16f), active = working, swell = status == "waiting", ripple = ripple, seed = seed) {
+        PAgentMark(agent, Modifier.size(size * .56f), tint = if (status == "failed") c.onDangerSoft else Color.Unspecified, working = working)
+    }
+}
+
+/** A droplet on its way between two of the dock's capsules; [from] null is the reader's words, rising from where they were written. */
+private class TeamFlight(val from: String?, val to: String) { val progress: Animatable<Float, AnimationVector1D> = Animatable(0f) }
+
+/** The name the dock keeps its own first drop under: where the team as a whole stands, and what the lead's asks leave from. */
+private const val Pool = ""
+
+/**
+ * The conversation's team, above the composer, as one pool: a drop for the team itself, which opens it, and a
+ * capsule for each member, led by the member's own drop. Members at work beside each other run together. What is
+ * asked is seen to travel: the reader's words rise into the members they address, a member that asks another sends
+ * a droplet across, and one that has finished sends one back to the pool. A tap on a member opens it.
+ */
+@Composable
+internal fun TeamDock(room: TeamRoom, chat: ChatEntity, modifier: Modifier = Modifier, onOpen: (TeamMember) -> Unit, onManage: () -> Unit) {
+    val c = Pocket.colors
+    val motion = rememberPocketMotion()
+    val scope = rememberCoroutineScope()
     val arrivals = rememberPocketArrivals("team:${chat.key.encoded}")
-    Row(modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).testTag("team-strip").padding(horizontal = 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        room.members.forEach { member -> key(member.name) {
-            TeamChip(member, Modifier.pocketArrival(arrivals, member.name, origin = TransformOrigin(0f, 1f))) { onOpen(member) }
-        } }
-        val taps = rememberPTaps()
-        Box(Modifier.size(44.dp).clip(CircleShape).pocketPressable(role = Role.Button, pressedScale = .9f, onClick = taps.then(onManage)).testTag("team-manage")
-            .semantics { contentDescription = tr("小组成员") }, contentAlignment = Alignment.Center) {
-            Box(Modifier.size(34.dp).clip(CircleShape).background(Pocket.colors.fillStrong.copy(alpha = .75f)), contentAlignment = Alignment.Center) {
-                PTapIcon(PocketIcons.Users, taps.count, Modifier.size(16.dp), tint = Pocket.colors.inkMuted)
+    val places = remember { mutableStateMapOf<String, Rect>() }
+    val flights = remember { mutableStateListOf<TeamFlight>() }
+    val gulps = remember { mutableStateMapOf<String, Int>() }
+    val busy = room.members.any { it.busy }
+    val phase = rememberGlyphLoop(busy, LiquidPeriod)
+    val names = listOf(Pool) + room.members.map { it.name }
+    val working = listOf(busy) + room.members.map { it.status == "running" || it.status == "starting" }
+    val joins = (0 until names.size - 1).map { index ->
+        key(names[index], names[index + 1]) {
+            animateFloatAsState(if (working[index] && working[index + 1] && motion) 1f else 0f, PocketMotion.morph<Float>().orSnap(motion), label = "team-join")
+        }
+    }
+    val ground = c.fillStrong.copy(alpha = .75f).compositeOver(c.bg)
+    // What changed since the members were last told of sends something on its way.
+    val before = remember { HashMap<String, TeamMember>() }
+    LaunchedEffect(room.members) {
+        val known = HashMap(before)
+        before.clear(); room.members.forEach { before[it.name] = it }
+        if (!motion || known.isEmpty()) return@LaunchedEffect
+        room.members.forEach { now ->
+            val was = known[now.name] ?: return@forEach
+            val began = now.busy && (!was.busy || (now.asked != null && now.asked.id != was.asked?.id))
+            val ended = was.busy && !now.busy && now.status != "failed"
+            val flight = when {
+                began -> TeamFlight(when (val by = now.asked?.by) { null, "user" -> null; "lead" -> Pool; else -> by.takeIf { it in places && it != now.name } ?: Pool }, now.name)
+                ended -> TeamFlight(now.name, Pool)
+                else -> return@forEach
+            }
+            flights += flight
+            scope.launch {
+                try { flight.progress.animateTo(1f, tween(if (flight.from == null) 460 else 640, easing = PocketMotion.EaseInOut)) }
+                finally { flights -= flight }
+                gulps[flight.to] = (gulps[flight.to] ?: 0) + 1
             }
         }
+    }
+    val path = remember { Path() }
+    val half = with(androidx.compose.ui.platform.LocalDensity.current) { 17.dp.toPx() }
+    Row(modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).testTag("team-strip").padding(horizontal = 16.dp).drawBehind {
+        val r = 17.dp.toPx()
+        val t = phase.value
+        path.rewind()
+        // Neighbours at work lean into each other: the neck between them swells and slackens as they go.
+        for (index in 0 until names.size - 1) {
+            val join = joins[index].value
+            if (join <= 0f) continue
+            val a = places[names[index]] ?: continue
+            val b = places[names[index + 1]] ?: continue
+            Liquid.bridge(path, Offset(a.right - r, a.center.y), r, Offset(b.left + r, b.center.y), r,
+                spread = .5f * join * (.8f + .2f * sin(2.0 * PI * (t + index * .37f)).toFloat()), reach = 1.6f)
+        }
+        flights.forEach { flight ->
+            val to = places[flight.to] ?: return@forEach
+            val p = flight.progress.value
+            val bead = 5.5.dp.toPx() * (.72f + .28f * sin(PI * p).toFloat())
+            val end = Offset(to.center.x, to.center.y)
+            val from = flight.from?.let { places[it] }
+            // The reader's words come up from where they were written; anything else leaves the capsule it comes from, over the top.
+            val start = from?.center ?: Offset(end.x, end.y + 34.dp.toPx())
+            val lift = if (from == null) 0f else min(22.dp.toPx(), kotlin.math.abs(end.x - start.x) * .4f)
+            val at = Offset(start.x + (end.x - start.x) * p, start.y + (end.y - start.y) * p - lift * sin(PI * p).toFloat())
+            Liquid.circle(path, at, bead)
+            // It is one with what it leaves until it has got away, and one with what it reaches before it is there.
+            if (from != null) Liquid.bridge(path, Offset(at.x.coerceIn(from.left + r, from.right - r), from.center.y), r, at, bead, reach = 1.5f)
+            Liquid.bridge(path, Offset(at.x.coerceIn(to.left + r, to.right - r), to.center.y), r, at, bead, reach = 1.5f)
+        }
+        if (!path.isEmpty) drawPath(path, ground)
+    }, horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        val taps = rememberPTaps()
+        val at = room.working.size
+        Box(Modifier.size(44.dp).onPlaced { places[Pool] = it.boundsInParent().let { box -> Rect(box.center.x - half, box.top, box.center.x + half, box.bottom) } }
+            .clip(CircleShape).pocketPressable(role = Role.Button, pressedScale = .9f, highlight = false, onClick = taps.then(onManage)).testTag("team-manage")
+            .semantics { contentDescription = tr("小组"); stateDescription = if (at > 0) tr("$at 位成员在做") else tr("都空闲") }, contentAlignment = Alignment.Center) {
+            PLiquidDrop(Modifier.pocketBounce(gulps[Pool]), 34.dp, fill = ground, halo = c.accent.copy(alpha = .14f), active = busy, ripple = gulps[Pool]) {
+                PTapIcon(PocketIcons.Users, taps.count, Modifier.size(16.dp), tint = if (busy) c.ink else c.inkMuted)
+            }
+        }
+        room.members.forEachIndexed { index, member -> key(member.name) {
+            TeamChip(member, ground, gulps[member.name], index, Modifier.pocketArrival(arrivals, member.name, origin = TransformOrigin(0f, 1f))
+                .onPlaced { places[member.name] = it.boundsInParent() }) { onOpen(member) }
+        } }
     }
 }
 
 @Composable
-private fun TeamChip(member: TeamMember, modifier: Modifier = Modifier, onClick: () -> Unit) {
+private fun TeamChip(member: TeamMember, ground: Color, gulp: Int?, seed: Int, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val c = Pocket.colors
     val motion = rememberPocketMotion()
     val waiting = member.status == "waiting"
     val failed = member.status == "failed"
-    val fill by animateColorAsState(when { waiting -> c.warningSoft; failed -> c.dangerSoft; else -> c.fillStrong.copy(alpha = .75f) },
-        PocketMotion.color<Color>().orSnap(motion), label = "team-chip-fill")
-    val ink by animateColorAsState(when { waiting -> c.warning; failed -> c.onDangerSoft; else -> c.ink },
-        PocketMotion.color<Color>().orSnap(motion), label = "team-chip-ink")
+    val fill by animateColorAsState(when { waiting -> c.warningSoft; failed -> c.dangerSoft; else -> ground }, PocketMotion.color<Color>().orSnap(motion), label = "team-chip-fill")
+    val ink by animateColorAsState(when { waiting -> c.warning; failed -> c.onDangerSoft; else -> c.ink }, PocketMotion.color<Color>().orSnap(motion), label = "team-chip-ink")
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(if (pressed) .94f else 1f, pocketPressSpring(), label = "team-chip")
+    // A ring leaves the member's drop each time it finishes something.
+    var done by remember { mutableIntStateOf(0) }
+    val was = remember { booleanArrayOf(member.busy) }
+    LaunchedEffect(member.busy) { if (was[0] && !member.busy) done++; was[0] = member.busy }
     val status = teamStatus(member)
     // The finger has a full row's height; the capsule that answers it is as tall as the composer's own.
     Box(modifier.heightIn(min = 44.dp).clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick)
         .testTag("team-chip:${member.name}").semantics(mergeDescendants = true) { contentDescription = member.name; stateDescription = tr(status) },
         contentAlignment = Alignment.Center) {
-        Row(Modifier.height(34.dp).graphicsLayer { scaleX = scale; scaleY = scale }.clip(PocketRadii.capsule).background(fill)
-            .padding(start = 9.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            PAgentMark(member.agent, Modifier.size(16.dp), tint = if (failed) ink else Color.Unspecified, working = member.busy && !waiting)
+        Row(Modifier.height(34.dp).pocketBounce(gulp, depth = .07f).graphicsLayer { scaleX = scale; scaleY = scale }.clip(PocketRadii.capsule).background(fill)
+            .padding(start = 4.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+            TeamDrop(member.agent, member.status, size = 26.dp, ripple = done, seed = seed, well = if (c.dark) c.bg else c.surface)
             PText(member.name, Modifier.widthIn(max = 140.dp).clearAndSetSemantics { }, style = Pocket.type.label, color = ink, maxLines = 1,
                 overflow = TextOverflow.Ellipsis, translate = false)
-            PSwap(when { waiting -> "waiting"; failed -> "failed"; member.waiting > 0 -> "queued:${member.waiting}"; else -> "" }, contentAlignment = Alignment.Center,
+            PSwap(when { failed -> "failed"; member.waiting > 0 -> "queued:${member.waiting}"; else -> "" }, contentAlignment = Alignment.Center,
                 blur = 0.dp, scale = .5f, label = "team-chip-status") { shown ->
                 when {
-                    shown == "waiting" -> Box(Modifier.size(7.dp).background(c.warning, CircleShape))
                     shown == "failed" -> PIcon(PocketIcons.ErrorOutline, null, Modifier.size(14.dp), tint = ink)
                     shown.startsWith("queued:") -> PText("+" + shown.removePrefix("queued:"), style = Pocket.type.caption, color = c.inkMuted, translate = false)
                     else -> Spacer(Modifier.size(0.dp))
@@ -120,219 +244,311 @@ private fun TeamChip(member: TeamMember, modifier: Modifier = Modifier, onClick:
     }
 }
 
+/** A clock that counts up from [since] by the second, for something under way. It redraws itself and nothing else. */
+@Composable
+internal fun TeamElapsed(since: Long, modifier: Modifier = Modifier, color: Color = Pocket.colors.inkMuted) {
+    var seconds by remember(since) { mutableLongStateOf(((System.currentTimeMillis() - since) / 1000).coerceAtLeast(0)) }
+    LaunchedEffect(since) { while (true) { seconds = ((System.currentTimeMillis() - since) / 1000).coerceAtLeast(0); delay(1000) } }
+    PText(elapsedLabel(seconds), modifier, style = Pocket.type.caption.copy(fontFeatureSettings = "tnum"), color = color, maxLines = 1, translate = false)
+}
+
+/** Whether a member's turn is shown in brief: the reader's choice where they made one, else only a turn under way beside others. */
+internal fun teamFolded(block: TeamBlock, round: TeamRound?, expansions: Set<String>): Boolean = when {
+    "team-shut:${block.key}" in expansions -> true
+    "team-open:${block.key}" in expansions -> false
+    else -> block.running && round != null
+}
+
+/** Turns a member's turn over between in brief and in full, through [toggle], which adds or removes one key. */
+internal fun teamFold(block: TeamBlock, round: TeamRound?, expansions: Set<String>, toggle: (String) -> Unit) {
+    val shut = "team-shut:${block.key}"; val open = "team-open:${block.key}"
+    val usual = block.running && round != null
+    if (teamFolded(block, round, expansions)) {
+        if (shut in expansions) toggle(shut)
+        if (usual && open !in expansions) toggle(open)
+    } else {
+        if (open in expansions) toggle(open)
+        if (!usual && shut !in expansions) toggle(shut)
+    }
+}
+
 /**
- * What there is to say of one member: the agent that plays it, how it stands, and its part. From here it is addressed
- * (its name goes into the message being written), stopped, or read alone in its own conversation.
+ * Where a round of several begins: the reader's words where they began it, then the members it went to as drops
+ * that part from one, with how many are still at it. A tap folds the whole round away under this line and opens it again.
  */
 @Composable
-internal fun TeamMemberSheet(member: TeamMember, onDismiss: () -> Unit, onMention: () -> Unit, onStop: () -> Unit, onOpen: () -> Unit) {
+internal fun TeamRoundHead(round: TeamRound, lead: String, shut: Boolean, fresh: Boolean, timeline: NativeTimeline?, online: Boolean, onDetail: (TimelineItem) -> Unit,
+    onFold: () -> Unit, onStop: () -> Unit, modifier: Modifier = Modifier) {
     val c = Pocket.colors
-    PSheet(member.name, onDismiss, maxHeightFraction = .7f) {
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).testTag("team-member").padding(horizontal = 20.dp).padding(bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                PAgentWell(member.agent, selected = true, size = 44.dp, working = member.busy && member.status != "waiting")
+    val motion = rememberPocketMotion()
+    val members = round.members
+    val working = round.working
+    val spread = remember(round.id) { Animatable(if (fresh && motion) 0f else 1f) }
+    LaunchedEffect(round.id) { if (spread.value < 1f) { pocketPause(120); spread.animateTo(1f, PocketMotion.morph<Float>().orSnap(motion)) } }
+    val names = members.joinToString("、") { it.name }
+    Column(modifier.fillMaxWidth().testTag("team-round:${round.id}")) {
+        round.said?.let { said -> Box(Modifier.padding(top = 16.dp)) {
+            TranscriptRowView(said, round.blocks.first { it.leads }.thread.encoded, true, {}, onDetail, timeline = timeline, online = online)
+        } }
+        Row(Modifier.fillMaxWidth().padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.weight(1f).heightIn(min = 44.dp).clip(PocketRadii.control).pocketPressable(role = Role.Button, pressedScale = .985f, highlight = false, onClick = onFold)
+                .testTag("team-round-fold:${round.id}").semantics(mergeDescendants = true) { stateDescription = tr(if (shut) "已收起" else "已展开") },
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                PLiquidCluster(members.size, size = 26.dp, step = 19.dp, spread = { spread.value }, fill = c.fillStrong,
+                    active = { index -> members[index].name in working }) { index ->
+                    PAgentMark(members[index].agent, Modifier.size(14.dp), working = members[index].name in working)
+                }
                 Column(Modifier.weight(1f)) {
-                    PText(member.agentName, style = Pocket.type.body, maxLines = 1, overflow = TextOverflow.Ellipsis, translate = false)
-                    PSwapText(teamStatus(member), Modifier.testTag("team-member-status"), style = Pocket.type.caption,
-                        color = when (member.status) { "waiting" -> c.warning; "failed" -> c.danger; "idle" -> c.inkMuted; else -> c.positive })
+                    PText(if (round.by == "lead") "$lead 派给 $names" else names, style = Pocket.type.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        translate = round.by == "lead")
+                    PSwapText(when {
+                        working.isEmpty() && shut -> round.elapsedMs?.let { "${members.size} 位成员 · 用时 ${teamTook(it)}" } ?: "${members.size} 位成员"
+                        working.isEmpty() -> "${members.size} 位成员"
+                        working.size == members.size -> "${members.size} 位都在做"
+                        else -> "${working.size} 位在做，${members.size - working.size} 位做完了"
+                    }, Modifier.testTag("team-round-state:${round.id}"), style = Pocket.type.caption, color = c.inkMuted)
                 }
-                if (member.waiting > 0) PBadge("还有 ${member.waiting} 件在等", dense = true)
+                val turn by animateFloatAsState(if (shut) -90f else 0f, PocketMotion.state<Float>().orSnap(motion), label = "team-round-turn")
+                PIcon(PocketIcons.ExpandMore, null, Modifier.size(18.dp).graphicsLayer { rotationZ = turn }, tint = c.inkMuted)
             }
-            teamFailure(member)?.let { PText(it, Modifier.fillMaxWidth().testTag("team-member-failure"), style = Pocket.type.bodySmall, color = c.danger) }
-            if (member.status == "waiting") PText("${member.name} 在等你确认一步操作。", style = Pocket.type.bodySmall, color = c.warning)
-            if (member.brief.isNotBlank()) Column(Modifier.fillMaxWidth().clip(PocketRadii.control).background(c.sunken).padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                PText("分工", style = Pocket.type.labelSmall, color = c.inkMuted)
-                PText(member.brief, Modifier.testTag("team-member-brief"), style = Pocket.type.bodySmall, translate = false)
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (member.busy) PButton("停止", { onStop(); onDismiss() }, Modifier.weight(1f).testTag("team-member-stop"), kind = PButtonKind.Secondary, leading = PocketIcons.StopCircle)
-                PButton("叫 ${member.name}", { onMention(); onDismiss() }, Modifier.weight(1f).testTag("team-member-mention"), leading = PocketIcons.AlternateEmail)
-            }
-            PTextAction("单独打开 ${member.name} 的对话", { onOpen(); onDismiss() }, Modifier.align(Alignment.CenterHorizontally).testTag("team-member-open"),
-                enabled = member.begun, leading = PocketIcons.ArrowForward)
+            if (working.isNotEmpty()) PIconButton(PocketIcons.StopCircle, "停止这一轮", onStop, Modifier.testTag("team-round-stop:${round.id}"), tint = c.inkMuted)
         }
     }
 }
 
 /**
- * The conversation's team: who is in it and what each one's part is. Members are added from the parts a team often
- * has or named freely, each played by an agent this computer can run; a team worth having again is kept on the
- * computer. Nothing is begun by seating someone: a member starts the first time it is addressed.
- */
-@Composable
-internal fun TeamSheet(s: PocketState, onDismiss: () -> Unit, onSave: (List<TeamRole>) -> Unit, onKeep: (String, List<TeamRole>, String?) -> Unit, onForget: (String) -> Unit) {
-    val c = Pocket.colors
-    val chat = s.selected ?: return
-    val room = s.teamFor(chat)
-    val agents = remember(s.agents) { s.collabAgents() }
-    val seated = remember(room?.id, room?.members) { room?.members.orEmpty().map { it.role } }
-    var members by remember(room?.id) { mutableStateOf(seated) }
-    // -1 is a member being added; any other is the one being changed.
-    var editing by rememberSaveable { mutableStateOf<Int?>(null) }
-    var keeping by rememberSaveable { mutableStateOf(false) }
-    val lead = s.agentMark(chat) ?: "Codex"
-    PSheet("小组", onDismiss, subtitle = if (editing == null) "在这条对话里用 @ 叫成员干活；不带 @ 的话还是说给 $lead" else null, maxHeightFraction = .9f) {
-        val at = editing
-        if (at != null) TeamRoleEditor(members.getOrNull(at), members.filterIndexed { index, _ -> index != at }.map { it.name }, agents, s,
-            onCancel = { editing = null }) { role ->
-            members = if (at in members.indices) members.mapIndexed { index, old -> if (index == at) role else old } else members + role
-            editing = null
-        } else Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).testTag("team-sheet").padding(horizontal = 16.dp).padding(bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Column(Modifier.fillMaxWidth().pocketResize(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                members.forEachIndexed { index, role -> key(role.name) {
-                    Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).clip(PocketRadii.control).pocketPressable(role = Role.Button, pressedScale = .985f) { editing = index }
-                        .testTag("team-role:${role.name}").padding(start = 10.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        PAgentWell(role.agent, selected = false)
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                            PText(role.name, style = Pocket.type.body, maxLines = 1, overflow = TextOverflow.Ellipsis, translate = false)
-                            PText(listOf(agents.firstOrNull { it.first == role.agent }?.second ?: agentDisplayName(role.agent), role.brief.lineSequence().firstOrNull().orEmpty())
-                                .filter(String::isNotBlank).joinToString(" · "), style = Pocket.type.caption, color = c.inkMuted, maxLines = 1, overflow = TextOverflow.Ellipsis, translate = false)
-                        }
-                        PIconButton(PocketIcons.Close, "移出 ${role.name}", { members = members.filterIndexed { other, _ -> other != index } }, Modifier.testTag("team-role-remove:${role.name}"),
-                            tint = c.inkMuted)
-                    }
-                } }
-            }
-            if (members.size < 8) PRow("添加成员", { editing = -1 }, Modifier.testTag("team-add"), icon = PocketIcons.Add,
-                subtitle = if (members.isEmpty()) "比如前端、后端、测试，各由一个 Agent 来做" else null)
-            // Teams kept on the computer: one of this project first, then the rest.
-            val kept = remember(s.teamTemplates, chat.cwd) { s.teamTemplates.sortedByDescending { it.cwd != null && homeFolder(it.cwd) == homeFolder(chat.cwd) } }
-            if (kept.isNotEmpty()) Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                PText("常用小组", Modifier.padding(horizontal = 4.dp, vertical = 4.dp).semantics { heading() }, style = Pocket.type.labelSmall, color = c.inkMuted)
-                kept.forEach { template -> key(template.id) {
-                    PRow(template.name, { members = template.roles }, Modifier.testTag("team-template:${template.id}"), icon = PocketIcons.Users,
-                        subtitle = template.roles.joinToString("、") { it.name }, translate = false,
-                        trailing = { PIconButton(PocketIcons.DeleteOutline, "删除常用小组 ${template.name}", { onForget(template.id) }, tint = c.inkMuted) })
-                } }
-            }
-            PExpand(keeping) {
-                var name by rememberSaveable { mutableStateOf("") }
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    PTextField(name, { name = it.take(40) }, Modifier.weight(1f).testTag("team-keep-name"), placeholder = "给这个小组起个名字", singleLine = true)
-                    PButton("存下", { onKeep(name, members, chat.cwd.takeIf(String::isNotBlank)); keeping = false; name = "" }, Modifier.testTag("team-keep-save"),
-                        kind = PButtonKind.Secondary, enabled = name.isNotBlank() && members.isNotEmpty())
-                }
-            }
-            if (members.isNotEmpty() && !keeping) PTextAction("存为常用小组", { keeping = true }, Modifier.align(Alignment.CenterHorizontally).testTag("team-keep"),
-                leading = PocketIcons.Inventory2)
-            val changed = members != seated
-            val reason = when { s.canTeam(chat) -> null; !s.online -> "连接电脑后可用"; s.teamPending -> "正在保存"; else -> "这条对话现在不能带小组" }
-            if (reason != null && changed) PText(reason, Modifier.fillMaxWidth().padding(horizontal = 4.dp), style = Pocket.type.caption, color = c.inkMuted)
-            // Saved, the sheet has done its part: the members stand above the composer, ready to be addressed.
-            PButton(if (members.isEmpty() && room != null) "解散小组" else "保存", { onSave(members); onDismiss() }, Modifier.fillMaxWidth().testTag("team-save"),
-                kind = if (members.isEmpty() && room != null) PButtonKind.Danger else PButtonKind.Primary, enabled = changed && reason == null, busy = s.teamPending)
-        }
-    }
-}
-
-/** One member being added or changed: what it is called, which agent plays it, and what its part is. */
-@Composable
-private fun TeamRoleEditor(initial: TeamRole?, taken: List<String>, agents: List<Pair<String, String>>, s: PocketState, onCancel: () -> Unit, onDone: (TeamRole) -> Unit) {
-    val c = Pocket.colors
-    val presets = remember { TeamPresets.map { TeamPreset(tr(it.name), tr(it.brief)) } }
-    var name by rememberSaveable { mutableStateOf(initial?.name.orEmpty()) }
-    var agent by rememberSaveable { mutableStateOf(initial?.agent ?: agents.first().first) }
-    var brief by rememberSaveable { mutableStateOf(initial?.brief.orEmpty()) }
-    val said = name.trim()
-    val problem = when {
-        said.isEmpty() -> null
-        !TeamRole.validName(said) -> "名字里不能有空格、@ 和标点"
-        taken.any { it.equals(said, ignoreCase = true) } -> "已经有叫这个名字的成员"
-        else -> null
-    }
-    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).testTag("team-role-editor").padding(horizontal = 16.dp).padding(bottom = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            presets.forEach { preset -> key(preset.name) {
-                PPill(preset.name, said == preset.name, {
-                    // A part's own words go with its name, unless the reader has written the part themselves.
-                    if (brief.isBlank() || presets.any { it.brief == brief }) brief = preset.brief
-                    name = preset.name
-                }, Modifier.testTag("team-preset:${preset.name}"))
-            } }
-        }
-        PTextField(name, { name = it.take(TeamRole.NameLimit) }, Modifier.fillMaxWidth().testTag("team-role-name"), label = "名字", placeholder = "在对话里 @ 它用的名字", singleLine = true)
-        if (problem != null) PText(problem, Modifier.padding(horizontal = 4.dp).testTag("team-role-problem"), style = Pocket.type.caption, color = c.danger)
-        PText("由谁来做", Modifier.padding(horizontal = 4.dp).semantics { heading() }, style = Pocket.type.labelSmall, color = c.inkMuted)
-        Column(Modifier.fillMaxWidth().selectableGroup(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            agents.forEach { (id, label) -> key(id) {
-                val info = s.agents.firstOrNull { it.id == id }
-                CreationAgentRow(id, label, info?.let(::creationAgentNote), agent == id, true, Modifier.testTag("team-role-agent:$id"),
-                    caution = info?.reason == AgentUnavailableException.AuthRequired || info?.reason == AgentUnavailableException.StartFailed,
-                    running = info?.online == true && info.reason == null) { agent = id }
-            } }
-        }
-        PTextField(brief, { brief = it.take(TeamRole.BriefLimit) }, Modifier.fillMaxWidth().testTag("team-role-brief"), label = "分工", minLines = 3, maxLines = 8,
-            placeholder = "它负责什么、不碰什么。每次叫它时都会告诉它")
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            PButton("取消", onCancel, Modifier.weight(1f).testTag("team-role-cancel"), kind = PButtonKind.Secondary)
-            PButton(if (initial == null) "加入小组" else "好", { onDone(TeamRole(said, agent, initial?.model, brief.trim())) }, Modifier.weight(1f).testTag("team-role-done"),
-                enabled = said.isNotEmpty() && problem == null)
-        }
-    }
-}
-
-/**
- * One turn of a member, where it stands in the conversation: the reader's words if this member is the first they
- * were for, then who is speaking, then what it did and answered as its own conversation would show it. A line in the
- * agent's colour runs down its side, so that who a stretch of the conversation belongs to is seen without reading.
+ * One turn of a member, where it stands in the conversation: the reader's words if it stands alone and they were
+ * for it, then who is speaking, then what it did and answered as its own conversation would show it. The member's
+ * drop heads a line in the agent's colour that runs down its side, so whose a stretch of the conversation is is seen
+ * without reading; while the member works something runs down that line. In brief ([teamFolded]) a turn under way
+ * shows only what it is at now, and one that is over shows how its answer begins.
  */
 @Composable
 internal fun TeamBlockView(block: TeamBlock, timeline: NativeTimeline?, expansions: Set<String>, online: Boolean, onExpand: (String) -> Unit, onDetail: (TimelineItem) -> Unit,
-    onMember: (TeamMember) -> Unit, modifier: Modifier = Modifier) {
+    onMember: (TeamMember) -> Unit, modifier: Modifier = Modifier, round: TeamRound? = null, nested: Boolean = false) {
     val c = Pocket.colors
+    val motion = rememberPocketMotion()
     val scope = block.thread.encoded
-    val rail = AgentLooks.accent(block.member.agent) ?: c.inkMuted
+    val tint = teamTint(block.member.agent)
+    val shut = teamFolded(block, round, expansions)
+    val waiting = block.running && block.member.status == "waiting"
+    val flow = rememberGlyphLoop(block.running && !waiting, 1700)
+    val lit by animateFloatAsState(if (block.running && motion) 1f else 0f, PocketMotion.state<Float>().orSnap(motion), label = "team-rail")
+    var done by remember(block.key) { mutableIntStateOf(0) }
+    val was = remember(block.key) { booleanArrayOf(block.running) }
+    LaunchedEffect(block.running) { if (was[0] && !block.running) done++; was[0] = block.running }
+    val verdict = remember(block.key, block.running, block.rows.size) { if (block.review && !block.running) TeamVerdict.of(block.answer) else null }
+    val branch = remember { Path() }
     Column(modifier.fillMaxWidth().testTag(block.key)) {
-        if (block.leads && block.said != null) Box(Modifier.padding(top = 16.dp)) {
+        if (round == null && block.leads && block.said != null) Box(Modifier.padding(top = 16.dp)) {
             TranscriptRowView(block.said, scope, true, {}, onDetail, timeline = timeline, online = online)
         }
-        Column(Modifier.fillMaxWidth().padding(top = 12.dp).drawBehind {
-            drawRoundRect(rail.copy(alpha = .55f), Offset(0f, 4.dp.toPx()), Size(2.dp.toPx(), size.height - 8.dp.toPx()), CornerRadius(1.dp.toPx()))
-        }.padding(start = 12.dp)) {
-            Row(Modifier.heightIn(min = 36.dp).clip(PocketRadii.control).pocketPressable(role = Role.Button, pressedScale = .98f, highlight = false) { onMember(block.member) }
-                .testTag("team-speaker:${block.member.name}").semantics(mergeDescendants = true) { stateDescription = tr(if (block.running) "进行中" else "已完成") },
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                PAgentMark(block.member.agent, Modifier.size(18.dp), working = block.running)
-                PText(block.member.name, style = Pocket.type.label, maxLines = 1, translate = false)
-                PText(block.member.agentName, style = Pocket.type.caption, color = c.inkMuted, maxLines = 1, overflow = TextOverflow.Ellipsis, translate = false)
-                block.askedBy?.let { PBadge(teamAsker(it), dense = true) }
+        Column(Modifier.fillMaxWidth().padding(top = 10.dp, start = if (nested) 18.dp else 0.dp).drawBehind {
+            val x = 13.dp.toPx()
+            val top = 32.dp.toPx()
+            val bottom = size.height - 4.dp.toPx()
+            if (nested) {
+                // It was asked by the member above: its line branches off that one.
+                val from = x - 18.dp.toPx()
+                branch.rewind()
+                branch.moveTo(from, -8.dp.toPx()); branch.cubicTo(from, 10.dp.toPx(), from, 18.dp.toPx(), 1.dp.toPx(), 18.dp.toPx())
+                drawPath(branch, tint.copy(alpha = .4f), style = Stroke(2.dp.toPx(), cap = StrokeCap.Round))
             }
-            block.rows.forEach { row -> key(row.key) {
-                Box(Modifier.fillMaxWidth().padding(top = if (row.kind == TranscriptKind.Answer) 8.dp else 2.dp).testTag("team-row:${row.key}")) {
-                    TranscriptRowView(row, scope, row.kind == TranscriptKind.User || row.key in expansions, { onExpand(row.key) }, onDetail,
-                        activityExpansions = expansions, onActivityExpansion = onExpand, timeline = timeline, online = online)
+            if (bottom <= top) return@drawBehind
+            drawLine(tint.copy(alpha = .36f + .12f * lit), Offset(x, top), Offset(x, bottom), 2.dp.toPx(), StrokeCap.Round)
+            if (lit > 0f) {
+                // What the member is doing runs down its line: a bead that draws out as it goes and is taken up at the foot.
+                val p = flow.value
+                val y = top + (bottom - top) * p
+                val long = min(26.dp.toPx(), (bottom - top) * .5f) * sin(PI * p).toFloat()
+                val glow = lit * sin(PI * p).toFloat().coerceIn(0f, 1f)
+                drawLine(tint.copy(alpha = .85f * glow), Offset(x, (y - long).coerceAtLeast(top)), Offset(x, y), 3.dp.toPx(), StrokeCap.Round)
+                drawCircle(tint.copy(alpha = glow), 2.6.dp.toPx(), Offset(x, y))
+            }
+        }) {
+            Row(Modifier.fillMaxWidth().heightIn(min = 36.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.weight(1f).heightIn(min = 36.dp).clip(PocketRadii.control).pocketPressable(role = Role.Button, pressedScale = .98f, highlight = false) { onMember(block.member) }
+                    .testTag("team-speaker:${block.member.name}").semantics(mergeDescendants = true) { stateDescription = tr(if (block.running) "进行中" else "已完成") },
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TeamDrop(block.member.agent, when { waiting -> "waiting"; block.running -> "running"; block.failed -> "failed"; else -> "idle" }, size = 26.dp, ripple = done)
+                    PText(block.member.name, style = Pocket.type.label, maxLines = 1, translate = false)
+                    PText(block.member.agentName, Modifier.weight(1f, fill = false), style = Pocket.type.caption, color = c.inkMuted, maxLines = 1, overflow = TextOverflow.Ellipsis, translate = false)
+                    if (block.review) PBadge("评审", tone = PTone.Accent, dense = true)
+                    block.askedBy?.let { PBadge(teamAsker(it), dense = true) }
+                    verdict?.let { said ->
+                        val words = when { said.pass == true && said.findings == 0 -> "通过"; said.pass == true -> "通过，${said.findings} 条意见"; said.findings > 0 -> "要改 ${said.findings} 处"; else -> "要改" }
+                        PBadge(words, Modifier.testTag("team-verdict:${block.member.name}"), tone = if (said.pass == true) PTone.Positive else PTone.Warning,
+                            leading = if (said.pass == true) PocketIcons.Check else PocketIcons.ErrorOutline, dense = true)
+                    }
                 }
-            } }
+                when {
+                    block.running && block.member.startedAt != null -> TeamElapsed(block.member.startedAt, Modifier.padding(horizontal = 4.dp))
+                    !block.running && block.elapsedMs != null -> PText(teamTook(block.elapsedMs), Modifier.padding(horizontal = 4.dp), style = Pocket.type.caption, color = c.inkFaint, maxLines = 1)
+                }
+                val turn by animateFloatAsState(if (shut) -90f else 0f, PocketMotion.state<Float>().orSnap(motion), label = "team-block-turn")
+                Box(Modifier.size(40.dp).clip(CircleShape).pocketPressable(role = Role.Button, pressedScale = .88f, highlight = false) { teamFold(block, round, expansions, onExpand) }
+                    .testTag("team-fold:${block.member.name}").semantics { contentDescription = tr(if (shut) "展开" else "收起") }, contentAlignment = Alignment.Center) {
+                    PIcon(PocketIcons.ExpandMore, null, Modifier.size(18.dp).graphicsLayer { rotationZ = turn }, tint = c.inkFaint)
+                }
+            }
+            val rows = @Composable { shown: List<TranscriptRow> ->
+                Column(Modifier.fillMaxWidth().padding(start = 26.dp)) {
+                    shown.forEach { row -> key(row.key) {
+                        Box(Modifier.fillMaxWidth().padding(top = if (row.kind == TranscriptKind.Answer) 8.dp else 2.dp).testTag("team-row:${row.key}")) {
+                            TranscriptRowView(row, scope, row.kind == TranscriptKind.User || row.key in expansions, { onExpand(row.key) }, onDetail,
+                                activityExpansions = expansions, onActivityExpansion = onExpand, timeline = timeline, online = online)
+                        }
+                    } }
+                }
+            }
+            // What streams is not put in something that animates its size: a turn under way is laid out as it comes.
+            if (block.running) rows(if (shut) block.rows.takeLast(1) else block.rows)
+            else {
+                PExpand(!shut) { rows(block.rows) }
+                PExpand(shut && block.answer.isNotBlank()) {
+                    val brief = remember(block.answer) { markdownPreview(block.answer) }
+                    PText(brief, Modifier.fillMaxWidth().padding(start = 26.dp, top = 2.dp, bottom = 2.dp).testTag("team-brief:${block.member.name}"), style = Pocket.type.bodySmall,
+                        color = c.inkMuted, maxLines = 2, overflow = TextOverflow.Ellipsis, translate = false)
+                }
+            }
             // Over, with nothing answered: stopped, or failed. Said, so that the block is not a name with nothing under it.
-            if (block.unanswered) Row(Modifier.padding(top = 6.dp, bottom = 2.dp).testTag("team-ended:${block.member.name}"), verticalAlignment = Alignment.CenterVertically,
+            if (block.unanswered) Row(Modifier.padding(start = 26.dp, top = 6.dp, bottom = 2.dp).testTag("team-ended:${block.member.name}"), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 val failed = block.status == "failed"
                 PIcon(if (failed) PocketIcons.ErrorOutline else PocketIcons.StopCircle, null, Modifier.size(14.dp), tint = if (failed) c.danger else c.inkMuted)
                 PText(if (failed) "没有完成" else "已停止", style = Pocket.type.bodySmall, color = if (failed) c.danger else c.inkMuted)
             }
             // Nothing to show of it yet, or nothing new: it is still at it.
-            if (block.running && block.rows.none { it.kind == TranscriptKind.Answer }) Row(Modifier.padding(top = 6.dp, bottom = 2.dp).testTag("team-working:${block.member.name}"),
+            if (block.running && block.rows.none { it.kind == TranscriptKind.Answer }) Row(Modifier.padding(start = 26.dp, top = 6.dp, bottom = 2.dp).testTag("team-working:${block.member.name}"),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                PText(if (block.member.status == "waiting") "等你确认" else "正在工作", style = Pocket.type.bodySmall, color = if (block.member.status == "waiting") c.warning else c.inkMuted)
-                if (block.member.status != "waiting") PDots(dot = 4.dp, color = c.inkMuted)
+                PText(if (waiting) "等你确认" else "正在工作", style = Pocket.type.bodySmall, color = if (waiting) c.warning else c.inkMuted)
+                if (!waiting) PDots(dot = 4.dp, color = c.inkMuted)
             }
         }
     }
 }
 
+/** What a review is asked for in, as the reader would say it: of the members named, or of everyone's work. */
+internal fun teamReviewWords(of: List<String>): String = if (of.isEmpty()) tr("审一下大家最近的改动") else tr("审一下 ${of.joinToString("、")} 的改动")
+
 /**
- * What the reader just said to members, on its way to them: the words where a message of theirs stands, and whom they
- * are for. Where none of them could be started it says so and stays, to be said again or taken back to the composer.
+ * What can be done next where [round] has ended and nothing has been said since: try again what did not finish, have
+ * whoever is there to review look at what was done, have the members a review found fault with put it right, and
+ * have the lead sum up what several did.
+ */
+internal fun teamNext(s: PocketState, room: TeamRoom, round: TeamRound, lead: String, repo: PocketRepository): List<TeamNext> = buildList {
+    val names = round.members.map { it.name }
+    if (s.teamOps && !s.teamPending) {
+        round.failed.forEach { name -> add(TeamNext(tr("重试 $name"), PocketIcons.Refresh, "team-next-again:$name", translate = false) { repo.teamAgain(name) }) }
+        if (round.review) {
+            // A review that found something to fix: whose work it was is asked to put it right. They are told what the review said.
+            val verdict = round.blocks.lastOrNull { it.review }?.let { TeamVerdict.of(it.answer) }
+            val reviewed = round.blocks.firstOrNull()?.ask?.of.orEmpty().filter { name -> room.member(name) != null }
+            if (verdict != null && verdict.pass != true) reviewed.forEach { name ->
+                add(TeamNext(tr("让 $name 按意见改"), PocketIcons.Wrench, "team-next-fix:$name", translate = false) { repo.teamAsk(listOf(name), tr("按 ${names.joinToString("、")} 的评审意见修改")) })
+            }
+        } else if (round.failed.size < names.size) room.reviewers(names).firstOrNull()?.let { reviewer ->
+            add(TeamNext(tr("让 ${reviewer.name} 评审"), PocketIcons.Checklist, "team-next-review", translate = false) { repo.teamAsk(listOf(reviewer.name), teamReviewWords(names), "review", names) })
+        }
+    }
+    // The lead was not there for what the reader gave the members directly: it sums up when asked, which is the reader's to send.
+    if (round.shared && round.by != "lead") add(TeamNext(tr("让 $lead 汇总"), PocketIcons.AutoAwesome, "team-next-sum", translate = false) {
+        repo.editDraft(tr("汇总一下 ${names.joinToString("、")} 刚才做的：结果怎样，还差什么。"))
+    })
+}
+
+/** Something the reader can have done next where a round has come to its end. */
+internal class TeamNext(val label: String, val icon: androidx.compose.ui.graphics.vector.ImageVector, val tag: String, val translate: Boolean = true, val action: () -> Unit)
+
+/**
+ * Where a round ends: the members' drops run together into one, with how it went and how long it took; and, while
+ * nothing has been said since, what can be done next ([next]): have the lead sum up, have someone review, try
+ * again what did not finish. A round of one says nothing here but what can be done next.
+ */
+@Composable
+internal fun TeamRoundTail(round: TeamRound, fresh: Boolean, next: List<TeamNext>, modifier: Modifier = Modifier) {
+    val c = Pocket.colors
+    val motion = rememberPocketMotion()
+    val members = round.members
+    val failed = round.failed
+    Column(modifier.fillMaxWidth().testTag("team-round-end:${round.id}")) {
+        if (round.shared) {
+            val spread = remember(round.id) { Animatable(if (fresh && motion) 1f else 0f) }
+            val landed = remember(round.id) { Animatable(if (fresh && motion) 0f else 1f) }
+            LaunchedEffect(round.id) {
+                if (spread.value > 0f) {
+                    pocketPause(160)
+                    spread.animateTo(0f, PocketSprings.of<Float>(.62f, .78f).orSnap(motion))
+                    landed.animateTo(1f, PocketSprings.bouncy<Float>(.4f).orSnap(motion))
+                }
+            }
+            Row(Modifier.fillMaxWidth().padding(top = 10.dp).heightIn(min = 36.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(contentAlignment = Alignment.CenterStart) {
+                    PLiquidCluster(members.size, size = 26.dp, step = 19.dp, spread = { spread.value },
+                        fill = if (failed.isEmpty()) c.positiveSoft else c.warningSoft) { index ->
+                        if (index == 0) PIcon(if (failed.isEmpty()) PocketIcons.Check else PocketIcons.ErrorOutline, null, Modifier.size(15.dp).graphicsLayer {
+                            alpha = landed.value.coerceIn(0f, 1f); scaleX = .4f + .6f * landed.value; scaleY = scaleX
+                        }, tint = if (failed.isEmpty()) c.positive else c.warning)
+                    }
+                }
+                // Two phrases side by side, each of which reads by itself in another language.
+                val went = when {
+                    failed.isEmpty() -> "${members.size} 位都做完了"
+                    failed.size == members.size -> "都没有做完"
+                    else -> "${failed.joinToString("、")} 没有做完"
+                }
+                PText(round.elapsedMs?.let { "$went · 用时 ${teamTook(it)}" } ?: went, Modifier.weight(1f).testTag("team-round-result:${round.id}"), style = Pocket.type.caption, color = c.inkMuted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        if (next.isNotEmpty()) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = if (round.shared) 4.dp else 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val entrance = rememberPocketEntrance(round.id)
+            next.forEachIndexed { index, step -> key(step.tag) {
+                val taps = rememberPTaps()
+                Row(Modifier.pocketEntrance(entrance, index).heightIn(min = 44.dp).clip(PocketRadii.capsule).pocketPressable(role = Role.Button, pressedScale = .95f, onClick = taps.then(step.action))
+                    .testTag(step.tag).padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.height(34.dp).clip(PocketRadii.capsule).background(c.fill).padding(start = 10.dp, end = 13.dp), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        PTapIcon(step.icon, taps.count, Modifier.size(15.dp), tint = c.inkMuted)
+                        PText(step.label, style = Pocket.type.labelSmall, maxLines = 1, translate = step.translate)
+                    }
+                }
+            } }
+        }
+    }
+}
+
+/**
+ * Where the members a team's lead started hand back to it: their drops run into the lead's, and the lead goes on
+ * from what they said. Pocket begins that turn of the lead's; nobody wrote anything, so there is no message to show.
+ */
+@Composable
+internal fun TeamConcludeMark(room: TeamRoom?, lead: String, leadAgent: String, fresh: Boolean, modifier: Modifier = Modifier) {
+    val c = Pocket.colors
+    val motion = rememberPocketMotion()
+    val count = (room?.members?.size ?: 1).coerceIn(1, 4)
+    val spread = remember { Animatable(if (fresh && motion) 1f else 0f) }
+    LaunchedEffect(Unit) { if (spread.value > 0f) { pocketPause(140); spread.animateTo(0f, PocketSprings.of<Float>(.62f, .78f).orSnap(motion)) } }
+    Row(modifier.fillMaxWidth().padding(top = 14.dp).heightIn(min = 36.dp).testTag("team-conclude").semantics(mergeDescendants = true) { },
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        PLiquidCluster(count + 1, size = 26.dp, step = 19.dp, spread = { spread.value }, fill = c.fillStrong) { index ->
+            if (index == 0) PAgentMark(leadAgent, Modifier.size(14.dp)) else room?.members?.getOrNull(index - 1)?.let { PAgentMark(it.agent, Modifier.size(14.dp)) }
+        }
+        PText("成员做完了，交回给 $lead 汇总", Modifier.weight(1f), style = Pocket.type.caption, color = c.inkMuted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/**
+ * What the reader just said to members, on its way to them: the words where a message of theirs stands, and under
+ * them one drop that parts into the members they are for. Where none of them could be started it says so and stays,
+ * to be said again or taken back to the composer.
  */
 @Composable
 internal fun TeamSendingView(outgoing: TeamOutgoing, room: TeamRoom?, modifier: Modifier = Modifier, onRetry: () -> Unit = {}, onForget: () -> Unit = {}) {
     val c = Pocket.colors
+    val motion = rememberPocketMotion()
     val names = outgoing.members.joinToString("、")
+    val members = remember(outgoing.members, room) { outgoing.members.mapNotNull { room?.member(it) } }
     Column(modifier.fillMaxWidth().padding(top = 16.dp).testTag("team-sending:${outgoing.id}"), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
         PSurface(Modifier.widthIn(max = 560.dp).pocketBubblePop(TransformOrigin(1f, 1f)), shape = RoundedCornerShape(22.dp), color = c.fillStrong) {
             PText(outgoing.text, Modifier.padding(horizontal = 16.dp, vertical = 11.dp), style = Pocket.type.body, translate = false)
@@ -343,10 +559,14 @@ internal fun TeamSendingView(outgoing: TeamOutgoing, room: TeamRoom?, modifier: 
                 PText("没有叫到 $names", Modifier.padding(start = 6.dp), style = Pocket.type.caption, color = c.danger)
                 PTextAction("重试", onRetry, Modifier.testTag("team-sending-retry:${outgoing.id}"), leading = PocketIcons.Refresh)
                 PIconButton(PocketIcons.Close, "收回这条消息", onForget, Modifier.testTag("team-sending-forget:${outgoing.id}"), tint = c.inkMuted)
-            } else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                outgoing.members.forEach { name -> room?.member(name)?.let { member -> PAgentMark(member.agent, Modifier.size(14.dp), working = true) } }
+            } else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 PText("正在叫 $names", style = Pocket.type.caption, color = c.inkMuted)
-                PDots(dot = 3.dp, color = c.inkMuted)
+                // One drop leaves the message and parts into the members it is for, gathered at the end nearest the words.
+                val spread = remember(outgoing.id) { Animatable(if (motion) 0f else 1f) }
+                LaunchedEffect(outgoing.id) { if (spread.value < 1f) { pocketPause(140); spread.animateTo(1f, PocketMotion.morph<Float>().orSnap(motion)) } }
+                if (members.isNotEmpty()) PLiquidCluster(members.size, size = 24.dp, step = 18.dp, spread = { spread.value }, anchor = 1f, fill = c.fillStrong, active = { true }) { index ->
+                    PAgentMark(members[index].agent, Modifier.size(13.dp), working = true)
+                }
             }
         }
     }

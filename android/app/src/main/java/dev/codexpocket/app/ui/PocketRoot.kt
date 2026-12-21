@@ -120,7 +120,8 @@ private fun PocketContent(s: PocketState, repo: PocketRepository) {
     var confirmCompact by remember { mutableStateOf(false) }
     // Handing the open conversation on, or giving a task from it: which of the two the sheet opens on.
     var collabKind by rememberSaveable { mutableStateOf<String?>(null) }
-    var teamSheet by rememberSaveable { mutableStateOf(false) }
+    // The team's sheet: closed, or open on the team as a whole (an empty name) or on one of its members.
+    var teamSheet by rememberSaveable { mutableStateOf<String?>(null) }
     var readingHistory by remember { mutableStateOf(false) }
     var homeScrolled by remember { mutableStateOf(false) }
     var rename by rememberSaveable { mutableStateOf(false) }
@@ -347,7 +348,7 @@ private fun PocketContent(s: PocketState, repo: PocketRepository) {
                                 ), LocalNativeAgentNames provides s.agentChats.associate { it.key.nativeId to it.title }, LocalNativeAgentReader provides openAgent,
                                     LocalInlineDiffComment provides draftComment, LocalAttachmentFilePreview provides openSource,
                                     LocalCodeCommentFileOpen provides openReviewFile) {
-                                    ChatScreen(s, repo, { modelSheet = true }, { detail = it }, { referenceSheet = true }, onReadingHistory = { readingHistory = it }, onAgent = openAgent, find = conversationFind, onTeam = { teamSheet = true },
+                                    ChatScreen(s, repo, { modelSheet = true }, { detail = it }, { referenceSheet = true }, onReadingHistory = { readingHistory = it }, onAgent = openAgent, find = conversationFind, onTeam = { teamSheet = it.orEmpty() },
                                         onComposerAction = { action -> when(action) {
                                             ComposerAction.Goal, ComposerAction.Rename -> {
                                                 conversationInitialEditor = if (action == ComposerAction.Goal) ConversationEditor.Goal else ConversationEditor.Rename
@@ -469,11 +470,19 @@ private fun PocketContent(s: PocketState, repo: PocketRepository) {
         onFiles = if (canListFiles) ({ projectFiles = true; repo.browseProjectFiles() }) else null, initialEditor = conversationInitialEditor,
         onStash = if (stash == null) null else ({ s.selected?.let { chat -> stashScope.launch {
             stashOpen = stash.store.draft(project = chat.cwd.takeIf(String::isNotBlank), sourceChat = chat.key.encoded, sourceTitle = chat.title.ifBlank { null })
-        } } }), pages = keptPages.size, onPages = { pageTimeline = true }, onFind = conversationFind::open, onCollab = { collabKind = it }, onTeam = { teamSheet = true })
-    if (teamSheet) {
-        if (s.selected != null) TeamSheet(s, { teamSheet = false }, onSave = { repo.teamSave(it) }, onKeep = { name, roles, cwd -> repo.teamTemplateSave(name, roles, cwd) },
-            onForget = { repo.teamTemplateDelete(it) })
-        else teamSheet = false
+        } } }), pages = keptPages.size, onPages = { pageTimeline = true }, onFind = conversationFind::open, onCollab = { collabKind = it }, onTeam = { teamSheet = "" })
+    teamSheet?.let { member ->
+        if (s.selected != null) TeamPanel(s, member, { teamSheet = null }, TeamActions(
+            save = { members, rules -> repo.teamSave(members, rules) }, rules = { repo.teamRules(it) },
+            keep = { name, roles, cwd -> repo.teamTemplateSave(name, roles, cwd) }, forget = { repo.teamTemplateDelete(it) },
+            mention = { name ->
+                val draft = s.draft?.text.orEmpty()
+                if (TeamMentions.addressed(draft, listOf(name)).isEmpty()) repo.editDraft("@$name $draft")
+            },
+            stop = { name -> repo.teamStop(name) }, again = { repo.teamAgain(it) }, unqueue = { name, id -> repo.teamUnqueue(name, id) }, reset = { repo.teamReset(it) },
+            held = { id, start -> repo.teamHeld(id, start) }, review = { reviewer, of -> repo.teamAsk(listOf(reviewer), teamReviewWords(of), "review", of) },
+            open = { repo.openMember(it) }))
+        else teamSheet = null
     }
     collabKind?.let { kind ->
         if (s.selected != null) CollabSheet(s, kind, { collabKind = null }) { asked, agent, note -> repo.collaborate(asked, agent, note) }

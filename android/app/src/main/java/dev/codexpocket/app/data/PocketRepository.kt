@@ -5818,7 +5818,8 @@ class PocketRepository(
         catch (_: Exception) { /* What its events told stays; the end of its next turn reads it again. */ }
     }
     /** What the reader says to members of the open conversation's team: each one addressed is started with it on the computer. */
-    private fun teamSend(chat: ChatEntity, text: String, members: List<String>, written: Boolean = true): Job {
+    private fun teamSend(chat: ChatEntity, text: String, members: List<String>, written: Boolean = true, to: List<String> = emptyList(), intent: String? = null,
+        of: List<String> = emptyList()): Job {
         val s = _state.value
         val transport = client
         if (!s.online || s.teamPending || transport == null) return scope.launch {}
@@ -5833,6 +5834,9 @@ class PocketRepository(
             try {
                 val answer = transport.request("team/send", buildJsonObject {
                     put("runtimeId", chat.runtimeId); put("threadId", chat.key.nativeId); put("text", outgoing.text); put("commandId", outgoing.id)
+                    // Members the page chose rather than the words: their names need not be written.
+                    if (to.isNotEmpty()) putJsonArray("to") { to.forEach(::add) }
+                    intent?.let { put("intent", it); if (of.isNotEmpty()) putJsonArray("of") { of.forEach(::add) } }
                 }, timeoutMillis = 120_000).asObject()
                 // A member that was free is started before the computer answers: where none of them could be, nobody has these words.
                 val begun = TeamRoom.from(answer["room"])?.members.orEmpty().any { it.name in members && it.status != "failed" }
@@ -5847,6 +5851,15 @@ class PocketRepository(
                 throw failure
             } finally { _state.update { it.copy(teamPending = false) } }
         }
+    }
+    /**
+     * Says [text] to [members] of the open conversation's team without their names being written: what a control on
+     * the page asks of them. [intent] `review` has them review the work of [of] (everyone's where none is named).
+     */
+    fun teamAsk(members: List<String>, text: String, intent: String? = null, of: List<String> = emptyList()): Job {
+        val chat = _state.value.selected ?: return scope.launch {}
+        if (members.isEmpty() || text.isBlank() || !_state.value.teamOps) return scope.launch {}
+        return teamSend(chat, text, members, written = false, to = members, intent = intent, of = of)
     }
     /** What was said to members none of whom could be started, said to them again. */
     fun teamRetry(id: String): Job {
@@ -5863,7 +5876,7 @@ class PocketRepository(
         if (_state.value.selected?.key == sent.lead && _state.value.draft?.text.isNullOrBlank()) editDraft(sent.text)
     }
     /** The open conversation's team as it is to be from now on: [members], all of them. None, and it has no team. */
-    fun teamSave(members: List<TeamRole>): Job {
+    fun teamSave(members: List<TeamRole>, rules: TeamRules? = null): Job {
         val chat = selected()
         return action(lock = null, statusKey = "team") {
             val transport = client ?: throw WireException("offline", "Offline")
@@ -5872,20 +5885,39 @@ class PocketRepository(
             try {
                 val answer = transport.request("team/save", buildJsonObject {
                     put("runtimeId", chat.runtimeId); put("threadId", chat.key.nativeId); putJsonArray("members") { members.forEach { add(it.json()) } }
+                    if (rules != null && _state.value.teamOps) put("rules", rules.json())
                 }, timeoutMillis = 30_000).asObject()
                 _state.update { it.copy(teamRooms = it.teamRooms.holding(answer["room"])) }
                 followTeam()
             } finally { _state.update { it.copy(teamPending = false) } }
         }
     }
-    /** Stops what [member] of the open conversation's team is doing, or what all of them are. */
-    fun teamStop(member: String? = null): Job {
+    /** Something asked of the computer about the open conversation's team, answered with the team as it then stands. */
+    private fun teamOp(method: String, timeoutMillis: Long = 30_000, params: JsonObjectBuilder.() -> Unit): Job {
         val room = _state.value.teamFor() ?: return scope.launch {}
         return action(lock = null, statusKey = "team", globalBusy = false) {
             val transport = client ?: throw WireException("offline", "Offline")
-            val answer = transport.request("team/stop", buildJsonObject { put("roomId", room.id); member?.let { put("member", it) } }, timeoutMillis = 30_000).asObject()
+            val answer = transport.request(method, buildJsonObject { put("roomId", room.id); params() }, timeoutMillis = timeoutMillis).asObject()
             _state.update { it.copy(teamRooms = it.teamRooms.holding(answer["room"])) }
+            followTeam()
         }
+    }
+    /** Stops what [member] of the open conversation's team is doing, or what all of them are. */
+    fun teamStop(member: String? = null): Job = teamOp("team/stop") { member?.let { put("member", it) } }
+    /** Stops each of [members], and nobody else: the ones at work in one round. */
+    fun teamStop(members: List<String>): Job = scope.launch { members.forEach { teamStop(it).join() } }
+    /** Starts [member] again with what it was last asked. */
+    fun teamAgain(member: String): Job = teamOp("team/retry", 120_000) { put("member", member) }
+    /** Forgets one thing that waits for [member] to be free, or all of it. */
+    fun teamUnqueue(member: String, id: String? = null): Job = teamOp("team/unqueue") { put("member", member); id?.let { put("id", it) } }
+    /** Has [member] begin a new conversation the next time it is asked: what it knew is told to it again from the start. */
+    fun teamReset(member: String): Job = teamOp("team/reset") { put("member", member) }
+    /** What a member or the lead asked that was not started ([id], or all of it): started after all, or forgotten. */
+    fun teamHeld(id: String? = null, start: Boolean): Job = teamOp("team/held", 120_000) { id?.let { put("id", it) }; put("start", start) }
+    /** The open conversation's team with its rules changed and its members as they are. */
+    fun teamRules(rules: TeamRules): Job {
+        val room = _state.value.teamFor() ?: return scope.launch {}
+        return teamSave(room.members.map { it.role }, rules)
     }
     /** Keeps [roles] as a team to be used again, for any project or for the one at [cwd]. */
     fun teamTemplateSave(name: String, roles: List<TeamRole>, cwd: String? = null, id: String? = null): Job = action(lock = null, statusKey = "team", globalBusy = false) {
