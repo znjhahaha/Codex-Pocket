@@ -128,6 +128,8 @@ impl Broker {
     pub(super) async fn subscribe_before_write(&self, runtime: &str, generation: &str, rpc: &Rpc, thread: &str) -> Result<()> {
         let needed = self.state.lock().await.runtimes.get(runtime).is_some_and(|r| r.connection_id == generation && r.source == "cli"
             && matches!(r.role, native::NativeRole::CliDaemon) && r.loaded.contains(thread) && !r.subscribed.contains(thread)
+            // One begun here is heard from already, and cannot be resumed until something has been said in it.
+            && !r.begun.contains(thread)
             && r.capabilities.supports("thread/resume", &json!({"threadId":thread,"excludeTurns":true})));
         if !needed { return Ok(()) }
         let result = rpc.call("thread/resume", json!({"threadId":thread,"excludeTurns":true})).await?;
@@ -199,6 +201,29 @@ mod tests {
         task.await.unwrap();
         cli.assert_idle().await;
         assert!(b.state.lock().await.runtimes["cli"].subscribed.contains("seen"));
+    }
+
+    #[tokio::test]
+    async fn a_conversation_begun_here_is_written_to_without_being_resumed_and_is_not_given_back_while_nothing_is_said_in_it() {
+        let (_dir, b) = fixture().await;
+        let mut cli = peer(&b, "cli", "cli").await;
+        {
+            let mut state = b.state.lock().await;
+            let r = state.runtimes.get_mut("cli").unwrap();
+            r.loaded.insert("fresh".into());
+            r.begun.insert("fresh".into());
+            r.inventory_ready = true;
+        }
+        b.watch_cli("cli", "fresh").await;
+        let (rpc, generation) = { let s = b.state.lock().await; (s.runtimes["cli"].rpc.clone(), s.runtimes["cli"].connection_id.clone()) };
+        // Codex has nothing to resume it from yet, and this connection hears from it as it is.
+        b.subscribe_before_write("cli", &generation, &rpc, "fresh").await.unwrap();
+        cli.assert_idle().await;
+        // Given back, it would be gone: nothing of it has been written down.
+        b.yield_unseen_threads_after(Duration::from_secs(3600)).await;
+        b.yield_unseen_threads_after(Duration::ZERO).await;
+        cli.assert_idle().await;
+        assert!(b.state.lock().await.runtimes["cli"].begun.contains("fresh"));
     }
 
     #[tokio::test]

@@ -564,6 +564,10 @@ struct Runtime {
     inventory_ready: bool,
     inventory_revision: uuid::Uuid,
     subscribed: BTreeSet<String>,
+    /// Conversations begun through this connection in which nothing has been said yet. The connection
+    /// that begins one hears from it already, and until its first turn Codex has nothing to resume it
+    /// from (`thread/resume` is refused: "no rollout found"), so it is neither resumed nor given back.
+    begun: BTreeSet<String>,
     journal: EventJournal,
 }
 #[derive(Clone)]
@@ -2655,6 +2659,7 @@ impl Broker {
                 inventory_ready: false,
                 inventory_revision: uuid::Uuid::new_v4(),
                 subscribed: BTreeSet::new(),
+                begun: BTreeSet::new(),
                 journal,
             },
         );
@@ -3226,6 +3231,7 @@ impl Broker {
                 }
                 let changed = !runtime.inventory_ready || runtime.loaded != loaded;
                 runtime.subscribed.retain(|thread| loaded.contains(thread));
+                runtime.begun.retain(|thread| loaded.contains(thread));
                 runtime.loaded = loaded;
                 runtime.inventory_ready = true;
                 runtime.inventory_revision = uuid::Uuid::new_v4();
@@ -3290,6 +3296,7 @@ impl Broker {
                     .map(|r| {
                         r.loaded
                             .difference(&r.subscribed)
+                            .filter(|thread| !r.begun.contains(*thread))
                             .filter(|thread| wanted.wants_subscription(&id, thread))
                             .filter(|thread| {
                                 directory
@@ -4898,11 +4905,18 @@ impl Broker {
             && let Some(thread) = p["params"]["threadId"].as_str()
         {
             self.collab.drove(&r.store, thread, device);
+            // Something has been said in it now: it is a conversation like any other, held and given back as they are.
+            if method == "turn/start" && r.begun.remove(thread) {
+                r.subscribed.insert(thread.to_owned());
+            }
         }
         if matches!(method, "thread/start" | "thread/resume" | "thread/fork")
             && let Some(id) = result["thread"]["id"].as_str()
         {
             r.loaded.insert(id.into());
+            if matches!(method, "thread/start" | "thread/fork") {
+                r.begun.insert(id.into());
+            }
             r.inventory_revision = uuid::Uuid::new_v4();
             self.save_ownership(&mut s)
                 .map_err(|e| classify(e, Code::Unknown))?;

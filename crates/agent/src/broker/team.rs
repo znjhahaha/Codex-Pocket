@@ -33,6 +33,8 @@ const DEPTH: u32 = 2;
 const CHAIN: u32 = 10;
 /// What may wait for one member that is at work.
 const WAITING: usize = 4;
+/// How long after a refusal a member's turn is asked for once more.
+const REFUSED: Duration = Duration::from_millis(1500);
 const LEAD: &str = "lead";
 const USER: &str = "user";
 
@@ -85,6 +87,8 @@ struct Member {
     error: Option<String>,
     /// How much of what was said it has been told.
     told: u64,
+    /// What went wrong in the native's own words, kept on the computer for whoever looks into it. Never said to a phone.
+    why: Option<String>,
     chain: Option<Chain>,
     waiting: Vec<Ask>,
 }
@@ -557,7 +561,7 @@ impl Broker {
         }
         let fresh = if found.is_none() && !members.is_empty() {
             let read = self.native_request(device, &json!({"runtimeId":source,"method":"thread/read","params":{"threadId":thread,"includeTurns":false}})).await?;
-            let cwd = read["thread"]["cwd"].as_str().filter(|cwd| !cwd.is_empty()).context("Conversation has no folder")?.to_owned();
+            let cwd = super::collab::plain_folder(read["thread"]["cwd"].as_str().filter(|cwd| !cwd.is_empty()).context("Conversation has no folder")?);
             let now = storage::now();
             Some(Room { id: uuid::Uuid::new_v4().to_string(), store: store.clone(), thread: thread.to_owned(), agent, agent_name, cwd, title: titled(&read["thread"]),
                 device: device.to_owned(), created_at: now, updated_at: now, ..Room::default() })
@@ -663,13 +667,15 @@ impl Broker {
                 None
             } else {
                 let words = opening(room, &room.members[at], &ask);
+                // What it is told if it has to begin again in a new conversation: all that was said.
+                let whole = opening(room, &Member { told: 0, ..room.members[at].clone() }, &ask);
                 let seq = room.seq;
                 let member = &mut room.members[at];
                 member.status = "starting".into();
                 member.error = None;
                 member.told = seq;
                 member.chain = Some(ask.chain.clone());
-                Some((words, member.clone(), room.cwd.clone(), room.title.clone()))
+                Some((words, whole, member.clone(), room.cwd.clone(), room.title.clone()))
             };
             room.updated_at = storage::now();
             let room = room.public();
@@ -677,42 +683,18 @@ impl Broker {
             (begun, room)
         };
         self.team_changed(&room);
-        let Some((words, member, cwd, title)) = begun else { return };
-        let native = |runtime: &str, method: &str, params: Value| json!({"runtimeId":runtime,"method":method,"params":params});
-        let started: Result<(String, String, Option<String>)> = async {
-            let runtime = self.team_runtime(&member.agent, &member.store, &member.thread).await?;
-            let store = self.collab_owner(&runtime).await?.0;
-            let thread = if member.thread.is_empty() {
-                let mut start = json!({"cwd":cwd});
-                if let Some(model) = &member.model {
-                    start["model"] = json!(model);
-                }
-                let started = self.native_request(device, &native(&runtime, "thread/start", start)).await?;
-                let thread = started["thread"]["id"].as_str().filter(|id| !id.is_empty()).context("The member's conversation has no identity")?.to_owned();
-                // Known at once, so that what it says from its first moment is the member's.
-                {
-                    let mut saved = self.teams.held();
-                    if let Some(known) = saved.rooms.iter_mut().find(|room| room.id == id).and_then(|room| room.members.iter_mut().find(|known| known.name == to)) {
-                        known.store = store.clone();
-                        known.thread = thread.clone();
-                    }
-                    self.teams.save(&saved);
-                }
-                let name: String = format!("{} \u{b7} {}", if title.is_empty() { "Team" } else { &title }, member.name).chars().take(120).collect();
-                let _ = self.native_request(device, &native(&runtime, "thread/name/set", json!({"threadId":thread,"name":name}))).await;
-                thread
-            } else {
-                let loaded = self.state.lock().await.runtimes.get(&runtime).is_some_and(|r| r.loaded.contains(&member.thread));
-                if !loaded {
-                    self.native_request(device, &native(&runtime, "thread/resume", json!({"threadId":member.thread}))).await?;
-                }
-                member.thread.clone()
-            };
-            let sent = json!({"threadId":thread,"input":[{"type":"text","text":words}],"clientUserMessageId":uuid::Uuid::new_v4().to_string()});
-            let turn = self.native_request(device, &native(&runtime, "turn/start", sent)).await?;
-            Ok((store, thread, turn["turn"]["id"].as_str().map(str::to_owned)))
+        let Some((words, whole, member, cwd, title)) = begun else { return };
+        let mut started = self.team_begin(id, to, device, &member, &cwd, &title, &words).await;
+        // A conversation that cannot be taken up again is left where it is (Codex has nothing to resume one
+        // from in which no turn ever ran): the member gets a new one, and is told all that was said.
+        if let Err(error) = &started
+            && !member.thread.is_empty()
+            && matches!(crate::error::classification(error), None | Some(Code::NotFound | Code::Unknown | Code::Rejected))
+        {
+            eprintln!("Member {to} of team {id} could not go on in its conversation and is given a new one: {error:#}");
+            let fresh = Member { store: String::new(), thread: String::new(), ..member.clone() };
+            started = self.team_begin(id, to, device, &fresh, &cwd, &title, &whole).await;
         }
-        .await;
         let room = {
             let mut saved = self.teams.held();
             let Some(room) = saved.rooms.iter_mut().find(|room| room.id == id) else { return };
@@ -721,6 +703,7 @@ impl Broker {
                     Ok((store, thread, turn)) => {
                         known.store = store;
                         known.thread = thread;
+                        known.why = None;
                         // What it has done since it began is the observer's to say.
                         if known.status == "starting" {
                             known.status = "running".into();
@@ -731,6 +714,7 @@ impl Broker {
                         eprintln!("Member {to} of team {id} could not be started: {error:#}");
                         known.status = "failed".into();
                         known.error = Some(crate::error::code(&error).as_str().into());
+                        known.why = Some(clipped(&format!("{error:#}"), 600));
                         known.chain = None;
                         known.waiting.clear();
                     }
@@ -742,6 +726,63 @@ impl Broker {
             room
         };
         self.team_changed(&room);
+    }
+    /// Begins a turn of `member` with `words`: in its own conversation, or in one begun for it now. A new
+    /// conversation is named once its first turn is under way: the work is not kept waiting for a name,
+    /// and a conversation that could not begin is left without one.
+    #[allow(clippy::too_many_arguments)]
+    async fn team_begin(&self, id: &str, to: &str, device: &str, member: &Member, cwd: &str, title: &str, words: &str) -> Result<(String, String, Option<String>)> {
+        let native = |runtime: &str, method: &str, params: Value| json!({"runtimeId":runtime,"method":method,"params":params});
+        let runtime = self.team_runtime(&member.agent, &member.store, &member.thread).await?;
+        let store = self.collab_owner(&runtime).await?.0;
+        let fresh = member.thread.is_empty();
+        let thread = if fresh {
+            let mut start = json!({"cwd":cwd});
+            if let Some(model) = &member.model {
+                start["model"] = json!(model);
+            }
+            let started = self.native_request(device, &native(&runtime, "thread/start", start)).await?;
+            let thread = started["thread"]["id"].as_str().filter(|id| !id.is_empty()).context("The member's conversation has no identity")?.to_owned();
+            // Known at once, and said at once: what it does from its first moment is the member's.
+            let room = {
+                let mut saved = self.teams.held();
+                let room = saved.rooms.iter_mut().find(|room| room.id == id).map(|room| {
+                    if let Some(known) = room.members.iter_mut().find(|known| known.name == to) {
+                        known.store = store.clone();
+                        known.thread = thread.clone();
+                    }
+                    room.public()
+                });
+                self.teams.save(&saved);
+                room
+            };
+            if let Some(room) = room {
+                self.team_changed(&room);
+            }
+            thread
+        } else {
+            let loaded = self.state.lock().await.runtimes.get(&runtime).is_some_and(|r| r.loaded.contains(&member.thread));
+            if !loaded {
+                self.native_request(device, &native(&runtime, "thread/resume", json!({"threadId":member.thread}))).await?;
+            }
+            member.thread.clone()
+        };
+        let sent = json!({"threadId":thread,"input":[{"type":"text","text":words}],"clientUserMessageId":uuid::Uuid::new_v4().to_string()});
+        let begin = native(&runtime, "turn/start", sent);
+        let turn = match self.native_request(device, &begin).await {
+            // A refusal means nothing was begun. Some pass by themselves (the assistant's own records read while
+            // they are being written: "retry after reconciliation"), so the turn is asked for once more, a moment on.
+            Err(refused) if matches!(crate::error::classification(&refused), Some(Code::Rejected | Code::OperationInProgress)) => {
+                tokio::time::sleep(REFUSED).await;
+                self.native_request(device, &begin).await?
+            }
+            turn => turn?,
+        };
+        if fresh {
+            let name: String = format!("{} \u{b7} {}", if title.is_empty() { "Team" } else { title }, member.name).chars().take(120).collect();
+            let _ = self.native_request(device, &native(&runtime, "thread/name/set", json!({"threadId":thread,"name":name}))).await;
+        }
+        Ok((store, thread, turn["turn"]["id"].as_str().map(str::to_owned)))
     }
     /// Starts the members an answer addressed, and the member whose turn is over with what waited for it.
     pub(super) async fn team_follow(self: Arc<Self>, observed: Observed) {
@@ -936,5 +977,14 @@ mod tests {
             assert!(roles(&bad).is_none(), "{bad}");
         }
         assert_eq!(roles(&json!([])).unwrap(), Vec::new());
+    }
+
+    #[test]
+    fn a_folder_is_given_to_another_program_without_the_prefix_codex_writes_it_with() {
+        use super::super::collab::plain_folder;
+        assert_eq!(plain_folder(r"\\?\D:\work\shop"), r"D:\work\shop");
+        for same in [r"D:\work\shop", "D:/work/shop", "/home/me/shop", r"\\?\UNC\server\share", r"\\server\share", r"\\?\", ""] {
+            assert_eq!(plain_folder(same), same);
+        }
     }
 }

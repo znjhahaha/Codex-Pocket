@@ -9,6 +9,10 @@ use crate::native::test_peer::Peer;
 struct Live {
     asked: Arc<std::sync::Mutex<Vec<Value>>>,
     say: mpsc::UnboundedSender<Value>,
+    /// The conversations this runtime will neither take up again nor begin a turn in.
+    lost: Arc<std::sync::Mutex<Vec<String>>>,
+    /// A file made as the next conversation is begun and taken away a moment later.
+    passing: Arc<std::sync::Mutex<Option<std::path::PathBuf>>>,
 }
 impl Live {
     fn asked(&self, method: &str) -> Vec<Value> {
@@ -32,8 +36,14 @@ fn live(mut native: Peer, thread: Value, loaded: &[&str], fresh: &str) -> Live {
     let seen = asked.clone();
     let (say, mut said) = mpsc::unbounded_channel::<Value>();
     let (mut loaded, fresh): (Vec<String>, String) = (loaded.iter().map(|id| (*id).to_owned()).collect(), fresh.to_owned());
+    let lost = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let gone = lost.clone();
+    let passing = Arc::new(std::sync::Mutex::new(None::<std::path::PathBuf>));
+    let trip = passing.clone();
     tokio::spawn(async move {
-        let mut turns = 0;
+        let (mut turns, mut begun) = (0, 0);
+        // Begun here, with nothing said in them yet. Codex has nothing to resume one such from, and says so.
+        let mut unsaid = Vec::<String>::new();
         loop {
             let request = tokio::select! {
                 event = said.recv() => match event {
@@ -43,6 +53,13 @@ fn live(mut native: Peer, thread: Value, loaded: &[&str], fresh: &str) -> Live {
                 request = native.recv() => request,
             };
             seen.lock().unwrap().push(request.clone());
+            let refused = (matches!(request["method"].as_str(), Some("thread/resume" | "turn/start"))
+                && gone.lock().unwrap().iter().any(|thread| request["params"]["threadId"] == thread.as_str()))
+                || (request["method"] == "thread/resume" && unsaid.iter().any(|thread| request["params"]["threadId"] == thread.as_str()));
+            if refused {
+                native.send(json!({"id":request["id"],"error":{"code":-32600,"message":"no rollout found for thread id"}})).await;
+                continue;
+            }
             let result = match request["method"].as_str() {
                 Some("thread/loaded/list") => json!({"data":loaded,"nextCursor":null}),
                 Some("thread/list") => json!({"data":[],"nextCursor":null}),
@@ -53,11 +70,24 @@ fn live(mut native: Peer, thread: Value, loaded: &[&str], fresh: &str) -> Live {
                     json!({"thread":thread})
                 }
                 Some("thread/start") => {
-                    loaded.push(fresh.clone());
-                    json!({"thread":{"id":fresh,"cwd":request["params"]["cwd"],"status":{"type":"idle"}}})
+                    if let Some(path) = trip.lock().unwrap().take() {
+                        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                        std::fs::write(&path, b"").unwrap();
+                        tokio::spawn(async move {
+                            tokio::time::sleep(Duration::from_millis(400)).await;
+                            std::fs::remove_file(path).unwrap();
+                        });
+                    }
+                    // The first conversation begun is `fresh`; the ones after it are numbered.
+                    begun += 1;
+                    let id = if begun == 1 { fresh.clone() } else { format!("{fresh}-{begun}") };
+                    loaded.push(id.clone());
+                    unsaid.push(id.clone());
+                    json!({"thread":{"id":id,"cwd":request["params"]["cwd"],"status":{"type":"idle"}}})
                 }
                 Some("thread/resume") => json!({"thread":{"id":request["params"]["threadId"],"status":{"type":"idle"}}}),
                 Some("turn/start") => {
+                    unsaid.retain(|thread| request["params"]["threadId"] != thread.as_str());
                     turns += 1;
                     json!({"turn":{"id":format!("turn-{turns}"),"items":[],"status":"inProgress","error":null}})
                 }
@@ -66,7 +96,7 @@ fn live(mut native: Peer, thread: Value, loaded: &[&str], fresh: &str) -> Live {
             native.reply(&request, result).await;
         }
     });
-    Live { asked, say }
+    Live { asked, say, lost, passing }
 }
 /// The next word of the team in which the room is as `when` says.
 async fn room_when(events: &mut broadcast::Receiver<Value>, what: &str, when: impl Fn(&Value) -> bool) -> Value {
@@ -253,6 +283,46 @@ async fn a_member_is_stopped_alone_or_with_the_rest_and_a_team_can_be_taken_out_
     assert_eq!((&gone["id"], &gone["removed"]), (&json!(id), &json!(true)));
     assert_eq!(b.request_as("phone", "team/list", json!({}), true).await.unwrap()["rooms"], json!([]));
     assert_eq!(code(b.request_as("phone", "team/send", send("@前端 在吗"), true).await), "not_found");
+}
+
+#[tokio::test]
+async fn a_member_whose_conversation_cannot_be_taken_up_again_begins_a_new_one_and_is_told_all_that_was_said() {
+    let (_dir, b, codex, _agent, _) = team().await;
+    let mut events = b.notifications.subscribe();
+    b.request_as("phone", "team/send", send("@后端 出接口"), true).await.unwrap();
+    // A new conversation is named once its first turn is under way, not before.
+    let order: Vec<String> = codex.asked.lock().unwrap().iter().filter_map(|request| request["method"].as_str().map(str::to_owned))
+        .filter(|method| matches!(method.as_str(), "thread/start" | "turn/start" | "thread/name/set")).collect();
+    assert_eq!(order, ["thread/start", "turn/start", "thread/name/set"]);
+    codex.answers("c2", "turn-1", "接口有了。");
+    room_when(&mut events, "后端 free", |room| member(room, "后端")["status"] == "idle").await;
+    // The runtime no longer has that conversation: the member goes on in a new one, with what was said before it.
+    codex.lost.lock().unwrap().push("c2".into());
+    let sent = b.request_as("phone", "team/send", send("@后端 再加一个 /me"), true).await.unwrap();
+    let back = member(&sent["room"], "后端");
+    assert_eq!((&back["thread"], &back["status"], &back["error"]), (&json!("c2-2"), &json!("running"), &Value::Null));
+    let turns = codex.asked("turn/start");
+    assert_eq!(turns.iter().map(|turn| turn["threadId"].clone()).collect::<Vec<_>>(), [json!("c2"), json!("c2"), json!("c2-2")]);
+    let text = codex.begun()[2].clone();
+    assert!(text.contains("User (to 后端): @后端 出接口") && text.ends_with("</pocket-context>\n\n@后端 再加一个 /me"), "{text}");
+    assert!(!codex.begun()[1].contains("User (to 后端): @后端 出接口"), "in its own conversation it had been told that already");
+    // What went wrong stays on the computer, for whoever looks into it, and is said to no phone.
+    assert!(sent["room"].to_string().find("rollout").is_none());
+}
+
+#[tokio::test]
+async fn a_refusal_that_passes_by_itself_does_not_fail_a_member() {
+    let (_dir, b, codex, _agent, _) = team().await;
+    // Records of the assistant with no profile beside them: every request about a conversation is refused
+    // (`rejected`) for as long as that lasts. It lasts from the moment the member's conversation is begun.
+    *codex.passing.lock().unwrap() = Some(b.state_dir.join("assistant").join("executor.db"));
+    let started = std::time::Instant::now();
+    let sent = b.request_as("phone", "team/send", send("@后端 出接口"), true).await.unwrap();
+    let back = member(&sent["room"], "后端");
+    assert_eq!((&back["status"], &back["error"], &back["thread"]), (&json!("running"), &Value::Null, &json!("c2")));
+    assert!(started.elapsed() >= REFUSED, "it was asked for again only after a moment");
+    assert_eq!(codex.asked("turn/start").len(), 1, "the turn refused never reached the runtime");
+    assert_eq!(codex.asked("thread/start").len(), 1, "and no second conversation was begun for it");
 }
 
 #[tokio::test]

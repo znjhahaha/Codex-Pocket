@@ -129,6 +129,15 @@ fn opening(link: &Link, said: Option<&str>) -> String {
 }
 
 /// What a conversation is called: its name, else the first line of what began it.
+/// The folder as another program is given it. Codex writes a Windows folder as the system gives its
+/// full name (`\\?\D:\work`); a shell or a tool another agent starts there may not take that spelling,
+/// and `D:\work` names the same folder. Anything else (a share, a path of another system) is left as it is.
+pub(super) fn plain_folder(cwd: &str) -> String {
+    match cwd.strip_prefix(r"\\?\") {
+        Some(rest) if rest.as_bytes().first().is_some_and(u8::is_ascii_alphabetic) && rest.as_bytes().get(1) == Some(&b':') => rest.to_owned(),
+        _ => cwd.to_owned(),
+    }
+}
 pub(super) fn titled(thread: &Value) -> String {
     let named = thread["name"].as_str().map(str::trim).filter(|name| !name.is_empty());
     let first = || digest::without_context(thread["preview"].as_str().unwrap_or("")).lines().map(str::trim).find(|line| !line.is_empty());
@@ -369,7 +378,7 @@ impl Broker {
         let carried = link.by != "agent";
         let read = self.native_request(device, &native(source, "thread/read", json!({"threadId":link.from.thread,"includeTurns":carried}))).await?;
         let thread = &read["thread"];
-        let cwd = thread["cwd"].as_str().filter(|cwd| !cwd.is_empty()).context("Conversation has no folder")?.to_owned();
+        let cwd = plain_folder(thread["cwd"].as_str().filter(|cwd| !cwd.is_empty()).context("Conversation has no folder")?);
         link.from.title = titled(thread);
         let budget = if link.kind == "handoff" { digest::BUDGET } else { TASK_CONTEXT };
         let said = carried.then(|| thread["turns"].as_array().and_then(|turns| digest::digest(turns, budget))).flatten();
@@ -388,12 +397,13 @@ impl Broker {
         let first = link.note.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or("");
         link.to.title = if link.kind == "handoff" && !link.from.title.is_empty() { link.from.title.clone() } else { first.chars().take(80).collect() };
         self.collab.put(link);
-        if !link.to.title.is_empty() {
-            let _ = self.native_request(device, &native(&target, "thread/name/set", json!({"threadId":link.to.thread,"name":link.to.title}))).await;
-        }
         let input = json!([{"type":"text","text":opening(link, said.as_deref())}]);
         let sent = json!({"threadId":link.to.thread,"input":input,"clientUserMessageId":uuid::Uuid::new_v4().to_string()});
         let turn = self.native_request(device, &native(&target, "turn/start", sent)).await?;
+        // Named once its first turn is under way: the work is not kept waiting for a name.
+        if !link.to.title.is_empty() {
+            let _ = self.native_request(device, &native(&target, "thread/name/set", json!({"threadId":link.to.thread,"name":link.to.title}))).await;
+        }
         link.turn = turn["turn"]["id"].as_str().map(str::to_owned);
         link.status = "running".into();
         Ok(())
