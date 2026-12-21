@@ -193,7 +193,7 @@ class AgentConversationUiTest {
         var s by mutableStateOf(state(theirs))
         content { ConversationPanel(s, (compose.activity.application as PocketApplication).repository, null, {}, {}) }
         compose.onNodeWithTag("conversation-agent-line").assertIsDisplayed()
-        assertTrue(said("Claude Code")); assertTrue(said("在「工作电脑」上运行"))
+        assertTrue(said("Claude Code")); assertTrue(said("运行中 · 工作电脑"))
         compose.onNodeWithText("重命名").assertIsDisplayed().assertIsEnabled()
         compose.onNodeWithText("置顶").assertIsDisplayed()
         compose.onNodeWithText("归档会话").assertExists()
@@ -202,7 +202,7 @@ class AgentConversationUiTest {
             assertFalse("$codexs is Codex's and is not offered, able or not", said(codexs))
         // Its runtime gone, the line says so and what was offered waits for the agent by name.
         compose.runOnIdle { s = state(theirs).copy(runtimes = listOf(codexRuntime)) }
-        assertTrue(said("「工作电脑」上没有在运行"))
+        assertTrue(said("未运行 · 工作电脑"))
         assertEquals("等待 Claude Code 就绪", actionUnavailableReason(s, "thread/name/set"))
         // Codex's own conversation keeps every one of them.
         compose.runOnIdle { s = state(ours) }

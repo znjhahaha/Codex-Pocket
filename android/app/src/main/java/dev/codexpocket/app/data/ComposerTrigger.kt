@@ -99,7 +99,8 @@ internal enum class ComposerAction(val command: String, val title: String, val d
 }
 
 internal enum class ComposerSuggestionGroup(val label: String) {
-    Commands("命令"), Skills("技能"), Files("文件"), Plugins("插件"), Stash("灵感"),
+    /** [Agent] holds what another agent's session takes after a slash; it is headed by that agent's own name. */
+    Commands("命令"), Agent("Agent 的命令"), Skills("技能"), Files("文件"), Plugins("插件"), Stash("灵感"),
 }
 
 /** [trigger] identifies the returned data, not just its query string. Parent owns runtime/generation guards. */
@@ -117,6 +118,9 @@ internal data class ComposerSuggestionsState(
     val codex: Boolean = true,
     /** What another agent's session takes after a slash, as that agent lists it. */
     val commands: List<AgentCommand> = emptyList(),
+    /** Whose those are: the agent's id, for its mark, and the name it goes by. */
+    val agent: String = "",
+    val agentName: String = "",
 )
 
 internal data class ComposerSuggestion(
@@ -155,10 +159,18 @@ internal fun composerSuggestionGroups(trigger: ComposerTrigger, state: ComposerS
             .forEach { candidates += ComposerSuggestion("command:${it.command}", ComposerSuggestionGroup.Commands,
                 "/${it.command}", "${it.title} · ${it.detail}", action = it) }
         // The agent's own commands are written into the message and sent as the reader sends anything; one that Pocket
-        // does itself under the same name (compacting) is offered once, as Pocket's.
+        // does itself under the same name (compacting) is offered once, as Pocket's. An agent may list a hundred (its
+        // skills are commands too): those whose name begins with what was typed come first, then those whose name
+        // holds it, then those only found by what they do, each in the agent's own order.
         val taken = ComposerAction.entries.filter { it in state.actions }.map { it.command }.toSet()
-        state.commands.filter { it.name !in taken && (it.name.contains(query, ignoreCase = true) || it.description.contains(query, ignoreCase = true)) }
-            .forEach { candidates += ComposerSuggestion("agent-command:${it.name}", ComposerSuggestionGroup.Commands, "/${it.name}",
+        fun rank(command: AgentCommand) = when {
+            command.name.startsWith(query, ignoreCase = true) -> 0
+            command.name.contains(query, ignoreCase = true) -> 1
+            command.description.contains(query, ignoreCase = true) -> 2
+            else -> null
+        }
+        state.commands.filter { it.name !in taken }.mapNotNull { command -> rank(command)?.let { it to command } }.sortedBy { it.first }
+            .forEach { (_, it) -> candidates += ComposerSuggestion("agent-command:${it.name}", ComposerSuggestionGroup.Agent, "/${it.name}",
                 listOfNotNull(it.description.takeIf(String::isNotBlank), it.hint).joinToString(" · "), token = "/${it.name}") }
     }
     if (trigger.kind == ComposerTriggerKind.Reference) {

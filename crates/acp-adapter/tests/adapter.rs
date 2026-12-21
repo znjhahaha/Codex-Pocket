@@ -893,6 +893,11 @@ async fn the_agents_commands_are_said_and_its_own_compaction_is_a_turn_that_is_n
     let opened = rig.helper.event("item/started").await["params"]["item"].clone();
     assert_eq!(opened["type"], "contextCompaction");
     assert_eq!(rig.helper.refused("turn/start", json!({"threadId":thread,"input":said("wait")})).await["code"], -32600);
+    // What the agent does and says on the way is the compaction, not steps of their own.
+    agent.update(json!({"sessionUpdate":"tool_call","toolCallId":"c1","title":"compact","kind":"other","status":"in_progress"})).await;
+    agent.update(json!({"sessionUpdate":"tool_call_update","toolCallId":"c1","status":"completed"})).await;
+    agent.says("agent_thought_chunk", "What matters so far").await;
+    agent.says("agent_message_chunk", "Compacted.").await;
     agent.reply(&prompt, json!({"stopReason":"end_turn"})).await;
     assert_eq!(rig.helper.event("thread/compacted").await["params"], json!({"threadId":thread,"turnId":begun}));
     let events = rig.helper.events(mark);
@@ -904,6 +909,37 @@ async fn the_agents_commands_are_said_and_its_own_compaction_is_a_turn_that_is_n
     // The session is the same one, and nothing is said to it twice.
     let (_, prompt) = rig.turn(&mut agent, &thread, "go on").await;
     agent.reply(&prompt, json!({"stopReason":"end_turn"})).await;
+}
+
+#[tokio::test]
+async fn the_commands_an_agent_last_listed_are_shown_before_a_session_and_a_restored_session_lists_its_own() {
+    let home = tempfile::tempdir().unwrap();
+    let mut rig = Rig::open(home.path());
+    let (thread, mut agent) = rig.start(json!({"loadSession":true}), json!({"sessionId":"sess-1"})).await;
+    agent.update(json!({"sessionUpdate":"available_commands_update","availableCommands":[{"name":"review","description":"Review a pull request"}]})).await;
+    let listed = json!([{"name":"review","description":"Review a pull request","hint":null}]);
+    assert_eq!(rig.helper.event("thread/agentCommands/updated").await["params"]["agentCommands"], listed);
+    rig.helper.settle().await;
+    rig.serving.abort();
+    let _ = (&mut rig.serving).await;
+    let _gone = (rig, agent);
+
+    // Another process and no session yet: what the agent last listed stands in, and reading starts nothing.
+    let mut rig = Rig::open(home.path());
+    assert_eq!(rig.helper.call("thread/read", json!({"threadId":thread})).await["thread"]["agentCommands"], listed);
+    assert!(rig.no_agent(), "reading starts nothing");
+    // What the restored session lists while it is being loaded is the thread's from then on.
+    let id = rig.helper.send("thread/resume", json!({"threadId":thread,"excludeTurns":true})).await;
+    let mut agent = rig.agent().await;
+    agent.session = "sess-1".into();
+    agent.greet(json!({"loadSession":true})).await;
+    let load = agent.expect("session/load").await;
+    agent.update(json!({"sessionUpdate":"available_commands_update","availableCommands":[{"name":"init","description":"Write the project's notes"}]})).await;
+    agent.settle().await;
+    agent.reply(&load, json!({})).await;
+    let own = json!([{"name":"init","description":"Write the project's notes","hint":null}]);
+    assert_eq!(rig.helper.reply(id).await["result"]["thread"]["agentCommands"], own);
+    assert_eq!(rig.helper.call("thread/read", json!({"threadId":thread})).await["thread"]["agentCommands"], own);
 }
 
 #[tokio::test]

@@ -673,6 +673,47 @@ async fn nothing_is_handed_over_from_a_conversation_in_which_nothing_was_said_an
 }
 
 #[tokio::test]
+async fn a_saved_conversation_of_codexs_is_handed_on_through_a_codex_runtime_of_its_store() {
+    let (_dir, b) = fixture().await;
+    let codex = serve_talking(peer(&b, "codex-cli", "cli").await, talked(), &[], "c2");
+    let (agent, _) = agent_peer(&b, "agent-host", "claude").await;
+    let agent = serve_talking(agent, json!({}), &[], "a1");
+    let store = b.state.lock().await.runtimes["codex-cli"].store.clone();
+    let asked = |runtime: String| json!({"runtimeId":runtime,"threadId":"c1","agent":"claude","kind":"handoff"});
+    // Shown from what was saved, it has no runtime of its own: the one that reads its store stands in.
+    let link = b.request_as("phone", "collab/start", asked(format!("history:{store}")), true).await.unwrap()["link"].clone();
+    assert_eq!((&link["status"], &link["from"]["store"], &link["from"]["thread"], &link["from"]["agent"]), (&json!("running"), &json!(store), &json!("c1"), &json!("codex")));
+    assert_eq!(codex.asked("thread/read"), [json!({"threadId":"c1","includeTurns":true})]);
+    assert_eq!(agent.asked("turn/start").len(), 1);
+    // No Codex runtime reads that store, and an agent's own store is not Codex's to read.
+    assert_eq!(code(b.request_as("phone", "collab/start", asked("history:elsewhere".into()), true).await), "runtime_offline");
+    let theirs = b.state.lock().await.runtimes["agent-host"].store.clone();
+    assert_eq!(code(b.request_as("phone", "collab/start", asked(format!("history:{theirs}")), true).await), "runtime_offline");
+    assert_eq!(agent.asked("turn/start").len(), 1, "nothing more was begun");
+}
+
+#[tokio::test]
+async fn a_hand_over_to_codex_waits_for_pockets_own_codex_while_it_is_being_started() {
+    let (_dir, b) = fixture().await;
+    let (agent, _) = agent_peer(&b, "agent-host", "claude").await;
+    let _agent = serve_talking(agent, talked(), &["a1"], "a2");
+    // Pocket's Codex is on its way up: nothing of Codex's is listed until discovery has checked it.
+    let starting = b.cli_launch.lock().await;
+    let later = b.clone();
+    let codex = tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(700)).await;
+        serve_talking(peer(&later, "codex-cli", "cli").await, json!({}), &[], "c1")
+    });
+    let asked = json!({"runtimeId":"agent-host","threadId":"a1","agent":"codex","kind":"handoff"});
+    let link = b.request_as("phone", "collab/start", asked, true).await.unwrap()["link"].clone();
+    drop(starting);
+    assert_eq!((&link["status"], &link["error"], &link["to"]["thread"], &link["to"]["agent"]), (&json!("running"), &Value::Null, &json!("c1"), &json!("codex")));
+    let codex = codex.await.unwrap();
+    assert_eq!(codex.asked("thread/start").iter().map(|asked| asked["cwd"].clone()).collect::<Vec<_>>(), [json!("C:/work")]);
+    assert!(codex.asked("turn/start")[0]["input"][0]["text"].as_str().unwrap().starts_with("<pocket-context kind=\"handoff\" from=\"Claude Code\" agent=\"claude\""));
+}
+
+#[tokio::test]
 async fn an_agent_gives_a_task_to_codex_through_pockets_tools_and_reads_what_came_of_it() {
     let (_dir, b) = fixture().await;
     let codex = serve_talking(peer(&b, "codex-cli", "cli").await, json!({}), &[], "c9");

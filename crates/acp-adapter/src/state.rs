@@ -355,8 +355,10 @@ impl State {
         if !modes.is_null() {
             thread["agentModes"] = modes;
         }
-        if let Some(live) = self.live.get(id).filter(|live| !live.commands.is_empty()) {
-            thread["agentCommands"] = json!(live.commands);
+        // Its own session's commands; before it has a session, those the agent last listed anywhere.
+        let commands = self.live.get(id).map(|live| &live.commands).filter(|commands| !commands.is_empty()).unwrap_or(&self.catalog.commands);
+        if !commands.is_empty() {
+            thread["agentCommands"] = json!(commands);
         }
         thread
     }
@@ -443,6 +445,10 @@ impl State {
                 self.apply(generation, thread, &update);
             }
         } else {
+            // A restored session is put in what the thread was set to; the commands it listed on the way are its own.
+            for (_, update) in mine.iter().filter(|(_, update)| update["sessionUpdate"] == "available_commands_update") {
+                self.apply(generation, thread, update);
+            }
             self.settle(thread);
         }
         self.emit("thread/started", json!({"thread":self.thread(thread, Vec::new())}));
@@ -541,10 +547,10 @@ impl State {
             return;
         }
         match update["sessionUpdate"].as_str().unwrap_or("") {
-            "agent_message_chunk" => self.step(thread, |run, ctx| run.message_chunk(ctx, update)),
-            "agent_thought_chunk" => self.step(thread, |run, ctx| run.thought_chunk(ctx, update)),
-            "tool_call" | "tool_call_update" => self.step(thread, |run, ctx| run.tool(ctx, update)),
-            "plan" => self.step(thread, |run, ctx| run.plan(ctx, update)),
+            "agent_message_chunk" => self.told(thread, |run, ctx| run.message_chunk(ctx, update)),
+            "agent_thought_chunk" => self.told(thread, |run, ctx| run.thought_chunk(ctx, update)),
+            "tool_call" | "tool_call_update" => self.told(thread, |run, ctx| run.tool(ctx, update)),
+            "plan" => self.told(thread, |run, ctx| run.plan(ctx, update)),
             "usage_update" => self.usage(thread, update),
             "session_info_update" => {
                 if let Some(title) = update["title"].as_str().map(str::trim).filter(|title| !title.is_empty()) {
@@ -566,8 +572,12 @@ impl State {
             "available_commands_update" => {
                 let listed = commands(&update["availableCommands"]);
                 if let Some(live) = self.live.get_mut(thread).filter(|live| live.commands != listed) {
-                    live.commands = listed;
-                    self.emit(COMMANDS_UPDATED, json!({"threadId":thread,"agentCommands":self.live[thread].commands}));
+                    live.commands = listed.clone();
+                    self.emit(COMMANDS_UPDATED, json!({"threadId":thread,"agentCommands":listed}));
+                    if !listed.is_empty() {
+                        let catalog = Catalog { commands: listed, ..self.catalog.clone() };
+                        keep(&mut self.catalog, &self.home, catalog);
+                    }
                 }
             }
             // `user_message_chunk` (ours, said back), and whatever a later protocol adds.
@@ -577,6 +587,16 @@ impl State {
 
     fn step(&mut self, thread: &str, step: impl FnOnce(&mut Running, &mut Ctx)) {
         self.in_turn(thread, step);
+    }
+
+    /// What the agent says and does in its turn. While it compacts the conversation all of that
+    /// is the compaction, which is the turn's one item: a reader is shown a turn that is nothing else.
+    fn told(&mut self, thread: &str, step: impl FnOnce(&mut Running, &mut Ctx)) {
+        self.in_turn(thread, |run, ctx| {
+            if !run.compacts() {
+                step(run, ctx);
+            }
+        });
     }
 
     /// Runs `step` on the thread's running turn. What an agent says outside a turn is not a turn's.

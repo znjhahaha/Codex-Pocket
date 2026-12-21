@@ -241,7 +241,7 @@ internal fun ChatScreen(s: PocketState, repo: PocketRepository, onModels: () -> 
             data = if (queryMatches) s.advanced.references else emptyList(),
             error = if (queryMatches) s.advanced.referencesError else null,
             unsupported = s.advanced.referencesUnsupported, actions = suggestionActions, codex = agentName == null,
-            commands = s.agentCommandsFor(chat),
+            commands = s.agentCommandsFor(chat), agent = chat.agent, agentName = agentName.orEmpty(),
             stash = LocalStash.current?.store?.notes?.collectAsState()?.value.orEmpty())
         var capture by rememberSaveable { mutableStateOf<String?>(null) }
         val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { success ->

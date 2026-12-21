@@ -110,6 +110,8 @@ pub struct Catalog {
     pub image: bool,
     pub agent_name: Option<String>,
     pub agent_version: Option<String>,
+    /// The commands a session of the agent last listed: what a thread with no session yet is shown.
+    pub commands: Vec<Value>,
 }
 
 impl Catalog {

@@ -91,7 +91,8 @@ fun PocketState.collabFor(chat: ChatEntity? = selected): List<CollabLink> =
  */
 fun PocketState.canCollaborate(chat: ChatEntity? = selected): Boolean {
     if (chat == null || !collaborates || !online || chat.archived || chat.isSubagent || collabPending) return false
-    return runtimes.any { it.id == chat.runtimeId && it.online }
+    // One of Codex's shown from what was saved is read by any Codex runtime of its store; any other is where it runs.
+    return runtimes.any { it.online && (it.id == chat.runtimeId || chat.isCodex && it.isCodex && chat.runtimeId == "history:${it.configStoreId}") }
 }
 
 /** The agents a conversation can be handed to or given to: Codex, then every other agent the computer can run. */

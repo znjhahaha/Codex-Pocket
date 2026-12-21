@@ -4,6 +4,7 @@ import dev.codexpocket.app.tr
 import dev.codexpocket.app.ui.kit.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -18,6 +19,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -257,7 +259,12 @@ private fun ConversationAgentLine(agentId: String, agent: String, computer: Stri
         PAgentMark(agentId, Modifier.size(19.dp), tint = if (running) Color.Unspecified else c.inkMuted)
         Column(Modifier.weight(1f)) {
             PText(agent, style = Pocket.type.body, maxLines = 1, translate = false)
-            PText(if (running) "在「$computer」上运行" else "「$computer」上没有在运行", style = Pocket.type.caption, color = c.inkMuted, maxLines = 2)
+            // One line beside the action: a lit dot while it runs, then where, cut short at the computer's name if need be.
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                if (running) Box(Modifier.size(6.dp).background(c.positive, CircleShape))
+                PText(if (running) "运行中 · $computer" else "未运行 · $computer", style = Pocket.type.caption, color = c.inkMuted, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis)
+            }
         }
         if (onStop != null) PTextAction("停止后台", onStop, Modifier.testTag("conversation-agent-stop"), tint = c.inkMuted, leading = PocketIcons.StopCircle)
     }

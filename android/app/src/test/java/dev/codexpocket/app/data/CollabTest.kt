@@ -60,6 +60,10 @@ class CollabTest {
         assertFalse(state(ours).copy(collabPending = true).canCollaborate())
         assertFalse(state(ours.copy(archived = true)).canCollaborate())
         assertFalse(state(ours).copy(runtimes = listOf(claude)).canCollaborate())
+        // One of Codex's that is shown from what was saved can be handed on while a Codex runtime of its store runs.
+        assertTrue(state(ours.copy(runtimeId = "history:store")).canCollaborate())
+        assertFalse(state(ours.copy(runtimeId = "history:elsewhere")).canCollaborate())
+        assertFalse(state(theirs.copy(runtimeId = "history:claude-store")).canCollaborate())
         assertFalse(state(null).canCollaborate())
         // Codex first, then every agent the computer can run; one that is not installed is not offered.
         assertEquals(listOf("codex" to "Codex", "claude" to "Claude Code", "gemini" to "Gemini CLI"), state(ours).collabAgents())
@@ -115,6 +119,10 @@ class CollabTest {
         assertEquals("the words go into the message; nothing is run", listOf("/review" to null), offered("/rev").map { it.token to it.action })
         assertEquals(listOf("/mcp:github.search"), offered("/mcp:git").map { it.title })
         assertEquals("found by what it does as well", listOf("/review"), offered("/pull").map { it.title })
+        // Named for it first, then holding it in the name, then only found by what it does.
+        assertEquals(listOf("/mcp:github.search", "/compact", "/review"), offered("/s").map { it.title })
+        assertEquals(listOf("/review", "/mcp:github.search", "/compact"), offered("/r").map { it.title })
+        assertTrue("under the agent's own heading", offered("/").all { it.group == ComposerSuggestionGroup.Agent })
         // What Pocket does itself under the same name is offered once, as Pocket's.
         val both = offered("/comp", setOf(ComposerAction.Compact))
         assertEquals(listOf(ComposerAction.Compact), both.map { it.action })

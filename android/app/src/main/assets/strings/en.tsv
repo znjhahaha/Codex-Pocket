@@ -21,6 +21,7 @@
 7 天	7 days
 7 天内	Within 7 days
 AI 摘要	AI summary
+Agent 的命令	Agent commands
 CC Switch 数据库无法打开	The CC Switch database could not be opened
 CC Switch 数据格式：{0}	CC Switch data format: {0}
 CC Switch 的记录格式与当前读取器不兼容。原始记录仍保留。	CC Switch's record format is not one this reader understands. The original records are kept.
@@ -157,7 +158,6 @@ tok/s · 输出 {0}	tok/s · output {0}
 {0}：{1} {2}，请求 {3}	{0}: {1} {2}, requests {3}
 {0}：{1}；{2}；点按查看明细	{0}: {1}; {2}; tap for details
 「+」添加图片、文本或引用；@ 选引用，/ 用命令或技能	"+" adds images, text or references; @ picks a reference, / runs a command or a skill
-「{0}」上没有在运行	Not running on {0}
 「{0}」太大，没有复制进来。可以只在正文里记下它的名字。	"{0}" is too large and was not copied in. You can just note its name in the text.
 「{0}」没有读出来	"{0}" could not be read
 「{0}」没有读出来，没有加进来	"{0}" could not be read and was not added
@@ -692,7 +692,6 @@ tok/s · 输出 {0}	tok/s · output {0}
 图片读取失败，请重试	Could not read the image. Try again
 图片需小于 8 MiB	Images must be under 8 MiB
 圈选	Avatars
-在「{0}」上运行	Running on {0}
 在下面写一句，发出去就存好了，不用起标题，也不用想放哪里。之后可以让电脑上的 Codex 帮你说清楚，再交给某个项目去做。	Write a line below and send it: it is saved. No title needed, no need to decide where it goes. Later you can have Codex on the computer spell it out and hand it to a project.
 在助理设置中恢复，已暂停的任务可逐个恢复。	Resume it in the assistant's settings. Paused tasks can be resumed one by one.
 在对话中查找	Find in conversation
@@ -1475,6 +1474,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 未记录	Not recorded
 未记录或无效	Not recorded or invalid
 未请求额外权限	No extra permissions requested
+未运行 · {0}	Not running · {0}
 未连接	Not connected
 未选择日期	No date chosen
 未通过文件范围或内容核验	Did not pass the file scope or content check
@@ -2333,6 +2333,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 过程	Process
 运行一次	Run once
 运行中	Running
+运行中 · {0}	Running · {0}
 运行中点停止键，可结束当前一轮	While it runs, the stop button ends the current turn
 运行中的电脑桥接需要更新，完成电脑任务后重新打开 Codex	The bridge running on the computer needs updating. Reopen Codex once the computer's tasks finish
 运行中的终端	Running terminals

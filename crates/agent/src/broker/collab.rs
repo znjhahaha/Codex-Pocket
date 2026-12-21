@@ -17,6 +17,8 @@ const RESULT: usize = 8_000;
 const CHILDREN: usize = 6;
 /// What a task given by a reader is told of the conversation it comes from.
 const TASK_CONTEXT: usize = 8_000;
+/// How long a link to Codex waits for Pocket's own Codex, started for it, to be listed.
+const CODEX_START: Duration = Duration::from_secs(45);
 
 /// One end of a link: a conversation, whose it is, and what it is called.
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -264,11 +266,22 @@ impl Broker {
         if !known || note.len() > NOTE || !crate::settings::valid_thread(thread) || (kind == "delegate" && note.is_empty()) {
             return Err(invalid());
         }
-        let (store, agent, name) = self.collab_owner(runtime).await?;
+        // A conversation shown from what was saved has no runtime of its own: any Codex runtime of its store reads it.
+        let source = match runtime.strip_prefix("history:") {
+            Some(store) => {
+                let state = self.state.lock().await;
+                let codex = |r: &&Runtime| r.rpc.online() && r.store == store && r.role.agent().is_none() && !r.role.is_auxiliary() && !r.role.assistant_private();
+                let found = state.runtimes.iter().filter(|(_, r)| codex(r)).max_by_key(|(_, r)| r.role.serves_cli_sessions());
+                found.map(|(id, _)| id.clone()).ok_or_else(|| classify(anyhow::anyhow!("Runtime offline"), Code::RuntimeOffline))?
+            }
+            None => runtime.to_owned(),
+        };
+        self.reject_coordinator_access(&source, Some(thread)).await?;
+        let (store, agent, name) = self.collab_owner(&source).await?;
         let from = End { store, thread: thread.to_owned(), agent, name, title: String::new() };
         let note = if note.is_empty() { "Carry on from where this left off." } else { note };
         let link = self.collab_begin(from, to, kind, "user", note).await?;
-        let link = self.collab_run(link, device, runtime).await;
+        let link = self.collab_run(link, device, &source).await;
         Ok(json!({"link":link}))
     }
     /// Records a link whose far end is yet to be begun. A conversation that is itself doing a
@@ -328,10 +341,23 @@ impl Broker {
         if let Some(found) = found {
             return Ok(found);
         }
-        if let Ok(ready) = self.ensure_runtime(&json!({"source":"cli"})).await
-            && let Some(id) = ready["runtimeId"].as_str()
-        {
-            return Ok(id.to_owned());
+        // Pocket's own Codex is started where it is not running. It is not usable at once: it is
+        // listed when discovery has checked it, a few seconds on, and the link waits for that.
+        let starting = match self.ensure_runtime(&json!({"source":"cli"})).await {
+            Ok(ready) => match ready["runtimeId"].as_str() {
+                Some(id) => return Ok(id.to_owned()),
+                None => ready["phase"] == "starting_cli",
+            },
+            Err(error) => crate::error::code(&error).as_str() == "operation_in_progress",
+        };
+        let until = tokio::time::Instant::now() + CODEX_START;
+        while starting && tokio::time::Instant::now() < until {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            let state = self.state.lock().await;
+            let cli = |r: &Runtime| r.rpc.online() && r.role.agent().is_none() && r.role.serves_cli_sessions();
+            if let Some((id, _)) = state.runtimes.iter().find(|(_, r)| cli(r)) {
+                return Ok(id.clone());
+            }
         }
         let state = self.state.lock().await;
         let desktop = state.runtimes.iter().find(|(_, r)| r.rpc.online() && r.role.agent().is_none() && !r.role.is_auxiliary() && !r.role.assistant_private());

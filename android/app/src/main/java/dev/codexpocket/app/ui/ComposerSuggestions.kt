@@ -69,7 +69,13 @@ internal fun ComposerSuggestions(
                 contentPadding = PaddingValues(bottom = 8.dp)) {
                 sections.forEach { section ->
                     item(key = "heading:${section.group.name}", contentType = "heading") {
-                        PText(if (section.group == ComposerSuggestionGroup.Plugins) "应用与插件" else section.group.label, Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                        // An agent's own commands are headed by its mark and the name it goes by, which is not translated.
+                        if (section.group == ComposerSuggestionGroup.Agent && state.agentName.isNotBlank()) Row(
+                            Modifier.padding(horizontal = 16.dp, vertical = 6.dp).testTag("composer-suggestions-agent"),
+                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            PAgentMark(state.agent, Modifier.size(13.dp))
+                            PText(state.agentName, style = Pocket.type.caption, color = Pocket.colors.inkMuted, maxLines = 1, translate = false)
+                        } else PText(if (section.group == ComposerSuggestionGroup.Plugins) "应用与插件" else section.group.label, Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
                             style = Pocket.type.caption, color = Pocket.colors.inkMuted)
                     }
                     items(section.candidates, key = { it.key }, contentType = { it.group }) { candidate ->
@@ -96,7 +102,7 @@ internal fun ComposerSuggestions(
 @Composable
 private fun ComposerSuggestionRow(candidate: ComposerSuggestion, onClick: () -> Unit) {
     val icon = when (candidate.group) {
-        ComposerSuggestionGroup.Commands -> PocketIcons.Command
+        ComposerSuggestionGroup.Commands, ComposerSuggestionGroup.Agent -> PocketIcons.Command
         ComposerSuggestionGroup.Skills -> PocketIcons.Cube
         ComposerSuggestionGroup.Files -> if (candidate.reference?.string("type") == "directory") PocketIcons.Folder else PocketIcons.Description
         ComposerSuggestionGroup.Plugins -> PocketIcons.Link
