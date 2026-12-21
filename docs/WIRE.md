@@ -476,8 +476,72 @@ bytes). Each member has a conversation of its own in the lead's folder, begun th
   or the team itself changes (`{room:{id, lead, removed:true}}` when it is removed); `team/templates/changed
   {templates}`.
 
+A helper that also advertises `team.v2` keeps how far a team works by itself, what it did not start and what each
+member is at. Everything above stays as it is, and what follows is nothing an older client has to read.
+
+- `room` gains `rules: {delegate, relay, conclude, depth}` (`true, true, true, 2` by default, and for a room kept
+  before) and `held: [{id, by, to, text, reason, at}]`. `delegate`: the lead may start members by itself, with the
+  lines of its final answer that begin with `@name`; `relay`: a member may start another the same way; `depth` (1
+  to 3): how many steps deep work is passed on from one thing the reader said, ten starts in all as before;
+  `conclude`: see below. An ask that a rule or the bound kept from being started is held: `by` is `lead` or a
+  member's name, `to` a member's name, `text` what was asked (at most 400 characters), `reason` one of
+  `delegate_off`, `relay_off` and `chain_limit` (with which `notice` is `chain_limit` as before), `at` milliseconds.
+  At most eight are kept, the oldest going first, and one whose member leaves the room goes with it. All are
+  forgotten where `notice` is: when the reader next speaks in the room (`team/send`, or a turn of the lead begun by
+  a phone).
+- `member` gains `asked: {id, by, text, at, intent, chain}|null`, what it was last started with (`id` the dispatch,
+  `by` `user`, `lead` or a member's name, `text` the words asked without Pocket's context, at most 280 characters,
+  `intent` `"review"` or null, `chain` the chain's id); `said: {text, at}|null`, its last final answer (at most 400
+  characters); `queued: [{id, by, text}]`, what waits for it (`text` at most 200 characters; `waiting` is still
+  their number); `startedAt`, when what it is doing now began (null while it is idle or failed); and `turns`, how
+  many turns of it have ended, however they ended. A text that was cut ends in `…`.
+- `team/save` takes `rules`: any of the four. One left out stays as it is, and so do all of them when `rules` is
+  left out. An unknown key, a switch that is no boolean or a `depth` outside 1 to 3 is `invalid_params`.
+- `team/send` takes `to: [name]` (at most eight, each a member of the room whatever its case, else
+  `invalid_params`): members addressed besides those `text` names with an `@`, and after them in `members`. With
+  `to` the text need address no one. `intent: "review"` (there is no other) with `of: [name|"lead"]` (whose work it
+  is; everyone's where no one is named; `of` without the intent is `invalid_params`) has the members addressed told,
+  inside the context and never in the words after it, that they review: whose work, to look at what changed in the
+  folder (`git status`, `git diff`) and at what was said, to change no file, to write each finding as one line of
+  its own, the most serious first, as `::code-comment{title="…" body="…" file="relative/path" start=12 end=14
+  priority=1}` (`priority` 0 must fix to 3 nice to have; `start` and `end` may be left out; a double quote or a
+  backslash inside a value has a backslash before it), and to end with a line of its own: `::review{verdict="pass"}`
+  when nothing must be fixed, `::review{verdict="changes"}` otherwise.
+- What a member is started with carries, after `title`, `chain="<id>" depth="<n>"` (0 for what the reader said,
+  one more for each step it was passed on) and, for a review, `intent="review"` and `of="前端,lead"` (left out when
+  it is everyone's work).
+- `team/retry {roomId, member}` -> `{room}`: the member is started again with what it was last asked (`asked`), by
+  whom it was asked, under a new dispatch id and in a new chain. `rejected` while it is at work or when it was
+  never asked.
+- `team/unqueue {roomId, member, id?}` -> `{room}`: forgets one thing that waits for the member (`id` as in
+  `queued`; one that is no longer there changes nothing), or all of it.
+- `team/reset {roomId, member}` -> `{room}`: the member begins a new conversation the next time it is asked, and is
+  told all that was said: `store` and `thread` are empty, `status` is `idle`, `turns` 0, `error` and `said` null;
+  `asked` stays, so that it can be asked the same again. `rejected` while it is at work. The conversation it had is
+  archived where a runtime that holds it is running; that failing is no error.
+- `team/held {roomId, id?, start}` -> `{room}`: with `start: true` the held ask, or all of them, is started as if
+  the reader had allowed it: by whom it was asked and in a new chain, one for all the asks one answer made
+  (`not_found` for an `id` that is not held). With `start: false` it is forgotten. `notice` goes when nothing is
+  held any more.
+- The lead concludes (`rules.conclude`). When the lead started members by itself (or the reader started for it what
+  was held, or had a member do again what the lead had asked), at least one of them has answered, and nothing of
+  that chain is at work, waiting or on its way to a member any more, the helper begins a turn of the lead for the
+  device that last spoke in the room. Its input is one text item, `<pocket-context kind="team" by="team" member=""
+  intent="conclude" chain="<id>" from="Pocket" agent="pocket" title="<room title>">` … `</pocket-context>` with
+  nothing after it: what was said since the lead's last turn, which members ended without an answer, and a request
+  to check what they did and tell the user what came of it, or to ask a member again. The turn counts as one of
+  the chain's ten starts, and whom the lead addresses in its answer is asked in the same chain. No such turn is
+  begun for work the reader asked of members directly; for a chain in which the reader stopped a member, took
+  something out of what waited or interrupted a turn; while the lead is at work (it is told ahead of its next turn,
+  as before); when the chain is used up (`notice` says `chain_limit`); or when the device is gone. A client shows it
+  as it shows what is put ahead of any turn of the lead, never as the reader's words.
+- `team/changed {room}` is also sent whenever `rules`, `held`, `asked`, `said`, `queued`, `startedAt` or `turns`
+  change.
+
 A client reads a member's turns from the member's own conversation (`thread/read`, and its events like any other
 conversation's) and sets them among the lead's by when each began; approvals a member asks for carry the member's
 `threadId` and are answered like any other. The computer's own management window reads `team/list`, stops members,
-rewrites a room's roles (`team/members {roomId, members}`) and keeps templates over the helper's local control
-channel; it has no way to say anything to a member.
+rewrites a room's roles and its rules (`team/members {roomId, members, rules?}`), forgets what waits for a member
+(`team/unqueue`) or was not started (`team/held` with `start: false`) and keeps templates over the helper's local
+control channel. It has no way to say anything to a member or to start one: `team/held` with `start: true`,
+`team/send`, `team/save`, `team/retry` and `team/reset` are `unsupported` there.

@@ -2497,7 +2497,7 @@ impl Broker {
         );
         // Other agents are spoken of only by an installation that has the adapter they run through.
         if cfg!(test) || Self::agent_adapter().is_some() {
-            capabilities.extend([crate::agents::CAPABILITY, "agents/list", "agents/stop", "collab.v1", "team.v1", "threads.search.agents"].into_iter().map(str::to_owned));
+            capabilities.extend([crate::agents::CAPABILITY, "agents/list", "agents/stop", "collab.v1", "team.v1", "team.v2", "threads.search.agents"].into_iter().map(str::to_owned));
         }
         #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
         capabilities.insert("runtime.ensure.cli".to_owned());
@@ -3792,6 +3792,10 @@ impl Broker {
             "team/save" => return self.team_save(device, &p).await,
             "team/send" => return self.team_send(device, &p).await,
             "team/stop" => return self.team_stop(device, &p).await,
+            "team/retry" => return self.team_retry(device, &p).await,
+            "team/unqueue" => return self.team_unqueue(&p),
+            "team/reset" => return self.team_reset(device, &p).await,
+            "team/held" => return self.team_held(Some(device), &p).await,
             "team/template/save" => return self.team_template_save(&p),
             "team/template/delete" => return self.team_template_delete(&p),
             "usage/read" | "usage/sources" | "usage/dashboard/read" | "usage/requests/read" => return self.usage_request(device, method, &p).await,

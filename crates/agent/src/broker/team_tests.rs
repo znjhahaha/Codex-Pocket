@@ -30,6 +30,10 @@ impl Live {
     fn ends(&self, thread: &str, turn: &str, status: &str) {
         self.say.send(json!({"method":"turn/completed","params":{"threadId":thread,"turn":{"id":turn,"status":status}}})).unwrap();
     }
+    /// `turn` of `thread` is under way: said only where a test needs the lead to be known at work.
+    fn starts(&self, thread: &str, turn: &str) {
+        self.say.send(json!({"method":"turn/started","params":{"threadId":thread,"turn":{"id":turn,"status":"inProgress"}}})).unwrap();
+    }
 }
 fn live(mut native: Peer, thread: Value, loaded: &[&str], fresh: &str) -> Live {
     let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -109,12 +113,27 @@ async fn room_when(events: &mut broadcast::Receiver<Value>, what: &str, when: im
         }
     }).await.unwrap_or_else(|_| panic!("the team never came to: {what}"))
 }
+/// Waits for what no word of the team says: a turn asked of a runtime, something only the record shows.
+async fn until(what: &str, when: impl Fn() -> bool) {
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while !when() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }).await.unwrap_or_else(|_| panic!("it never came to: {what}"))
+}
 fn member<'a>(room: &'a Value, name: &str) -> &'a Value {
     room["members"].as_array().unwrap().iter().find(|member| member["name"] == name).unwrap_or_else(|| panic!("no member {name} in {room}"))
 }
+/// A helper that has already looked for the agents installed on this computer. A fake runtime gives up when nothing
+/// is asked of it for three seconds, and that search, made by every test of this file at once, has taken longer.
+async fn ready() -> (tempfile::TempDir, Arc<Broker>) {
+    let (dir, b) = fixture().await;
+    b.agent_catalogue(false).await;
+    (dir, b)
+}
 /// A conversation of Codex's (`c1`, in which something was said) with 前端 played by Claude Code and 后端 by Codex.
 async fn team() -> (tempfile::TempDir, Arc<Broker>, Live, Live, String) {
-    let (dir, b) = fixture().await;
+    let (dir, b) = ready().await;
     let codex = live(peer(&b, "codex-cli", "cli").await, talked(), &["c1"], "c2");
     let (agent, store) = agent_peer(&b, "agent-host", "claude").await;
     let agent = live(agent, json!({}), &[], "a1");
@@ -128,7 +147,7 @@ fn send(text: &str) -> Value {
 
 #[tokio::test]
 async fn a_reader_addresses_members_in_one_conversation_and_each_works_in_a_conversation_of_its_own() {
-    let (_dir, b) = fixture().await;
+    let (_dir, b) = ready().await;
     let codex = live(peer(&b, "codex-cli", "cli").await, talked(), &["c1"], "c2");
     let (agent, store) = agent_peer(&b, "agent-host", "claude").await;
     let agent = live(agent, json!({}), &[], "a1");
@@ -143,7 +162,9 @@ async fn a_reader_addresses_members_in_one_conversation_and_each_works_in_a_conv
     let room = b.request_as("phone", "team/save", seated, true).await.unwrap()["room"].clone();
     assert_eq!(room["lead"], json!({"store":b.state.lock().await.runtimes["codex-cli"].store,"thread":"c1","agent":"codex","name":"Codex"}));
     assert_eq!((&room["cwd"], &room["title"]), (&json!("C:/work"), &json!("Fix the login page")));
-    assert_eq!(room["members"][0], json!({"name":"前端","agent":"claude","agentName":"Claude Code","model":null,"brief":"web/ only","store":"","thread":"","status":"idle","turn":null,"error":null,"waiting":0}));
+    assert_eq!(room["members"][0], json!({"name":"前端","agent":"claude","agentName":"Claude Code","model":null,"brief":"web/ only","store":"","thread":"","status":"idle","turn":null,"error":null,"waiting":0,
+        "asked":null,"said":null,"queued":[],"startedAt":null,"turns":0}));
+    assert_eq!((&room["rules"], &room["held"]), (&json!({"delegate":true,"relay":true,"conclude":true,"depth":2}), &json!([])));
     assert!(agent.asked("thread/start").is_empty() && codex.asked("thread/start").is_empty(), "a member has no conversation until it is addressed");
     assert_eq!(b.request_as("phone", "team/list", json!({}), true).await.unwrap()["rooms"], json!([room]));
 
@@ -163,7 +184,8 @@ async fn a_reader_addresses_members_in_one_conversation_and_each_works_in_a_conv
     assert_eq!(agent.asked("thread/start").iter().map(|asked| asked["cwd"].clone()).collect::<Vec<_>>(), [json!("C:/work")]);
     assert_eq!(agent.asked("thread/name/set"), [json!({"threadId":"a1","name":"Fix the login page \u{b7} 前端"})]);
     let text = agent.begun()[0].clone();
-    let head = format!("<pocket-context kind=\"team\" dispatch=\"{}\" by=\"user\" member=\"前端\" from=\"User\" agent=\"user\" title=\"Fix the login page\">\nYou are \u{300c}前端\u{300d}, one member of a team", sent["dispatch"].as_str().unwrap());
+    let head = format!("<pocket-context kind=\"team\" dispatch=\"{}\" by=\"user\" member=\"前端\" from=\"User\" agent=\"user\" title=\"Fix the login page\" chain=\"{}\" depth=\"0\">\nYou are \u{300c}前端\u{300d}, one member of a team",
+        sent["dispatch"].as_str().unwrap(), front["asked"]["chain"].as_str().unwrap());
     assert!(text.starts_with(&head), "{text}");
     assert!(text.contains("Your part: web/ only") && text.contains("The lead is Codex") && text.contains("- \u{300c}后端\u{300d} (Codex)") && !text.contains("- \u{300c}前端\u{300d}"), "{text}");
     assert!(text.ends_with(&format!("</pocket-context>\n\n{said}")), "{text}");
@@ -212,6 +234,7 @@ async fn members_pass_work_on_only_so_far_by_themselves() {
     // Two steps from what the reader said is as far as it goes without the reader.
     agent.answers("a1", "turn-2", "@后端 三");
     let room = room_when(&mut events, "the chain stopped", |room| room["notice"] == "chain_limit").await;
+    assert_eq!((&room["held"][0]["by"], &room["held"][0]["to"], &room["held"][0]["text"], &room["held"][0]["reason"]), (&json!("前端"), &json!("后端"), &json!("@后端 三"), &json!("chain_limit")));
     assert_eq!((&member(&room, "前端")["status"], &member(&room, "后端")["status"]), (&json!("idle"), &json!("idle")));
     assert_eq!(codex.asked("turn/start").len(), 1);
     // The reader speaking again begins anew.
@@ -240,6 +263,9 @@ async fn the_lead_is_told_of_its_team_once_and_of_what_members_said_ahead_of_its
     assert!(asked.contains("User (to the lead): 先看看登录流程") && asked.ends_with("The lead (Codex) asks you:\n@前端 请把登录页的按钮改成蓝色"), "{asked}");
     b.request_as("phone", "codex/request", turn("lead-2", "好"), true).await.unwrap();
     assert_eq!(codex.asked("turn/start")[1]["input"], json!([{"type":"text","text":"好"}]));
+    // The lead is at work on that when 前端 answers: it is given no turn to conclude, and is told ahead of its next as it always was.
+    codex.starts("c1", "turn-2");
+    until("the lead at work", || b.teams.held().rooms[0].lead_busy).await;
     // What a member answered since is told, and who the members are is not said again.
     agent.answers("a1", "turn-1", "按钮改成蓝色了。");
     room_when(&mut events, "前端 free", |room| member(room, "前端")["status"] == "idle").await;
@@ -327,7 +353,7 @@ async fn a_refusal_that_passes_by_itself_does_not_fail_a_member() {
 
 #[tokio::test]
 async fn a_member_that_cannot_be_started_says_why_and_teams_are_kept_to_be_used_again() {
-    let (_dir, b) = fixture().await;
+    let (_dir, b) = ready().await;
     let _codex = live(peer(&b, "codex-cli", "cli").await, talked(), &["c1"], "c2");
     let members = json!([{"name":"评审","agent":"gemini"}]);
     b.request_as("phone", "team/save", json!({"runtimeId":"codex-cli","threadId":"c1","members":members}), true).await.unwrap();
@@ -342,4 +368,417 @@ async fn a_member_that_cannot_be_started_says_why_and_teams_are_kept_to_be_used_
     assert_eq!(code(b.request_as("phone", "team/template/save", json!({"name":"空","roles":[]}), true).await), "invalid_params");
     assert_eq!(b.request_as("phone", "team/list", json!({}), true).await.unwrap()["templates"][0]["id"], json!(id));
     assert_eq!(b.request_as("phone", "team/template/delete", json!({"id":id}), true).await.unwrap()["templates"], json!([]));
+}
+
+const SEATED: &str = r#"[{"name":"前端","agent":"claude","brief":"web/ only"},{"name":"后端","agent":"codex"}]"#;
+/// The team of `team()` as it is, with these rules from now on.
+async fn ruled(b: &Arc<Broker>, rules: Value) -> Value {
+    let members: Value = serde_json::from_str(SEATED).unwrap();
+    b.request_as("phone", "team/save", json!({"runtimeId":"codex-cli","threadId":"c1","members":members,"rules":rules}), true).await.unwrap()["room"].clone()
+}
+/// A turn of the lead begun from the phone, as what addresses no one is.
+async fn lead_turn(b: &Arc<Broker>, command: &str, text: &str) {
+    let turn = json!({"runtimeId":"codex-cli","commandId":command,"method":"turn/start","params":{"threadId":"c1","input":[{"type":"text","text":text}],"clientUserMessageId":command}});
+    b.request_as("phone", "codex/request", turn, true).await.unwrap();
+}
+fn held(room: &Value) -> usize {
+    room["held"].as_array().map_or(0, Vec::len)
+}
+
+#[tokio::test]
+async fn a_room_keeps_its_rules_and_a_helper_that_has_them_says_so() {
+    let (_dir, b, _codex, _agent, _) = team().await;
+    assert!(b.hello_as("phone", true).await["capabilities"].as_array().unwrap().contains(&json!("team.v2")));
+    let room = ruled(&b, json!({"relay":false,"depth":3})).await;
+    assert_eq!(room["rules"], json!({"delegate":true,"relay":false,"conclude":true,"depth":3}));
+    // Seated again with nothing said of them they stay, and one that is named changes alone.
+    let members: Value = serde_json::from_str(SEATED).unwrap();
+    let seated = json!({"runtimeId":"codex-cli","threadId":"c1","members":members});
+    assert_eq!(b.request_as("phone", "team/save", seated.clone(), true).await.unwrap()["room"]["rules"], room["rules"]);
+    assert_eq!(ruled(&b, json!({"conclude":false})).await["rules"], json!({"delegate":true,"relay":false,"conclude":false,"depth":3}));
+    for bad in [json!({"depth":4}), json!({"depth":0}), json!({"relay":"no"}), json!({"lead":false}), json!([true])] {
+        let mut asked = seated.clone();
+        asked["rules"] = bad.clone();
+        assert_eq!(code(b.request_as("phone", "team/save", asked, true).await), "invalid_params", "{bad}");
+    }
+    // The computer's own window changes them with the roles, and the phone hears of it.
+    let id = room["id"].as_str().unwrap();
+    let mut events = b.notifications.subscribe();
+    let local = b.team_local("team/members", &json!({"roomId":id,"members":members,"rules":{"delegate":false}})).await.unwrap()["room"].clone();
+    assert_eq!(local["rules"], json!({"delegate":false,"relay":false,"conclude":false,"depth":3}));
+    assert_eq!(room_when(&mut events, "the rules changed", |room| room["rules"]["delegate"] == false).await["id"], json!(id));
+    assert_eq!(code(b.team_local("team/members", &json!({"roomId":id,"members":members,"rules":{"depth":9}})).await), "invalid_params");
+    assert_eq!(code(b.team_local("team/members", &json!({"roomId":id,"members":members,"lead":"claude"})).await), "invalid_params");
+    // Kept for the helper that starts next.
+    assert_eq!(Teams::open(&b.state_dir).list()["rooms"][0]["rules"], local["rules"]);
+}
+
+#[tokio::test]
+async fn with_relay_off_what_a_member_asks_of_another_is_held_until_the_reader_starts_it() {
+    let (_dir, b, codex, agent, _) = team().await;
+    let mut events = b.notifications.subscribe();
+    let id = ruled(&b, json!({"relay":false})).await["id"].as_str().unwrap().to_owned();
+    b.request_as("phone", "team/send", send("@前端 做登录页"), true).await.unwrap();
+    agent.answers("a1", "turn-1", "登录页好了。\n\n@后端 请让 /login 返回 token");
+    let room = room_when(&mut events, "the ask held", |room| held(room) == 1).await;
+    let kept = &room["held"][0];
+    assert_eq!((&kept["by"], &kept["to"], &kept["text"], &kept["reason"]), (&json!("前端"), &json!("后端"), &json!("@后端 请让 /login 返回 token"), &json!("relay_off")));
+    assert!(kept["at"].as_u64().is_some_and(|at| at > 0) && kept["id"].as_str().is_some_and(|id| !id.is_empty()));
+    assert_eq!((&room["notice"], &member(&room, "后端")["status"]), (&Value::Null, &json!("idle")), "a rule is no limit reached");
+    assert!(codex.asked("turn/start").is_empty(), "nothing was started");
+    // Starting what is not there is not done; whether to start has to be said.
+    assert_eq!(code(b.request_as("phone", "team/held", json!({"roomId":id,"id":"gone","start":true}), true).await), "not_found");
+    assert_eq!(code(b.request_as("phone", "team/held", json!({"roomId":id,"id":kept["id"]}), true).await), "invalid_params");
+    let started = b.request_as("phone", "team/held", json!({"roomId":id,"id":kept["id"],"start":true}), true).await.unwrap()["room"].clone();
+    assert_eq!((&started["held"], &member(&started, "后端")["status"]), (&json!([]), &json!("running")));
+    // It is started as the member asked it, in a chain of its own.
+    let asked = &member(&started, "后端")["asked"];
+    assert_eq!((&asked["by"], &asked["text"]), (&json!("前端"), &json!("@后端 请让 /login 返回 token")));
+    assert_ne!(asked["chain"], member(&room, "前端")["asked"]["chain"]);
+    let text = codex.begun()[0].clone();
+    assert!(text.contains(" by=\"前端\" member=\"后端\" ") && text.contains(&format!(" chain=\"{}\" depth=\"1\">\n", asked["chain"].as_str().unwrap())), "{text}");
+    assert!(text.ends_with("\u{300c}前端\u{300d} asks you:\n@后端 请让 /login 返回 token"), "{text}");
+}
+
+#[tokio::test]
+async fn with_delegate_off_what_the_lead_asks_is_held_for_the_reader_to_start_to_forget_or_to_speak_past() {
+    let (_dir, b, codex, agent, _) = team().await;
+    let mut events = b.notifications.subscribe();
+    let id = ruled(&b, json!({"delegate":false})).await["id"].as_str().unwrap().to_owned();
+    lead_turn(&b, "lead-1", "分一下工").await;
+    codex.answers("c1", "turn-1", "我来分。\n\n@前端 做登录页\n\n@后端 出接口");
+    let room = room_when(&mut events, "both asks held", |room| held(room) == 2).await;
+    let kept: Vec<_> = room["held"].as_array().unwrap().iter().map(|held| (held["by"].clone(), held["to"].clone(), held["reason"].clone())).collect();
+    assert_eq!(kept, [(json!("lead"), json!("前端"), json!("delegate_off")), (json!("lead"), json!("后端"), json!("delegate_off"))]);
+    assert!(agent.asked("turn/start").is_empty() && codex.asked("turn/start").len() == 1, "the lead started no one");
+    // One is forgotten, from the computer's own window as from a phone; forgetting it again is done already.
+    let first = room["held"][0]["id"].clone();
+    let left = b.team_local("team/held", &json!({"roomId":id,"id":first,"start":false})).await.unwrap()["room"].clone();
+    assert_eq!((held(&left), &left["held"][0]["to"]), (1, &json!("后端")));
+    assert_eq!(b.request_as("phone", "team/held", json!({"roomId":id,"id":first,"start":false}), true).await.unwrap()["room"]["held"], left["held"]);
+    // The rest is started by the reader, as the lead asked it.
+    let started = b.request_as("phone", "team/held", json!({"roomId":id,"start":true}), true).await.unwrap()["room"].clone();
+    assert_eq!((held(&started), &member(&started, "后端")["status"], &member(&started, "前端")["status"]), (0, &json!("running"), &json!("idle")));
+    assert_eq!(member(&started, "后端")["asked"]["by"], "lead");
+    assert!(codex.begun()[1].ends_with("The lead (Codex) asks you:\n@后端 出接口"));
+    // What the lead asked is the lead's to conclude, though the reader had to allow it.
+    codex.answers("c2", "turn-2", "接口有了。");
+    until("the lead concluding", || codex.asked("turn/start").len() == 3).await;
+    let told = codex.begun()[2].clone();
+    assert!(told.contains(" intent=\"conclude\" ") && told.contains("\u{300c}后端\u{300d}: 接口有了。"), "{told}");
+    // Whom it asks in that turn is held like the first, and the reader speaking leaves it behind.
+    codex.answers("c1", "turn-3", "@前端 做登录页");
+    room_when(&mut events, "held again", |room| held(room) == 1 && room["held"][0]["to"] == "前端").await;
+    lead_turn(&b, "lead-2", "不用了，你自己做").await;
+    room_when(&mut events, "forgotten when the reader spoke to the lead", |room| held(room) == 0).await;
+    codex.answers("c1", "turn-4", "@前端 做登录页");
+    room_when(&mut events, "held once more", |room| held(room) == 1).await;
+    let sent = b.request_as("phone", "team/send", send("@后端 再看一下"), true).await.unwrap();
+    assert_eq!(sent["room"]["held"], json!([]), "and when the reader spoke to a member");
+    assert!(agent.asked("turn/start").is_empty());
+}
+
+#[tokio::test]
+async fn members_are_addressed_beside_the_text_as_well_as_in_it() {
+    let (_dir, b, codex, agent, _) = team().await;
+    let mut asked = send("两位都看一下，@后端 先来");
+    asked["to"] = json!(["前端", "后端"]);
+    let sent = b.request_as("phone", "team/send", asked, true).await.unwrap();
+    assert_eq!(sent["members"], json!(["后端", "前端"]), "the one the text names comes first");
+    assert!(agent.begun()[0].ends_with("</pocket-context>\n\n两位都看一下，@后端 先来") && codex.begun()[0].contains("member=\"后端\""));
+    // With a member named beside it the text need address no one.
+    let mut asked = send("没有叫谁");
+    asked["to"] = json!(["前端"]);
+    let sent = b.request_as("phone", "team/send", asked, true).await.unwrap();
+    assert_eq!((&sent["members"], &member(&sent["room"], "前端")["queued"][0]["text"]), (&json!(["前端"]), &json!("没有叫谁")));
+    for bad in [json!({"to":["谁"]}), json!({"to":"前端"}), json!({"to":[1]}), json!({"to":vec!["前端"; 9]}), json!({"to":["前端"],"of":["后端"]}),
+        json!({"to":["前端"],"intent":"praise"}), json!({"to":["前端"],"intent":"review","of":["谁"]}), json!({"to":["前端"],"intent":"review","of":"lead"})] {
+        let mut asked = send("看一下");
+        asked.as_object_mut().unwrap().extend(bad.as_object().unwrap().clone());
+        assert_eq!(code(b.request_as("phone", "team/send", asked, true).await), "invalid_params", "{bad}");
+    }
+    assert_eq!(agent.asked("turn/start").len(), 1);
+}
+
+#[tokio::test]
+async fn a_review_is_asked_for_in_what_pocket_puts_ahead_and_never_in_the_readers_words() {
+    let (_dir, b, codex, agent, _) = team().await;
+    let mut asked = send("看看登录这块");
+    asked.as_object_mut().unwrap().extend(json!({"to":["后端"],"intent":"review","of":["前端","lead"]}).as_object().unwrap().clone());
+    let sent = b.request_as("phone", "team/send", asked, true).await.unwrap();
+    let back = &member(&sent["room"], "后端")["asked"];
+    assert_eq!((&back["intent"], &back["text"], &back["by"], &back["id"]), (&json!("review"), &json!("看看登录这块"), &json!("user"), &sent["dispatch"]));
+    let text = codex.begun()[0].clone();
+    let (context, words) = text.split_once("</pocket-context>\n\n").unwrap();
+    assert_eq!(words, "看看登录这块", "the words are the reader's alone");
+    assert!(context.lines().next().unwrap().ends_with(&format!(" title=\"Fix the login page\" chain=\"{}\" depth=\"0\" intent=\"review\" of=\"前端,lead\">", back["chain"].as_str().unwrap())), "{context}");
+    assert!(context.contains("Review the work of \u{300c}前端\u{300d}, the lead (Codex): look at what changed in this folder (`git status`, `git diff`)") && context.contains("Do not change any file.\n"), "{context}");
+    assert!(context.contains("\n::code-comment{title=\"short title\" body=\"what is wrong and what to do\" file=\"relative/path\" start=12 end=14 priority=1}\n"), "{context}");
+    assert!(context.ends_with("`::review{verdict=\"pass\"}` when nothing must be fixed, else `::review{verdict=\"changes\"}`.\n"), "{context}");
+    // With no one named it is everyone's work, and what is no review says nothing of one.
+    let mut asked = send("@前端 也看一遍");
+    asked["intent"] = json!("review");
+    b.request_as("phone", "team/send", asked, true).await.unwrap();
+    let all = agent.begun()[0].clone();
+    assert!(all.lines().next().unwrap().ends_with(" depth=\"0\" intent=\"review\">") && all.contains("Review the work of everyone in this conversation:"), "{all}");
+    let sent = b.request_as("phone", "team/send", send("@后端 顺便把 /me 加上"), true).await.unwrap();
+    assert_eq!(member(&sent["room"], "后端")["queued"][0]["text"], "@后端 顺便把 /me 加上");
+    let mut events = b.notifications.subscribe();
+    codex.answers("c2", "turn-1", "::review{verdict=\"pass\"}");
+    room_when(&mut events, "后端 at work on what waited", |room| member(room, "后端")["turn"] == "turn-2").await;
+    let plain = codex.begun()[1].clone();
+    assert!(!plain.contains("intent=") && !plain.contains("::code-comment") && member(&b.team_local("team/list", &json!({})).await.unwrap()["rooms"][0], "后端")["asked"]["intent"].is_null(), "{plain}");
+}
+
+#[tokio::test]
+async fn a_member_is_asked_again_what_it_was_last_asked() {
+    let (_dir, b, _codex, agent, _) = team().await;
+    let mut events = b.notifications.subscribe();
+    let sent = b.request_as("phone", "team/send", send("@前端 做登录页"), true).await.unwrap();
+    let id = sent["room"]["id"].as_str().unwrap().to_owned();
+    let again = json!({"roomId":id,"member":"前端"});
+    assert_eq!(code(b.request_as("phone", "team/retry", again.clone(), true).await), "rejected", "it is at work");
+    assert_eq!(code(b.request_as("phone", "team/retry", json!({"roomId":id,"member":"后端"}), true).await), "rejected", "it was never asked");
+    assert_eq!(code(b.request_as("phone", "team/retry", json!({"roomId":id,"member":"谁"}), true).await), "not_found");
+    assert_eq!(code(b.request_as("phone", "team/retry", json!({"roomId":id}), true).await), "invalid_params");
+    assert_eq!(code(b.request_as("phone", "team/retry", json!({"roomId":id,"member":"前端","text":"别的"}), true).await), "invalid_params");
+    agent.ends("a1", "turn-1", "failed");
+    let failed = room_when(&mut events, "前端 failed", |room| member(room, "前端")["status"] == "failed").await;
+    assert_eq!((&member(&failed, "前端")["error"], &member(&failed, "前端")["turns"], &member(&failed, "前端")["startedAt"]), (&json!("turn_failed"), &json!(1), &Value::Null));
+    let room = b.request_as("phone", "team/retry", again, true).await.unwrap()["room"].clone();
+    let (front, first) = (member(&room, "前端"), &member(&sent["room"], "前端")["asked"]);
+    assert_eq!((&front["status"], &front["turn"], &front["error"]), (&json!("running"), &json!("turn-2"), &Value::Null));
+    assert_eq!((&front["asked"]["text"], &front["asked"]["by"]), (&first["text"], &json!("user")));
+    assert!(front["asked"]["id"] != first["id"] && front["asked"]["chain"] != first["chain"], "said anew, as work of its own");
+    let text = agent.begun()[1].clone();
+    assert!(text.starts_with(&format!("<pocket-context kind=\"team\" dispatch=\"{}\" by=\"user\" member=\"前端\" ", front["asked"]["id"].as_str().unwrap())), "{text}");
+    assert!(text.ends_with("</pocket-context>\n\n@前端 做登录页") && !text.contains("Said in the conversation"), "{text}");
+}
+
+#[tokio::test]
+async fn what_waits_for_a_member_is_said_and_is_forgotten_one_thing_or_all_of_it() {
+    let (_dir, b, _codex, agent, _) = team().await;
+    let mut events = b.notifications.subscribe();
+    let sent = b.request_as("phone", "team/send", send("@前端 一"), true).await.unwrap();
+    let id = sent["room"]["id"].as_str().unwrap().to_owned();
+    let two = b.request_as("phone", "team/send", send("@前端 二"), true).await.unwrap();
+    let three = b.request_as("phone", "team/send", send("@前端 三"), true).await.unwrap();
+    let front = member(&three["room"], "前端");
+    assert_eq!(front["queued"], json!([{"id":two["dispatch"],"by":"user","text":"@前端 二"},{"id":three["dispatch"],"by":"user","text":"@前端 三"}]));
+    assert_eq!(front["waiting"], 2);
+    // One thing is forgotten, from the computer's own window as from a phone.
+    let left = b.team_local("team/unqueue", &json!({"roomId":id,"member":"前端","id":two["dispatch"]})).await.unwrap()["room"].clone();
+    assert_eq!(member(&left, "前端")["queued"], json!([{"id":three["dispatch"],"by":"user","text":"@前端 三"}]));
+    assert_eq!(room_when(&mut events, "one thing left waiting", |room| member(room, "前端")["waiting"] == 1 && member(room, "前端")["queued"][0]["id"] == three["dispatch"]).await["id"], json!(id));
+    assert_eq!(code(b.request_as("phone", "team/unqueue", json!({"roomId":id,"member":"谁"}), true).await), "not_found");
+    assert_eq!(code(b.request_as("phone", "team/unqueue", json!({"roomId":id}), true).await), "invalid_params");
+    assert_eq!(code(b.request_as("phone", "team/unqueue", json!({"roomId":id,"member":"前端","id":7}), true).await), "invalid_params");
+    // Then all of it; the member goes on with what it is doing, and begins nothing more when that is done.
+    let none = b.request_as("phone", "team/unqueue", json!({"roomId":id,"member":"前端"}), true).await.unwrap()["room"].clone();
+    assert_eq!((&member(&none, "前端")["queued"], &member(&none, "前端")["waiting"], &member(&none, "前端")["status"]), (&json!([]), &json!(0), &json!("running")));
+    agent.answers("a1", "turn-1", "一 好了。");
+    room_when(&mut events, "前端 free", |room| member(room, "前端")["status"] == "idle").await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(agent.asked("turn/start").len(), 1);
+}
+
+#[tokio::test]
+async fn a_member_begins_anew_in_a_conversation_of_its_own_and_the_one_it_had_is_put_away() {
+    let (_dir, b, codex, _agent, _) = team().await;
+    let mut events = b.notifications.subscribe();
+    let sent = b.request_as("phone", "team/send", send("@后端 出接口"), true).await.unwrap();
+    let id = sent["room"]["id"].as_str().unwrap().to_owned();
+    let anew = json!({"roomId":id,"member":"后端"});
+    assert_eq!(code(b.request_as("phone", "team/reset", anew.clone(), true).await), "rejected", "it is at work");
+    assert_eq!(code(b.request_as("phone", "team/reset", json!({"roomId":id,"member":"谁"}), true).await), "not_found");
+    codex.answers("c2", "turn-1", "接口有了。");
+    room_when(&mut events, "后端 free", |room| member(room, "后端")["status"] == "idle").await;
+    let room = b.request_as("phone", "team/reset", anew.clone(), true).await.unwrap()["room"].clone();
+    let back = member(&room, "后端");
+    assert_eq!((&back["store"], &back["thread"], &back["status"], &back["turns"], &back["error"]), (&json!(""), &json!(""), &json!("idle"), &json!(0), &Value::Null));
+    assert_eq!((&back["said"], &back["asked"]["text"]), (&Value::Null, &json!("@后端 出接口")), "what it was asked stays, to be asked of it again");
+    assert_eq!(codex.asked("thread/archive"), [json!({"threadId":"c2"})], "its old conversation is put away");
+    assert_eq!(room_when(&mut events, "后端 without a conversation", |room| member(room, "后端")["thread"] == "").await["id"], json!(id));
+    // One that has no conversation yet begins anew as readily, and nothing is put away for it.
+    b.request_as("phone", "team/reset", anew, true).await.unwrap();
+    assert_eq!(codex.asked("thread/archive").len(), 1);
+    // Asked again, it is begun in a new conversation and told all that was said.
+    let sent = b.request_as("phone", "team/send", send("@后端 再加一个 /me"), true).await.unwrap();
+    assert_eq!((&member(&sent["room"], "后端")["thread"], &member(&sent["room"], "后端")["status"]), (&json!("c2-2"), &json!("running")));
+    let text = codex.begun()[1].clone();
+    assert!(text.contains("User (to 后端): @后端 出接口") && text.ends_with("</pocket-context>\n\n@后端 再加一个 /me"), "{text}");
+}
+
+#[tokio::test]
+async fn the_lead_is_given_a_turn_to_conclude_once_the_members_it_started_have_finished() {
+    let (_dir, b, codex, agent, _) = team().await;
+    let mut events = b.notifications.subscribe();
+    lead_turn(&b, "lead-1", "把登录做完").await;
+    assert!(codex.begun()[0].contains("you are given a turn of your own to check what they did"), "it is told not to wait for them in its own turn");
+    codex.answers("c1", "turn-1", "分两块。\n\n@前端 做登录页\n\n@后端 出接口");
+    let room = room_when(&mut events, "both begun by the lead", |room| member(room, "前端")["status"] == "running" && member(room, "后端")["status"] == "running").await;
+    let chain = member(&room, "前端")["asked"]["chain"].as_str().unwrap().to_owned();
+    assert_eq!(member(&room, "后端")["asked"]["chain"], json!(chain), "what one answer asked is one chain");
+    assert!(agent.begun()[0].contains(&format!(" chain=\"{chain}\" depth=\"1\">\n")), "{}", agent.begun()[0]);
+    // One of them is done: the other is still at work, and the lead waits for it.
+    agent.answers("a1", "turn-1", "登录页好了。");
+    room_when(&mut events, "前端 free", |room| member(room, "前端")["status"] == "idle").await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(codex.asked("turn/start").len(), 2);
+    codex.answers("c2", "turn-2", "接口有了。");
+    until("the lead concluding", || codex.asked("turn/start").len() == 3).await;
+    let turn = codex.asked("turn/start")[2].clone();
+    let input = turn["input"].as_array().unwrap();
+    assert_eq!((&turn["threadId"], input.len()), (&json!("c1"), 1), "one text in the lead's own conversation, and nothing of the reader's");
+    let text = input[0]["text"].as_str().unwrap();
+    let head = format!("<pocket-context kind=\"team\" by=\"team\" member=\"\" intent=\"conclude\" chain=\"{chain}\" from=\"Pocket\" agent=\"pocket\" title=\"Fix the login page\">\nThe members you asked have finished.");
+    assert!(text.starts_with(&head), "{text}");
+    assert!(text.contains("since your last turn:\n\n\u{300c}前端\u{300d}: 登录页好了。\n\n\u{300c}后端\u{300d}: 接口有了。\n\nCheck what they did"), "{text}");
+    assert!(text.ends_with("say what you need.\n</pocket-context>") && !text.contains("you lead it"), "{text}");
+    // What it answers there goes on in the same chain: whom it asks again is counted with the rest, and concluded again.
+    codex.answers("c1", "turn-3", "还差一点。\n\n@前端 把按钮改成蓝色");
+    room_when(&mut events, "前端 asked again by the lead", |room| member(room, "前端")["turn"] == "turn-2").await;
+    assert!(agent.begun()[1].contains(&format!(" by=\"lead\" member=\"前端\" from=\"Codex\" agent=\"codex\" title=\"Fix the login page\" chain=\"{chain}\" depth=\"1\">\n")), "{}", agent.begun()[1]);
+    agent.answers("a1", "turn-2", "改好了。");
+    until("the lead concluding again", || codex.asked("turn/start").len() == 4).await;
+    let again = codex.begun()[3].clone();
+    assert!(again.contains("\u{300c}前端\u{300d}: 改好了。") && !again.contains("登录页好了"), "it is told what it has not been told: {again}");
+    // The turn after it, begun by the reader, has nothing left to be told.
+    codex.ends("c1", "turn-4", "completed");
+    lead_turn(&b, "lead-2", "好").await;
+    assert_eq!(codex.asked("turn/start")[4]["input"], json!([{"type":"text","text":"好"}]));
+}
+
+#[tokio::test]
+async fn the_lead_concludes_nothing_the_reader_asked_for_or_took_in_hand_nor_while_it_is_at_work_nor_with_the_rule_off() {
+    let (_dir, b, codex, agent, _) = team().await;
+    let mut events = b.notifications.subscribe();
+    let free = |room: &Value, name: &str, turns: u64| member(room, name)["status"] == "idle" && member(room, name)["turns"] == turns;
+    // The reader addressed them: what they answer is the reader's to read.
+    let sent = b.request_as("phone", "team/send", send("@前端 做登录页 @后端 出接口"), true).await.unwrap();
+    let id = sent["room"]["id"].as_str().unwrap().to_owned();
+    agent.answers("a1", "turn-1", "登录页好了。");
+    codex.answers("c2", "turn-1", "接口有了。");
+    room_when(&mut events, "both free", |room| free(room, "前端", 1) && free(room, "后端", 1)).await;
+    // With the rule off the lead starts a member as before, and is told what it answered ahead of its next turn.
+    ruled(&b, json!({"conclude":false})).await;
+    lead_turn(&b, "lead-1", "再来").await;
+    assert!(codex.begun()[1].contains("you lead it") && !codex.begun()[1].contains("you are given a turn of your own"));
+    codex.answers("c1", "turn-2", "@前端 把按钮改成蓝色");
+    room_when(&mut events, "前端 begun by the lead", |room| member(room, "前端")["turn"] == "turn-2").await;
+    agent.answers("a1", "turn-2", "改好了。");
+    room_when(&mut events, "前端 free again", |room| free(room, "前端", 2)).await;
+    // The lead is at work when its member ends: it is told ahead of its next turn.
+    ruled(&b, json!({"conclude":true})).await;
+    lead_turn(&b, "lead-2", "还有呢").await;
+    codex.answers("c1", "turn-3", "@前端 再检查一遍");
+    room_when(&mut events, "前端 begun by the lead once more", |room| member(room, "前端")["turn"] == "turn-3").await;
+    lead_turn(&b, "lead-3", "顺便问一句").await;
+    codex.starts("c1", "turn-4");
+    until("the lead at work", || b.teams.held().rooms[0].lead_busy).await;
+    agent.answers("a1", "turn-3", "检查过了。");
+    room_when(&mut events, "前端 free a third time", |room| free(room, "前端", 3)).await;
+    // The reader stops the member the lead started: what came of it is the reader's to ask about.
+    codex.answers("c1", "turn-4", "@后端 再出一个接口");
+    room_when(&mut events, "后端 begun by the lead", |room| member(room, "后端")["turn"] == "turn-5").await;
+    b.request_as("phone", "team/stop", json!({"roomId":id,"member":"后端"}), true).await.unwrap();
+    codex.ends("c2", "turn-5", "interrupted");
+    room_when(&mut events, "后端 stopped", |room| free(room, "后端", 2)).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let begun = codex.begun();
+    assert!(begun.iter().all(|text| !text.contains("intent=\"conclude\"")), "{begun:?}");
+    assert_eq!(codex.asked("turn/start").iter().filter(|turn| turn["threadId"] == "c1").count(), 3, "only the turns the phone began");
+    assert!(begun[2].contains("Said in the conversation since your last turn:\n\n\u{300c}前端\u{300d}: 改好了。"), "{}", begun[2]);
+}
+
+#[tokio::test]
+async fn a_room_says_what_each_member_was_asked_what_it_answered_and_how_long_it_has_been_at_it() {
+    let (_dir, b, _codex, agent, _) = team().await;
+    let mut events = b.notifications.subscribe();
+    let sent = b.request_as("phone", "team/send", send(&format!("@前端 {}", "很".repeat(400))), true).await.unwrap();
+    let front = member(&sent["room"], "前端");
+    let asked = &front["asked"];
+    assert_eq!((&asked["id"], &asked["by"], &asked["intent"]), (&sent["dispatch"], &json!("user"), &Value::Null));
+    let text = asked["text"].as_str().unwrap();
+    assert!(text.chars().count() == 280 && text.starts_with("@前端 很") && text.ends_with('\u{2026}'), "the head of what was asked, without what Pocket put ahead: {text}");
+    assert!(asked["at"].as_u64().is_some_and(|at| at > 0) && asked["chain"].as_str().is_some_and(|chain| !chain.is_empty()));
+    assert!(front["startedAt"].as_u64().is_some_and(|at| at >= asked["at"].as_u64().unwrap()));
+    assert_eq!((&front["said"], &front["turns"], &front["queued"], &member(&sent["room"], "后端")["asked"]), (&Value::Null, &json!(0), &json!([]), &Value::Null));
+    // It answers, and asks 后端: its answer is kept in brief, its turn counted, and 后端 is asked by it in the same chain.
+    agent.answers("a1", "turn-1", &format!("好了。{}\n\n@后端 出接口", "长".repeat(500)));
+    let room = room_when(&mut events, "后端 begun by 前端", |room| member(room, "后端")["status"] == "running").await;
+    let (front, back) = (member(&room, "前端"), member(&room, "后端"));
+    let said = front["said"]["text"].as_str().unwrap();
+    assert!(said.chars().count() == 400 && said.starts_with("好了。长") && said.ends_with('\u{2026}') && front["said"]["at"].as_u64().is_some_and(|at| at > 0), "{said}");
+    assert_eq!((&front["turns"], &front["startedAt"], &front["status"], &front["asked"]["id"]), (&json!(1), &Value::Null, &json!("idle"), &sent["dispatch"]));
+    assert_eq!((&back["asked"]["by"], &back["asked"]["text"], &back["asked"]["chain"], &back["turns"]), (&json!("前端"), &json!("@后端 出接口"), &asked["chain"], &json!(0)));
+    assert!(back["startedAt"].as_u64().is_some() && back["asked"]["id"] != sent["dispatch"]);
+    // What waits for one at work is said too, by whom and in brief.
+    let more = b.request_as("phone", "team/send", send(&format!("@后端 {}", "多".repeat(300))), true).await.unwrap();
+    let queued = &member(&more["room"], "后端")["queued"];
+    assert_eq!((&queued[0]["id"], &queued[0]["by"], queued[0]["text"].as_str().unwrap().chars().count(), &member(&more["room"], "后端")["waiting"]), (&more["dispatch"], &json!("user"), 200, &json!(1)));
+    // Kept for the helper that starts next, which knows of nothing being started.
+    let kept = Teams::open(&b.state_dir).list()["rooms"][0].clone();
+    assert_eq!((&member(&kept, "前端")["said"], &member(&kept, "后端")["asked"], &member(&kept, "后端")["queued"]), (&front["said"], &back["asked"], queued));
+}
+
+#[tokio::test]
+async fn the_computers_own_window_starts_nothing_and_begins_no_member_anew() {
+    let (_dir, b, _codex, agent, _) = team().await;
+    let id = b.team_local("team/list", &json!({})).await.unwrap()["rooms"][0]["id"].as_str().unwrap().to_owned();
+    let about = json!({"roomId":id,"member":"前端"});
+    for (method, asked) in [("team/held", json!({"roomId":id,"start":true})), ("team/retry", about.clone()), ("team/reset", about.clone()),
+        ("team/save", json!({"runtimeId":"codex-cli","threadId":"c1","members":[]})), ("team/send", send("@前端 x"))] {
+        assert_eq!(code(b.team_local(method, &asked).await), "unsupported", "{method}");
+    }
+    // It may forget what waits and what was not started, and has to say that forgetting is what it asks.
+    assert_eq!(b.team_local("team/held", &json!({"roomId":id,"start":false})).await.unwrap()["room"]["held"], json!([]));
+    assert_eq!(b.team_local("team/unqueue", &about).await.unwrap()["room"]["id"], json!(id));
+    assert_eq!(code(b.team_local("team/held", &json!({"roomId":id})).await), "invalid_params");
+    assert_eq!(code(b.team_local("team/held", &json!({"roomId":"none","start":false})).await), "not_found");
+    assert!(agent.asked("turn/start").is_empty() && agent.asked("thread/start").is_empty());
+    // A connection that is not told of other agents is told of none of this.
+    for method in ["team/retry", "team/unqueue", "team/reset", "team/held"] {
+        assert_eq!(code(b.request("phone", method, json!({"roomId":id,"member":"前端"})).await), "unsupported", "{method}");
+    }
+}
+
+#[tokio::test]
+async fn how_deep_work_is_passed_on_is_the_rooms_own_rule_and_the_reader_lets_it_go_on() {
+    let (_dir, b, codex, agent, _) = team().await;
+    let mut events = b.notifications.subscribe();
+    let id = ruled(&b, json!({"depth":1})).await["id"].as_str().unwrap().to_owned();
+    b.request_as("phone", "team/send", send("@前端 开始吧"), true).await.unwrap();
+    agent.answers("a1", "turn-1", "@后端 一");
+    room_when(&mut events, "后端 begun by 前端", |room| member(room, "后端")["turn"] == "turn-1").await;
+    codex.answers("c2", "turn-1", "@前端 二");
+    let room = room_when(&mut events, "the chain stopped one step on", |room| room["notice"] == "chain_limit").await;
+    assert_eq!((&room["held"][0]["by"], &room["held"][0]["to"], &room["held"][0]["reason"], held(&room)), (&json!("后端"), &json!("前端"), &json!("chain_limit"), 1));
+    assert_eq!(agent.asked("turn/start").len(), 1);
+    // The reader lets it go on: it is started as work of its own, and there is nothing left to say of what was not.
+    let started = b.request_as("phone", "team/held", json!({"roomId":id,"start":true}), true).await.unwrap()["room"].clone();
+    assert_eq!((&started["notice"], held(&started), &member(&started, "前端")["turn"]), (&Value::Null, 0, &json!("turn-2")));
+    assert!(agent.begun()[1].ends_with("\u{300c}后端\u{300d} asks you:\n@前端 二") && agent.begun()[1].contains(" depth=\"1\">\n"), "{}", agent.begun()[1]);
+}
+
+#[tokio::test]
+async fn the_lead_is_told_which_of_its_members_ended_without_an_answer_and_concludes_nothing_where_none_answered() {
+    let (_dir, b, codex, agent, _) = team().await;
+    let mut events = b.notifications.subscribe();
+    lead_turn(&b, "lead-1", "把登录做完").await;
+    codex.answers("c1", "turn-1", "@前端 做登录页\n\n@后端 出接口");
+    room_when(&mut events, "both begun by the lead", |room| member(room, "前端")["status"] == "running" && member(room, "后端")["status"] == "running").await;
+    codex.ends("c2", "turn-2", "failed");
+    room_when(&mut events, "后端 failed", |room| member(room, "后端")["status"] == "failed").await;
+    agent.answers("a1", "turn-1", "登录页好了。");
+    until("the lead concluding", || codex.asked("turn/start").len() == 3).await;
+    let told = codex.begun()[2].clone();
+    assert!(told.contains("\u{300c}前端\u{300d}: 登录页好了。\n\nEnded without an answer: \u{300c}后端\u{300d}.\n\nCheck what they did"), "{told}");
+    // It asks the one that failed again, which fails again: no one answered, and there is nothing to conclude.
+    codex.answers("c1", "turn-3", "@后端 再试一次");
+    room_when(&mut events, "后端 begun again", |room| member(room, "后端")["turn"] == "turn-4").await;
+    codex.ends("c2", "turn-4", "failed");
+    room_when(&mut events, "后端 failed again", |room| member(room, "后端")["status"] == "failed" && member(room, "后端")["turns"] == 2).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(codex.asked("turn/start").len(), 4);
 }
