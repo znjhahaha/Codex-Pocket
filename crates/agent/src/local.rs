@@ -183,6 +183,7 @@ impl Server {
                             Some("devices") => Ok(broker.devices().await),
                             Some(method) if method.starts_with("collab/") => broker.collab_local(method, &request["params"]).await,
                             Some(method) if method.starts_with("team/") => broker.team_local(method, &request["params"]).await,
+                            Some(method) if method.starts_with("agents/history/") => broker.history_local(method, &request["params"]).await,
                             Some("pair") => broker.local_pair().await,
                             Some("revoke") => {
                                 match request["deviceId"].as_str().filter(|id| valid_device(id)) {

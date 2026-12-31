@@ -470,6 +470,33 @@ private fun traceSentence(item: TimelineItem, value: PresentedActivity?, state: 
     }
 }
 
+/** A tool as a reader knows it: an MCP tool by its own name, without the server and the agent it was reached through. */
+internal fun shortToolName(name: String): String = if (name.startsWith("mcp__")) name.split("__").lastOrNull(String::isNotBlank) ?: name else name
+
+/**
+ * The step [item] in a line, as its own row says it: what is done, and to what. Where a member works it says what the
+ * member is at now ("正在调用 browser_evaluate", "正在编辑 index.html"), without the steps around it.
+ */
+@Composable
+internal fun activityLine(item: TimelineItem, completedTurn: Boolean = false): String {
+    val described by produceState<PresentedActivity?>(null, item, completedTurn) {
+        value = withContext(Dispatchers.Default) { NativeActivityPresentation.describe(item, completedTurn) }
+    }
+    val value = described
+    val state = NativeActivityPresentation.state(item, completedTurn)
+    val command = value?.command
+    val app = if (value?.kind == ActivityKind.Tool) NativeActivityPresentation.codexAppLabel(item, state) else null
+    val (verb, subject) = when {
+        command != null && command.explored && command.steps.isNotEmpty() -> stepSentence(command.steps.last(), state)
+        app != null -> app.text to ""
+        value?.computer != null -> NativeActivityPresentation.computerLabel(value.computer, state) to ""
+        value?.kind == ActivityKind.Files -> traceSentence(item, value, state).first to value.files.firstOrNull()?.path?.let(::compactFileName).orEmpty()
+        value?.kind == ActivityKind.Tool -> traceSentence(item, value, state).first to shortToolName(value.title.ifBlank { value.subtitle })
+        else -> traceSentence(item, value, state)
+    }
+    return listOf(verb, subject).filter(String::isNotBlank).joinToString(" ")
+}
+
 internal fun commandActionLabel(state: ActivityStatus, stopped: Boolean = false): String = if (stopped && state == ActivityStatus.Interrupted) "已停止" else when (state) {
     ActivityStatus.Running -> "正在运行"
     ActivityStatus.Completed -> "已运行"

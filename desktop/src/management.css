@@ -93,6 +93,12 @@
 .team-queue li{display:flex;align-items:flex-start;gap:8px;padding:4px 5px 4px 11px;border:1px dashed color-mix(in srgb,var(--muted) 38%,transparent);border-radius:10px;color:var(--ink);font-size:12.5px;line-height:1.6}
 .team-queue li>span{flex:1;min-width:0;padding-top:2px;overflow-wrap:anywhere}.team-queue b{margin-right:8px;color:var(--muted);font-weight:500}
 .team-x{display:grid;place-items:center;flex-shrink:0;width:24px;height:24px;padding:0;border:0;border-radius:50%;background:none;color:var(--muted)}.team-x:hover:not(:disabled){background:var(--soft);color:var(--ink)}
+.team-model{display:inline-flex;align-items:center;gap:4px;max-width:100%;padding:0;border:0;background:none;color:var(--accent);font-size:13px;line-height:1.7;text-align:left;overflow-wrap:anywhere}
+.team-model svg{flex-shrink:0;transform:rotate(90deg)}.team-model[aria-expanded=true] svg{transform:rotate(-90deg)}
+.team-model-options{display:grid;max-width:340px;max-height:250px;overflow:auto;margin-top:6px;padding:4px;border:1px solid var(--line);border-radius:12px}
+.team-model-options>button{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 10px;background:none;color:var(--ink);border:0;border-radius:8px;font-size:13px;line-height:1.5;text-align:left;overflow-wrap:anywhere}
+.team-model-options>button:hover,.team-model:hover{background:var(--soft)}.team-model-options>button[aria-pressed=true]{background:var(--accent-bg);color:var(--accent)}
+.team-model-options svg{flex-shrink:0}.team-model-options small,.team-model-options p{display:block;font-size:12px;color:var(--muted)}.team-model-options p{margin:8px 10px}
 .team-brief-edit{display:grid;gap:8px}.team-brief-edit>div{display:flex;gap:8px}
 .team-brief-edit textarea{width:100%;font:inherit;font-size:13px;line-height:1.55;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:inherit;resize:vertical}
 .team-brief-edit textarea:focus-visible{outline:0;border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 18%,transparent)}
@@ -109,3 +115,23 @@
 .team-depth{display:inline-flex;padding:2px;border:1px solid var(--line);border-radius:9px;background:var(--soft)}
 .team-depth button{min-width:26px;padding:2px 0;border:0;border-radius:7px;background:none;color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}.team-depth button.selected{background:var(--surface);color:var(--ink);box-shadow:0 1px 4px #0001}
 @media(max-width:760px){.team-actions{grid-area:3/2/4/4;margin-top:10px}.team-pool>p{margin-left:18px}}
+/* The sessions another agent keeps, to bring in: filters, then a list to choose from, then what is done with the choice. */
+.history-filters{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:0 24px 12px}
+.history-filters .team-depth button{min-width:44px;padding:4px 8px}.history-agents button{min-width:auto;padding:4px 12px}
+.history-search{display:flex;align-items:center;gap:7px;flex:1 1 220px;min-width:180px;padding:6px 10px;border:1px solid var(--line);border-radius:9px;background:var(--soft);color:var(--muted)}
+.history-search input{flex:1;min-width:0;border:0;background:none;color:var(--ink);font:inherit;font-size:13px;outline:none}
+.history-search:focus-within{border-color:var(--accent)}
+.history-project{max-width:220px;padding:5px 8px;border:1px solid var(--line);border-radius:9px;background:var(--soft);color:var(--ink);font:inherit;font-size:13px}
+.history-toggle,.history-select label{display:inline-flex;align-items:center;gap:6px;color:var(--muted);font-size:12.5px;cursor:pointer}
+.history-toggle input,.history-select input,.history-list input{accent-color:var(--accent);width:16px;height:16px}
+.history-select{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:6px 24px;border-top:1px solid var(--line)}
+.history-list{list-style:none;margin:0;padding:0 12px;max-height:min(52vh,560px);overflow:auto}
+.history-list li{display:grid;grid-template-columns:28px minmax(0,1fr) auto;align-items:center;gap:10px;padding:9px 12px;border-radius:10px}
+.history-list li:hover{background:var(--soft)}
+.history-list li div{min-width:0}.history-list strong{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;font-weight:550}
+.history-list small{display:block;margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted);font-size:11.5px}
+.history-here{display:grid;place-items:center;color:var(--green,var(--accent))}
+.history-note{padding:14px 24px}.history-more{display:flex;justify-content:center;padding:8px 24px 12px}
+.history-actions{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:14px 24px 18px;border-top:1px solid var(--line)}
+.history-actions [role=status]{display:grid;gap:3px;font-size:12.5px;color:var(--muted)}
+.history-brought{color:var(--accent)}.history-failed{color:#b34b4b}

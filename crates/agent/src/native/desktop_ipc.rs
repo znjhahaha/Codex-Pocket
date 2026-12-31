@@ -58,6 +58,17 @@ fn active_turn(state: &Value) -> Option<String> {
 fn loaded(state:&Value)->bool {
     matches!(state["threadRuntimeStatus"]["type"].as_str(),Some("active"|"idle"|"systemError"))
 }
+/// The goal the desktop holds for this conversation, as `thread/goal/get` gives it.
+fn observed_goal(state:&Value)->Option<Value> {
+    state["threadGoal"].as_object().map(|_|state["threadGoal"].clone())
+}
+/// How a turn that just stopped stands, from the snapshot's own turns.
+fn turn_status(state:&Value, turn:&str)->String {
+    state["turns"].as_array().into_iter().flatten()
+        .chain(state["turnHistory"]["history"]["entitiesByKey"].as_object().into_iter().flat_map(|o|o.values()))
+        .find(|v|v["turnId"].as_str()==Some(turn))
+        .and_then(|v|v["status"].as_str()).unwrap_or("completed").to_string()
+}
 
 fn follower_request(method:&str, p:&Value, state:&Value, command:&str)->Result<(&'static str,u64,Value)> {
     let thread=p["threadId"].as_str().context("Missing thread")?;
@@ -91,7 +102,7 @@ fn follower_request(method:&str, p:&Value, state:&Value, command:&str)->Result<(
 
 struct Snapshot { revision:u64, state:Value }
 #[derive(Default)]
-struct Projection {settings:Option<Value>,usage:Option<Value>}
+struct Projection {settings:Option<Value>,usage:Option<Value>,goal:Option<Option<Value>>,status:Option<Value>,turn:Option<String>}
 impl Projection {
     fn updates(&mut self,state:&Value)->Vec<Value> {
         let mut events=vec![];
@@ -105,6 +116,29 @@ impl Projection {
         if crate::context_usage::snapshot(usage,"native_snapshot",0,None).is_some() && self.usage.as_ref()!=Some(usage) {
             events.push(json!({"method":"thread/tokenUsage/updated","params":{"threadId":thread,"turnId":active_turn(state),"tokenUsage":usage}}));
             self.usage=Some(usage.clone());
+        }
+        let goal=observed_goal(state);
+        if self.goal.as_ref()!=Some(&goal) {
+            match &goal {
+                Some(goal)=>events.push(json!({"method":"thread/goal/updated","params":{"threadId":thread,"goal":goal}})),
+                None=>if self.goal.is_some() {events.push(json!({"method":"thread/goal/cleared","params":{"threadId":thread}}))},
+            }
+            self.goal=Some(goal);
+        }
+        let status=state["threadRuntimeStatus"].clone();
+        if self.status.as_ref()!=Some(&status) {
+            events.push(json!({"method":"thread/status/changed","params":{"threadId":thread,"status":status.clone()}}));
+            self.status=Some(status);
+        }
+        let turn=active_turn(state);
+        if self.turn!=turn {
+            match &turn {
+                Some(turn)=>events.push(json!({"method":"turn/started","params":{"threadId":thread,"turn":{"id":turn,"status":"inProgress"}}})),
+                None=>if let Some(before)=&self.turn {
+                    events.push(json!({"method":"turn/completed","params":{"threadId":thread,"turn":{"id":before,"status":turn_status(state,before)}}}))
+                },
+            }
+            self.turn=turn;
         }
         events
     }
@@ -227,6 +261,7 @@ fn capabilities()->crate::capabilities::Capabilities {
         ("turn/steer",vec!["threadId","input","expectedTurnId","clientUserMessageId"]),
         ("turn/interrupt",vec!["threadId","turnId"]),("thread/compact/start",vec!["threadId"]),
         ("thread/settings/update",vec!["threadId","model","effort","serviceTier","approvalPolicy","approvalsReviewer","sandboxPolicy"]),
+        ("thread/goal/get",vec!["threadId"]),
     ] {c.0.insert(method.into(),fields.into_iter().map(str::to_owned).collect());}
     {
         c.0.insert("model/list".into(),["limit","cursor","includeHidden"].into_iter().map(str::to_owned).collect());
@@ -271,6 +306,8 @@ impl Client {
             rpc:Rpc{tx,response_tx:None,host_stop:None,host_event_start:None,host_cursor:None,online,capability_failed:false,desktop_ipc:Some(client)},
             native_process:Some(native_process),runtime_id,connection_id,config_home:home,source:"desktop".into(),version})
     }
+    /// The status the desktop last reported for this thread (`threadRuntimeStatus`), for directory rows.
+    pub fn live_status(&self)->Option<Value>{self.projection.try_lock().ok().and_then(|p|p.status.clone())}
     async fn event(&self,value:Value){let _=self.events.send(NativeEvent::Message{runtime_id:self.runtime_id.clone(),connection_id:self.connection_id.clone(),value}).await;}
     async fn publish(&self,state:&Value) {
         let events=self.projection.lock().await.updates(state);
@@ -337,6 +374,7 @@ impl Client {
                     meta["turnId"]=json!(active_turn(state));
                     Ok(json!({"thread":meta}))
                 },
+                "thread/goal/get"=>Ok(json!({"goal":observed_goal(state)})),
                 _ if mutation=>{
                     let command=id.as_str().map(str::to_owned).unwrap_or_else(||id.to_string());
                     let (name,version,params)=follower_request(method,&p,state,&command)?;
@@ -449,11 +487,40 @@ mod tests {
             "latestTokenUsageInfo":{"total":{"totalTokens":150,"inputTokens":100,"cachedInputTokens":20,"outputTokens":50,"reasoningOutputTokens":10},
                 "last":{"totalTokens":150,"inputTokens":100,"cachedInputTokens":20,"outputTokens":50,"reasoningOutputTokens":10},"modelContextWindow":1000}});
         let mut projection=Projection::default();
-        assert_eq!(projection.updates(&state).len(),2);
+        // Settings, usage, and the thread's status (notLoaded here).
+        assert_eq!(projection.updates(&state).len(),3);
         assert!(projection.updates(&state).is_empty());
         state["latestTokenUsageInfo"]["last"]["inputTokens"]=json!(110);
         let events=projection.updates(&state);
         assert_eq!(events.len(),1);assert_eq!(events[0]["method"],"thread/tokenUsage/updated");
         assert_eq!(events[0]["params"]["tokenUsage"]["modelContextWindow"],1000);
+    }
+    #[test]
+    fn goal_status_and_turn_changes_are_projected_for_the_phone() {
+        let mut state=json!({"id":"t","threadRuntimeStatus":{"type":"idle"},"turns":[]});
+        let mut projection=Projection::default();
+        let first=projection.updates(&state);
+        assert!(first.iter().any(|e|e["method"]=="thread/status/changed"&&e["params"]["status"]["type"]=="idle"));
+        assert!(first.iter().all(|e|e["method"]!="thread/goal/updated"&&e["method"]!="thread/goal/cleared"));
+        state["threadGoal"]=json!({"objective":"ship it","status":"active"});
+        state["threadRuntimeStatus"]=json!({"type":"active"});
+        state["turns"]=json!([{"turnId":"u1","status":"inProgress","turnStartedAtMs":1}]);
+        let events=projection.updates(&state);
+        let methods:Vec<&str>=events.iter().filter_map(|e|e["method"].as_str()).collect();
+        assert!(methods.contains(&"thread/goal/updated"));
+        assert!(methods.contains(&"thread/status/changed"));
+        assert!(methods.contains(&"turn/started"));
+        assert!(projection.updates(&state).is_empty());
+        state["threadGoal"]=Value::Null;
+        state["threadRuntimeStatus"]=json!({"type":"idle"});
+        state["turns"]=json!([{"turnId":"u1","status":"completed","turnStartedAtMs":1}]);
+        let events=projection.updates(&state);
+        let methods:Vec<&str>=events.iter().filter_map(|e|e["method"].as_str()).collect();
+        assert!(methods.contains(&"thread/goal/cleared"));
+        assert!(methods.contains(&"turn/completed"));
+        let done=events.iter().find(|e|e["method"]=="turn/completed").unwrap();
+        assert_eq!(done["params"]["turn"]["id"],"u1");
+        assert_eq!(done["params"]["turn"]["status"],"completed");
+        assert_eq!(projection.status.as_ref().unwrap()["type"],"idle");
     }
 }

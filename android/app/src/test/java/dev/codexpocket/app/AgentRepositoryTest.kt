@@ -196,6 +196,33 @@ class AgentRepositoryTest {
         assertNotNull(repo.state.value.actionStatus["collab"]?.error)
     }
 
+    @Test fun aMemberGetsItsOwnModelsWithoutChangingTheLeadsCatalogOrStartingAThread() = runBlocking<Unit> {
+        server.teamOps = true
+        server.rooms += server.room(server.member("前端", thread = "agent-thread"))
+        start()
+        val codex = await { it.teamRooms.isNotEmpty() }.chats.first { it.key == codexKey }
+        repo.select(codex).join()
+        val lead = await { it.selected?.key == codexKey && it.modelCatalogState == ModelCatalogState.Ready }
+        assertEquals(listOf("gpt"), lead.models.map { it.model })
+        assertEquals(listOf("sonnet", "opus"), repo.teamModels("claude", "前端").map { it.model })
+        assertEquals(buildJsonObject { put("agent", "claude"); put("roomId", "room-1"); put("member", "前端") },
+            server.calls.single { it.method == TeamModelsCapability }.params)
+        assertEquals(listOf("gpt"), repo.teamModels(CodexAgent, null).map { it.model })
+        assertEquals(buildJsonObject { put("agent", "codex") }, server.calls.last { it.method == TeamModelsCapability }.params)
+        val roles = listOf(TeamRole("前端", "claude", "opus", "web/"), TeamRole("后端"))
+        repo.teamSave(roles).join()
+        assertEquals(roles, repo.state.value.teamFor()!!.members.map { it.role })
+        repo.teamRules(TeamRules(relay = false)).join()
+        val saved = server.calls.last { it.method == "team/save" }.params.array("members")
+        assertEquals("opus", saved[0].jsonObject.string("model")); assertNull(saved[1].jsonObject["model"])
+        server.signedOut = true
+        val error = runCatching { repo.teamModels("claude", null) }.exceptionOrNull() as AgentUnavailableException
+        assertEquals("Claude Code", error.agent); assertEquals(AgentUnavailableException.AuthRequired, error.reason)
+        assertEquals(lead.models, repo.state.value.models)
+        assertEquals(codexKey, repo.state.value.selected?.key)
+        assertTrue(nativeCalls("thread/start").isEmpty())
+    }
+
     @Test fun aTeamIsReadOnConnectingAndWhatAddressesItsMembersGoesToThemAndNotToTheLead() = runBlocking<Unit> {
         server.rooms += server.room(server.member("前端", thread = "agent-thread"))
         start()
@@ -268,6 +295,74 @@ class AgentRepositoryTest {
         repo.send().join()
         val back = await { st -> !st.teamPending && st.teamOutgoing.none { it.text == "@前端 再来" } && st.draft?.text == "@前端 再来" }
         assertNotNull(back.actionStatus["team"]?.error)
+    }
+
+    @Test fun aMemberThatHasAsMuchWaitingAsItCanTakeIsNotSentMoreAndTheWordsStay() = runBlocking<Unit> {
+        val full = JsonObject(server.member("前端", thread = "agent-thread", status = "running") + ("waiting" to JsonPrimitive(TeamQueueLimit)))
+        server.rooms += server.room(full)
+        start()
+        val codex = await { st -> st.teamRooms.isNotEmpty() && st.chats.any { it.key == codexKey } }.chats.first { it.key == codexKey }
+        repo.select(codex).join()
+        await { it.selected?.key == codexKey && it.teamFor()?.member("前端")?.waiting == TeamQueueLimit }
+        repo.editDraft("@前端 再加一件")
+        await { it.draft?.text == "@前端 再加一件" }
+        repo.send().join()
+        // Said above the conversation, where the computer's own refusal is said.
+        val told = await { it.error != null }
+        assertEquals("前端 排队的事已经满了，等它做完一件再叫", told.error)
+        repo.clearError()
+        assertEquals("the words stay where they were written", "@前端 再加一件", told.draft?.text)
+        assertTrue(told.teamOutgoing.isEmpty() && server.calls.none { it.method == "team/send" } && nativeCalls("turn/start").isEmpty())
+        // The computer, which may know better than the phone, refuses it too: the words go back, and the reader is told why.
+        server.note(TeamChanged, buildJsonObject { put("room", server.room(server.member("前端", thread = "agent-thread", status = "running"))) })
+        await { it.teamFor()?.member("前端")?.waiting == 0 }
+        server.refusal = "team_queue_full"
+        repo.send().join()
+        val back = await { st -> !st.teamPending && st.teamOutgoing.isEmpty() && st.draft?.text == "@前端 再加一件" && st.actionStatus["team"]?.error != null }
+        assertEquals("这个成员排队的事已经满了，等它做完一件再叫", back.actionStatus["team"]?.error)
+    }
+
+    @Test fun whatWasSaidToAMemberThatWasThenStoppedOrUnqueuedIsNoLongerShownOnItsWay() = runBlocking<Unit> {
+        server.teamOps = true
+        server.rooms += server.room(server.member("前端", thread = "agent-thread"))
+        start()
+        val codex = await { st -> st.teamOps && st.teamRooms.isNotEmpty() && st.chats.any { it.key == codexKey } }.chats.first { it.key == codexKey }
+        repo.select(codex).join()
+        await { it.selected?.key == codexKey }
+        suspend fun say(text: String) {
+            repo.editDraft(text); await { it.draft?.text == text }
+            repo.send().join()
+            await { st -> !st.teamPending && st.teamOutgoing.any { it.text == text && it.dispatch != null } }
+        }
+        // The member as the computer next tells of it: at work or not, what it was last asked, what waits, how many turns ended.
+        suspend fun told(status: String, asked: String? = "dispatch-1", queued: String? = null, turns: Int = 0) {
+            var row = server.member("前端", thread = "agent-thread", status = status) + ("turns" to JsonPrimitive(turns))
+            asked?.let { row = row + ("asked" to buildJsonObject { put("id", it); put("by", "user"); put("text", "x") }) }
+            queued?.let { row = row + ("queued" to buildJsonArray { add(buildJsonObject { put("id", it); put("by", "user"); put("text", "x") }) }) }
+            val room = JsonObject(row)
+            server.note(TeamChanged, buildJsonObject { put("room", server.room(room)) })
+            await { it.teamFor()?.member("前端")?.let { m -> m.status == status && m.turns == turns && m.queued.size == (if (queued == null) 0 else 1) } == true }
+        }
+        // At work on it, and then its turn ended: what it said tells of the words, which are kept until it is read.
+        say("@前端 做登录页")
+        told("running")
+        told("idle", turns = 1)
+        assertEquals(1, repo.state.value.teamOutgoing.size)
+        // Stopped before any turn of it began: no turn will ever tell of the words, and they would say "正在叫" until too old to keep.
+        say("@前端 再做一件")
+        told("idle", turns = 0)
+        await { st -> st.teamOutgoing.none { it.text == "@前端 再做一件" } }
+        // Waiting behind another, it is on its way; taken out of what waits, it no longer is.
+        say("@前端 第三件")
+        told("running", asked = "other", queued = "dispatch-1", turns = 1)
+        assertTrue(repo.state.value.teamOutgoing.any { it.text == "@前端 第三件" })
+        told("running", asked = "other", turns = 1)
+        await { st -> st.teamOutgoing.none { it.text == "@前端 第三件" } }
+        // One that failed stays, to be said again or taken back.
+        server.memberFails = true
+        say("@前端 第四件")
+        told("idle", asked = null, turns = 1)
+        assertTrue(repo.state.value.teamOutgoing.single { it.text == "@前端 第四件" }.failed)
     }
 
     @Test fun whereTheComputerTakesItAPhoneAsksTheRestOfWhatThereIsToDoAboutATeam() = runBlocking<Unit> {
@@ -596,7 +691,7 @@ class AgentRepositoryTest {
                 return when (method) {
                     "hello" -> buildJsonObject {
                         put("protocol", 1); put("computerId", Computer); put("runtimes", runtimes())
-                        put("capabilities", names(*listOfNotNull(AgentsCapability, CollabCapability, TeamCapability, TeamOpsCapability.takeIf { teamOps }, AgentStopCapability, "runtime/ensure",
+                        put("capabilities", names(*listOfNotNull(AgentsCapability, CollabCapability, TeamCapability, TeamOpsCapability.takeIf { teamOps }, TeamModelsCapability.takeIf { teamOps }, AgentStopCapability, "runtime/ensure",
                             "runtime.ensure.cli", "thread/access/read", "thread/access/update", "thread/permissions/read", "threads/history/read", "threads/takeover", "threads/control/read").toTypedArray()))
                     }
                     "sync" -> buildJsonObject { put("events", buildJsonArray {}); put("pendingRequests", buildJsonArray {})
@@ -641,9 +736,20 @@ class AgentRepositoryTest {
                     "team/send" -> {
                         check(timeoutMillis >= 60_000) { "Starting members may take longer than a read" }
                         refusal?.let { throw WireException(it, "refused") }
-                        buildJsonObject { put("room", room(member("前端", thread = "agent-thread", status = if (memberFails) "failed" else "running"))); put("dispatch", "dispatch-1"); put("members", names("前端")) }
+                        // A team.v2 computer says what the member was started with: the dispatch, until something else is asked of it.
+                        val begun = member("前端", thread = "agent-thread", status = if (memberFails) "failed" else "running")
+                        val told = if (teamOps && !memberFails) JsonObject(begun + ("asked" to buildJsonObject { put("id", "dispatch-1"); put("by", "user"); put("text", params.string("text")) })) else begun
+                        buildJsonObject { put("room", room(told)); put("dispatch", "dispatch-1"); put("members", names("前端")) }
                     }
-                    "team/save" -> buildJsonObject { put("room", room(*params["members"]!!.jsonArray.map { member(it.jsonObject.string("name"), it.jsonObject.string("agent")) }.toTypedArray())) }
+                    TeamModelsCapability -> {
+                        val agent = params.string("agent")
+                        if (signedOut && agent == "claude") throw WireException("agent_auth_required", "Signed out")
+                        val catalog = native(agent == "claude", "model/list", buildJsonObject {}, null).jsonObject
+                        buildJsonObject { put("agent", agent); put("data", catalog.array("data")) }
+                    }
+                    "team/save" -> buildJsonObject { put("room", room(*params.array("members").map {
+                        JsonObject(member(it.jsonObject.string("name"), it.jsonObject.string("agent")) + it.jsonObject)
+                    }.toTypedArray())) }
                     "team/stop", "team/retry", "team/unqueue", "team/reset", "team/held" -> buildJsonObject { put("room", room(member("前端", thread = "agent-thread"))) }
                     "agents/stop" -> {
                         if (busy) throw WireException("agent_busy", "The agent is at work")

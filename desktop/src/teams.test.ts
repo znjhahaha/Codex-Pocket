@@ -1,8 +1,8 @@
 import {describe,expect,it} from 'vitest';
-import {ago,askedBy,dropState,elapsed,folderName,heldReason,initial,memberBusy,memberFailure,memberStatus,pool,poolSettled,poolSummary,readTeams,roles,roomsByActivity,withBrief,withRules,type TeamMember,type TeamRoom} from './teams';
+import {ago,askedBy,dropState,elapsed,folderName,heldReason,initial,memberBusy,memberFailure,memberStatus,pool,poolSettled,poolSummary,readTeamModels,readTeams,roles,roomsByActivity,withBrief,withModel,withRules,type TeamMember,type TeamRoom} from './teams';
 
 const member=(over:Partial<TeamMember>={}):TeamMember=>({name:'前端',agent:'claude',agentName:'Claude Code',model:null,brief:'只改 web/',store:'s',thread:'t',status:'idle',turn:null,error:null,waiting:0,asked:null,said:null,queued:[],startedAt:null,turns:0,...over});
-const room=(id:string,members:TeamMember[],updatedAt=1):TeamRoom=>({id,lead:{store:'c',thread:'c1',agent:'codex',name:'Codex'},cwd:'D:\\work\\shop',title:'修复登录页',members,notice:null,updatedAt,rules:null,held:[]});
+const room=(id:string,members:TeamMember[],updatedAt=1):TeamRoom=>({id,lead:{store:'c',thread:'c1',agent:'codex',name:'Codex'},cwd:'D:\\work\\shop',title:'修复登录页',members,notice:null,updatedAt,rules:null,held:[],proposed:[]});
 
 describe('teams as the helper keeps them',()=>{
  it('reads rooms and kept teams, leaving out what has no identity',()=>{
@@ -15,6 +15,22 @@ describe('teams as the helper keeps them',()=>{
   expect(read.templates).toEqual([{id:'t1',name:'全栈',cwd:'D:/work',roles:[{name:'前端',agent:'claude',model:null,brief:''}]}]);
   expect(readTeams(null)).toEqual({rooms:[],templates:[]});
   expect(readTeams({rooms:'x',templates:7})).toEqual({rooms:[],templates:[]});
+ });
+ it('reads only a matching model catalog when the helper offers model selection',()=>{
+  expect(readTeams({modelSelection:true}).modelSelection).toBe(true);
+  expect(readTeams({modelSelection:'true'}).modelSelection).toBeUndefined();
+  const raw={agent:'claude',data:[null,{}, {model:'opus',displayName:'Opus',isDefault:true},{model:'sonnet'}]};
+  expect(readTeamModels(raw,'claude')).toEqual([{model:'opus',displayName:'Opus',isDefault:true},{model:'sonnet',displayName:'sonnet',isDefault:false}]);
+  expect(()=>readTeamModels(raw,'codex')).toThrow();
+  expect(()=>readTeamModels({agent:'claude'},'claude')).toThrow();
+ });
+ it('changes the model on the latest roster without renaming, reverting or replacing anyone',()=>{
+  const latest=room('r',[member({brief:'新分工'}),member({name:'后端',model:'keep'})]);
+  expect(withModel(latest,member(),'opus')).toEqual([{name:'前端',agent:'claude',model:'opus',brief:'新分工'},{name:'后端',agent:'claude',model:'keep',brief:'只改 web/'}]);
+  expect(withModel(latest,latest.members[1],null)[1]).not.toHaveProperty('model');
+  expect(latest.members[1].model).toBe('keep');
+  expect(()=>withModel(latest,member({agent:'codex'}),'wrong')).toThrow();
+  expect(()=>withModel(latest,member({name:'测试'}),'wrong')).toThrow();
  });
  it('says how a member stands, and that what it waits for is confirmed on the phone',()=>{
   expect(memberStatus(member())).toBe('空闲');
@@ -37,7 +53,7 @@ describe('teams as the helper keeps them',()=>{
  });
  it('reads what a newer helper says of a room and its members, and does without it from an older one',()=>{
   const old=readTeams({rooms:[{id:'r1',members:[{name:'前端',agent:'claude',status:'running',waiting:1}]}]}).rooms[0];
-  expect([old.rules,old.held]).toEqual([null,[]]);
+  expect([old.rules,old.held,old.proposed]).toEqual([null,[],[]]);
   expect(old.members[0]).toMatchObject({asked:null,said:null,queued:[],startedAt:null,turns:0,waiting:1});
   const read=readTeams({rooms:[null,'x',{id:'r2',rules:{delegate:false,depth:3,more:'x'},
    held:[{id:'h1',by:'前端',to:'测试',text:'跑一遍',reason:'relay_off',at:7},{by:'lead',to:'测试'},{id:'h3',by:'lead'},'x'],
@@ -50,6 +66,11 @@ describe('teams as the helper keeps them',()=>{
   expect(read.members[1]).toMatchObject({asked:null,said:null,queued:[],startedAt:null,turns:0});
   expect(read.members).toHaveLength(2);
   expect(readTeams({rooms:[{id:'r',rules:{depth:9}},{id:'s',rules:'on'},{id:'t',rules:[]}]}).rooms.map(r=>r.rules)).toEqual([{delegate:true,relay:true,conclude:true,depth:2},null,null]);
+  // What the lead proposes: one with no id or no name is left out, and what is not said is null.
+  const proposed=readTeams({rooms:[{id:'r3',proposed:[{id:'p1',name:'测试',agent:'claude',agentName:'Claude Code',model:'haiku',brief:'跑测试',task:'把登录测一遍',at:9},
+   {id:'p2',name:'文档'},{name:'无号'},{id:'p4'},'x']}]}).rooms[0].proposed;
+  expect(proposed).toEqual([{id:'p1',name:'测试',agent:'claude',agentName:'Claude Code',model:'haiku',brief:'跑测试',task:'把登录测一遍',at:9},
+   {id:'p2',name:'文档',agent:'codex',agentName:'codex',model:null,brief:'',task:null,at:0}]);
  });
  it('sends a room back whole with one rule changed, and says who asked and why an ask was held',()=>{
   const team={...room('r',[member(),member({name:'后端',agent:'codex',model:'gpt-x',brief:'api/'})]),rules:{delegate:true,relay:false,conclude:true,depth:3 as const}};
@@ -57,7 +78,7 @@ describe('teams as the helper keeps them',()=>{
   expect(withRules(team,{delegate:false})).toEqual({delegate:false,relay:false,conclude:true,depth:3});
   expect(withRules(room('r',[]),{depth:1})).toEqual({delegate:true,relay:true,conclude:true,depth:1});
   expect(['user','lead','后端'].map(askedBy)).toEqual(['手机','主持','后端']);
-  expect(['chain_limit','relay_off','delegate_off','new'].map(heldReason)).toEqual(['接力到上限','成员互叫已关闭','主持派活已关闭','没有开始']);
+  expect(['chain_limit','relay_off','delegate_off','queue_full','start_failed','stopped','new'].map(heldReason)).toEqual(['接力到上限','成员互叫已关闭','主持派活已关闭','它排队的事满了','没能开始，要你再叫一次','你停掉了它','没有开始']);
  });
  it('reads a clock, says how long ago, and marks a drop with a letter or two',()=>{
   expect([0,7_000,760_000,3_727_000].map(ms=>elapsed(1000,1000+ms))).toEqual(['0:00','0:07','12:40','1:02:07']);

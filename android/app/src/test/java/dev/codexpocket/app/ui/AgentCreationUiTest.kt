@@ -35,6 +35,7 @@ class AgentCreationUiTest {
     private val codexs = mutableListOf<List<Any?>>()
     private val agents = mutableListOf<Pair<String, String>>()
     private var refreshes = 0
+    private val imports = mutableListOf<String>()
     private var shown = 0
     private val preferences get() = compose.activity.getSharedPreferences("settings", 0)
 
@@ -45,7 +46,8 @@ class AgentCreationUiTest {
             // A page opened anew: nothing of an earlier showing is carried over but what the preferences keep.
             compose.activity.setContent { key(showing) { PocketTheme("light") { PocketBackdrop {
                 CompositionLocalProvider(LocalExecutionLocation provides location) {
-                    NewChatDialog(state, {}, onCreateWithAgent = { agent, cwd -> agents.add(agent to cwd) }, onRefreshAgents = { refreshes++ }) {
+                    NewChatDialog(state, {}, onCreateWithAgent = { agent, cwd -> agents.add(agent to cwd) }, onRefreshAgents = { refreshes++ },
+                        onImport = { imports.add(it) }) {
                         mode, path, runtime, create -> codexs.add(listOf(mode, path, runtime, create))
                     }
                 }
@@ -222,5 +224,21 @@ class AgentCreationUiTest {
             choose("claude")
             compose.onNodeWithTag("project-agent-directory").assertTextEquals("Claude Code needs a folder that exists on the computer")
         } finally { dev.codexpocket.app.PocketLanguage.choose("system") }
+    }
+
+    @Test fun whatAnAgentWasAskedWithoutPocketCanBeBroughtInFromWhereItIsChosenWhereTheComputerCan() {
+        show()
+        assertFalse("Codex's conversations are all here already", exists("creation-import"))
+        choose("claude")
+        compose.waitForIdle()
+        assertFalse("a helper that cannot bring them in offers nothing", exists("creation-import"))
+        compose.runOnIdle { state = state.copy(capabilities = state.capabilities + HistoryImportCapability) }
+        compose.waitForIdle()
+        compose.onNodeWithTag("creation-import").performScrollTo().assertTextContains("导入 Claude Code 的历史会话", substring = true).performClick()
+        assertEquals(listOf("claude"), imports)
+        assertTrue("nothing is begun by it", agents.isEmpty() && codexs.isEmpty())
+        choose(CodexAgent)
+        compose.waitForIdle()
+        assertFalse(exists("creation-import"))
     }
 }

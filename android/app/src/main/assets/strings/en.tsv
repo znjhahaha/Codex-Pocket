@@ -81,6 +81,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 {0} 个文件	{0} [file|files]
 {0} 个智能体正在工作	{0} [agent|agents] working
 {0} 个模型	{0} [model|models]
+{0} 个没有导入：{1}	{0} not imported: {1}
 {0} 个等待你确认	{0} waiting for you
 {0} 个终端在运行	{0} [terminal|terminals] running
 {0} 个请求没有开始，等你决定	{0} not started: yours to decide
@@ -118,7 +119,10 @@ tok/s · 输出 {0}	tok/s · output {0}
 {0} 小时 {1} 分钟	{0} h {1} min
 {0} 层	{0} deep
 {0} 已下载好，点一下安装	{0} is downloaded. Tap to install
+{0} 想加入 {1}	{0} wants to add {1}
 {0} 想叫 {1}	{0} wants {1} to
+{0} 排队的事已经满了，等它做完一件再叫	{0} already has as much waiting as it can take. Ask again once it finishes one
+{0} 提议加入	Proposed by {0}
 {0} 改完了 · 点这里刷新	{0} has finished · tap here to refresh
 {0} 未完成。请重新核验，或打开电脑上的“总览”查看恢复操作。	{0} did not finish. Verify again, or open Overview on the computer for ways to recover.
 {0} 条	{0}
@@ -131,10 +135,12 @@ tok/s · 输出 {0}	tok/s · output {0}
 {0} 条评论	{0} [comment|comments]
 {0} 次	{0} [call|calls]
 {0} 次费用未记录	{0} with no cost recorded
+{0} 正在做事，等它这一轮做完再试	{0} is at work; try again once this turn is over
 {0} 正在工作	{0} is working
 {0} 正在工作，等这一轮结束后再停	{0} is working. Stop it once this turn ends
 {0} 没有做完	{0} did not finish
 {0} 没有启动起来	{0} did not start
+{0} 没有提供可导入的历史会话	{0} offers no sessions to import
 {0} 派来的任务	Task from {0}
 {0} 派给 {1}	{0} asked {1}
 {0} 的改动	the changes of {0}
@@ -145,6 +151,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 {0} 行 · {1}	{0} [line|lines] · {1}
 {0} 让它做	{0} asked for
 {0} 起的页面，左滑打开	A page {0} started. Swipe left to open
+{0} 还没有会话	{0} has no sessions yet
 {0} 还没有登录，请先在电脑上登录	{0} is not signed in. Sign in on the computer first
 {0} 需要一个电脑上已有的目录	{0} needs a folder that exists on the computer
 {0} 项分工：{1} 已完成 · {2} 执行中 · {3} 待处理	{0} [assignment|assignments]: {1} done · {2} running · {3} pending
@@ -168,6 +175,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 {0}未完成，请重试。	{0} did not finish. Try again.
 {0}未完成：压缩包或项目名称无效。	{0} did not finish: the archive or the project name is invalid.
 {0}正在工作	{0} working
+{0}没有新动静，可能卡住了	Nothing new for {0}; it may be stuck
 {0}的改动{1}	{0}'s changes{1}
 {0}秒	{0} s
 {0}趋势，时区 {1}，纵轴 0 到 {2}；{3}	{0} trend, time zone {1}, vertical axis 0 to {2}; {3}
@@ -234,6 +242,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 下一处变更	Next change
 下一批	Next batch
 下一步	Next
+下一轮生效	From the next turn
 下一页	Next page
 下一题	Next question
 下午好	Good afternoon
@@ -261,6 +270,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 不是有效的 Codex Pocket 配对码	Not a valid Codex Pocket pairing code
 不用	No
 不用提醒了	No reminder needed
+不要	Decline
 不要这段录音	Discard this recording
 不记成待办	Not a to-do
 与服务器管理员提供的 SHA256 指纹核对一致后继续。	Continue once it matches the SHA256 fingerprint your server administrator gave you.
@@ -368,6 +378,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 会请求停止当前尝试，已有成果和记录仍保留。收到执行器确认后显示已停止。	This asks the current attempt to stop. Results and records so far are kept. It shows as stopped once the executor confirms.
 低	Low
 你	You
+你停掉了它	You stopped it
 你的回答	Your answer
 你的新项目	Your new project
 你离开的 {0}	Away for {0}
@@ -446,6 +457,8 @@ tok/s · 输出 {0}	tok/s · output {0}
 先理解我的需求，阅读并审阅成果，再给我结论和建议。	Understand what I need first, read and review the results, then give me conclusions and advice.
 先确认上一条消息的发送结果	Confirm the result of sending the previous message first
 先确认会话归属	Confirm who owns the conversation first
+全选	Select all
+全部	All
 全部停止	Stop all
 全部时间	All time
 全部状态	All statuses
@@ -544,6 +557,9 @@ tok/s · 输出 {0}	tok/s · output {0}
 前端	Frontend
 剩余 {0} {1}	{0} {1} left
 剪贴板里没有认得出的服务配置。可以粘贴 CC Switch 的分享链接、它导出的 JSON，或 config.toml 里带 base_url 的那几行。	No service configuration was recognized on the clipboard. You can paste a CC Switch share link, the JSON it exports, or the lines of config.toml that carry base_url.
+加入	Add
+加入后先做	First task after joining
+加入后先做：	First task: 
 加入小组	Add to team
 加入草稿	Add to draft
 加几个成员，在这条对话里用 @ 叫他们干活	Add a few members and call them with @ in this conversation
@@ -551,6 +567,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 加粗	Bold
 加载历史中	Loading history
 加载更多请求	Load more requests
+加载更早的会话	Load older sessions
 加载更早记录	Load earlier records
 助理	Assistant
 助理 · 正在回复	Assistant · replying
@@ -655,6 +672,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 只保存在这台手机上	Saved on this phone only
 只显示符合筛选的灵感	Showing only ideas that match the filter
 只用于“让 Codex 看看”，不改变对话用的模型	Used only for Let Codex take a look; the conversation's model is not changed
+只看 {0} 的对话	Show only {0} conversations
 只看不改，按严重程度列出问题	Reads only, and lists problems by how serious they are
 只看待办	To-dos only
 只看待办 · {0} 项	To-dos only · {0}
@@ -670,6 +688,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 可以登录 OpenAI 官方账号，也可以像 CC Switch 那样填写第三方服务的地址和 Key，随时切换。Key 加密保存在这台手机上，仅用于访问你填写的模型服务。	You can sign in with an official OpenAI account, or fill in a third-party service's address and key the way CC Switch does, and switch at any time. The key is stored encrypted on this phone and used only to reach the model service you entered.
 可发图片	Accepts images
 可能仍在运行	May still be running
+可能卡住了	May be stuck
 可选择	Can be chosen
 右上角新建会话，选好项目和模型就能开聊	Start a conversation at the top right: pick a project and a model and start chatting
 合入	Merge
@@ -813,6 +832,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 它做了什么，都看得见	Everything it does is in view
 它做过的每一步都在那里	Every step it took is there
 它在回答里 @ 哪个成员，哪个成员就开工	Whichever member it addresses with @ in its answer starts work
+它排队的事满了	Its queue is full
 它放下之前的上下文，下次叫它时从头告诉它	It lets go of its context and is told from the start the next time it is called
 它派出去的活都做完后，自动回来汇总	Once all the work it gave out is done, it comes back to sum up
 它现在的对话会归档。下次叫它时，Pocket 会把小组里说过的话从头告诉它。	Its present conversation is archived. The next time it is called, Pocket tells it from the start what was said in the team.
@@ -855,10 +875,16 @@ tok/s · 输出 {0}	tok/s · output {0}
 对话 ID	Conversation ID
 对话 ID（空白为全部）	Conversation ID (blank for all)
 对话入口	Way into the conversation
+对话模型	Conversation model
 对话片段	Part of the conversation
 对话缩略图	Conversation minimap
 对话：{0}	Conversation: {0}
 导入	Import
+导入 {0} 个会话	Import {0} sessions
+导入 {0} 历史会话	Import {0} history
+导入 {0} 的历史会话	Import {0} history
+导入历史会话	Import history
+导入后在 Pocket 和命令行都能接着聊，但别同时在两边聊	After importing, you can go on in Pocket or in the command line, but not in both at once
 导入项目压缩包	Import a project archive
 导出	Export
 将安装签名的 Pocket 后台到当前用户目录。断开手机不会停止远程任务。	The signed Pocket background service will be installed in the current user's folder. Disconnecting the phone does not stop remote tasks.
@@ -867,6 +893,8 @@ tok/s · 输出 {0}	tok/s · output {0}
 小时	hours
 小标题	Subheading
 小组	Team
+小组「{0}」的主会话	Main conversation of team “{0}”
+小组成员 {0}	Team member {0}
 小组：{0}	Team: {0}
 尚无修订记录	No revisions yet
 尚无执行记录	No runs yet
@@ -939,6 +967,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 已同步对话的项目会显示在这里	Projects with synced conversations appear here
 已启用 · 等待真机送达验证	Enabled · waiting for delivery to be verified on a real device
 已启用模型	Enabled models
+已在 Pocket	In Pocket
 已在其他端回答	Answered elsewhere
 已处理	Handled
 已复制	Copied
@@ -947,6 +976,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 已完成	Done
 已完成 · {0}	Done · {0}
 已完成的灵感	Finished ideas
+已导入 {0} 个会话，可在对话列表里找到	Imported {0} sessions; they are in the conversation list
 已导入到 {0}，新建项目时选择这个目录即可。	Imported to {0}. Choose this folder when creating a project.
 已导出 {0}。	Exported {0}.
 已就绪	Ready
@@ -1009,6 +1039,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 已连接此手机的 Codex，此会话暂无实时运行时	Connected to Codex on this phone. This conversation has no live runtime yet
 已送达	Delivered
 已选 {0}	{0} selected
+已选 {0} 个	{0} selected
 已选 {0} 条	{0} selected
 已选中	Selected
 已选择	Chosen
@@ -1185,6 +1216,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 手机空间不足，请腾出空间后重试	The phone is out of space. Free some up and try again
 手机项目目录已存在或无法创建	The project folder on the phone already exists or cannot be created
 打开	Open
+打开 {0} 的对话	Open {0}'s conversation
 打开会话	Open conversation
 打开原生会话	Open native conversation
 打开发布页	Open the release page
@@ -1282,6 +1314,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 搜索名称或路径	Search by name or path
 搜索已加载源码	Search loaded source
 搜索文字	Search text
+搜索标题或目录	Search titles or folders
 搜索模型	Search models
 搜索灵感	Search ideas
 搜索结果	Search results
@@ -1330,6 +1363,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 收起项目与附件	Collapse project and attachments
 收起高级选项	Fewer options
 收集	Collected
+改一下	Edit
 改了 {0} 个文件	{0} [file|files] changed
 改完了，左滑看看	Finished. Swipe left to look
 放入草稿	Put in draft
@@ -1430,6 +1464,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 显示上次认证连接记录；不代表当前进程在线。	Shows the last authenticated connection record; it does not mean the process is online now.
 显示全部灵感	Show all ideas
 显示名称	Display name
+显示已在 Pocket 的	Show those in Pocket
 显示更多	Show more
 晚上好	Good evening
 智能体	Agent
@@ -1535,8 +1570,10 @@ tok/s · 输出 {0}	tok/s · output {0}
 服务需要兼容 OpenAI 的 Responses 接口，地址一般以 /v1 结尾。使用 OpenAI 官方 API Key 时填 https://api.openai.com/v1。	The service must be compatible with OpenAI's Responses API; the address usually ends in /v1. With an official OpenAI API key, use https://api.openai.com/v1.
 未使用	Not used
 未发现	Not found
+未命名会话	Untitled session
 未命名对话	Untitled conversation
 未完成	Unfinished
+未导入	Not imported
 未开启	Off
 未找到	Not found
 未找到可预览此类型的应用，可保存后打开。	No app found that can preview this type. Save it and open it afterwards.
@@ -1698,6 +1735,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 正在处理项目文件	Processing project files
 正在安装 Codex 和 Linux 工具	Installing Codex and the Linux tools
 正在完成{0}	Finishing {0}
+正在导入 {0}/{1}…	Importing {0}/{1}…
 正在工作	Working
 正在建立加密连接	Setting up an encrypted connection
 正在开始	Starting
@@ -1709,6 +1747,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 正在恢复连接	Restoring the connection
 正在恢复连接 · 已保留本机记录	Restoring the connection · records on this phone kept
 正在恢复连接，已保留会话与草稿。	Restoring the connection. Conversations and drafts were kept.
+正在想下一步	Thinking about the next step
 正在手动配对	Pairing by hand
 正在打开电脑上的 localhost:{0}	Opening localhost:{0} on the computer
 正在打开网页	Opening a web page
@@ -1749,8 +1788,10 @@ tok/s · 输出 {0}	tok/s · output {0}
 正在补齐 Linux 运行依赖	Filling in the Linux runtime's dependencies
 正在让手机上的 Codex 改用所选服务	Switching Codex on the phone to the chosen service
 正在评审	Reviewing
+正在说明	Explaining
 正在读取	Reading
 正在读取 Codex 操作能力	Reading what Codex can do
+正在读取 {0} 的会话…	Reading {0} sessions…
 正在读取 · 显示已知记录	Reading · showing known records
 正在读取…	Reading…
 正在读取上下文用量	Reading context usage
@@ -1875,6 +1916,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 没有待处理工作	No pending work
 没有找到这条消息	Couldn't find that message
 没有测成，请重试。	The test did not go through. Try again.
+没有符合条件的会话	No sessions match
 没有符合条件的灵感	No ideas match
 没有等你决定的事，也没有进行中的任务。	Nothing is waiting for your decision, and no task is in progress.
 没有需要合入的改动	No changes to merge
@@ -1886,6 +1928,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 没读到项目代码，只看了页面	The project's code could not be read; only the page was looked at
 沿用电脑默认 · 首次使用为 Pocket 专用目录	Follows the computer's default · Pocket's own folder on first use
 沿用电脑默认目录	Follow the computer's default folder
+沿用这条对话的模型，不再指定	Use the conversation’s model without an override
 注册未完成，可重新尝试	Registration did not finish. You can try again
 派一个任务	Give a task
 派任务	Give task
@@ -2060,6 +2103,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 留空使用 Codex 默认模型	Leave blank to use Codex's default model
 留空使用默认目录	Leave blank to use the default folder
 留空则继续使用 {0}	Leave blank to keep using {0}
+留空就只加入，不派活	Leave empty to add it without a task
 登录与提供商	Sign-in and provider
 登录后重试	Sign in and retry
 登录密码	Sign-in password
@@ -2485,6 +2529,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 这个地址没有模型列表接口，可以继续手动填写模型。	This address has no model list API. You can go on filling in models by hand.
 这个安装包不包含手机本机运行环境。	This package does not include the runtime for the phone itself.
 这个工具说明自己可能修改或删除内容。	This tool says it may change or delete content.
+这个成员排队的事已经满了，等它做完一件再叫	This member already has as much waiting as it can take. Ask again once it finishes one
 这个时间已经过了	That time has already passed
 这个版本不能测试模型。	This version cannot test models.
 这个版本没有提供安装包，可以打开发布页看看	This version has no package. You can look at the release page
@@ -2499,6 +2544,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 这台电脑	This computer
 这台电脑上没有安装 {0}	{0} is not installed on this computer
 这是原任务给出的文件引用，尚未获取内容。保存和分享文件需先通过电脑文件权限核验。	This is a file reference given by the original task; its content has not been fetched. Saving and sharing the file needs the computer's file permission check first.
+这是小组成员 {0} 的对话 · 回到主会话	This is team member {0}'s conversation · Back to the main conversation
 这是测试版；安装包会装成正式版，和这个测试版并存	This is a test build; the package installs as the release app, alongside this test build
 这条对话回到只有 {0}。成员说过的话还在各自的对话里。	This conversation goes back to {0} alone. What the members said stays in their own conversations.
 这条对话现在不能交接	This conversation cannot be handed over now
@@ -2571,6 +2617,7 @@ tok/s · 输出 {0}	tok/s · output {0}
 选择电脑：{0}，{1}	Choose computer: {0}, {1}
 选择目录	Choose a folder
 选择私钥文件	Choose a private key file
+选择要导入的会话	Choose sessions to import
 选择这台电脑上的项目	Choose a project on this computer
 选择连接手机，生成配对二维码	Choose Connect a phone to generate a pairing QR code
 选择项目	Choose a project

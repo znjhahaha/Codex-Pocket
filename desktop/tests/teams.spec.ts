@@ -2,15 +2,15 @@ import {test,expect,type Page} from '@playwright/test';
 
 // A made-up computer with one conversation that has a team in it. No native application and no real credentials.
 // Without `rooms` the helper is one from before `team.v2`: it says nothing of rules, of what was asked or of what waits.
-async function open(page:Page,rooms?:unknown[]) {
- await page.addInitScript((rooms)=>{
+async function open(page:Page,rooms?:unknown[],modelSelection=false) {
+ await page.addInitScript(({rooms,modelSelection})=>{
   const now=()=>Date.now()/1000,G='a'.repeat(64);
   const state:any={platform:'windows',computerName:'Studio PC',desired:true,supervisor:{phase:'running',pid:1,childPid:2,updatedAt:now(),failures:0},relay:{state:'connected',host:'relay.invalid'},
    devices:[{id:'phone',name:'测试手机',createdAt:1780000000}],processes:[{name:'desktop',role:'desktop',state:'在线'}],version:'1.0.9',startup:true,startupStatus:'known',
    installation:{consistent:true,installedVersion:'1.0.9',installedGeneration:G,ui:{generation:G,state:'current',runningVerified:true},supervisor:{generation:G,state:'current',runningVerified:true},helper:{generation:G,state:'current',runningVerified:true,pid:2}},
    routes:{routes:[{id:'lan',kind:'lan',url:'tls://192.168.1.20:17891',priority:0}],policy:'automatic',routePreferences:{routes:[],policy:'automatic',lan:{bind:'192.168.1.20:17891',mdns:true},gateway:{bind:'127.0.0.1:17892'}}},
    updates:{automatic:true,phase:'current',version:'1.0.9',generation:G,downloadedBytes:0,totalBytes:0},activity:{activeTurns:0,pendingQuestions:0},keepAwake:{supported:true,enabled:false,holding:false},issues:[]};
-  const teams:any={rooms:rooms??[{id:'room-1',lead:{store:'c',thread:'c1',agent:'codex',name:'Codex'},cwd:'D:/work/shop',title:'修复登录页',updatedAt:5,notice:'chain_limit',members:[
+  const teams:any={modelSelection,rooms:rooms??[{id:'room-1',lead:{store:'c',thread:'c1',agent:'codex',name:'Codex'},cwd:'D:/work/shop',title:'修复登录页',updatedAt:5,notice:'chain_limit',members:[
     {name:'前端',agent:'claude',agentName:'Claude Code',brief:'只改 web/',store:'s',thread:'t',status:'running',turn:'t1',error:null,waiting:1},
     {name:'后端',agent:'codex',agentName:'Codex',brief:'',store:'',thread:'',status:'idle',turn:null,error:null,waiting:0}]}],
    templates:[{id:'tpl-1',name:'全栈小组',cwd:'D:/work/shop',roles:[{name:'前端',agent:'claude',brief:''},{name:'测试',agent:'codex',brief:''}]}]};
@@ -20,14 +20,18 @@ async function open(page:Page,rooms?:unknown[]) {
    if(cmd==='dashboard')return {...state,supervisor:{...state.supervisor,updatedAt:now()},connection:{phase:'connected',connected:true,available:true,configuredRoutes:1,usableRoutes:1,readyRouteIds:['lan'],helperUpdatedAt:now()}};
    if(cmd==='detect_lan')return [];
    if(cmd==='teams')return teams;
+   if(cmd==='team_models'){
+    if(args.agent==='codex'&&(window as any).calls.filter((c:any)=>c.cmd===cmd&&c.args.agent==='codex').length===1)throw Error('offline');
+    return {agent:args.agent,data:args.agent==='codex'?[{model:'gpt-x'}]:[{model:'sonnet',displayName:'Sonnet',isDefault:true},{model:'opus',displayName:'Opus'}]};
+   }
    if(cmd==='team_stop'){for(const member of teams.rooms[0].members)if(!args.member||member.name===args.member){member.status='idle';member.waiting=0}return {room:teams.rooms[0]}}
-   if(cmd==='team_members'){teams.rooms[0].members=teams.rooms[0].members.map((member:any)=>({...member,brief:args.members.find((next:any)=>next.name===member.name)?.brief??member.brief}));if(args.rules)teams.rooms[0].rules=args.rules;return {room:teams.rooms[0]}}
+   if(cmd==='team_members'){teams.rooms[0].members=teams.rooms[0].members.map((member:any)=>({...member,model:args.members.find((next:any)=>next.name===member.name)?.model,brief:args.members.find((next:any)=>next.name===member.name)?.brief??member.brief}));if(args.rules)teams.rooms[0].rules=args.rules;return {room:teams.rooms[0]}}
    if(cmd==='team_unqueue'){for(const member of teams.rooms[0].members)if(member.name===args.member){member.queued=member.queued.filter((wait:any)=>args.id&&wait.id!==args.id);member.waiting=member.queued.length}return {room:teams.rooms[0]}}
    if(cmd==='team_held_forget'){teams.rooms[0].held=teams.rooms[0].held.filter((ask:any)=>args.id&&ask.id!==args.id);return {room:teams.rooms[0]}}
    if(cmd==='team_template_delete'){teams.templates=teams.templates.filter((template:any)=>template.id!==args.id);return {templates:teams.templates}}
    return null;
   }};
- },rooms);
+ },{rooms,modelSelection});
  await page.goto('/',{waitUntil:'domcontentloaded'});
  await expect(page.getByRole('heading',{name:'一切就绪，接着聊。'})).toBeVisible();
 }
@@ -52,6 +56,7 @@ test('the teams page shows who is in which conversation, stops a member and rewr
  // An older helper keeps no rules and holds nothing back: the room is not given switches that would change nothing.
  await expect(room.getByRole('group')).toHaveCount(0);
  await expect(room.getByRole('switch')).toHaveCount(0);
+ await expect(room.getByRole('button',{name:/对话模型/})).toHaveCount(0);
  // A team is spoken to on a phone: there is nowhere here to write to a member.
  await expect(page.locator('main input,main textarea,main [contenteditable]')).toHaveCount(0);
  await expect(back.getByRole('button',{name:'停止'})).toHaveCount(0);
@@ -75,6 +80,36 @@ test('the teams page shows who is in which conversation, stops a member and rewr
  await expect(page.getByText('在手机的小组面板里点「存为常用小组」')).toBeVisible();
 });
 
+test('models are requested on demand, set per member for the next turn, and can follow the conversation again',async({page},info)=>{
+ await open(page,undefined,true);
+ await page.keyboard.press('Control+5');
+ const front=page.getByRole('listitem',{name:'前端',exact:true}),back=page.getByRole('listitem',{name:'后端',exact:true});
+ const toggle=front.getByRole('button',{name:/对话模型/});
+ await expect(toggle).toHaveText('跟随对话');
+ expect(await calls(page,'team_models')).toEqual([]);
+ await toggle.focus();await page.keyboard.press('Enter');
+ await expect(front.getByText('Claude Code · 下一轮生效')).toBeVisible();
+ await expect(front.getByRole('button',{name:/Sonnet.*默认/})).toBeVisible();
+ expect(await calls(page,'team_models')).toEqual([{roomId:'room-1',member:'前端',agent:'claude'}]);
+ await page.screenshot({path:info.outputPath('member-models.png'),animations:'disabled'});
+ await front.getByRole('button',{name:/Opus/}).click();
+ await expect(toggle).toHaveText('opus');
+ await back.getByRole('button',{name:'对话模型：默认模型'}).click();
+ await back.getByRole('button',{name:'重新读取'}).click();
+ await back.getByRole('button',{name:'gpt-x'}).click();
+ await expect(back.getByRole('button',{name:'对话模型：gpt-x'})).toBeVisible();
+ await toggle.click();
+ await expect(front.getByRole('button',{name:/Opus/})).toHaveAttribute('aria-pressed','true');
+ await front.getByRole('button',{name:/^跟随对话/}).click();
+ await expect(toggle).toHaveText('跟随对话');
+ const a={name:'前端',agent:'claude',brief:'只改 web/'},b={name:'后端',agent:'codex',brief:''};
+ expect(await calls(page,'team_members')).toEqual([
+  {roomId:'room-1',members:[{...a,model:'opus'},b]},
+  {roomId:'room-1',members:[{...a,model:'opus'},{...b,model:'gpt-x'}]},
+  {roomId:'room-1',members:[a,{...b,model:'gpt-x'}]}]);
+ expect(await page.evaluate(()=>[...new Set((window as any).calls.map((c:any)=>c.cmd).filter((s:string)=>s.startsWith('team')))].sort())).toEqual(['team_members','team_models','teams']);
+});
+
 test('the page is the fifth by its number key, and the four before it keep theirs',async({page})=>{
  await open(page);
  await page.keyboard.press('Control+5');
@@ -84,6 +119,8 @@ test('the page is the fifth by its number key, and the four before it keep their
  await page.keyboard.press('Control+4');
  await expect(page.getByRole('heading',{name:'偏好设置',level:1})).toBeVisible();
  await expect(page.locator('.shortcut-list')).toContainText('小组');
+ await page.keyboard.press('Control+6');
+ await expect(page.getByRole('heading',{name:'历史会话',level:1})).toBeVisible();
 });
 
 // A room as a helper with `team.v2` keeps it: the rules, what each member was asked and said, what waits, what was held.

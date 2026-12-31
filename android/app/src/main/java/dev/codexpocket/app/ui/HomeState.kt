@@ -62,6 +62,11 @@ internal fun homeProjects(chats: List<ChatEntity>, computerId: String, runtimeFi
     return if (selected != null && selected !in projects) listOf(selected) + projects else projects
 }
 
+/** The agents whose conversations on this computer are in [chats], Codex first, then the others by how many they have. */
+internal fun homeAgents(chats: List<ChatEntity>, computerId: String): List<String> =
+    chats.filter { computerId.isBlank() || it.key.computerId == computerId }.groupingBy { it.agent }.eachCount().entries
+        .sortedWith(compareByDescending<Map.Entry<String, Int>> { it.key == CodexAgent }.thenByDescending { it.value }.thenBy { it.key }).map { it.key }
+
 internal fun homeFilteredChats(chats: List<ChatEntity>, computerId: String, runtimeFilter: String?, project: HomeProject?, search: String, archived: Boolean): List<ChatEntity> {
     val query = search.trim()
     return homeOrderedChats(chats.filter {

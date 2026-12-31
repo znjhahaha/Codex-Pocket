@@ -80,6 +80,8 @@ internal fun ChatsHome(
     onAttention: () -> Unit = {},
     onEnsureDirectory: (String, Boolean) -> Unit = { search, archived -> onRefresh(search, archived, false) },
     content: HomeContentSearch? = null,
+    // The sessions an agent has had without Pocket, to bring in: by the agent's id. None where the computer cannot.
+    onImport: ((String) -> Unit)? = null,
 ) {
     val scopes = rememberSaveableStateHolder()
     scopes.SaveableStateProvider(homeScopeKey(s.computerId, runtimeFilter)) {
@@ -87,7 +89,12 @@ internal fun ChatsHome(
         val project = savedProject.takeIf { it.size == 2 }?.let { HomeProject(it[0], it[1]) }
         val selectProject: (HomeProject?) -> Unit = { savedProject = it?.let { p -> listOf(p.computerId, p.cwd) }.orEmpty() }
         // The members' own conversations are read in the one they are members of, and are not listed.
-        val listed = remember(s.chats, s.teamRooms, s.computerId) { s.listedChats() }
+        val everyone = remember(s.chats, s.teamRooms, s.computerId) { s.listedChats() }
+        // Whose conversations are shown: everyone's, or one agent's. It is offered once there are two agents' to tell apart.
+        val agents = remember(everyone, s.computerId) { homeAgents(everyone, s.computerId) }
+        var savedAgent by rememberSaveable { mutableStateOf<String?>(null) }
+        val agent = savedAgent?.takeIf { it in agents }
+        val listed = remember(everyone, agent) { if (agent == null) everyone else everyone.filter { it.agent == agent } }
         val projects = remember(listed, s.computerId, runtimeFilter, project) { homeProjects(listed, s.computerId, runtimeFilter, project) }
         var showProjects by rememberSaveable { mutableStateOf(false) }
         val projectStates = rememberSaveableStateHolder()
@@ -105,7 +112,9 @@ internal fun ChatsHome(
             Column(Modifier.weight(1f).fillMaxWidth().graphicsLayer { alpha = arrive.value; translationY = (1f - arrive.value) * 10.dp.toPx() }) {
                 projectStates.SaveableStateProvider(project?.id ?: "all-projects") {
                     HomeProjectSessions(s, project, runtimeFilter, onSelect, onNew, onRefresh, onPin, onArchive,
-                        onScrollState, onAttention, onClearProject = { selectProject(null) }, onEnsureDirectory = onEnsureDirectory, content = content)
+                        onScrollState, onAttention, onClearProject = { selectProject(null) }, onEnsureDirectory = onEnsureDirectory, content = content,
+                        listed = listed, agents = agents.takeIf { it.size > 1 }.orEmpty().map { it to s.agentName(it) }, agent = agent,
+                        onAgent = { savedAgent = it }, onImport = onImport)
                 }
             }
         }
@@ -123,6 +132,9 @@ private fun ColumnScope.HomeProjectSessions(
     onNew: () -> Unit, onRefresh: (String, Boolean, Boolean) -> Unit, onPin: (ChatEntity) -> Unit,
     onArchive: (ChatEntity) -> Unit, onScrollState: (Boolean) -> Unit, onAttention: () -> Unit, onClearProject: () -> Unit,
     onEnsureDirectory: (String, Boolean) -> Unit, content: HomeContentSearch?,
+    // The conversations listed (those of [agent] where one is chosen), the agents to choose among (id, name), and the choice.
+    listed: List<ChatEntity>, agents: List<Pair<String, String>>, agent: String?, onAgent: (String?) -> Unit,
+    onImport: ((String) -> Unit)?,
 ) {
     var search by rememberSaveable { mutableStateOf("") }
     var archived by rememberSaveable { mutableStateOf(false) }
@@ -131,7 +143,6 @@ private fun ColumnScope.HomeProjectSessions(
     var askedCounts by rememberSaveable { mutableStateOf(emptyList<String>()) }
     var olderOpen by rememberSaveable { mutableStateOf(false) }
     var searchExpanded by rememberSaveable { mutableStateOf(false) }
-    val listed = remember(s.chats, s.teamRooms, s.computerId) { s.listedChats() }
     // The team of each conversation that has one, by the conversation.
     val teams = remember(s.teamRooms, s.computerId) { s.computerId?.let { computer -> s.teamRooms.associateBy { ThreadKey(computer, it.leadStore, it.leadThread) } }.orEmpty() }
     val chats = remember(listed, s.computerId, runtimeFilter, project, search, archived) {
@@ -187,8 +198,8 @@ private fun ColumnScope.HomeProjectSessions(
     // What was said in conversations is the computer's to find; it waits out the typing itself.
     val contentSearch by rememberUpdatedState(content)
     LaunchedEffect(search, archived, content != null) { contentSearch?.search?.invoke(search, archived) }
-    val contentRows = remember(content?.state, search, archived, s.computerId, runtimeFilter, project) {
-        homeContentMatches(content?.state, search, archived, s.computerId, runtimeFilter, project)
+    val contentRows = remember(content?.state, search, archived, s.computerId, runtimeFilter, project, agent) {
+        homeContentMatches(content?.state, search, archived, s.computerId, runtimeFilter, project).filter { agent == null || it.agent == agent }
     }
     val contentShown = content != null && search.trim().let { it.codePointCount(0, it.length) >= ContentSearch.MIN_CHARACTERS } &&
         content.state.query == search.trim() && content.state.archived == archived
@@ -200,7 +211,7 @@ private fun ColumnScope.HomeProjectSessions(
     }
     val motion = rememberPocketMotion()
     HomeLibraryHeader(archived, { archived = it }, chats.size,
-        searching = searchExpanded, onSearch = toggleSearch.takeIf { searchCoordinator == null })
+        searching = searchExpanded, onSearch = toggleSearch.takeIf { searchCoordinator == null }, agents = agents, agent = agent, onAgent = onAgent)
     PExpand(searchExpanded) {
         Box(Modifier.padding(horizontal = 20.dp).padding(bottom = 8.dp)) { PocketSearch(search, { search = it }, stringResource(R.string.search_chats)) }
     }
@@ -222,6 +233,10 @@ private fun ColumnScope.HomeProjectSessions(
             LocalTasks.current?.let { actions ->
                 PRow("任务中心", { actions.show = true }, Modifier.padding(horizontal = 8.dp), icon = PocketIcons.Checklist)
             }
+        }
+        // With one agent's conversations shown, what it was asked without Pocket is a tap away.
+        if (agent != null && agent != CodexAgent && onImport != null && !archived && search.isBlank()) item(key = "home-import") {
+            PRow("导入 ${s.agentName(agent)} 的历史会话", { onImport(agent) }, Modifier.padding(horizontal = 8.dp).testTag("home-import"), icon = PocketIcons.Download)
         }
         if (attentionCount > 0 && !archived && search.isBlank()) item(key = "home-attention", contentType = "attention") {
             HomeAttentionEntry(attentionCount, onAttention, homeItemMotion(motion))
@@ -579,6 +594,8 @@ internal fun ChatHomeRow(
                         style = Pocket.type.labelSmall, color = c.accent)
                 }
                 if (team != null) TeamHomeMark(team, Modifier.testTag("home-team-${chat.key.encoded}"))
+                // Begun in the agent's own command line and brought in: it may go on there as well.
+                if (chat.imported) PBadge("导入", Modifier.testTag("home-imported-${chat.key.encoded}"), dense = true)
                 if (relative.isNotBlank()) PText(relative, maxLines = 1, style = Pocket.type.labelSmall, color = c.inkMuted)
             }
             // The state is the app's word and is said in the language shown; what follows it is the conversation's own.

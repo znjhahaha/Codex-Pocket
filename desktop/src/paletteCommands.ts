@@ -33,7 +33,7 @@ export type Shortcut={kind:'palette'}|{kind:'page';index:number}|{kind:'refresh'
 // Some Windows IMEs report 229 on the last key even after isComposing changes.
 export function composing(event:KeyboardEvent){return event.isComposing||event.keyCode===229}
 /**
- * The window's own shortcuts: Ctrl (or Command) with K, 1 to 5, or R. Alt and Shift leave the key to the system,
+ * The window's own shortcuts: Ctrl (or Command) with K, 1 to 6, or R. Alt and Shift leave the key to the system,
  * and nothing is taken while a field is being typed in except the palette itself.
  */
 export function shortcutFor(event:{key:string;ctrlKey:boolean;metaKey:boolean;altKey:boolean;shiftKey:boolean},typing:boolean):Shortcut|null {
@@ -41,7 +41,7 @@ export function shortcutFor(event:{key:string;ctrlKey:boolean;metaKey:boolean;al
  const key=event.key.toLowerCase();
  if(key==='k')return {kind:'palette'};
  if(typing)return null;
- if(/^[1-5]$/.test(key))return {kind:'page',index:Number(key)-1};
+ if(/^[1-6]$/.test(key))return {kind:'page',index:Number(key)-1};
  if(key==='r')return {kind:'refresh'};
  return null;
 }

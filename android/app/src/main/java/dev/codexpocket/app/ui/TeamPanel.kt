@@ -12,6 +12,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -36,7 +38,8 @@ import dev.codexpocket.app.data.*
 internal class TeamActions(
     /** The team as it is to be from now on: its members, and its rules where they are given. None, and there is no team. */
     val save: (List<TeamRole>, TeamRules?) -> Unit = { _, _ -> },
-    val rules: (TeamRules) -> Unit = {},
+    val rules: (TeamRules) -> Job? = { null },
+    val models: suspend (agent: String, member: String?) -> List<NativeModel> = { _, _ -> emptyList() },
     val keep: (String, List<TeamRole>, String?) -> Unit = { _, _, _ -> },
     val forget: (String) -> Unit = {},
     /** Puts a member's name into the message being written. */
@@ -50,7 +53,9 @@ internal class TeamActions(
     val held: (String?, Boolean) -> Unit = { _, _ -> },
     /** Has the first review the work of the others named. */
     val review: (String, List<String>) -> Unit = { _, _ -> },
-    val open: (TeamMember) -> Unit = {})
+    val open: (TeamMember) -> Unit = {},
+    /** A member the lead proposed joins (as it was proposed, or as the role and the first task given), or is turned down. */
+    val propose: (id: String, accept: Boolean, role: TeamRole?, task: String?) -> Unit = { _, _, _, _ -> })
 
 /** Who asked, as the sheet names them: the reader, the lead by its agent's name, or a member. */
 private fun teamWho(by: String, lead: String): String = when (by) { "user" -> "你"; "lead" -> lead; else -> by }
@@ -59,7 +64,41 @@ private fun teamWho(by: String, lead: String): String = when (by) { "user" -> "�
 internal fun teamHeldReason(reason: String): String = when (reason) {
     "relay_off" -> "成员互相叫已关闭"
     "delegate_off" -> "主持派活已关闭"
+    "queue_full" -> "它排队的事满了"
+    "start_failed" -> "没能开始，要你再叫一次"
+    "stopped" -> "你停掉了它"
     else -> "接力到了上限"
+}
+
+/** What the team's sheet is opened on to let a proposed member join changed: this, then the proposal's id. */
+internal const val TeamProposalPage = "proposal:"
+
+/**
+ * A member the lead would have join: who it is, the agent that would play it, its part and what it would be asked
+ * first. It joins as it is ([onJoin]), after the reader changed it in the team's sheet ([onEdit]), or not at all.
+ */
+@Composable
+internal fun TeamProposalCard(proposal: TeamProposal, lead: String, enabled: Boolean, onJoin: () -> Unit, onEdit: () -> Unit, onDecline: () -> Unit, modifier: Modifier = Modifier) {
+    val c = Pocket.colors
+    Column(modifier.fillMaxWidth().clip(PocketRadii.card).background(c.accentSoft.copy(alpha = .55f)).testTag("team-proposal:${proposal.id}")
+        .padding(start = 12.dp, end = 6.dp, top = 10.dp, bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TeamDrop(proposal.agent, "idle", size = 26.dp)
+            PText(tr("$lead 想加入 ${proposal.name}"), Modifier.weight(1f, fill = false), style = Pocket.type.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, translate = false)
+            PText(listOfNotNull(proposal.agentName, proposal.model).joinToString(" · "), style = Pocket.type.caption, color = c.inkFaint, maxLines = 1,
+                overflow = TextOverflow.Ellipsis, translate = false)
+        }
+        if (proposal.brief.isNotBlank()) PText(proposal.brief, Modifier.padding(start = 34.dp), style = Pocket.type.bodySmall, color = c.inkMuted, maxLines = 2,
+            overflow = TextOverflow.Ellipsis, translate = false)
+        proposal.task?.let { task ->
+            PText(tr("加入后先做：") + task, Modifier.padding(start = 34.dp), style = Pocket.type.bodySmall, color = c.inkMuted, maxLines = 2, overflow = TextOverflow.Ellipsis, translate = false)
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+            PTextAction("不要", onDecline, Modifier.testTag("team-proposal-decline:${proposal.id}"), enabled = enabled)
+            PTextAction("改一下", onEdit, Modifier.testTag("team-proposal-edit:${proposal.id}"), enabled = enabled)
+            PTextAction("加入", onJoin, Modifier.testTag("team-proposal-join:${proposal.id}"), enabled = enabled, tint = c.accent, leading = PocketIcons.Add)
+        }
+    }
 }
 
 /**
@@ -74,35 +113,55 @@ internal fun TeamPanel(s: PocketState, initial: String?, onDismiss: () -> Unit, 
     val room = s.teamFor(chat)
     val agents = remember(s.agents) { s.collabAgents() }
     val lead = s.agentMark(chat) ?: "Codex"
-    var shown by rememberSaveable { mutableStateOf(initial.orEmpty()) }
-    // -1 is a member being added; any other is the one being changed.
-    var editing by rememberSaveable { mutableStateOf<Int?>(null) }
+    var shown by rememberSaveable(chat.key.encoded) { mutableStateOf(initial.orEmpty().takeUnless { it.startsWith(TeamProposalPage) }.orEmpty()) }
+    // The member being changed, by its name: "" is one being added. Another phone or the window may change the
+    // roster while this is open, so a place in the list could come to be another member's.
+    var editing by rememberSaveable(chat.key.encoded, room?.id) { mutableStateOf<String?>(null) }
+    // A member the lead proposed, changed here before it joins, by the proposal's id; and what it is to be asked first.
+    var proposing by rememberSaveable(chat.key.encoded) { mutableStateOf(initial?.takeIf { it.startsWith(TeamProposalPage) }?.removePrefix(TeamProposalPage)) }
+    val proposal = proposing?.let { id -> room?.proposed?.firstOrNull { it.id == id } }
+    var task by rememberSaveable(proposing, proposal != null) { mutableStateOf(proposal?.task.orEmpty()) }
+    // Let join or turned down elsewhere meanwhile: there is nothing left here to change.
+    if (proposing != null && room != null && proposal == null) LaunchedEffect(proposing) { proposing = null }
     // Members being seated before there is a team to seat them in.
     var seating by remember(room?.id) { mutableStateOf(emptyList<TeamRole>()) }
     val members = room?.members?.map { it.role } ?: seating
     val page = room?.member(shown)
-    PSheet("小组", onDismiss, subtitle = if (editing == null && page == null) "在这条对话里用 @ 叫成员干活；不带 @ 的话还是说给 $lead" else null, maxHeightFraction = .92f) {
-        val at = editing
+    val target = editing
+    val editedRole = target?.takeIf(String::isNotEmpty)?.let { name -> members.firstOrNull { it.name == name } }
+    // The one being changed was taken out or renamed meanwhile: there is nothing left here to change.
+    if (!target.isNullOrEmpty() && editedRole == null) LaunchedEffect(target) { editing = null }
+    PSheet("小组", onDismiss, subtitle = if (target == null && page == null) "在这条对话里用 @ 叫成员干活；不带 @ 的话还是说给 $lead" else null, maxHeightFraction = .92f) {
         when {
-            at != null -> TeamRoleEditor(members.getOrNull(at), members.filterIndexed { index, _ -> index != at }.map { it.name }, agents, s, onCancel = { editing = null },
-                onRemove = if (at in members.indices) ({
-                    val rest = members.filterIndexed { index, _ -> index != at }
-                    if (room == null) seating = rest else { actions.save(rest, null); if (rest.isEmpty()) onDismiss() }
-                    shown = ""; editing = null
-                }) else null) { role ->
-                val next = if (at in members.indices) members.mapIndexed { index, old -> if (index == at) role else old } else members + role
-                if (room == null) seating = next else { actions.save(next, null); shown = role.name }
-                editing = null
+            proposal != null -> key("proposal", proposal.id) {
+                TeamRoleEditor(proposal.role, members.map { it.name }, agents, s, actions, onCancel = { proposing = null }, onRemove = null, doneLabel = "加入小组",
+                    task = task, onTask = { task = it }) { role ->
+                    actions.propose(proposal.id, true, role, task)
+                    proposing = null; shown = role.name
+                }
             }
-            room == null -> TeamSeating(s, chat, seating, agents, onChange = { seating = it }, onEdit = { editing = it }, onForget = actions.forget) {
+            // Played by another agent meanwhile, it is that member that is edited from here on, from what it now is.
+            target == "" || editedRole != null -> key(target, editedRole?.agent) {
+                TeamRoleEditor(editedRole, members.filter { it.name != target }.map { it.name }, agents, s, actions, onCancel = { editing = null },
+                    onRemove = if (editedRole != null) ({
+                        val rest = members.filter { it.name != target }
+                        if (room == null) seating = rest else { actions.save(rest, null); if (rest.isEmpty()) onDismiss() }
+                        shown = ""; editing = null
+                    }) else null) { role ->
+                    val next = if (editedRole != null) members.map { old -> if (old.name == target) role else old } else members + role
+                    if (room == null) seating = next else { actions.save(next, null); shown = role.name }
+                    editing = null
+                }
+            }
+            room == null -> TeamSeating(s, chat, seating, agents, onChange = { seating = it }, onEdit = { at -> editing = seating.getOrNull(at)?.name.orEmpty() }, onForget = actions.forget) {
                 actions.save(seating, null); onDismiss()
             }
             else -> {
-                TeamSwitcher(room, shown, canAdd = room.members.size < 8 && s.canTeam(chat), onSelect = { shown = it }, onAdd = { editing = -1 })
+                TeamSwitcher(room, shown, canAdd = room.members.size < 8 && s.canTeam(chat), onSelect = { shown = it }, onAdd = { editing = "" })
                 PSwap(page?.name.orEmpty(), Modifier.fillMaxWidth().weight(1f, fill = false), contentAlignment = Alignment.TopCenter, blur = 5.dp, scale = .97f, label = "team-page") { name ->
                     val member = room.member(name)
-                    if (member == null) TeamOverview(s, chat, room, lead, actions, onMember = { shown = it }, onDismiss = onDismiss)
-                    else TeamMemberPage(s, room, member, lead, actions, onEdit = { editing = room.members.indexOfFirst { it.name == member.name }.takeIf { it >= 0 } }, onDismiss = onDismiss)
+                    if (member == null) TeamOverview(s, chat, room, lead, actions, onMember = { shown = it }, onPropose = { proposing = it }, onDismiss = onDismiss)
+                    else TeamMemberPage(s, room, member, lead, actions, onEdit = { editing = member.name }, onDismiss = onDismiss)
                 }
             }
         }
@@ -123,7 +182,11 @@ private fun TeamSwitcher(room: TeamRoom, shown: String, canAdd: Boolean, onSelec
     val cell = 66.dp
     val density = LocalDensity.current
     // The member chosen is brought into view, wherever in the row it stands.
-    LaunchedEffect(selected) { scroll.animateScrollTo(with(density) { ((selected - 1.5f) * cell.toPx()).toInt().coerceAtLeast(0) }, PocketMotion.page()) }
+    val motion = rememberPocketMotion()
+    LaunchedEffect(selected) {
+        val target = with(density) { ((selected - 1.5f) * cell.toPx()).toInt().coerceAtLeast(0) }
+        if (motion) scroll.animateScrollTo(target, PocketMotion.page()) else scroll.scrollTo(target)
+    }
     val path = remember { Path() }
     val thumb = c.accentSoft
     val busy = room.members.any { it.busy }
@@ -159,7 +222,8 @@ private fun TeamHeading(text: String, modifier: Modifier = Modifier) =
 
 /** The team at a glance: each member and what it is at, what was asked and not started, the rules, and what is done with the team as a whole. */
 @Composable
-private fun TeamOverview(s: PocketState, chat: ChatEntity, room: TeamRoom, lead: String, actions: TeamActions, onMember: (String) -> Unit, onDismiss: () -> Unit) {
+private fun TeamOverview(s: PocketState, chat: ChatEntity, room: TeamRoom, lead: String, actions: TeamActions, onMember: (String) -> Unit, onPropose: (String) -> Unit,
+    onDismiss: () -> Unit) {
     val c = Pocket.colors
     val entrance = rememberPocketEntrance(room.id)
     var keeping by rememberSaveable { mutableStateOf(false) }
@@ -188,6 +252,16 @@ private fun TeamOverview(s: PocketState, chat: ChatEntity, room: TeamRoom, lead:
             } }
         }
         if (room.working.size > 1) PButton("全部停止", { actions.stop(null) }, Modifier.fillMaxWidth().testTag("team-stop-all"), kind = PButtonKind.Secondary, leading = PocketIcons.StopCircle)
+        // Members the lead would have join: the reader's to let join, to change first, or to turn down.
+        PExpand(s.teamProposals && room.proposed.isNotEmpty()) {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                TeamHeading(tr("$lead 提议加入"))
+                room.proposed.forEach { proposal -> key(proposal.id) {
+                    TeamProposalCard(proposal, lead, s.canTeam(chat) && room.members.size < 8, onJoin = { actions.propose(proposal.id, true, null, null) },
+                        onEdit = { onPropose(proposal.id) }, onDecline = { actions.propose(proposal.id, false, null, null) })
+                } }
+            }
+        }
         // Asked by one of the team and not started: the reader's to decide.
         PExpand(room.held.isNotEmpty()) {
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -244,11 +318,21 @@ private fun TeamDoing(member: TeamMember, lead: String) {
 
 /** The rules a team works by. Each is kept on the computer the moment it is changed. */
 @Composable
-private fun TeamRulesCard(room: TeamRoom, lead: String, enabled: Boolean, onRules: (TeamRules) -> Unit) {
+private fun TeamRulesCard(room: TeamRoom, lead: String, enabled: Boolean, onRules: (TeamRules) -> Job?) {
     val c = Pocket.colors
-    // What was just chosen is shown at once; the computer's answer then says the same.
+    // What was just chosen is shown at once; the computer's answer then says the same, or puts it back.
     var rules by remember(room.rules) { mutableStateOf(room.rules) }
-    fun set(next: TeamRules) { rules = next; onRules(next) }
+    val scope = rememberCoroutineScope()
+    val latest by rememberUpdatedState(room.rules)
+    fun set(next: TeamRules) {
+        rules = next
+        val job = onRules(next) ?: return
+        scope.launch {
+            job.join()
+            // Refused or not kept: the computer's rules are the ones in force.
+            if (latest != next) rules = latest
+        }
+    }
     TeamHeading("规则")
     Column(Modifier.fillMaxWidth().clip(PocketRadii.card).background(c.sunken).testTag("team-rules").padding(vertical = 4.dp)) {
         TeamRule("$lead 可以派活", "它在回答里 @ 哪个成员，哪个成员就开工", rules.delegate, enabled, "team-rule-delegate") { set(rules.copy(delegate = it)) }
@@ -328,6 +412,9 @@ private fun TeamMemberPage(s: PocketState, room: TeamRoom, member: TeamMember, l
             else if (s.teamOps && member.asked != null) PButton(if (member.status == "failed") "重试" else "再做一次", { actions.again(member.name) },
                 Modifier.weight(1f).testTag("team-member-again"), kind = PButtonKind.Secondary, enabled = s.online, leading = PocketIcons.Refresh)
             PButton("叫 ${member.name}", { actions.mention(member.name); onDismiss() }, Modifier.weight(1f).testTag("team-member-mention"), leading = PocketIcons.AlternateEmail)
+        }
+        TeamModelRow(s, actions, member.agent, member, member.model, "team-member-model") { model ->
+            if (model != member.model) actions.save(room.members.map { if (it.name == member.name) it.role.copy(model = model) else it.role }, null)
         }
         member.asked?.takeIf { it.text.isNotBlank() }?.let { asked ->
             TeamNote(if (member.busy) "${teamWho(asked.by, lead)} 让它做" else "上次 ${teamWho(asked.by, lead)} 让它做", asked.text, "team-member-asked", if (asked.review) "评审" else null)
@@ -452,14 +539,77 @@ private fun TeamSeating(s: PocketState, chat: ChatEntity, members: List<TeamRole
     }
 }
 
+/** Only opening the menu asks the computer for a catalog. A role with no pin leaves the thread's own model alone. */
+@Composable
+private fun TeamModelRow(s: PocketState, actions: TeamActions, agent: String, member: TeamMember?, model: String?, tag: String, choose: (String?) -> Unit) {
+    val supported = TeamModelsCapability in s.capabilities
+    if (!supported && model == null) return
+    val enabled = supported && s.canTeam()
+    val anchor = rememberPAnchor()
+    var open by remember(s.selected?.key, agent, member?.name, enabled) { mutableStateOf(false) }
+    val follow = if (member?.begun == true) "跟随对话" else "默认模型"
+    val note = when {
+        !s.online -> tr("连接电脑后可选择模型")
+        !supported -> tr("电脑端 Pocket 需要更新")
+        else -> model ?: tr(follow)
+    }
+    PRow(tr("对话模型"), { open = true }, Modifier.pocketAnchor(anchor).testTag(tag).clip(PocketRadii.control).background(Pocket.colors.sunken),
+        icon = PocketIcons.Tune, enabled = enabled, subtitle = note, translate = false,
+        trailing = { if (enabled) PIcon(PocketIcons.ExpandMore, null, Modifier.size(16.dp), tint = Pocket.colors.inkMuted) })
+    if (!open) return
+    var attempt by remember { mutableIntStateOf(0) }
+    var choices by remember(attempt) { mutableStateOf<List<NativeModel>?>(null) }
+    var failure by remember(attempt) { mutableStateOf<String?>(null) }
+    LaunchedEffect(attempt) {
+        try { choices = actions.models(agent, member?.name) }
+        catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+        catch (e: AgentUnavailableException) {
+            failure = when (e.reason) {
+                AgentUnavailableException.AuthRequired -> "${e.agent} 还没有登录，请先在电脑上登录"
+                AgentUnavailableException.NotInstalled -> "电脑上未安装 ${e.agent}"
+                AgentUnavailableException.AdapterMissing -> "电脑端 Pocket 需要更新"
+                else -> "${e.agent} 没有启动起来"
+            }
+        } catch (_: Exception) { failure = "模型目录读取失败" }
+    }
+    fun pick(value: String?) { open = false; choose(value) }
+    PMenu("对话模型", { open = false }, anchor, widthDp = 320f) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            PText(s.agentName(agent), Modifier.weight(1f), style = Pocket.type.label, maxLines = 1, overflow = TextOverflow.Ellipsis, translate = false)
+            if (member?.begun == true) PText("下一轮生效", style = Pocket.type.caption, color = Pocket.colors.inkMuted)
+        }
+        PRow(follow, { pick(null) }, Modifier.testTag("team-model-auto"), selected = model == null,
+            subtitle = if (member?.begun == true) "沿用这条对话的模型，不再指定" else null)
+        val rows = choices
+        when {
+            failure != null || rows?.isEmpty() == true -> PRow("重新读取", { attempt++ }, Modifier.testTag("team-model-retry"), icon = PocketIcons.Refresh,
+                subtitle = failure ?: "电脑没有提供模型列表")
+            rows == null -> Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                PSpinner(); PText("正在读取电脑上的模型", style = Pocket.type.bodySmall, color = Pocket.colors.inkMuted)
+            }
+            else -> {
+                if (model != null && rows.none { it.model == model }) PRow(model, {}, enabled = false, selected = true, translate = false,
+                    subtitle = tr("当前模型未在电脑传入目录中确认"))
+                rows.forEach { row -> key(row.model) {
+                    val label = row.name.ifBlank { row.model }
+                    val detail = listOfNotNull(row.model.takeIf { it != label }, tr("默认").takeIf { row.isDefault }).joinToString(" · ")
+                    PRow(label, { pick(row.model) }, Modifier.testTag("team-model:${row.model}"), subtitle = detail, selected = row.model == model, translate = false)
+                } }
+            }
+        }
+    }
+}
+
 /** One member being added or changed: what it is called, which agent plays it, and what its part is. */
 @Composable
-private fun TeamRoleEditor(initial: TeamRole?, taken: List<String>, agents: List<Pair<String, String>>, s: PocketState, onCancel: () -> Unit, onRemove: (() -> Unit)?,
-    onDone: (TeamRole) -> Unit) {
+private fun TeamRoleEditor(initial: TeamRole?, taken: List<String>, agents: List<Pair<String, String>>, s: PocketState, actions: TeamActions, onCancel: () -> Unit, onRemove: (() -> Unit)?,
+    doneLabel: String? = null, task: String? = null, onTask: ((String) -> Unit)? = null, onDone: (TeamRole) -> Unit) {
     val c = Pocket.colors
     val presets = remember { TeamPresets.map { TeamPreset(tr(it.name), tr(it.brief)) } }
     var name by rememberSaveable { mutableStateOf(initial?.name.orEmpty()) }
     var agent by rememberSaveable { mutableStateOf(initial?.agent ?: agents.first().first) }
+    var model by rememberSaveable(agent) { mutableStateOf(initial?.takeIf { it.agent == agent }?.model) }
     var brief by rememberSaveable { mutableStateOf(initial?.brief.orEmpty()) }
     val said = name.trim()
     val problem = when {
@@ -494,12 +644,17 @@ private fun TeamRoleEditor(initial: TeamRole?, taken: List<String>, agents: List
                     running = info?.online == true && info.reason == null) { agent = id }
             } }
         }
+        val seated = initial?.let { s.teamFor()?.member(it.name) }?.takeIf { it.agent == agent }
+        TeamModelRow(s, actions, agent, seated, model, "team-role-model") { model = it }
         PTextField(brief, { brief = it.take(TeamRole.BriefLimit) }, Modifier.fillMaxWidth().testTag("team-role-brief"), label = "分工", minLines = 3, maxLines = 8,
             placeholder = "它负责什么、不碰什么。每次叫它时都会告诉它")
+        // What one the lead proposed is asked first once it has joined.
+        if (onTask != null) PTextField(task.orEmpty(), { onTask(it.take(4000)) }, Modifier.fillMaxWidth().testTag("team-role-task"), label = "加入后先做", minLines = 2, maxLines = 6,
+            placeholder = "留空就只加入，不派活")
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             PButton("取消", onCancel, Modifier.weight(1f).testTag("team-role-cancel"), kind = PButtonKind.Secondary)
-            PButton(if (initial == null) "加入小组" else "好", { onDone(TeamRole(said, agent, initial?.model?.takeIf { agent == initial.agent }, brief.trim())) }, Modifier.weight(1f).testTag("team-role-done"),
-                enabled = said.isNotEmpty() && problem == null)
+            PButton(doneLabel ?: if (initial == null) "加入小组" else "好", { onDone(TeamRole(said, agent, model, brief.trim())) }, Modifier.weight(1f).testTag("team-role-done"),
+                enabled = said.isNotEmpty() && problem == null && (s.teamFor() == null || s.canTeam()))
         }
         if (onRemove != null) PTextAction("移出小组", onRemove, Modifier.align(Alignment.CenterHorizontally).testTag("team-role-remove"), tint = c.danger, leading = PocketIcons.DeleteOutline)
     }

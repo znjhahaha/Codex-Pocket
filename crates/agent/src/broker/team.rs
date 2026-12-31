@@ -35,11 +35,21 @@ const ASK: usize = 16_000;
 /// How many members, and turns of the lead to conclude, one thing the reader said starts in all.
 /// How many steps deep work is passed on within that is the room's own rule (`Rules::depth`).
 const CHAIN: u32 = 10;
-/// What may wait for one member that is at work.
+/// What may wait for one member that is at work. The reader is told when it is full; what one
+/// of the team asks beyond it is held (`QUEUE_FULL`), never let go unsaid.
 const WAITING: usize = 4;
+const QUEUE_FULL: &str = "queue_full";
+/// Members at work together across all rooms. Beyond this a new ask waits for its member, in its queue.
+const ACTIVE: usize = 12;
+/// Why an ask was held instead of started: the member could not be started, or the helper restarted with it waiting.
+const START_FAILED: &str = "start_failed";
 /// Asks kept that were not started, and chains kept for the lead to conclude: the oldest go first.
 const HELD: usize = 8;
 const GIVEN: usize = 8;
+/// Members the lead proposed that the reader has yet to let join or turn down: the oldest go first.
+const PROPOSED: usize = 4;
+/// Why an ask of the lead's was held: it asked again, by itself, a member the reader had stopped.
+const STOPPED: &str = "stopped";
 /// How much a room says of what a member was asked, of what it answered or was not started with,
 /// and of what waits for it, in characters.
 const ASKED: usize = 280;
@@ -50,6 +60,17 @@ const REFUSED: Duration = Duration::from_millis(1500);
 const LEAD: &str = "lead";
 const USER: &str = "user";
 const REVIEW: &str = "review";
+
+/// A rejected model or a lost reply is not evidence that a thread was lost. In particular,
+/// never replay a possibly accepted turn in a new conversation.
+fn missing_conversation(error: &anyhow::Error) -> bool {
+    if let Some(code) = crate::error::classification(error) {
+        return code == Code::NotFound;
+    }
+    matches!(error.downcast_ref::<RpcFailure>(), Some(RpcFailure::Native(reply)) if reply["code"] == -32600
+        && reply["message"].as_str().is_some_and(|reason| reason.starts_with("no rollout found for thread id")
+            || reason == "thread not found" || reason.starts_with("thread not found:")))
+}
 
 /// A part in a team: what it is called, the agent that plays it, and what it is to do.
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -151,7 +172,7 @@ fn millis(at: u64) -> u64 {
 struct Held {
     id: String,
     to: String,
-    /// `chain_limit`, `delegate_off`, `relay_off`.
+    /// `chain_limit`, `delegate_off`, `relay_off`, `queue_full`.
     reason: String,
     at: u64,
     ask: Ask,
@@ -171,7 +192,8 @@ struct Said {
     at: u64,
 }
 
-/// Work the lead gave out by itself, which it is to conclude once all of it is done.
+/// Work given out (by the lead, or by the reader to members directly) that the lead is to conclude
+/// once all of it is done.
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 struct Given {
@@ -180,6 +202,37 @@ struct Given {
     answered: bool,
     /// The members whose turn in it ended, or never began, with nothing answered.
     unanswered: Vec<String>,
+    /// The members stopped while they were at work in it: the reader took that in hand, and the
+    /// lead does not ask them again by itself.
+    stopped: Vec<String>,
+    /// The members stopped before they began on it, or what waited for them in it taken out.
+    dropped: Vec<String>,
+    /// The reader addressed the members of it, not the lead.
+    reader: bool,
+    /// Something asked in it was held for the reader to start or forget: what comes of it is the
+    /// reader's to decide on, and the lead does not conclude it.
+    held: bool,
+}
+
+/// A member the lead would have join the team, for the reader to let join (as it is, or changed)
+/// or to turn down. Shown once the helper has found the agent that is to play it on this computer.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct Proposal {
+    id: String,
+    role: Role,
+    /// The name its agent goes by: empty until the agent is known to be here.
+    agent_name: String,
+    /// What the lead would ask of it first.
+    task: Option<String>,
+    at: u64,
+}
+
+impl Proposal {
+    fn public(&self) -> Value {
+        json!({"id":self.id,"name":self.role.name,"agent":self.role.agent,"agentName":self.agent_name,"model":self.role.model,
+            "brief":self.role.brief,"task":self.task,"at":millis(self.at)})
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -212,6 +265,10 @@ struct Member {
     started_at: Option<u64>,
     /// How many turns of it have ended.
     turns: u64,
+    /// The start under way while it is `starting`: the reader stopping it clears this, and the
+    /// start then begins nothing more, or ends at once the turn it had already begun.
+    #[serde(skip)]
+    start: String,
 }
 
 impl Member {
@@ -266,14 +323,19 @@ struct Room {
     rules: Rules,
     /// What the lead and members asked that was not started, until the reader next speaks.
     held: Vec<Held>,
-    /// The chains the lead gave out that it has yet to conclude.
+    /// The chains given out that the lead has yet to conclude.
     given: Vec<Given>,
+    /// The members the lead proposed, until the reader decides or next speaks to the lead.
+    proposed: Vec<Proposal>,
     /// The lead is at work, by its own events. Not kept: what this process has not heard of is not at work.
     #[serde(skip)]
     lead_busy: bool,
     /// The chain a turn the helper began for the lead goes on in: whom it addresses there is asked within it.
     #[serde(skip)]
     lead_chain: Option<Chain>,
+    /// The members the reader stopped in what the lead is concluding: asking one of them again is held.
+    #[serde(skip)]
+    lead_barred: Vec<String>,
     /// The chains of asks on their way to a member: decided on, and not yet the member's.
     #[serde(skip)]
     pending: Vec<String>,
@@ -286,6 +348,7 @@ impl Room {
         json!({"id":self.id,"lead":{"store":self.store,"thread":self.thread,"agent":self.agent,"name":self.agent_name},
             "cwd":self.cwd,"title":self.title,"members":self.members.iter().map(Member::public).collect::<Vec<_>>(),
             "notice":self.notice,"rules":self.rules,"held":self.held.iter().map(Held::public).collect::<Vec<_>>(),
+            "proposed":self.proposed.iter().filter(|proposal| !proposal.agent_name.is_empty()).map(Proposal::public).collect::<Vec<_>>(),
             "createdAt":self.created_at,"updatedAt":self.updated_at})
     }
     /// Keeps an ask that was not started, for the reader to start after all or to forget.
@@ -294,19 +357,19 @@ impl Room {
         let over = self.held.len().saturating_sub(HELD);
         self.held.drain(..over);
     }
-    /// `chain` is work the lead gave out: the lead's to conclude, where the room has it do so.
-    fn give(&mut self, chain: &str) {
+    /// `chain` is work given out, by the lead or by the reader to members directly (`reader`): the
+    /// lead's to conclude, where the room has it do so.
+    fn give(&mut self, chain: &str, reader: bool) {
         if !self.rules.conclude || self.given.iter().any(|given| given.chain == chain) {
             return;
         }
-        self.given.push(Given { chain: chain.to_owned(), ..Given::default() });
+        self.given.push(Given { chain: chain.to_owned(), reader, ..Given::default() });
         let over = self.given.len().saturating_sub(GIVEN);
         self.given.drain(..over);
     }
-    /// The reader took work of these chains in hand (stopped it, took it out of what waits): what
-    /// comes of them is the reader's to ask about, not the lead's to conclude.
-    fn taken(&mut self, chains: &[String]) {
-        self.given.retain(|given| !chains.contains(&given.chain));
+    /// The reader stopped `name` at work in `chain` (`at_work`), or took out what waited for it there.
+    fn took(&mut self, chain: &str, name: &str, at_work: bool) {
+        took(&mut self.given, chain, name, at_work);
     }
     /// An ask of `chain` has reached its member, or will not.
     fn arrived(&mut self, chain: &str) {
@@ -315,31 +378,52 @@ impl Room {
         }
     }
     /// An ask the reader starts after all, or again: counted in its chain, on its way to its member
-    /// for `device`, and the lead's to conclude where the lead asked it.
+    /// for `device`, and the lead's to conclude once it is done.
     fn allowed(&mut self, chains: &mut BTreeMap<String, u32>, ask: &mut Ask, device: &str) {
         // The reader's word starts it whatever its chain has come to: it goes on in a new one where that is used up.
         if !started(chains, &ask.chain, u32::MAX) {
             ask.chain.id = uuid::Uuid::new_v4().to_string();
             started(chains, &ask.chain, u32::MAX);
         }
-        if ask.by == LEAD {
-            self.give(&ask.chain.id);
-        }
+        self.give(&ask.chain.id, ask.by == USER);
         self.pending.push(ask.chain.id.clone());
         self.device = device.to_owned();
         self.updated_at = storage::now();
     }
-    /// A chain the lead gave out in which nothing is left to do and something was answered, taken
-    /// off the record for the lead to conclude. One that came to nothing, or ended while the lead was
-    /// at work, is let go: the lead is told of it ahead of its next turn as it always was.
+    /// A chain given out in which nothing is left to do, and something was answered or someone was
+    /// stopped at work, taken off the record for the lead to conclude. One that came to nothing, or
+    /// ended while the lead was at work, is let go: the lead is told of it ahead of its next turn as
+    /// it always was.
+    /// All of it that is done with at once is concluded in one turn, in the chain of the first.
     fn concluded(&mut self) -> Option<Given> {
-        loop {
-            let at = self.given.iter().position(|given| !self.pending.contains(&given.chain) && !self.members.iter().any(|member| member.within(&given.chain)))?;
+        let mut concluded: Option<Given> = None;
+        let mut at = 0;
+        while at < self.given.len() {
+            let chain = &self.given[at].chain;
+            if self.pending.contains(chain) || self.members.iter().any(|member| member.within(chain)) {
+                at += 1;
+                continue;
+            }
             let given = self.given.remove(at);
-            if self.rules.conclude && !self.lead_busy && given.answered {
-                return Some(given);
+            if !self.rules.conclude || self.lead_busy || given.held || !(given.answered || !given.stopped.is_empty()) {
+                continue;
+            }
+            match concluded.as_mut() {
+                None => concluded = Some(given),
+                Some(all) => {
+                    all.answered |= given.answered;
+                    all.reader &= given.reader;
+                    for (into, from) in [(&mut all.unanswered, given.unanswered), (&mut all.stopped, given.stopped), (&mut all.dropped, given.dropped)] {
+                        for name in from {
+                            if !into.contains(&name) {
+                                into.push(name);
+                            }
+                        }
+                    }
+                }
             }
         }
+        concluded
     }
     fn said(&mut self, by: &str, to: Vec<String>, text: &str) {
         self.seq += 1;
@@ -587,11 +671,93 @@ impl Saved {
     }
 }
 
+/// The reader stopped `name` at work in `chain` (`at_work`), or took out what waited for it there:
+/// the lead, concluding that chain, is told so, and does not ask that member again by itself.
+fn took(given: &mut [Given], chain: &str, name: &str, at_work: bool) {
+    if let Some(given) = given.iter_mut().find(|given| given.chain == chain) {
+        let list = if at_work { &mut given.stopped } else { &mut given.dropped };
+        if !list.iter().any(|known| known == name) {
+            list.push(name.to_owned());
+        }
+    }
+}
+
+/// The attributes of a line that is exactly `::<name>{key="value" key=12 …}`: none where it is not one. Inside a
+/// quoted value a backslash says that the character after it is part of the value.
+fn directive(line: &str, name: &str) -> Option<BTreeMap<String, String>> {
+    let mut rest = line.trim().strip_prefix("::")?.strip_prefix(name)?.strip_prefix('{')?.chars().peekable();
+    let mut found = BTreeMap::new();
+    loop {
+        while rest.next_if(|c| c.is_whitespace()).is_some() {}
+        if rest.next_if_eq(&'}').is_some() {
+            return rest.all(char::is_whitespace).then_some(found);
+        }
+        let mut key = String::new();
+        while let Some(c) = rest.next_if(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-') {
+            key.push(c);
+        }
+        if key.is_empty() || rest.next() != Some('=') {
+            return None;
+        }
+        let mut value = String::new();
+        if rest.next_if_eq(&'"').is_some() {
+            loop {
+                match rest.next()? {
+                    '\\' => value.push(rest.next()?),
+                    '"' => break,
+                    c => value.push(c),
+                }
+            }
+        } else {
+            while let Some(c) = rest.next_if(|c| !c.is_whitespace() && *c != '}') {
+                value.push(c);
+            }
+        }
+        found.insert(key, value);
+    }
+}
+
+/// The members a lead's answer proposes, each on a line of its own outside code:
+/// `::team-member{name="测试" agent="claude" model="haiku" brief="its part" task="what to ask it first"}`. One that
+/// could not be a member's role (its name, its agent) is passed over, and so is a name proposed twice.
+fn proposals(text: &str) -> Vec<(Role, Option<String>)> {
+    let mut found: Vec<(Role, Option<String>)> = Vec::new();
+    let mut fenced = false;
+    for line in text.lines() {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            fenced = !fenced;
+            continue;
+        }
+        let Some(said) = directive(trimmed, "team-member").filter(|_| !fenced) else { continue };
+        let mut role = json!({"name":said.get("name").map_or("", String::as_str),"agent":said.get("agent").map_or("", String::as_str),
+            "brief":said.get("brief").map_or("", String::as_str)});
+        if let Some(model) = said.get("model").map(|model| model.trim()).filter(|model| !model.is_empty()) {
+            role["model"] = json!(model);
+        }
+        let Some(role) = roles(&json!([role])).and_then(|mut listed| listed.pop()) else { continue };
+        if found.iter().any(|(known, _)| known.name.to_lowercase() == role.name.to_lowercase()) {
+            continue;
+        }
+        let task = said.get("task").map(|task| task.trim()).filter(|task| !task.is_empty()).map(|task| clipped(task, ASK));
+        found.push((role, task));
+        if found.len() == PROPOSED {
+            break;
+        }
+    }
+    found
+}
+
 /// Counts one more start in `chain` (a member's, or a turn of the lead to conclude), unless work
 /// has been passed on far enough in it: more than `depth` steps deep, or as often as a chain may.
 fn started(chains: &mut BTreeMap<String, u32>, chain: &Chain, depth: u32) -> bool {
     if chains.len() > 2048 {
-        chains.clear();
+        // Forget what has finished with; never the counts of chains still under way.
+        chains.retain(|_, count| *count > 0);
+        while chains.len() > 2048 {
+            let Some(first) = chains.keys().next().cloned() else { break };
+            chains.remove(&first);
+        }
     }
     let count = chains.entry(chain.id.clone()).or_default();
     if chain.depth > depth || *count >= CHAIN {
@@ -609,6 +775,8 @@ pub(super) struct Observed {
     asks: Vec<(String, Ask)>,
     concluded: Option<Given>,
     device: String,
+    /// The lead proposed members, whose agents are yet to be looked for.
+    proposed: bool,
 }
 
 pub(super) struct Teams {
@@ -631,10 +799,12 @@ impl Teams {
         // Nothing is at work that this process did not start or has not heard of since.
         for room in &mut saved.rooms {
             room.rules.depth = room.rules.depth.clamp(1, 3);
-            for member in room.members.iter_mut().filter(|member| member.status == "starting") {
+            for member in room.members.iter_mut().filter(|member| matches!(member.status.as_str(), "starting" | "running" | "waiting")) {
                 member.status = "idle".into();
                 member.chain = None;
                 member.started_at = None;
+                member.turn = None;
+                member.start.clear();
             }
         }
         Self { path, saved: std::sync::Mutex::new(saved), answers: Default::default(), sent: Default::default() }
@@ -648,6 +818,14 @@ impl Teams {
     fn list(&self) -> Value {
         let saved = self.held();
         json!({"rooms":saved.rooms.iter().map(Room::public).collect::<Vec<_>>(),"templates":saved.templates})
+    }
+    /// Where the conversation `thread` of `store` stands in a team: `{team, member}`, the team's conversation
+    /// by its title and the member it is the conversation of (null where it is the one that leads the team).
+    pub(super) fn place(&self, store: &str, thread: &str) -> Option<Value> {
+        let saved = self.held();
+        let (at, member) = saved.find(store, thread)?;
+        let room = &saved.rooms[at];
+        Some(json!({"team":room.title,"member":member.map(|member| room.members[member].name.clone())}))
     }
     /// What a native said of a conversation that leads a team or is a member's: how the member
     /// stands, what it answered, and whom that answer addresses.
@@ -674,7 +852,7 @@ impl Teams {
         let room = &mut rooms[at];
         let ended = (method == "turn/completed").then(|| params["turn"]["status"].as_str().unwrap_or("completed"));
         let now = storage::now();
-        let (mut changed, mut answered, mut follow) = (false, None, Vec::new());
+        let (mut changed, mut answered, mut follow, mut barred, mut proposed) = (false, None, Vec::new(), Vec::new(), false);
         match member {
             Some(member) => {
                 let member = &mut room.members[member];
@@ -696,9 +874,9 @@ impl Teams {
                         let chain = member.chain.take();
                         let text = answers.remove(&key).filter(|_| ended == Some("completed"));
                         if let Some(chain) = &chain {
-                            // A turn that was stopped is work the reader took in hand: its chain is no longer the lead's to conclude.
+                            // A turn that was stopped is work the reader took in hand: the lead is told so, and asks it of no one again by itself.
                             if ended == Some("interrupted") {
-                                room.given.retain(|given| given.chain != chain.id);
+                                took(&mut room.given, &chain.id, &member.name, true);
                             } else if let Some(given) = room.given.iter_mut().find(|given| given.chain == chain.id) {
                                 match text {
                                     Some(_) => given.answered = true,
@@ -732,6 +910,7 @@ impl Teams {
                     room.lead_busy = false;
                     // A turn begun for it to conclude goes on in the chain it concludes; any other begins one.
                     let chain = room.lead_chain.take();
+                    barred = std::mem::take(&mut room.lead_barred);
                     if let Some(text) = answers.remove(&key).filter(|_| ended == Some("completed")) {
                         answered = Some((LEAD.to_owned(), text, chain));
                     }
@@ -749,13 +928,18 @@ impl Teams {
             let id = uuid::Uuid::new_v4().to_string();
             let rule = if by == LEAD { (!room.rules.delegate).then_some("delegate_off") } else { (!room.rules.relay).then_some("relay_off") };
             let mut to = Vec::new();
+            let mut held = false;
             for (name, asked) in addressed {
                 let ask = Ask { id: id.clone(), by: by.clone(), text: clipped(&asked, ASK), chain: next.clone(), ..Ask::default() };
-                match rule.or_else(|| (!started(chains, &next, room.rules.depth)).then_some("chain_limit")) {
+                // A member the reader stopped in what the lead concludes is not asked again but by the reader.
+                let stopped = barred.contains(&name).then_some(STOPPED);
+                match stopped.or(rule).or_else(|| (!started(chains, &next, room.rules.depth)).then_some("chain_limit")) {
                     Some(reason) => {
                         if reason == "chain_limit" {
                             room.notice = Some(reason.into());
                         }
+                        // Asking again whom the reader stopped is no decision left to the reader about the rest.
+                        held |= reason != STOPPED;
                         room.hold(&name, Ask { chain: fresh.clone(), ..ask }, reason);
                     }
                     None => {
@@ -766,7 +950,24 @@ impl Teams {
                 }
             }
             if by == LEAD && !to.is_empty() {
-                room.give(&next.id);
+                room.give(&next.id, false);
+            }
+            if held && let Some(given) = room.given.iter_mut().find(|given| given.chain == next.id) {
+                given.held = true;
+            }
+            // The members the lead would have join: the reader's to decide on, once the agent of each is known to be here.
+            if by == LEAD {
+                for (role, task) in proposals(&text) {
+                    let named = |other: &str| other.to_lowercase() == role.name.to_lowercase();
+                    if room.members.iter().any(|member| named(&member.name)) {
+                        continue;
+                    }
+                    room.proposed.retain(|known| !named(&known.role.name));
+                    room.proposed.push(Proposal { id: uuid::Uuid::new_v4().to_string(), role, agent_name: String::new(), task, at: now });
+                    proposed = true;
+                }
+                let over = room.proposed.len().saturating_sub(PROPOSED);
+                room.proposed.drain(..over);
             }
             room.said(&by, to, &text);
             changed = true;
@@ -777,7 +978,7 @@ impl Teams {
         // Only the end of a member's turn leaves a chain with nothing more to do in it.
         let concluded = if ended.is_some() && member.is_some() { room.concluded() } else { None };
         room.updated_at = now;
-        let observed = Observed { room: room.public(), id: room.id.clone(), asks: follow, concluded, device: room.device.clone() };
+        let observed = Observed { room: room.public(), id: room.id.clone(), asks: follow, concluded, device: room.device.clone(), proposed };
         drop(answers);
         self.save(&saved);
         Some(observed)
@@ -800,6 +1001,59 @@ impl Broker {
             return Err(Self::team_invalid());
         }
         Ok(self.teams.list())
+    }
+    /// A phone can look up a role before seating it. The management window can only ask
+    /// about a seated member, on an already attached runtime. Neither opens a thread.
+    pub(super) async fn team_models(&self, device: Option<&str>, p: &Value) -> Result<Value> {
+        let agent = field(p, "agent")?;
+        if !(agent == "codex" || crate::agents::valid_id(agent)) {
+            return Err(Self::team_invalid());
+        }
+        let (store, thread, owner) = if p.get("roomId").is_some() || device.is_none() {
+            let (id, name, _) = Self::team_about(p, &["roomId", "member", "agent"])?;
+            let saved = self.teams.held();
+            let room = saved.rooms.iter().find(|room| room.id == id).ok_or_else(Self::team_missing)?;
+            let member = room.members.iter().find(|m| m.name == name && m.agent == agent).ok_or_else(Self::team_missing)?;
+            (member.store.clone(), member.thread.clone(), room.device.clone())
+        } else {
+            if p.as_object().is_none_or(|o| o.len() != 1) {
+                return Err(Self::team_invalid());
+            }
+            Default::default()
+        };
+        let runtime = if device.is_some() {
+            self.team_runtime(agent, &store, &thread).await?
+        } else {
+            if !self.device_exists(&owner).await {
+                return Err(classify(anyhow::anyhow!("Device revoked"), Code::Revoked));
+            }
+            let state = self.state.lock().await;
+            state.runtimes.iter().filter(|(_, r)| r.rpc.online() && !r.role.is_auxiliary() && !r.role.assistant_private()
+                && r.role.agent().unwrap_or("codex") == agent && (store.is_empty() || r.store == store))
+                .max_by_key(|(_, r)| (r.loaded.contains(&thread), r.role.serves_cli_sessions()))
+                .map(|(id, _)| id.clone()).ok_or_else(|| classify(anyhow::anyhow!("Runtime offline"), Code::RuntimeOffline))?
+        };
+        let mut seen = BTreeSet::new();
+        let mut ids = BTreeSet::new();
+        let mut models = Vec::new();
+        let mut params = json!({"limit":100});
+        for _ in 0..20 {
+            let page = self.native_request(device.unwrap_or(&owner), &json!({"runtimeId":runtime,"method":"model/list","params":params})).await?;
+            for row in page["data"].as_array().context("Invalid model list")? {
+                if row["hidden"] == true { continue; }
+                let Some(id) = row["model"].as_str().filter(|id| !id.is_empty() && id.trim() == *id && id.len() <= 128) else { continue };
+                if !ids.insert(id.to_owned()) { continue; }
+                let name = row["displayName"].as_str().filter(|name| !name.is_empty()).unwrap_or(id);
+                models.push(json!({"model":id,"displayName":head(name, 128),"isDefault":row["isDefault"] == true}));
+            }
+            if page["nextCursor"].is_null() {
+                return Ok(json!({"agent":agent,"data":models}));
+            }
+            let cursor = page["nextCursor"].as_str().filter(|c| !c.is_empty()).context("Invalid model cursor")?;
+            anyhow::ensure!(seen.insert(cursor.to_owned()), "Repeated model cursor");
+            params["cursor"] = json!(cursor);
+        }
+        bail!("Model catalog too large")
     }
     /// The roles with the name each one's agent goes by.
     async fn team_named(&self, listed: Vec<Role>) -> Vec<Member> {
@@ -857,7 +1111,11 @@ impl Broker {
                 (Some((at, _)), _) => at,
                 (None, Some(room)) => {
                     saved.rooms.push(room);
-                    if saved.rooms.len() > ROOMS && let Some(oldest) = saved.rooms.iter().enumerate().min_by_key(|(_, room)| room.updated_at).map(|(at, _)| at) {
+                    if saved.rooms.len() > ROOMS
+                        && let Some(oldest) = saved.rooms.iter().enumerate()
+                            .filter(|(_, room)| !room.members.iter().any(|member| member.busy()))
+                            .min_by_key(|(_, room)| room.updated_at).map(|(at, _)| at)
+                    {
                         saved.rooms.remove(oldest);
                     }
                     saved.find(&store, thread).map(|(at, _)| at).ok_or_else(Self::team_missing)?
@@ -930,12 +1188,18 @@ impl Broker {
             if to.is_empty() {
                 return Err(classify(anyhow::anyhow!("The message addresses no member"), Code::InvalidParams));
             }
+            // Refused before anything is kept: the phone puts the words back where they were written.
+            if let Some(full) = to.iter().find(|name| room.members.iter().any(|member| &member.name == *name && member.busy() && member.waiting.len() >= WAITING)) {
+                return Err(classify(anyhow::anyhow!("Member {full} has as much waiting for it as it can take"), Code::TeamQueueFull));
+            }
             let ask = Ask { id: uuid::Uuid::new_v4().to_string(), by: USER.into(), text: text.to_owned(), chain: Chain { id: uuid::Uuid::new_v4().to_string(), depth: 0 },
                 intent: review.then(|| REVIEW.to_owned()), of };
             for _ in &to {
                 started(chains, &ask.chain, room.rules.depth);
                 room.pending.push(ask.chain.id.clone());
             }
+            // What comes of it is the lead's to sum up for the reader once all of it is done.
+            room.give(&ask.chain.id, true);
             room.said(USER, to.clone(), text);
             room.device = device.to_owned();
             // The reader has spoken: what was not started before it did is behind it.
@@ -976,14 +1240,23 @@ impl Broker {
     async fn team_ask(&self, id: &str, to: &str, ask: Ask, device: &str) {
         let (begun, room) = {
             let mut saved = self.teams.held();
+            // Across all rooms: beyond ACTIVE members at work, a new ask waits in its member's queue.
+            let active: usize = saved.rooms.iter().flat_map(|room| room.members.iter()).filter(|member| member.busy()).count();
             let Some(room) = saved.rooms.iter_mut().find(|room| room.id == id) else { return };
             // From here on it is the member's, or no one's.
             room.arrived(&ask.chain.id);
             let Some(at) = room.members.iter().position(|member| member.name == to) else { return };
             let now = storage::now();
-            let begun = if room.members[at].busy() {
+            let begun = if room.members[at].busy() || active >= ACTIVE {
                 if room.members[at].waiting.len() < WAITING {
                     room.members[at].waiting.push(ask.clone());
+                } else {
+                    // What does not fit is the reader's to start after all or to forget, in a chain of its own.
+                    let chain = Chain { id: uuid::Uuid::new_v4().to_string(), depth: u32::from(ask.by != USER) };
+                    if let Some(given) = room.given.iter_mut().find(|given| given.chain == ask.chain.id) {
+                        given.unanswered.push(to.to_owned());
+                    }
+                    room.hold(to, Ask { chain, ..ask.clone() }, QUEUE_FULL);
                 }
                 None
             } else {
@@ -994,6 +1267,7 @@ impl Broker {
                 let member = &mut room.members[at];
                 let told = member.told;
                 member.status = "starting".into();
+                member.start = uuid::Uuid::new_v4().to_string();
                 member.error = None;
                 member.told = seq;
                 member.chain = Some(ask.chain.clone());
@@ -1014,18 +1288,27 @@ impl Broker {
         // from in which no turn ever ran): the member gets a new one, and is told all that was said.
         if let Err(error) = &started
             && !member.thread.is_empty()
-            && matches!(crate::error::classification(error), None | Some(Code::NotFound | Code::Unknown | Code::Rejected))
+            && missing_conversation(error)
+            && self.team_starting(id, &member)
         {
             eprintln!("Member {to} of team {id} could not go on in its conversation and is given a new one: {error:#}");
             let fresh = Member { store: String::new(), thread: String::new(), ..member.clone() };
             started = self.team_begin(id, to, device, &fresh, &cwd, &title, &whole).await;
         }
+        let mut ended = None;
+        let mut lost: Vec<Ask> = Vec::new();
         let room = {
             let mut saved = self.teams.held();
             let Some(room) = saved.rooms.iter_mut().find(|room| room.id == id) else { return };
             if let Some(known) = room.members.iter_mut().find(|known| known.name == to) {
+                // Stopped while it was being started, or no longer the member it was started as (removed, or its
+                // name given to another agent): what was begun is not this record's to say, nor is a failure.
+                let current = known.start == member.start && known.agent == member.agent;
+                if current {
+                    known.start.clear();
+                }
                 match started {
-                    Ok((store, thread, turn)) => {
+                    Ok((store, thread, turn)) if current => {
                         known.store = store;
                         known.thread = thread;
                         known.why = None;
@@ -1033,6 +1316,21 @@ impl Broker {
                         if known.status == "starting" {
                             known.status = "running".into();
                             known.turn = turn;
+                        }
+                    }
+                    Ok((store, thread, turn)) => {
+                        // The turn it was begun with is ended at once, below; the conversation stays its own.
+                        if known.agent == member.agent && known.thread.is_empty() {
+                            known.store.clone_from(&store);
+                            known.thread.clone_from(&thread);
+                        }
+                        ended = turn.map(|turn| (store, thread, turn));
+                    }
+                    Err(error) if !current => {
+                        eprintln!("Member {to} of team {id} was stopped before it began: {error:#}");
+                        // It heard nothing. Unless it was started again meanwhile, it is to be told all that it was not.
+                        if known.agent == member.agent && known.start.is_empty() {
+                            known.told = told;
                         }
                     }
                     Err(error) => {
@@ -1044,7 +1342,8 @@ impl Broker {
                         known.started_at = None;
                         // It heard nothing: what was said is still to be told it.
                         known.told = told;
-                        known.waiting.clear();
+                        // What waited for it is the reader's to start again or forget: never let go unsaid.
+                        lost = std::mem::take(&mut known.waiting);
                         // The lead, if this was its to conclude, is told that nothing came of it.
                         if let Some(given) = room.given.iter_mut().find(|given| given.chain == ask.chain.id) {
                             given.unanswered.push(to.to_owned());
@@ -1052,12 +1351,35 @@ impl Broker {
                     }
                 }
             }
+            for waiting in lost {
+                room.hold(to, waiting, START_FAILED);
+            }
             room.updated_at = storage::now();
             let room = room.public();
             self.teams.save(&saved);
             room
         };
         self.team_changed(&room);
+        // The reader said stop while this turn was being begun: it is ended as soon as it is there.
+        if let Some((store, thread, turn)) = ended {
+            let stopped: Result<Value> = async {
+                let runtime = self.team_runtime(&member.agent, &store, &thread).await?;
+                self.native_request(device, &json!({"runtimeId":runtime,"method":"turn/interrupt","params":{"threadId":thread,"turnId":turn}})).await
+            }
+            .await;
+            if let Err(error) = stopped {
+                eprintln!("Member {to} of team {id} was stopped as it began, and its turn could not be ended: {error:#}");
+            }
+        }
+    }
+    /// Whether the start under way for `member` (as it was when its start began) is still wanted.
+    fn team_starting(&self, id: &str, member: &Member) -> bool {
+        self.teams.held().rooms.iter().find(|room| room.id == id)
+            .and_then(|room| room.members.iter().find(|known| known.name == member.name))
+            .is_some_and(|known| known.start == member.start && known.agent == member.agent)
+    }
+    fn team_stopped() -> anyhow::Error {
+        classify(anyhow::anyhow!("The member was stopped before its turn began"), Code::Rejected)
     }
     /// Begins a turn of `member` with `words`: in its own conversation, or in one begun for it now. A new
     /// conversation is named once its first turn is under way: the work is not kept waiting for a name,
@@ -1068,6 +1390,10 @@ impl Broker {
         let runtime = self.team_runtime(&member.agent, &member.store, &member.thread).await?;
         let store = self.collab_owner(&runtime).await?.0;
         let fresh = member.thread.is_empty();
+        // Starting an agent can take a while: the reader may have said stop meanwhile.
+        if !self.team_starting(id, member) {
+            return Err(Self::team_stopped());
+        }
         let thread = if fresh {
             let mut start = json!({"cwd":cwd});
             if let Some(model) = &member.model {
@@ -1079,7 +1405,7 @@ impl Broker {
             let room = {
                 let mut saved = self.teams.held();
                 let room = saved.rooms.iter_mut().find(|room| room.id == id).map(|room| {
-                    if let Some(known) = room.members.iter_mut().find(|known| known.name == to) {
+                    if let Some(known) = room.members.iter_mut().find(|known| known.name == to && known.agent == member.agent) {
                         known.store = store.clone();
                         known.thread = thread.clone();
                     }
@@ -1096,7 +1422,10 @@ impl Broker {
             self.team_resume(device, &runtime, &member.thread).await?;
             member.thread.clone()
         };
-        let turn = self.team_turn(device, &runtime, &thread, words).await?;
+        if !self.team_starting(id, member) {
+            return Err(Self::team_stopped());
+        }
+        let turn = self.team_turn(device, &runtime, &thread, words, member.model.as_deref()).await?;
         if fresh {
             let name: String = format!("{} \u{b7} {}", if title.is_empty() { "Team" } else { title }, member.name).chars().take(120).collect();
             let _ = self.native_request(device, &native(&runtime, "thread/name/set", json!({"threadId":thread,"name":name}))).await;
@@ -1112,8 +1441,13 @@ impl Broker {
         Ok(())
     }
     /// Begins a turn of `thread` whose one input is `words`, as a phone would begin it.
-    async fn team_turn(&self, device: &str, runtime: &str, thread: &str, words: &str) -> Result<Value> {
-        let sent = json!({"threadId":thread,"input":[{"type":"text","text":words}],"clientUserMessageId":uuid::Uuid::new_v4().to_string()});
+    async fn team_turn(&self, device: &str, runtime: &str, thread: &str, words: &str, model: Option<&str>) -> Result<Value> {
+        let mut sent = json!({"threadId":thread,"input":[{"type":"text","text":words}],"clientUserMessageId":uuid::Uuid::new_v4().to_string()});
+        // A saved role also governs the next turn of a conversation already in use. With
+        // no pin, leave the conversation's settings alone (also true for the lead).
+        if let Some(model) = model {
+            sent["model"] = json!(model);
+        }
         let begin = json!({"runtimeId":runtime,"method":"turn/start","params":sent});
         match self.native_request(device, &begin).await {
             // A refusal means nothing was begun. Some pass by themselves (the assistant's own records read while
@@ -1128,6 +1462,9 @@ impl Broker {
     /// Starts the members an answer addressed and the member whose turn is over with what waited for
     /// it, then has the lead conclude what it gave out, where that is now done with.
     pub(super) async fn team_follow(self: Arc<Self>, observed: Observed) {
+        if observed.proposed {
+            self.team_vet(&observed.id).await;
+        }
         if observed.asks.is_empty() && observed.concluded.is_none() {
             return;
         }
@@ -1148,6 +1485,123 @@ impl Broker {
             None if asked => self.team_settle(&observed.id, &observed.device).await,
             None => {}
         }
+    }
+    /// The agents a member can be played by here, by id and by the name each goes by: Codex, the
+    /// agents installed, and any other whose runtime is running.
+    async fn team_agents(&self) -> Vec<(String, String)> {
+        let mut found = vec![("codex".to_owned(), "Codex".to_owned())];
+        for agent in self.agent_catalogue(false).await.iter().filter(|agent| agent.command.is_some()) {
+            found.push((agent.id.clone(), agent.name.clone()));
+        }
+        let running: Vec<String> = self.state.lock().await.runtimes.values().filter(|r| r.rpc.online()).filter_map(|r| r.role.agent().map(str::to_owned)).collect();
+        for agent in running {
+            if !found.iter().any(|(id, _)| *id == agent) {
+                let name = self.collab_name(&agent).await;
+                found.push((agent, name));
+            }
+        }
+        found
+    }
+    /// Looks for the agent of each member the lead proposed that has not been looked for: one that
+    /// is here is shown to the reader under the name it goes by, one that is not is let go.
+    async fn team_vet(&self, id: &str) {
+        let agents = self.team_agents().await;
+        let room = {
+            let mut saved = self.teams.held();
+            let Some(room) = saved.rooms.iter_mut().find(|room| room.id == id) else { return };
+            let before = room.proposed.clone();
+            room.proposed.retain_mut(|proposal| {
+                if !proposal.agent_name.is_empty() {
+                    return true;
+                }
+                match agents.iter().find(|(agent, _)| *agent == proposal.role.agent) {
+                    Some((_, name)) => {
+                        proposal.agent_name.clone_from(name);
+                        true
+                    }
+                    None => false,
+                }
+            });
+            if room.proposed == before {
+                return;
+            }
+            let room = room.public();
+            self.teams.save(&saved);
+            room
+        };
+        self.team_changed(&room);
+    }
+    /// `{roomId, id, accept, role?, task?}`: a member the lead proposed joins the team (`accept`), as it
+    /// was proposed or with the `role` the reader gave it, and is asked first what the lead would
+    /// have it do (`task`, an empty one for nothing), or it is turned down. Only a phone lets one join:
+    /// the computer's own window has no `device`, and may only turn one down.
+    pub(super) async fn team_proposal(&self, device: Option<&str>, p: &Value) -> Result<Value> {
+        let (id, _, only) = Self::team_about(p, &["roomId", "id", "accept", "role", "task"])?;
+        let only = only.ok_or_else(Self::team_invalid)?;
+        let device = match (p["accept"].as_bool().ok_or_else(Self::team_invalid)?, device) {
+            (true, None) => return Err(classify(anyhow::anyhow!("Unsupported team request"), Code::Unsupported)),
+            (true, device) => device,
+            (false, _) => None,
+        };
+        let changed = match &p["role"] {
+            Value::Null => None,
+            role => Some(roles(&json!([role])).and_then(|mut listed| listed.pop()).ok_or_else(Self::team_invalid)?),
+        };
+        let task = match &p["task"] {
+            Value::Null => None,
+            Value::String(task) if task.len() <= ASK => Some(Some(task.trim().to_owned()).filter(|task| !task.is_empty())),
+            _ => return Err(Self::team_invalid()),
+        };
+        let proposal = {
+            let mut saved = self.teams.held();
+            let room = saved.rooms.iter_mut().find(|room| room.id == id).ok_or_else(Self::team_missing)?;
+            let at = room.proposed.iter().position(|known| known.id == only).ok_or_else(|| classify(anyhow::anyhow!("No such member is proposed"), Code::NotFound))?;
+            if device.is_none() {
+                room.proposed.remove(at);
+                room.updated_at = storage::now();
+                let room = room.public();
+                self.teams.save(&saved);
+                drop(saved);
+                self.team_changed(&room);
+                return Ok(json!({"room":room}));
+            }
+            room.proposed[at].clone()
+        };
+        let task = task.unwrap_or(proposal.task);
+        let Some(joining) = self.team_named(vec![changed.unwrap_or(proposal.role)]).await.pop() else { return Err(Self::team_invalid()) };
+        let (asked, room) = {
+            let mut saved = self.teams.held();
+            let Saved { rooms, chains, .. } = &mut *saved;
+            let room = rooms.iter_mut().find(|room| room.id == id).ok_or_else(Self::team_missing)?;
+            if !room.proposed.iter().any(|known| known.id == only) {
+                return Err(classify(anyhow::anyhow!("No such member is proposed"), Code::NotFound));
+            }
+            let named = |other: &str| other.to_lowercase() == joining.name.to_lowercase();
+            if room.members.len() >= MEMBERS || room.members.iter().any(|member| named(&member.name)) {
+                return Err(classify(anyhow::anyhow!("The team has no room for that member"), Code::Rejected));
+            }
+            room.proposed.retain(|known| known.id != only && !named(&known.role.name));
+            let name = joining.name.clone();
+            room.members.push(joining);
+            room.updated_at = storage::now();
+            // What the lead would have it do is asked as the lead's, in a chain of its own that the lead then concludes.
+            let asked = match (task, device) {
+                (Some(text), Some(device)) => {
+                    let mut ask = Ask { id: uuid::Uuid::new_v4().to_string(), by: LEAD.into(), text, chain: Chain { id: uuid::Uuid::new_v4().to_string(), depth: 1 }, ..Ask::default() };
+                    room.allowed(chains, &mut ask, device);
+                    Some((name, ask))
+                }
+                _ => None,
+            };
+            let room = room.public();
+            self.teams.save(&saved);
+            (asked, room)
+        };
+        self.team_changed(&room);
+        let (Some((name, ask)), Some(device)) = (asked, device) else { return Ok(json!({"room":room})) };
+        self.team_ask(id, &name, ask, device).await;
+        self.team_settle(id, device).await;
+        self.team_room(id)
     }
     /// Has the lead conclude what it gave out where that came to its end without a turn ending:
     /// the last member it went to could not be started, or is no longer in the room.
@@ -1175,22 +1629,52 @@ impl Broker {
             let mut saved = self.teams.held();
             let Saved { rooms, chains, .. } = &mut *saved;
             let Some(room) = rooms.iter_mut().find(|room| room.id == id) else { return };
-            // The reader may have spoken to the lead meanwhile: then it has been told, or is at work and will be.
-            let Some(since) = room.since(room.lead_told, LEAD, None).filter(|_| room.rules.conclude && !room.lead_busy) else { return };
+            if !room.rules.conclude || room.lead_busy {
+                return;
+            }
+            // The reader may have spoken to the lead meanwhile: then it has been told, or is at work and will be. That a
+            // member was stopped is told in no other way.
+            let since = room.since(room.lead_told, LEAD, None);
+            if since.is_none() && given.stopped.is_empty() {
+                return;
+            }
             let chain = Chain { id: given.chain, depth: 0 };
             let begun = if started(chains, &chain, room.rules.depth) {
-                let mut body = format!("The members you asked have finished. Said in the conversation since your last turn:\n\n{since}\n\n");
-                let mut silent: Vec<String> = Vec::new();
-                for name in given.unanswered {
-                    if !silent.contains(&name) {
-                        silent.push(name);
+                let opening = if given.reader { "The members the user addressed directly have finished." } else { "The members you asked have finished." };
+                let mut body = match &since {
+                    Some(since) => format!("{opening} Said in the conversation since your last turn:\n\n{since}\n\n"),
+                    None => format!("{opening}\n\n"),
+                };
+                let named = |listed: &[String]| {
+                    let mut names: Vec<String> = Vec::new();
+                    for name in listed.iter().map(|name| format!("\u{300c}{name}\u{300d}")) {
+                        if !names.contains(&name) {
+                            names.push(name);
+                        }
                     }
+                    names.join(", ")
+                };
+                if !given.unanswered.is_empty() {
+                    body.push_str(&format!("Ended without an answer: {}.\n\n", named(&given.unanswered)));
                 }
-                if !silent.is_empty() {
-                    let names: Vec<String> = silent.iter().map(|name| format!("\u{300c}{name}\u{300d}")).collect();
-                    body.push_str(&format!("Ended without an answer: {}.\n\n", names.join(", ")));
+                if !given.stopped.is_empty() {
+                    // What each was at: what it was last asked.
+                    let at: Vec<String> = given.stopped.iter().map(|name| {
+                        match room.members.iter().find(|member| &member.name == name).and_then(|member| member.asked.as_ref()) {
+                            Some(ask) => format!("\u{300c}{name}\u{300d} (asked: {})", head(&ask.text, 200)),
+                            None => format!("\u{300c}{name}\u{300d}"),
+                        }
+                    }).collect();
+                    body.push_str(&format!("The user stopped, before they answered: {}. Look at what they changed so far.\n\n", at.join("; ")));
+                }
+                if !given.dropped.is_empty() {
+                    body.push_str(&format!("The user stopped {} before they began on their part.\n\n", named(&given.dropped)));
+                }
+                if !given.stopped.is_empty() || !given.dropped.is_empty() {
+                    body.push_str("Do not ask those members again unless the user asks you to.\n\n");
                 }
                 body.push_str(CONCLUDE);
+                room.lead_barred = given.stopped.iter().chain(&given.dropped).cloned().collect();
                 let words = format!(
                     "{} kind=\"team\" by=\"team\" member=\"\" intent=\"conclude\" chain=\"{}\" from=\"Pocket\" agent=\"pocket\" title=\"{}\">\n{body}\n{}",
                     digest::CONTEXT_OPEN,
@@ -1216,7 +1700,7 @@ impl Broker {
         let turn: Result<Value> = async {
             let runtime = self.team_runtime(&agent, &store, &thread).await?;
             self.team_resume(device, &runtime, &thread).await?;
-            self.team_turn(device, &runtime, &thread, &words).await
+            self.team_turn(device, &runtime, &thread, &words, None).await
         }
         .await;
         if let Err(error) = turn {
@@ -1229,6 +1713,7 @@ impl Broker {
                 }
                 if room.lead_chain.as_ref() == Some(&chain) {
                     room.lead_chain = None;
+                    room.lead_barred.clear();
                 }
                 self.teams.save(&saved);
             }
@@ -1244,6 +1729,11 @@ impl Broker {
         if params["input"][0]["text"].as_str().is_some_and(|text| text.starts_with(&concluding)) {
             return;
         }
+        if !matches!(self.teams.held().find(&store, thread), Some((_, None))) {
+            return;
+        }
+        // Which agents a member it proposes could be played by.
+        let agents = self.team_agents().await.iter().map(|(id, name)| format!("{id} ({name})")).collect::<Vec<_>>().join(", ");
         let mut saved = self.teams.held();
         let Some((at, None)) = saved.find(&store, thread) else { return };
         let room = &mut saved.rooms[at];
@@ -1251,19 +1741,27 @@ impl Broker {
         let said = digest::without_context(&said.join("\n")).trim().to_owned();
         let since = room.since(room.lead_told, LEAD, None);
         let members = room.others(None);
+        // Told again when the members change, or the agents that could play one.
+        let knows = format!("{agents}\n{members}");
         // A lead that is given a turn when its members are done has no reason to sit out theirs in its own.
         let wait = if room.rules.conclude {
-            " When the members you asked have all finished, you are given a turn of your own to check what they did and tell the user: end your turn once you have asked them, and do not wait for them in it."
+            " When the members you asked have all finished, you are given a turn of your own to check what they did and tell the user: end your turn once you have asked them, and do not wait for them in it. \
+             The same is done for what the user asks of members directly."
         } else {
             ""
         };
         let mut body = String::new();
-        if room.lead_knows != members {
+        if room.lead_knows != knows {
             body.push_str(&format!(
                 "This conversation has a team, and you lead it: what the user says without addressing anyone comes to you. \
                  The members, each an AI coding agent with a context of its own, at work in this same folder:\n{members}\n\n\
                  The user addresses a member with `@name`. You can too: begin a line of its own in your final answer with `@name` and say what you need, \
                  and that member is started with it. Do so when the user asks or the work calls for it, and do the rest yourself. \
+                 Give a member's part of the work to that member this way, not to sub-agents of your own (spawn_agent, Task and the like): the user follows the members on the phone. \
+                 If the work needs a member the team does not have, propose one with a line of its own in your final answer, \
+                 `::team-member{{name=\"测试\" agent=\"claude\" brief=\"its part\" task=\"what to ask it first\"}}`, where `agent` is one of: {agents}. \
+                 Add `model=\"…\"` only where the user named one, and leave `task` out where there is nothing to ask yet. \
+                 The user decides whether it joins: do not address it until it has. \
                  What members answer is told to you ahead of your next turn; never undo what one of them changed.{wait}"
             ));
         }
@@ -1278,11 +1776,13 @@ impl Broker {
             room.said(USER, Vec::new(), &said);
         }
         room.lead_told = room.seq;
-        room.lead_knows = members;
+        room.lead_knows = knows;
         room.device = device.to_owned();
-        // The reader has spoken: what was not started before it did is behind it, and what the lead answers begins anew.
-        let forgot = room.notice.take().is_some() | !std::mem::take(&mut room.held).is_empty();
+        // The reader has spoken: what was not started before it did is behind it, what the lead proposed is
+        // superseded by what it answers now, and what the lead answers begins anew.
+        let forgot = room.notice.take().is_some() | !std::mem::take(&mut room.held).is_empty() | !std::mem::take(&mut room.proposed).is_empty();
         room.lead_chain = None;
+        room.lead_barred.clear();
         let public = forgot.then(|| room.public());
         let title = attribute(&room.title);
         self.teams.save(&saved);
@@ -1310,19 +1810,27 @@ impl Broker {
                 return Err(Self::team_missing());
             }
             let mut stopping = Vec::new();
-            // What is stopped is work the reader took in hand: the lead is not to conclude it by itself.
-            let mut taken = Vec::new();
+            // What is stopped is work the reader took in hand: the lead, concluding it, is told so.
             for member in room.members.iter_mut().filter(|member| only.is_none_or(|only| member.name == only)) {
-                taken.extend(member.waiting.drain(..).map(|ask| ask.chain.id).chain(member.chain.iter().map(|chain| chain.id.clone())));
-                if member.busy() && !member.thread.is_empty() {
-                    stopping.push(member.clone());
-                } else if member.status == "starting" {
+                for ask in member.waiting.drain(..) {
+                    took(&mut room.given, &ask.chain.id, &member.name, false);
+                }
+                // One still being started had begun on nothing yet.
+                if let Some(chain) = member.chain.as_ref().filter(|_| member.busy()) {
+                    took(&mut room.given, &chain.id, &member.name, member.status != "starting");
+                }
+                if member.status == "starting" {
+                    // No turn of it is known yet, in a conversation of its own or one still to be begun: the start
+                    // under way sees this, and begins nothing more or ends at once what it began (`team_ask`).
                     member.status = "idle".into();
                     member.chain = None;
                     member.started_at = None;
+                    member.start.clear();
+                } else if member.busy() && !member.thread.is_empty() {
+                    stopping.push(member.clone());
                 }
             }
-            room.taken(&taken);
+            // Everyone stopped at once is the reader calling off all of it: there is nothing for the lead to conclude.
             if only.is_none() {
                 room.given.clear();
             }
@@ -1343,6 +1851,10 @@ impl Broker {
             }
         }
         self.team_changed(&room);
+        // One stopped before any turn of it began ends nothing a native will tell of: what it was in may be done with now.
+        if only.is_some() {
+            self.team_settle(id, device).await;
+        }
         Ok(json!({"room":room}))
     }
     /// The room and the member of it a request names, and the one thing of theirs it is about, where it names one.
@@ -1397,9 +1909,11 @@ impl Broker {
             let member = room.members.iter_mut().find(|member| member.name == name).ok_or_else(Self::team_missing)?;
             let (gone, kept): (Vec<Ask>, Vec<Ask>) = std::mem::take(&mut member.waiting).into_iter().partition(|ask| only.is_none_or(|only| ask.id == only));
             member.waiting = kept;
-            // What was taken out of what waits is work taken in hand: the lead is not to conclude it by itself.
-            let taken: Vec<String> = gone.into_iter().map(|ask| ask.chain.id).collect();
-            room.taken(&taken);
+            // What was taken out of what waits is work taken in hand: the lead, concluding the rest of it, is told so.
+            let name = member.name.clone();
+            for ask in gone {
+                room.took(&ask.chain.id, &name, false);
+            }
             room.updated_at = storage::now();
             let room = room.public();
             self.teams.save(&saved);
@@ -1518,7 +2032,12 @@ impl Broker {
     /// to a member from here, and nothing is started.
     pub async fn team_local(self: &Arc<Self>, method: &str, p: &Value) -> Result<Value> {
         match method {
-            "team/list" => Ok(self.teams.list()),
+            "team/list" => {
+                let mut list = self.teams.list();
+                list["modelSelection"] = json!(true);
+                Ok(list)
+            }
+            "team/models" => self.team_models(None, p).await,
             "team/stop" => {
                 let id = p["roomId"].as_str().ok_or_else(Self::team_invalid)?;
                 let device = self.teams.held().rooms.iter().find(|room| room.id == id).map(|room| room.device.clone()).ok_or_else(Self::team_missing)?;
@@ -1548,6 +2067,7 @@ impl Broker {
             }
             "team/unqueue" => self.team_unqueue(p),
             "team/held" => self.team_held(None, p).await,
+            "team/proposal" => self.team_proposal(None, p).await,
             "team/template/save" => self.team_template_save(p),
             "team/template/delete" => self.team_template_delete(p),
             _ => Err(classify(anyhow::anyhow!("Unsupported team request"), Code::Unsupported)),
@@ -1595,6 +2115,23 @@ mod tests {
     }
 
     #[test]
+    fn a_lead_proposes_a_member_on_a_line_of_its_own_and_only_one_that_could_be_a_role() {
+        let said = directive(r#"  ::team-member{name="测试" agent=claude brief="跑 \"全部\" 测试 {含 e2e}" task="先跑一遍"}  "#, "team-member").unwrap();
+        assert_eq!((said["name"].as_str(), said["agent"].as_str(), said["brief"].as_str(), said["task"].as_str()), ("测试", "claude", "跑 \"全部\" 测试 {含 e2e}", "先跑一遍"));
+        for bad in ["::team-member{name=\"x\"", "::team-member{name=\"x\"} more", "::team-members{name=\"x\"}", "say ::team-member{name=\"x\"}", "::team-member{=\"x\"}"] {
+            assert!(directive(bad, "team-member").is_none(), "{bad}");
+        }
+        let answer = "要加一个测试员。\n\n::team-member{name=\"测试\" agent=\"claude\" model=\"haiku\" brief=\"负责测试\" task=\"把接口测一遍\"}\n\
+            ::team-member{name=\"前 端\" agent=\"claude\"}\n::team-member{name=\"文档\" agent=\"Not An Id\"}\n::team-member{name=\"测试\" agent=\"codex\"}\n\
+            ```\n::team-member{name=\"示例\" agent=\"codex\"}\n```\n::team-member{name=\"文档\" agent=\"codex\" task=\"  \"}";
+        let found = proposals(answer);
+        assert_eq!(found, [
+            (Role { name: "测试".into(), agent: "claude".into(), model: Some("haiku".into()), brief: "负责测试".into() }, Some("把接口测一遍".into())),
+            (Role { name: "文档".into(), agent: "codex".into(), model: None, brief: String::new() }, None),
+        ]);
+    }
+
+    #[test]
     fn a_folder_is_given_to_another_program_without_the_prefix_codex_writes_it_with() {
         use super::super::collab::plain_folder;
         assert_eq!(plain_folder(r"\\?\D:\work\shop"), r"D:\work\shop");
@@ -1639,8 +2176,8 @@ mod tests {
     fn a_chain_the_lead_gave_out_is_its_to_conclude_once_nothing_of_it_is_left_and_something_was_answered() {
         let at = |status: &str, chain: &str| Member { name: "m".into(), status: status.into(), chain: Some(Chain { id: chain.into(), depth: 1 }), ..Member::default() };
         let mut room = Room { members: vec![at("running", "x")], ..Room::default() };
-        room.give("x");
-        room.give("x");
+        room.give("x", false);
+        room.give("x", false);
         assert_eq!(room.given.len(), 1);
         assert_eq!(room.concluded(), None, "a member is still at work in it");
         room.members[0].status = "idle".into();
@@ -1651,19 +2188,26 @@ mod tests {
         assert_eq!(room.concluded(), None, "something of it waits for a member");
         room.members[0].waiting.clear();
         assert_eq!((room.concluded(), room.given.len()), (None, 0), "nothing came of it: it is let go");
-        room.give("y");
+        room.give("y", false);
         room.given[0].answered = true;
         room.lead_busy = true;
         assert_eq!((room.concluded(), room.given.len()), (None, 0), "the lead is at work: it is told ahead of its next turn");
         room.lead_busy = false;
-        room.give("z");
+        room.give("z", false);
         room.given[0].answered = true;
         assert_eq!(room.concluded().map(|given| given.chain), Some("z".to_owned()));
-        // Work the reader took in hand, and a room that has the lead conclude nothing.
-        room.give("w");
-        room.taken(&["w".to_owned()]);
+        // What the reader only took out of what waited comes to nothing; a member the reader stopped at work is the lead's to tell of.
+        room.give("w", true);
+        room.took("w", "m", false);
+        assert_eq!((room.concluded(), room.given.len()), (None, 0));
+        room.give("u", true);
+        room.took("u", "m", true);
+        room.took("u", "m", true);
+        let given = room.concluded().unwrap();
+        assert_eq!((given.chain.as_str(), given.stopped, given.reader, given.answered), ("u", vec!["m".to_owned()], true, false));
+        // A room that has the lead conclude nothing keeps nothing for it to conclude.
         room.rules.conclude = false;
-        room.give("v");
+        room.give("v", false);
         assert!(room.given.is_empty());
     }
 

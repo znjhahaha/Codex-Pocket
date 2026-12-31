@@ -107,6 +107,8 @@ private fun PocketContent(s: PocketState, repo: PocketRepository) {
     LaunchedEffect(home, tab, s.online, s.computerId) { if (home && tab == HomeTab.Devices) repo.loadUsage() }
     var repairPairing by rememberSaveable { mutableStateOf(false) }
     var newChat by rememberSaveable { mutableStateOf(false) }
+    // The agent whose own sessions are being looked through to bring in, while that page is open.
+    var historyAgent by rememberSaveable { mutableStateOf<String?>(null) }
     var modelSheet by rememberSaveable { mutableStateOf(false) }
     var modelAnchor by remember(s.selected?.key) { mutableStateOf<Rect?>(null) }
     var hostSheet by rememberSaveable { mutableStateOf(false) }
@@ -311,7 +313,8 @@ private fun PocketContent(s: PocketState, repo: PocketRepository) {
                         }, label = "home-section") { shownTab ->
                             homeHolder.SaveableStateProvider(shownTab.name) {
                                 when (shownTab) {
-                                    HomeTab.Chats -> CompositionLocalProvider(LocalStashChatTags provides stashTags) { ChatsHome(s, openChat, { newChat = true }, { q, a, m -> repo.refresh(q, a, m) }, { repo.pin(it) }, { repo.archive(it) }, runtimeFilter, onScrollState = { homeScrolled = it }, onAttention = { attentionOpen = true }, onEnsureDirectory = { q, a -> repo.ensureDirectory(q, a) }, content = homeContent) }
+                                    HomeTab.Chats -> CompositionLocalProvider(LocalStashChatTags provides stashTags) { ChatsHome(s, openChat, { newChat = true }, { q, a, m -> repo.refresh(q, a, m) }, { repo.pin(it) }, { repo.archive(it) }, runtimeFilter, onScrollState = { homeScrolled = it }, onAttention = { attentionOpen = true }, onEnsureDirectory = { q, a -> repo.ensureDirectory(q, a) }, content = homeContent,
+                                        onImport = if (s.historyImport) ({ agent -> historyAgent = agent }) else null) }
                                     HomeTab.Stash -> if (stash != null) CompositionLocalProvider(LocalStashChatTags provides stashTags) {
                                         StashHome(stash, s, onOpen = { id -> stash.store.note(id)?.let { stashOpen = it } },
                                             onNew = { stashScope.launch { stashOpen = stash.store.draft() } })
@@ -348,7 +351,7 @@ private fun PocketContent(s: PocketState, repo: PocketRepository) {
                                 ), LocalNativeAgentNames provides s.agentChats.associate { it.key.nativeId to it.title }, LocalNativeAgentReader provides openAgent,
                                     LocalInlineDiffComment provides draftComment, LocalAttachmentFilePreview provides openSource,
                                     LocalCodeCommentFileOpen provides openReviewFile) {
-                                    ChatScreen(s, repo, { modelSheet = true }, { detail = it }, { referenceSheet = true }, onReadingHistory = { readingHistory = it }, onAgent = openAgent, find = conversationFind, onTeam = { teamSheet = it.orEmpty() },
+                                    ChatScreen(s, repo, { modelSheet = true }, { detail = it }, { referenceSheet = true }, onReadingHistory = { readingHistory = it }, onAgent = openAgent, find = conversationFind, onTeam = { teamSheet = it.orEmpty() }, onGoal = { conversationInitialEditor = ConversationEditor.Goal; conversationMenu = true },
                                         onComposerAction = { action -> when(action) {
                                             ComposerAction.Goal, ComposerAction.Rename -> {
                                                 conversationInitialEditor = if (action == ComposerAction.Goal) ConversationEditor.Goal else ConversationEditor.Rename
@@ -427,7 +430,16 @@ private fun PocketContent(s: PocketState, repo: PocketRepository) {
         }
     }
     if (newChat) NewChatDialog(s, { newChat = false; if (stashStaged) { stashStaged = false; repo.clearStagedNewChatDraft() } },
-        onCreateWithAgent = { agent, cwd -> createOrigin = s.selected?.key; repo.createWithAgent(agent, cwd) }, onRefreshAgents = { repo.refreshAgents() }) { mode, cwd, runtimeId, createDirectory -> createOrigin = s.selected?.key; repo.create(mode, cwd, runtimeId, linkProject = true, createDirectory = createDirectory) }
+        onCreateWithAgent = { agent, cwd -> createOrigin = s.selected?.key; repo.createWithAgent(agent, cwd) }, onRefreshAgents = { repo.refreshAgents() },
+        onImport = { agent -> newChat = false; historyAgent = agent }) { mode, cwd, runtimeId, createDirectory -> createOrigin = s.selected?.key; repo.create(mode, cwd, runtimeId, linkProject = true, createDirectory = createDirectory) }
+    historyAgent?.let { agent ->
+        val actions = remember(repo) {
+            HistoryImportActions(list = { id, cursor -> repo.historyList(id, cursor = cursor) }, import = repo::historyImport, explain = repo::explain,
+                // A conversation opened is left home for once it is selected; one open already is simply gone back to.
+                refresh = { repo.refresh() }, open = { key -> historyAgent = null; if (repo.state.value.selected?.key == key) home = false else repo.openChat(key) })
+        }
+        HistoryImportPage(s, agent, actions) { historyAgent = null }
+    }
     LaunchedEffect(s.selected?.key, s.actionStatus["create"]?.loading) {
         if (newChat && s.actionStatus["create"]?.loading != true && s.selected != null && s.selected.key != createOrigin) { newChat = false; stashStaged = false; home = false }
     }
@@ -471,9 +483,10 @@ private fun PocketContent(s: PocketState, repo: PocketRepository) {
         onStash = if (stash == null) null else ({ s.selected?.let { chat -> stashScope.launch {
             stashOpen = stash.store.draft(project = chat.cwd.takeIf(String::isNotBlank), sourceChat = chat.key.encoded, sourceTitle = chat.title.ifBlank { null })
         } } }), pages = keptPages.size, onPages = { pageTimeline = true }, onFind = conversationFind::open, onCollab = { collabKind = it }, onTeam = { teamSheet = "" })
-    teamSheet?.let { member ->
-        if (s.selected != null) TeamPanel(s, member, { teamSheet = null }, TeamActions(
-            save = { members, rules -> repo.teamSave(members, rules) }, rules = { repo.teamRules(it) },
+    LaunchedEffect(s.selected == null) { if (s.selected == null) { teamSheet = null; collabKind = null } }
+    if (s.selected != null) teamSheet?.let { member ->
+        TeamPanel(s, member, { teamSheet = null }, TeamActions(
+            save = { members, rules -> repo.teamSave(members, rules) }, rules = { repo.teamRules(it) }, models = repo::teamModels,
             keep = { name, roles, cwd -> repo.teamTemplateSave(name, roles, cwd) }, forget = { repo.teamTemplateDelete(it) },
             mention = { name ->
                 val draft = s.draft?.text.orEmpty()
@@ -481,12 +494,10 @@ private fun PocketContent(s: PocketState, repo: PocketRepository) {
             },
             stop = { name -> repo.teamStop(name) }, again = { repo.teamAgain(it) }, unqueue = { name, id -> repo.teamUnqueue(name, id) }, reset = { repo.teamReset(it) },
             held = { id, start -> repo.teamHeld(id, start) }, review = { reviewer, of -> repo.teamAsk(listOf(reviewer), teamReviewWords(of), "review", of) },
-            open = { repo.openMember(it) }))
-        else teamSheet = null
+            open = { repo.openMember(it) }, propose = { id, accept, role, task -> repo.teamProposal(id, accept, role, task) }))
     }
-    collabKind?.let { kind ->
-        if (s.selected != null) CollabSheet(s, kind, { collabKind = null }) { asked, agent, note -> repo.collaborate(asked, agent, note) }
-        else collabKind = null
+    if (s.selected != null) collabKind?.let { kind ->
+        CollabSheet(s, kind, { collabKind = null }) { asked, agent, note -> repo.collaborate(asked, agent, note) }
     }
     if (pageTimeline) s.selected?.let { chat ->
         ComparePicker(null, { pageTimeline = false }, PageTimelineLink(captures = keptPages,
@@ -600,6 +611,6 @@ internal fun Notice(text: String, error: Boolean = false, action: String? = null
 }
 @Composable
 internal fun NewChatDialog(s: PocketState, onDismiss: () -> Unit, onCreateWithAgent: (agent: String, cwd: String) -> Unit = { _, _ -> },
-    onRefreshAgents: () -> Unit = {}, onCreate: (SessionMode, String, String?, Boolean) -> Unit) {
-    ProjectCreationForm(s, onDismiss, onCreateWithAgent, onRefreshAgents, onCreate)
+    onRefreshAgents: () -> Unit = {}, onImport: ((String) -> Unit)? = null, onCreate: (SessionMode, String, String?, Boolean) -> Unit) {
+    ProjectCreationForm(s, onDismiss, onCreateWithAgent, onRefreshAgents, onImport, onCreate)
 }

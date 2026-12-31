@@ -23,6 +23,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -94,6 +95,23 @@ internal fun HomeProjectChips(projects: List<HomeProject>, selected: HomeProject
     }
 }
 
+/**
+ * Whose conversations the list shows. Each agent with conversations here has its mark; the chosen one sits in its
+ * well, in its colour, and choosing it again shows everyone's again.
+ */
+@Composable
+internal fun HomeAgentFilter(agents: List<Pair<String, String>>, chosen: String?, onChoose: (String?) -> Unit) {
+    Row(Modifier.selectableGroup().testTag("home-agent-filter"), verticalAlignment = Alignment.CenterVertically) {
+        agents.forEach { (id, name) -> key(id) {
+            val selected = chosen == id
+            Box(Modifier.size(40.dp).clip(CircleShape).pocketSelectable(selected, role = Role.Tab, pressedScale = .9f) { onChoose(if (selected) null else id) }
+                .semantics { contentDescription = tr("只看 $name 的对话") }.testTag("home-agent:$id"), contentAlignment = Alignment.Center) {
+                PAgentWell(id, selected, size = 30.dp)
+            }
+        } }
+    }
+}
+
 @Composable
 private fun HomeProjectChip(title: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier, description: String, pill: Modifier = Modifier) {
     val interaction = remember { MutableInteractionSource() }
@@ -118,12 +136,14 @@ private fun HomeProjectChip(title: String, selected: Boolean, onClick: () -> Uni
 }
 
 @Composable
-internal fun HomeLibraryHeader(archived: Boolean, onArchived: (Boolean) -> Unit, count: Int, searching: Boolean = false, onSearch: (() -> Unit)? = null) {
+internal fun HomeLibraryHeader(archived: Boolean, onArchived: (Boolean) -> Unit, count: Int, searching: Boolean = false, onSearch: (() -> Unit)? = null,
+    agents: List<Pair<String, String>> = emptyList(), agent: String? = null, onAgent: (String?) -> Unit = {}) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             HomeScopeTab(stringResource(R.string.v02_recent), !archived, { onArchived(false) }, Modifier.testTag("home-filter-all"), toward = 1f)
             HomeScopeTab(stringResource(R.string.archived), archived, { onArchived(true) }, Modifier.testTag("home-filter-archive"), toward = 0f)
         }
+        if (agents.size > 1) HomeAgentFilter(agents, agent, onAgent)
         Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
             PSwapText(stringResource(R.string.v05_home_count, count), style = Pocket.type.labelSmall,
                 color = Pocket.colors.inkMuted.copy(alpha = .7f), contentAlignment = Alignment.CenterEnd)

@@ -268,6 +268,8 @@ pub(crate) struct State {
     next_request: u64,
     /// What a session said before its thread was registered; a new session may speak at once.
     strays: VecDeque<(String, Value)>,
+    /// What a session being brought in says as the agent loads it (its replay), by its session id.
+    pub importing: HashMap<String, Vec<Value>>,
 }
 
 impl State {
@@ -285,6 +287,7 @@ impl State {
             approvals: BTreeMap::new(),
             next_request: 1,
             strays: VecDeque::new(),
+            importing: HashMap::new(),
         }
     }
 
@@ -354,6 +357,10 @@ impl State {
         let modes = self.modes(id);
         if !modes.is_null() {
             thread["agentModes"] = modes;
+        }
+        // Brought in from a session begun elsewhere: said, so that it can be told apart where it is listed.
+        if meta.imported {
+            thread["imported"] = json!(true);
         }
         // Its own session's commands; before it has a session, those the agent last listed anywhere.
         let commands = self.live.get(id).map(|live| &live.commands).filter(|commands| !commands.is_empty()).unwrap_or(&self.catalog.commands);
@@ -523,6 +530,12 @@ impl State {
         let update = &params["update"];
         match self.sessions.get(session).cloned() {
             Some(thread) => self.apply(generation, &thread, update),
+            // A session being brought in replays its past, which is what is being brought in.
+            None if self.importing.contains_key(session) => {
+                if let Some(said) = self.importing.get_mut(session) {
+                    said.push(update.clone());
+                }
+            }
             // A session being loaded replays its past, which is already on disk here; one just
             // created can only be saying what it is set to.
             None if matches!(
@@ -769,6 +782,91 @@ impl State {
             self.rename(thread, &title, false);
         }
         Some(id)
+    }
+
+    /// A conversation the agent kept of a session begun elsewhere, brought in as a thread: its header, and the
+    /// turns the agent's replay of it (`updates`, as loading the session said them) comes to. Each message of the
+    /// reader begins a turn, and what the agent did and said after it is that turn's, made into items the way a
+    /// turn's live updates are. Nothing of it is announced: a turn that is over has no one watching it run.
+    pub fn import(&mut self, mut meta: Meta, updates: &[Value]) -> anyhow::Result<()> {
+        let (id, cwd, at) = (meta.id.clone(), meta.cwd.clone(), meta.updated_at);
+        // The preview and, where there is none, the name are what the reader said first.
+        let user = |update: &&Value| update["sessionUpdate"] == "user_message_chunk";
+        let first: String = updates.iter().skip_while(|update| !user(update)).take_while(user).map(|update| crate::turn::words(&update["content"])).collect();
+        let first = digest::without_context(&first).trim().to_owned();
+        meta.preview = first.chars().take(240).collect();
+        if meta.name.is_none() {
+            meta.name = first.lines().map(str::trim).find(|line| !line.is_empty()).map(|line| line.chars().take(80).collect());
+        }
+        self.store.put(meta)?;
+        let agent_id = self.agent_id.clone();
+        let agent_id = agent_id.as_str();
+        let store = &mut self.store;
+        // What a turn would announce goes nowhere: the receiver is gone before anything is sent.
+        let quiet = mpsc::unbounded_channel::<Value>().0;
+        let mut run: Option<Running> = None;
+        let mut said = String::new();
+        let open = |store: &mut Store, said: &mut String| -> anyhow::Result<Running> {
+            let mut run = Running::new(at);
+            let turn = json!({"id":run.id,"status":"inProgress","error":null,"startedAt":at,"completedAt":null,"durationMs":null});
+            let mut records = vec![json!({"k":"turn","turn":turn})];
+            if !said.is_empty() {
+                let ms = now_ms();
+                let message = json!({"type":"userMessage","id":new_id(),"content":[{"type":"text","text":std::mem::take(said)}],"startedAtMs":ms,"completedAtMs":ms});
+                records.push(json!({"k":"item","turnId":run.id,"item":message}));
+                run.items.push(message);
+            }
+            store.append(&id, &records)?;
+            Ok(run)
+        };
+        let close = |store: &mut Store, mut run: Running| -> anyhow::Result<()> {
+            run.close(&mut Ctx { out: &quiet, store, thread: &id, cwd: &cwd, agent: agent_id }, "completed");
+            store.append(&id, &[json!({"k":"end","turnId":run.id,"status":"completed","error":null,"completedAt":at,"durationMs":0})])
+        };
+        for update in updates {
+            match update["sessionUpdate"].as_str().unwrap_or("") {
+                "user_message_chunk" => {
+                    let text = crate::turn::words(&update["content"]);
+                    if text.is_empty() {
+                        continue;
+                    }
+                    // The reader speaking after the agent did ends the turn before.
+                    if said.is_empty() && let Some(done) = run.take() {
+                        close(store, done)?;
+                    }
+                    said.push_str(&text);
+                }
+                kind @ ("agent_message_chunk" | "agent_thought_chunk" | "tool_call" | "tool_call_update" | "plan") => {
+                    if !said.is_empty() || run.is_none() {
+                        if let Some(done) = run.take() {
+                            close(store, done)?;
+                        }
+                        run = Some(open(store, &mut said)?);
+                    }
+                    let Some(live) = run.as_mut() else { continue };
+                    let ctx = &mut Ctx { out: &quiet, store, thread: &id, cwd: &cwd, agent: agent_id };
+                    match kind {
+                        "agent_message_chunk" => live.message_chunk(ctx, update),
+                        "agent_thought_chunk" => live.thought_chunk(ctx, update),
+                        "plan" => live.plan(ctx, update),
+                        _ => live.tool(ctx, update),
+                    }
+                }
+                _ => {}
+            }
+        }
+        // What the reader said last, with nothing after it, is a turn of its own.
+        if !said.is_empty() {
+            if let Some(done) = run.take() {
+                close(store, done)?;
+            }
+            run = Some(open(store, &mut said)?);
+        }
+        if let Some(done) = run.take() {
+            close(store, done)?;
+        }
+        self.store.save_index();
+        Ok(())
     }
 
     /// Starts the turn in which the agent compacts the conversation, on a loaded, idle thread.

@@ -51,6 +51,8 @@ internal fun ProjectCreationForm(
     // Another agent takes a conversation by its own route, and the list of them is read again as the page opens.
     onCreateWithAgent: (agent: String, cwd: String) -> Unit = { _, _ -> },
     onRefreshAgents: () -> Unit = {},
+    // The sessions the chosen agent has had without Pocket, to bring in rather than begin one: by the agent's id.
+    onImport: ((String) -> Unit)? = null,
     onCreate: (SessionMode, String, String?, Boolean) -> Unit,
 ) {
     val context = LocalContext.current
@@ -145,6 +147,13 @@ internal fun ProjectCreationForm(
                         })
                         if (agentsOffered) CreationAgentSection(agents, agent?.id ?: CodexAgent, !creating, Modifier.padding(top = 20.dp)) {
                             chosenAgent = it; focus.clearFocus()
+                        }
+                        // What the agent was asked in its own command line can be brought in and gone on with here.
+                        PExpand(agent != null && onImport != null && s.historyImport) {
+                            Box(Modifier.padding(top = 8.dp)) {
+                                CreationInlineAction(PocketIcons.Download, "导入 ${agent?.name.orEmpty()} 的历史会话", !creating,
+                                    Modifier.fillMaxWidth().testTag("creation-import")) { agent?.let { onImport?.invoke(it.id) } }
+                            }
                         }
                         // What is Codex's alone folds away under another agent, and opens again with Codex.
                         PExpand(codex) {

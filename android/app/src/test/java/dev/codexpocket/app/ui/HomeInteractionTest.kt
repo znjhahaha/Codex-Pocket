@@ -378,4 +378,41 @@ class HomeInteractionTest {
         compose.runOnIdle { state = state.copy(directoryLoading = true) }
         compose.onNodeWithText(compose.activity.getString(dev.codexpocket.app.R.string.no_chats)).assertDoesNotExist()
     }
+
+    @Test fun theListShowsOneAgentsConversationsWhenAskedAndOffersToBringInWhatItWasAskedWithoutPocket() {
+        val codex = chat("codex", "Codex 的会话")
+        val claude = chat("claude", "Claude 的会话").copy(agent = "claude", imported = true)
+        val state = PocketPreviewStates.home.copy(chats = listOf(codex, claude), computerId = codex.key.computerId, online = true,
+            capabilities = PocketPreviewStates.home.capabilities + AgentsCapability + HistoryImportCapability,
+            agents = listOf(AgentInfo("claude", "Claude Code", installed = true, online = true)))
+        val imports = mutableListOf<String>()
+        var shown by mutableStateOf(state)
+        content { ChatsHome(shown, {}, {}, { _, _, _ -> }, {}, {}, onEnsureDirectory = { _, _ -> }, onImport = { imports += it }) }
+        // Both agents' conversations, the one brought in marked so; a choice of agent, but nothing to bring in from everyone's.
+        compose.onNodeWithTag("home-chat-${codex.key.encoded}").assertExists()
+        compose.onNodeWithTag("home-chat-${claude.key.encoded}").assertExists()
+        compose.onNodeWithTag("home-imported-${claude.key.encoded}", useUnmergedTree = true).assertExists()
+        compose.onAllNodesWithTag("home-imported-${codex.key.encoded}", useUnmergedTree = true).assertCountEquals(0)
+        compose.onNodeWithTag("home-agent-filter").assertExists()
+        compose.onAllNodesWithTag("home-import").assertCountEquals(0)
+        compose.onNodeWithTag("home-agent:claude").performClick()
+        compose.waitForIdle()
+        compose.onAllNodesWithTag("home-chat-${codex.key.encoded}").assertCountEquals(0)
+        compose.onNodeWithTag("home-chat-${claude.key.encoded}").assertExists()
+        compose.onNodeWithTag("home-import").performClick()
+        compose.runOnIdle { assertEquals(listOf("claude"), imports) }
+        // Chosen again, everyone's are back; Codex has nothing to bring in.
+        compose.onNodeWithTag("home-agent:claude").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("home-chat-${codex.key.encoded}").assertExists()
+        compose.onNodeWithTag("home-agent:codex").performClick()
+        compose.waitForIdle()
+        compose.onAllNodesWithTag("home-import").assertCountEquals(0)
+        compose.onAllNodesWithTag("home-chat-${claude.key.encoded}").assertCountEquals(0)
+        // With one agent's conversations only, there is nothing to choose between.
+        compose.runOnIdle { shown = state.copy(chats = listOf(codex)) }
+        compose.waitForIdle()
+        compose.onAllNodesWithTag("home-agent-filter").assertCountEquals(0)
+        compose.onNodeWithTag("home-chat-${codex.key.encoded}").assertExists()
+    }
 }

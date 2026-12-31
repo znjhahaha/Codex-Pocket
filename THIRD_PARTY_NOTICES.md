@@ -34,6 +34,11 @@ BaoCode's chat minimap informed the expanded navigation's interaction and semant
 (https://github.com/baocode-dev/baocode). The Compose implementation is independently written;
 BaoCode source and assets are not bundled.
 
+The line beside a team member at work follows the "Signal Return" loader of UI Moments by
+guanmo-ai (https://github.com/guanmo-ai/ui-moments, MIT License, Copyright (c) 2026 guanmo-ai):
+a signal runs down one lane, turns at the foot and comes back up the other while the rings at
+each end draw in. The Compose implementation is independently written; UI Moments source is not bundled.
+
 ## Inter
 
 Inter by Rasmus Andersson, SIL Open Font License 1.1. Bundled static instances generated from the official Google Fonts Inter variable font (wght 400/500/600/700, opsz 16). License: `android/app/src/main/assets/inter-OFL.txt`. Source: https://github.com/google/fonts/tree/main/ofl/inter .

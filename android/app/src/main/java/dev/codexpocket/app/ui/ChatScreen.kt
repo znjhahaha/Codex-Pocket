@@ -8,6 +8,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.spring
@@ -51,7 +52,7 @@ import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
 
 @Composable
-internal fun ChatScreen(s: PocketState, repo: PocketRepository, onModels: () -> Unit, onDetail: (TimelineItem) -> Unit, onReferences: () -> Unit, onReadingHistory: (Boolean) -> Unit = {}, onAgent: (String) -> Unit = {}, onComposerAction: (ComposerAction) -> Unit = {}, find: ConversationFindState? = null, onTeam: (String?) -> Unit = {}, header: @Composable () -> Unit = {}) {
+internal fun ChatScreen(s: PocketState, repo: PocketRepository, onModels: () -> Unit, onDetail: (TimelineItem) -> Unit, onReferences: () -> Unit, onReadingHistory: (Boolean) -> Unit = {}, onAgent: (String) -> Unit = {}, onComposerAction: (ComposerAction) -> Unit = {}, find: ConversationFindState? = null, onTeam: (String?) -> Unit = {}, onGoal: (() -> Unit)? = null, header: @Composable () -> Unit = {}) {
     val context = LocalContext.current
     val locationKind = LocalExecutionLocation.current?.kind
     val chat = s.selected ?: return
@@ -418,7 +419,8 @@ internal fun ChatScreen(s: PocketState, repo: PocketRepository, onModels: () -> 
                                     onStop = { repo.teamStop(entry.round.working) }, modifier = placed)
                                 // A member's turn. Its steps open as they do in its own conversation.
                                 is TeamEntry.Block -> TeamBlockView(entry.block, s.memberTimelines[entry.block.thread], expansions, s.online, repo::toggleExpansion, onDetail,
-                                    onMember = { onTeam(it.name) }, modifier = placed, round = entry.round, nested = entry.nested)
+                                    onMember = { onTeam(it.name) }, modifier = placed, round = entry.round, nested = entry.nested,
+                                    onStop = if (s.online) ({ member -> repo.teamStop(member.name) }) else null, onOpen = { member -> repo.openMember(member) })
                                 is TeamEntry.Tail -> TeamRoundTail(entry.round, fresh, if (entry.latest && s.online && room != null) teamNext(s, room, entry.round, leadName, repo) else emptyList(), placed)
                                 else -> Unit
                             }
@@ -529,6 +531,7 @@ internal fun ChatScreen(s: PocketState, repo: PocketRepository, onModels: () -> 
                 // A step that passes by itself is not announced; see ConnectionCalm.
                 val calm = rememberCalmSyncLabel(syncLabel)
                 CompositionLocalProvider(LocalConversationSyncLabel provides calm?.text, LocalConversationSyncQuiet provides (calm?.quiet == true)) { header() }
+                ConversationGoalStrip(s.advanced.goal, onGoal)
                 AgentRosterChip(agents, s.online, s.busy, onAgent,
                     Modifier.align(Alignment.CenterHorizontally).padding(horizontal = 16.dp, vertical = 2.dp),
                     names = agentNames, onShow = repo::showAgentReader)
@@ -602,11 +605,32 @@ internal fun ChatScreen(s: PocketState, repo: PocketRepository, onModels: () -> 
                     repo.editDraft(listOf(s.draft?.text.orEmpty().trimEnd(), lead).filter(String::isNotBlank).joinToString("\n\n") + "\n\n")
                 })
             }
+            // A member's own conversation says whose it is, and leads back to the one its team works in.
+            val memberOf = remember(s.teamRooms, chat.key) { s.teamOf(chat.key) }
+            if (memberOf != null && messageEdit == null) {
+                val name = memberOf.members.firstOrNull { it.begun && it.key(chat.key.computerId) == chat.key }?.name.orEmpty()
+                PTextAction({ repo.openChat(ThreadKey(chat.key.computerId, memberOf.leadStore, memberOf.leadThread)) }, Modifier.padding(horizontal = 8.dp).testTag("team-member-back")) {
+                    PIcon(PocketIcons.ArrowBack, null, Modifier.padding(end = 6.dp).size(15.dp), tint = Pocket.colors.inkMuted)
+                    PText(tr("这是小组成员 $name 的对话 · 回到主会话"), style = Pocket.type.caption, color = Pocket.colors.inkMuted, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        translate = false)
+                }
+            }
             // The team of this conversation: its members, each a tap away, and the team itself at the end of the row.
             androidx.compose.animation.AnimatedVisibility(room != null && messageEdit == null,
                 enter = fadeIn(tween(pocketMotionMillis(160))) + androidx.compose.animation.expandVertically(tween(pocketMotionMillis(200)), expandFrom = Alignment.Bottom),
                 exit = fadeOut(tween(pocketMotionMillis(110))) + androidx.compose.animation.shrinkVertically(tween(pocketMotionMillis(180)), shrinkTowards = Alignment.Bottom)) {
                 Column {
+                    // A member the lead would have join: let in, changed first, or turned down right here.
+                    val proposals = if (s.teamProposals) room?.proposed.orEmpty() else emptyList()
+                    PExpand(proposals.isNotEmpty()) {
+                        Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp).widthIn(max = 720.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            proposals.forEach { proposal -> key(proposal.id) {
+                                TeamProposalCard(proposal, agentName ?: "Codex", s.online && s.canTeam(chat) && (room?.members?.size ?: 0) < 8,
+                                    onJoin = { repo.teamProposal(proposal.id, true) }, onEdit = { onTeam(TeamProposalPage + proposal.id) },
+                                    onDecline = { repo.teamProposal(proposal.id, false) })
+                            } }
+                        }
+                    }
                     // Asked by one of the team and not started: said here, decided in the team's sheet.
                     val held = room?.held?.size ?: 0
                     PExpand(held > 0 || room?.notice == "chain_limit") {
@@ -788,5 +812,22 @@ private fun ReadFailureCard(message: String, onRetry: () -> Unit) {
                 color = Pocket.colors.ink, maxLines = 3, overflow = TextOverflow.Ellipsis)
             PocketTextButton(onClick = onRetry) { PText(stringResource(R.string.v04_transcript_retry)) }
         }
+    }
+}
+
+/** The goal the conversation works towards, as set on the computer or from this phone: shown under the header while there is one, and a tap opens it. */
+@Composable
+internal fun ConversationGoalStrip(goal: JsonObject?, onOpen: (() -> Unit)?) {
+    val objective = goal?.string("objective")?.trim().orEmpty()
+    if (goal == null || objective.isEmpty()) return
+    val paused = goal.string("status") == "paused"
+    val c = Pocket.colors
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp).clip(PocketRadii.card).background(c.sunken)
+        .then(if (onOpen != null) Modifier.clickable { onOpen() } else Modifier).testTag("conversation-goal").padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        PIcon(PocketIcons.Checklist, null, Modifier.size(15.dp), tint = if (paused) c.inkMuted else c.accent)
+        PText(objective, Modifier.weight(1f), style = Pocket.type.caption, color = if (paused) c.inkMuted else c.ink, maxLines = 2,
+            overflow = TextOverflow.Ellipsis, translate = false)
+        if (paused) PText("已暂停", style = Pocket.type.caption, color = c.inkMuted)
     }
 }

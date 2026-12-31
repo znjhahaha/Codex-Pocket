@@ -11,14 +11,17 @@ export interface TeamSaid {text:string;at:number}
 export interface TeamQueued {id:string;by:string;text:string}
 /** An ask that was not started because of a rule of the room or the bound on passing work on. */
 export interface TeamHeld {id:string;by:string;to:string;text:string;reason:string;at:number}
+/** A member the lead would have join (`team.v3`): it joins once someone lets it on a phone; here it can only be turned down. */
+export interface TeamProposal {id:string;name:string;agent:string;agentName:string;model:string|null;brief:string;task:string|null;at:number}
 export interface TeamRules {delegate:boolean;relay:boolean;conclude:boolean;depth:1|2|3}
 export interface TeamMember extends TeamRole {agentName:string;store:string;thread:string;status:string;turn?:string|null;error?:string|null;waiting:number;
  asked:TeamAsk|null;said:TeamSaid|null;queued:TeamQueued[];startedAt:number|null;turns:number}
 /** `rules` is null where the helper keeps none: such a room is not offered switches that would change nothing. */
 export interface TeamRoom {id:string;lead:{store:string;thread:string;agent:string;name:string};cwd:string;title:string;members:TeamMember[];notice?:string|null;updatedAt:number;
- rules:TeamRules|null;held:TeamHeld[]}
+ rules:TeamRules|null;held:TeamHeld[];proposed:TeamProposal[]}
 export interface TeamTemplate {id:string;name:string;cwd?:string|null;roles:TeamRole[]}
-export interface Teams {rooms:TeamRoom[];templates:TeamTemplate[]}
+export interface Teams {rooms:TeamRoom[];templates:TeamTemplate[];modelSelection?:boolean}
+export interface TeamModel {model:string;displayName:string;isDefault:boolean}
 
 const text=(value:unknown)=>typeof value==='string'?value:'';
 const count=(value:unknown)=>typeof value==='number'&&Number.isFinite(value)&&value>0?value:0;
@@ -54,14 +57,28 @@ export function readTeams(value:unknown):Teams{
     queued:list(member.queued).flatMap(wait=>text(wait.id)?[{id:text(wait.id),by:text(wait.by),text:text(wait.text)}]:[]),startedAt:count(member.startedAt)||null,turns:count(member.turns)}]:[];
   });
   const held=list(room.held).flatMap(ask=>text(ask.id)&&text(ask.to)?[{id:text(ask.id),by:text(ask.by),to:text(ask.to),text:text(ask.text),reason:text(ask.reason),at:count(ask.at)}]:[]);
+  const proposed=list(room.proposed).flatMap(one=>{
+   const part=role(one);
+   return part&&text(one.id)?[{id:text(one.id),name:part.name,agent:part.agent,agentName:text(one.agentName)||part.agent,model:part.model??null,brief:part.brief,
+    task:text(one.task)||null,at:count(one.at)}]:[];
+  });
   return [{id,lead:{store:text(lead.store),thread:text(lead.thread),agent:text(lead.agent)||'codex',name:text(lead.name)||'Codex'},cwd:text(room.cwd),title:text(room.title),
-   members,notice:text(room.notice)||null,updatedAt:typeof room.updatedAt==='number'?room.updatedAt:0,rules:rules(room.rules),held}];
+   members,notice:text(room.notice)||null,updatedAt:typeof room.updatedAt==='number'?room.updatedAt:0,rules:rules(room.rules),held,proposed}];
  });
  const templates=list(raw.templates).flatMap(template=>{
   const id=text(template.id);
   return id?[{id,name:text(template.name),cwd:text(template.cwd)||null,roles:list(template.roles).flatMap(part=>{const read=role(part);return read?[read]:[]})}]:[];
  });
- return {rooms,templates};
+ return raw.modelSelection===true?{rooms,templates,modelSelection:true}:{rooms,templates};
+}
+/** Only the chosen agent's catalog, never the lead's. */
+export function readTeamModels(value:unknown,agent:string):TeamModel[]{
+ const raw=record(value);
+ if(raw?.agent!==agent||!Array.isArray(raw.data))throw new Error('模型目录读取失败');
+ return list(raw.data).flatMap(row=>{
+  const model=text(row.model);
+  return model?[{model,displayName:text(row.displayName)||model,isDefault:row.isDefault===true}]:[];
+ });
 }
 export function memberBusy(member:TeamMember){return ['starting','running','waiting'].includes(member.status)}
 /** Why a member could not be started or did not finish, where the helper said. */
@@ -99,6 +116,13 @@ export function roles(room:TeamRoom):TeamRole[]{return room.members.map(m=>({nam
 export function withBrief(room:TeamRoom,member:string,brief:string):TeamRole[]{
  return roles(room).map(part=>part.name===member?{...part,brief:brief.trim()}:part);
 }
+/** Apply the choice to the latest roster, not to another agent that has since taken this name. */
+export function withModel(room:TeamRoom,member:TeamMember,model:string|null):TeamRole[]{
+ const parts=roles(room),part=parts.find(p=>p.name===member.name);
+ if(!part||part.agent!==member.agent)throw new Error('小组成员已变更，请重新选择。');
+ if(model)part.model=model;else delete part.model;
+ return parts;
+}
 /** A room's rules with some of them changed. They go back whole, so nothing the room had is left to a default. */
 export function withRules(room:TeamRoom,change:Partial<TeamRules>):TeamRules{return {delegate:true,relay:true,conclude:true,depth:2,...room.rules,...change}}
 /** Who asked, as this window says it. The reader speaks from a phone, never from here. */
@@ -109,6 +133,9 @@ export function heldReason(reason:string){
   case 'chain_limit':return '接力到上限';
   case 'relay_off':return '成员互叫已关闭';
   case 'delegate_off':return '主持派活已关闭';
+  case 'queue_full':return '它排队的事满了';
+  case 'start_failed':return '没能开始，要你再叫一次';
+  case 'stopped':return '你停掉了它';
   default:return '没有开始';
  }
 }

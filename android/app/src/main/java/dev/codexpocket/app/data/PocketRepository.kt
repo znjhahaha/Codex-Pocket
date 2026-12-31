@@ -906,7 +906,7 @@ class PocketRepository(
                                     row.string("name").ifBlank { "会话" }, row.string("preview"), row.string("cwd"), row.number("updatedAt"),
                                     row.string("status"), row.flag("conflict"), archived, isSubagent = row.flag("isSubagent") || parent != null,
                                     parentThreadId = parent, relationSource = if (parent != null || row.flag("isSubagent")) "native" else null,
-                                    agent = row.string("agent").trim().ifEmpty { runtime?.agent ?: CodexAgent })
+                                    agent = row.string("agent").trim().ifEmpty { runtime?.agent ?: CodexAgent }, imported = row.flag("imported"))
                             }
                             cursor = response["nextCursor"]?.takeUnless { it is JsonNull }
                             if (cursor == null || !seen.add(cursor)) break
@@ -2124,7 +2124,7 @@ class PocketRepository(
                 ChatEntity(key, runtimeId, o.string("source", r?.source.orEmpty()), o.string("name", words.getString(R.string.untitled_chat)), o.string("preview"), o.string("cwd"), o.number("updatedAt"), status, conflict || agent == CodexAgent && old?.conflict == true, query.archived, old?.pinned ?: false,
                     isSubagent = o.flag("isSubagent") || parent != null || old?.isSubagent == true, parentThreadId = parent,
                     relationSource = if (o.flag("isSubagent") || o.string("parentThreadId").isNotBlank()) "native" else old?.relationSource,
-                    agent = agent)
+                    agent = agent, imported = o.flag("imported") || old?.imported == true)
             }.distinctBy { it.key }
             if (client !== transport || connectionGeneration.get() != link || pair?.computerId != p.computerId)
                 throw CancellationException("Directory connection changed")
@@ -5805,7 +5805,7 @@ class PocketRepository(
         val wanted = if (computer == null) emptyMap() else state.teamFor(state.selected)?.members.orEmpty().filter { it.begun }.associateBy { it.key(computer) }
         val now = System.currentTimeMillis()
         _state.update { it.copy(memberTimelines = it.memberTimelines.filterKeys { key -> key in wanted } + wanted.keys.filter { key -> key !in it.memberTimelines }.associateWith { NativeTimeline() },
-            teamOutgoing = it.teamOutgoing.filter { sent -> sent.failed || now - sent.at < 10 * 60_000 }) }
+            teamOutgoing = it.teamOutgoing.filter { sent -> sent.failed || (now - sent.at < 10 * 60_000 && it.teamOnItsWay(sent)) }) }
         wanted.filterKeys { it !in state.memberTimelines }.forEach { (key, member) -> readMember(key, member) }
     }
     private fun readMember(key: ThreadKey, member: TeamMember): Job = scope.launch {
@@ -5822,12 +5822,24 @@ class PocketRepository(
         of: List<String> = emptyList()): Job {
         val s = _state.value
         val transport = client
-        if (!s.online || s.teamPending || transport == null) return scope.launch {}
-        if (written && s.attachments.isNotEmpty()) {
-            _state.update { it.copy(notice = "发给成员的消息暂时不能带附件") }
+        if (!s.online || transport == null) return scope.launch {}
+        if (s.teamPending) {
+            // Said plainly rather than let go: the words stay where they were written.
+            _state.update { it.copy(error = "上一条还在发出，稍后再发") }
             return scope.launch {}
         }
-        val outgoing = TeamOutgoing(UUID.randomUUID().toString(), chat.key, text.trim(), System.currentTimeMillis(), members)
+        // Said where a refusal of the computer's is said, above the conversation (`error`): `notice` and `alerts` are
+        // shown by no screen, and a refusal said there went unseen (seen on MuMu on 2026-12-22).
+        if (written && s.attachments.isNotEmpty()) {
+            _state.update { it.copy(error = "发给成员的消息暂时不能带附件") }
+            return scope.launch {}
+        }
+        // The computer would refuse it: said here, and the words stay where they were written.
+        s.teamFor(chat)?.members?.firstOrNull { it.name in members + to && it.busy && it.waiting >= TeamQueueLimit }?.let { full ->
+            _state.update { it.copy(error = "${full.name} 排队的事已经满了，等它做完一件再叫") }
+            return scope.launch {}
+        }
+        val outgoing = TeamOutgoing(UUID.randomUUID().toString(), chat.key, text.trim(), System.currentTimeMillis(), members, to = to, intent = intent, of = of)
         _state.update { it.copy(teamPending = true, teamOutgoing = it.teamOutgoing + outgoing) }
         if (written) editDraft("")
         return action(lock = null, statusKey = "team", globalBusy = false) {
@@ -5839,9 +5851,11 @@ class PocketRepository(
                     intent?.let { put("intent", it); if (of.isNotEmpty()) putJsonArray("of") { of.forEach(::add) } }
                 }, timeoutMillis = 120_000).asObject()
                 // A member that was free is started before the computer answers: where none of them could be, nobody has these words.
-                val begun = TeamRoom.from(answer["room"])?.members.orEmpty().any { it.name in members && it.status != "failed" }
+                val told = TeamRoom.from(answer["room"])?.members.orEmpty().filter { it.name in members }
+                val begun = told.any { it.status != "failed" }
                 _state.update { it.copy(teamRooms = it.teamRooms.holding(answer["room"]),
-                    teamOutgoing = it.teamOutgoing.map { sent -> if (sent.id == outgoing.id) sent.copy(dispatch = answer.string("dispatch"), failed = !begun) else sent }) }
+                    teamOutgoing = it.teamOutgoing.map { sent -> if (sent.id == outgoing.id) sent.copy(dispatch = answer.string("dispatch"), failed = !begun,
+                        turns = told.associate { member -> member.name to member.turns }) else sent }) }
                 followTeam()
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (failure: Exception) {
@@ -5867,7 +5881,7 @@ class PocketRepository(
         val chat = _state.value.selected?.takeIf { it.key == sent.lead } ?: return scope.launch {}
         if (!_state.value.online || _state.value.teamPending) return scope.launch {}
         _state.update { it.copy(teamOutgoing = it.teamOutgoing.filterNot { other -> other.id == id }) }
-        return teamSend(chat, sent.text, sent.members, written = false)
+        return teamSend(chat, sent.text, sent.members, written = false, to = sent.to, intent = sent.intent, of = sent.of)
     }
     /** What was said to members none of whom could be started, taken away: back to where it was written if nothing else is there. */
     fun teamForget(id: String) {
@@ -5875,6 +5889,31 @@ class PocketRepository(
         _state.update { it.copy(teamOutgoing = it.teamOutgoing.filterNot { other -> other.id == id }) }
         if (_state.value.selected?.key == sent.lead && _state.value.draft?.text.isNullOrBlank()) editDraft(sent.text)
     }
+    /** The member's runtime may not even be running yet. The helper locates it just as for a
+     * dispatch. Never replace the lead's menu, draft or current model while editing a role. */
+    suspend fun teamModels(agent: String, member: String?): List<NativeModel> {
+        val state = _state.value
+        if (!state.teams || TeamModelsCapability !in state.capabilities) throw PocketOperationException(PocketFailure.Unsupported)
+        val transport = client?.takeIf { state.online } ?: throw WireException("offline", "Offline")
+        val link = connectionGeneration.get()
+        fun current() = client === transport && connectionGeneration.get() == link && _state.value.selected?.key == state.selected?.key
+        val params = buildJsonObject {
+            put("agent", agent)
+            if (member != null) {
+                val room = state.teamFor()?.takeIf { it.member(member)?.agent == agent } ?: throw PocketOperationException(PocketFailure.InvalidSnapshot)
+                put("roomId", room.id); put("member", member)
+            }
+        }
+        val answer = try { transport.request(TeamModelsCapability, params, timeoutMillis = 45_000).asObject() }
+        catch (refused: WireException) {
+            val cause = AgentUnavailableException.from(state.agentName(agent), refused) ?: throw refused
+            if (current() && cause.reason == AgentUnavailableException.AuthRequired) signedOut(agent, true)
+            throw cause
+        }
+        if (!current() || answer.string("agent") != agent || answer["data"] !is JsonArray) throw PocketOperationException(PocketFailure.InvalidSnapshot)
+        return answer.array("data").map { NativeModel.from(it.asObject()) }.filter { it.model.isNotBlank() }
+    }
+
     /** The open conversation's team as it is to be from now on: [members], all of them. None, and it has no team. */
     fun teamSave(members: List<TeamRole>, rules: TeamRules? = null): Job {
         val chat = selected()
@@ -5914,6 +5953,15 @@ class PocketRepository(
     fun teamReset(member: String): Job = teamOp("team/reset") { put("member", member) }
     /** What a member or the lead asked that was not started ([id], or all of it): started after all, or forgotten. */
     fun teamHeld(id: String? = null, start: Boolean): Job = teamOp("team/held", 120_000) { id?.let { put("id", it) }; put("start", start) }
+    /**
+     * A member the lead proposed ([id]) joins the team ([accept]), as it was proposed or as [role] where the reader changed
+     * it, and is asked what the lead would have it do ([task], where the reader changed that; empty for nothing); or it is
+     * turned down.
+     */
+    fun teamProposal(id: String, accept: Boolean, role: TeamRole? = null, task: String? = null): Job = teamOp("team/proposal", 120_000) {
+        put("id", id); put("accept", accept)
+        if (accept) { role?.let { put("role", it.json()) }; task?.let { put("task", it.trim()) } }
+    }
     /** The open conversation's team with its rules changed and its members as they are. */
     fun teamRules(rules: TeamRules): Job {
         val room = _state.value.teamFor() ?: return scope.launch {}
@@ -6761,6 +6809,31 @@ class PocketRepository(
     /** What the computer refused of another agent, said with the name of the one whose conversation is in front. */
     private fun agentRefusal(e: WireException): String? =
         AgentUnavailableException.from(_state.value.agentMark(_state.value.selected) ?: "Agent", e)?.let { safeError(it) }
+    /** A page of the sessions [agent] keeps of its own, begun with Pocket or anywhere else (of the folder [cwd] where given), newest first. */
+    suspend fun historyList(agent: String, cwd: String? = null, cursor: String? = null): HistoryPage {
+        val transport = client ?: throw WireException("offline", "Offline")
+        val answer = transport.request("agents/history/list", buildJsonObject {
+            put("agent", agent); cwd?.takeIf(String::isNotBlank)?.let { put("cwd", it) }; cursor?.let { put("cursor", it) }
+        }, timeoutMillis = 90_000).asObject()
+        return HistoryPage.from(agent, answer)
+    }
+    /**
+     * Brings in [session], which [agent] keeps of a conversation begun outside Pocket, as one of its conversations here,
+     * with what was said in it; it goes on in that same session. Answers the conversation's id. The conversations are
+     * read again by whoever brings several in, once they all are.
+     */
+    suspend fun historyImport(agent: String, session: HistorySession): String {
+        val transport = client ?: throw WireException("offline", "Offline")
+        val answer = transport.request("agents/history/import", buildJsonObject {
+            put("agent", agent); put("sessionId", session.sessionId); put("cwd", session.cwd)
+            historyTitle(session.title)?.let { put("title", it) }
+            if (session.updatedAt > 0) put("updatedAt", session.updatedAt)
+        }, timeoutMillis = 120_000).asObject()
+        return answer.string("threadId")
+    }
+    /** Why something asked of the computer did not happen, in the reader's words. */
+    fun explain(e: Exception): String = safeError(e)
+
     private fun safeError(e: Exception): String = when (e) {
         is PocketOperationException -> e.failure.label
         is AgentUnavailableException -> when (e.reason) {
@@ -6781,6 +6854,7 @@ class PocketRepository(
             "unsupported", "unsupported_method", "method_not_found", "-32601" -> words.getString(R.string.unsupported_error)
             "invalid_request", "invalid_params" -> "请求参数不符合接口要求，请更新手机版和电脑助手后重试"
             "rejected" -> "电脑未接受此操作，请检查目录是否存在及当前会话状态"
+            "team_queue_full" -> "这个成员排队的事已经满了，等它做完一件再叫"
             "native_history_unavailable" -> "当前电脑 Codex 暂不支持此会话的历史读取；缓存与草稿已保留，可在电脑端查看。"
             else -> words.getString(R.string.secure_request_error)
         }

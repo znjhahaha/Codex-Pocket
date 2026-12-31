@@ -565,6 +565,8 @@ async fn models_are_learned_before_any_conversation_and_from_older_agents() {
     assert_eq!(listed.as_array().unwrap().len(), 1);
     assert_eq!((&listed[0]["id"], &listed[0]["displayName"], &listed[0]["isDefault"]), (&json!("default"), &json!("Claude Code"), &json!(true)));
     let input = json!([{"type":"text","text":"hi"}]);
+    let refused = rig.helper.refused("turn/start", json!({"threadId":thread,"input":input,"model":"stale"})).await;
+    assert_eq!(refused["code"], -32602);
     let id = rig.helper.send("turn/start", json!({"threadId":thread,"input":input,"model":"default","effort":null})).await;
     agent.expect("session/prompt").await;
     assert!(rig.helper.reply(id).await.get("result").is_some());
@@ -1300,4 +1302,84 @@ async fn a_mode_said_as_a_config_option_is_set_through_it_and_a_plan_preset_give
     rig.helper.event("turn/completed").await;
     let read = rig.helper.call("thread/read", json!({"threadId":thread,"includeTurns":false})).await;
     assert_eq!(read["thread"]["agentModes"]["current"], "plan");
+}
+
+#[tokio::test]
+async fn a_session_the_agent_kept_of_a_conversation_begun_elsewhere_is_brought_in_with_what_was_said_and_goes_on_in_it() {
+    let home = tempfile::tempdir().unwrap();
+    let mut rig = Rig::open(home.path());
+    let capabilities = json!({"loadSession":true,"sessionCapabilities":{"list":{},"resume":{},"close":{}}});
+    let (here, mut agent) = rig.start(capabilities.clone(), json!({"sessionId":"here","configOptions":options("sonnet", "medium")})).await;
+    // The sessions the agent keeps, each with the thread it already is here where it is one.
+    let id = rig.helper.send("thread/import/list", json!({"cwd":rig.cwd})).await;
+    let list = agent.expect("session/list").await;
+    assert_eq!(list["params"], json!({"cwd":rig.cwd}));
+    agent.reply(&list, json!({"sessions":[
+        {"sessionId":"cli-1","cwd":rig.cwd,"title":"Fix the build","updatedAt":"2026-12-22T07:46:31.449Z"},
+        {"sessionId":"here","cwd":rig.cwd,"title":"Begun here","updatedAt":"2026-12-21T00:00:00Z"},
+        {"sessionId":"lines","cwd":rig.cwd,"title":"Look at\n\tthe log\u{1b}[0m  please"},
+        {"sessionId":"","cwd":rig.cwd},{"sessionId":"no-cwd"}],"nextCursor":"offset:50"})).await;
+    let listed = rig.helper.reply(id).await["result"].clone();
+    // A title said over several lines is one line here, as it can be sent back.
+    assert_eq!(listed, json!({"data":[
+        {"sessionId":"cli-1","cwd":rig.cwd,"title":"Fix the build","updatedAt":1797925591_i64,"threadId":null},
+        {"sessionId":"here","cwd":rig.cwd,"title":"Begun here","updatedAt":1797811200_i64,"threadId":here},
+        {"sessionId":"lines","cwd":rig.cwd,"title":"Look at the log [0m please","updatedAt":null,"threadId":null}],"nextCursor":"offset:50"}));
+    // Brought in: the agent replays it as it loads it, and that becomes the thread's turns, one for each message of the reader's.
+    let mark = rig.helper.log.len();
+    let id = rig.helper.send("thread/import", json!({"sessionId":"cli-1","cwd":rig.cwd,"title":"Fix the build","updatedAt":1797925591_i64})).await;
+    let load = agent.expect("session/load").await;
+    assert_eq!(load["params"], json!({"sessionId":"cli-1","cwd":rig.cwd,"mcpServers":[]}));
+    agent.session = "cli-1".into();
+    agent.says("user_message_chunk", "Why does the build ").await;
+    agent.says("user_message_chunk", "fail?").await;
+    agent.says("agent_thought_chunk", "Look at the log first.").await;
+    agent.update(json!({"sessionUpdate":"tool_call","toolCallId":"t1","title":"npm run build","kind":"execute","status":"pending","rawInput":{"command":"npm run build"}})).await;
+    agent.update(json!({"sessionUpdate":"tool_call_update","toolCallId":"t1","status":"completed","rawOutput":{"output":"error TS2345","exit_code":1}})).await;
+    agent.says("agent_message_chunk", "A type error in main.ts.").await;
+    agent.update(json!({"sessionUpdate":"usage_update","used":10,"size":100})).await;
+    agent.says("user_message_chunk", "Fix it").await;
+    agent.says("agent_message_chunk", "Fixed.").await;
+    agent.reply(&load, json!({"configOptions":options("opus", "high")})).await;
+    let close = agent.expect("session/close").await;
+    assert_eq!(close["params"], json!({"sessionId":"cli-1"}));
+    agent.reply(&close, json!({})).await;
+    let imported = rig.helper.reply(id).await["result"].clone();
+    let thread = imported["thread"].clone();
+    let new = thread["id"].as_str().unwrap().to_owned();
+    assert_eq!((&imported["imported"], &thread["name"], &thread["preview"], &thread["imported"], &thread["updatedAt"], &thread["model"]),
+        (&json!(true), &json!("Fix the build"), &json!("Why does the build fail?"), &json!(true), &json!(1797925591_i64), &json!("opus")));
+    assert_eq!(rig.helper.said(mark, "thread/started").iter().map(|said| said["thread"]["id"].clone()).collect::<Vec<_>>(), [json!(new)]);
+    let read = rig.helper.call("thread/read", json!({"threadId":new,"includeTurns":true})).await;
+    let turns = read["thread"]["turns"].as_array().unwrap().clone();
+    let kinds = |turn: &Value| turn["items"].as_array().unwrap().iter().map(|item| item["type"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
+    assert_eq!(turns.len(), 2);
+    assert_eq!(kinds(&turns[0]), ["userMessage", "reasoning", "commandExecution", "agentMessage"]);
+    assert_eq!(turns[0]["items"][0]["content"], json!([{"type":"text","text":"Why does the build fail?"}]));
+    assert_eq!((&turns[0]["items"][2]["command"], &turns[0]["items"][2]["status"]), (&json!("npm run build"), &json!("completed")));
+    assert_eq!((&turns[0]["items"][3]["text"], &turns[0]["items"][3]["phase"], &turns[0]["status"]), (&json!("A type error in main.ts."), &json!("final_answer"), &json!("completed")));
+    assert_eq!(kinds(&turns[1]), ["userMessage", "agentMessage"]);
+    // Nothing of it ran as a turn anyone was told of, and no session was kept open for it.
+    assert!(rig.helper.said(mark, "turn/started").is_empty() && rig.helper.call("thread/loaded/list", json!({})).await["data"] == json!([here]));
+    // Asked again, it is the thread it already is.
+    let again = rig.helper.call("thread/import", json!({"sessionId":"cli-1","cwd":rig.cwd})).await;
+    assert_eq!((&again["imported"], &again["thread"]["id"]), (&json!(false), &json!(new)));
+    // The next turn goes on in that same session, which knows all that was said: nothing is carried into the prompt.
+    let id = rig.helper.send("turn/start", json!({"threadId":new,"input":[{"type":"text","text":"and the tests?"}]})).await;
+    let resume = agent.expect("session/resume").await;
+    assert_eq!(resume["params"]["sessionId"], "cli-1");
+    agent.reply(&resume, json!({"configOptions":options("opus", "high")})).await;
+    let prompt = agent.expect("session/prompt").await;
+    assert_eq!(prompt["params"]["prompt"], json!([{"type":"text","text":"and the tests?"}]));
+    assert!(rig.helper.reply(id).await.get("result").is_some());
+}
+
+#[tokio::test]
+async fn an_agent_that_keeps_no_sessions_to_list_has_none_to_bring_in() {
+    let home = tempfile::tempdir().unwrap();
+    let mut rig = Rig::open(home.path());
+    let (_thread, _agent) = rig.start(json!({"loadSession":true}), json!({"sessionId":"s1"})).await;
+    let refused = rig.helper.refused("thread/import/list", json!({})).await;
+    assert_eq!((&refused["code"], &refused["data"]["reason"]), (&json!(-32001), &json!("unsupported")));
+    assert_eq!(rig.helper.refused("thread/import", json!({"cwd":rig.cwd})).await["code"], -32602);
 }

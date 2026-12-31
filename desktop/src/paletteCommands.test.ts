@@ -47,8 +47,8 @@ describe('window shortcuts',()=>{
   expect(shortcutFor(key('r'),false)).toEqual({kind:'refresh'});
  });
  it('leaves everything else to the system',()=>{
-  expect(shortcutFor(key('5'),false)).toEqual({kind:'page',index:4});
-  expect(shortcutFor(key('6'),false)).toBeNull();
+  expect(shortcutFor(key('6'),false)).toEqual({kind:'page',index:5});
+  expect(shortcutFor(key('7'),false)).toBeNull();
   expect(shortcutFor(key('k',{ctrlKey:false}),false)).toBeNull();
   expect(shortcutFor(key('r',{shiftKey:true}),false)).toBeNull();
   expect(shortcutFor(key('1',{altKey:true}),false)).toBeNull();

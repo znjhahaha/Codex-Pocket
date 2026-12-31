@@ -1,8 +1,8 @@
 import {useCallback,useEffect,useId,useRef,useState,type CSSProperties} from 'react';
 import {invoke} from '@tauri-apps/api/core';
-import {Close,DeleteOutline,Edit,StopCircle,Users} from './PocketIcons';
+import {Check,ChevronRight,Close,DeleteOutline,Edit,StopCircle,Users} from './PocketIcons';
 import {Button,Section,SettingRow,Status} from './ui';
-import {ago,askedBy,dropState,elapsed,folderName,heldReason,initial,memberBusy,memberStatus,pool,poolSummary,readTeams,roles,roomsByActivity,withBrief,withRules,type TeamRoom,type TeamRules,type Teams} from './teams';
+import {ago,askedBy,dropState,elapsed,folderName,heldReason,initial,memberBusy,memberStatus,pool,poolSummary,readTeamModels,readTeams,roles,roomsByActivity,withBrief,withModel,withRules,type TeamMember,type TeamModel,type TeamRoom,type TeamRules,type Teams} from './teams';
 
 function message(error:unknown,fallback:string){
  const said=error&&typeof error==='object'&&'message' in error?String((error as {message:unknown}).message):'';
@@ -32,6 +32,42 @@ function Said({text,when}:{text:string;when:string}){
   return()=>watch.disconnect();
  },[open,text]);
  return <dd><p ref={words} className={open?'':'team-clamp'}>{text}</p>{(when||long)&&<small>{when}{long&&<button className="team-more" aria-expanded={open} onClick={()=>setOpen(!open)}>{open?'收起':'展开'}</button>}</small>}</dd>;
+}
+/** Mounted only while the choices are open. A different member or thread gets a fresh catalog. */
+function ModelChoices({roomId,member,locked,pick}:{roomId:string;member:TeamMember;locked:boolean;pick:(model:string|null)=>void}){
+ const {name,agent,model}=member;
+ const [choices,setChoices]=useState<TeamModel[]|null>(null),[attempt,retry]=useState(0),[failed,setFailed]=useState(false);
+ useEffect(()=>{
+  let current=true;
+  invoke('team_models',{roomId,member:name,agent}).then(value=>readTeamModels(value,agent))
+   .then(rows=>{if(current)setChoices(rows)}).catch(()=>{if(current)setFailed(true)});
+  return()=>{current=false};
+ },[roomId,name,agent,attempt]);
+ const option=(id:string|null,label:string,note?:string)=>{
+  const chosen=id===(model??null);
+  return <button key={id===null?'follow':'id:'+id} disabled={locked} aria-pressed={chosen} onClick={()=>pick(id)}>
+   <span>{label}{note&&<small>{note}</small>}</span>{chosen&&<Check size={16}/>}
+  </button>;
+ };
+ return <div className="team-model-options" role="group" aria-label={name+' 的对话模型'}>
+  {option(null,member.thread?'跟随对话':'默认模型',member.thread?'沿用这条对话的模型，不再指定':undefined)}
+  {failed||choices?.length===0?<p role="status">{failed?'暂时读不到模型，可在手机上选择。':'没有可选模型。'} <button className="team-more" disabled={locked} onClick={()=>{setFailed(false);setChoices(null);retry(attempt+1)}}>重新读取</button></p>
+   :choices===null?<p role="status">正在读取模型…</p>:<>
+    {model&&!choices.some(row=>row.model===model)&&<p>当前型号不在列表里</p>}
+    {choices.map(row=>option(row.model,row.displayName,[row.model!==row.displayName&&row.model,row.isDefault&&'默认'].filter(Boolean).join(' · ')))}
+   </>}
+ </div>;
+}
+function MemberModel({roomId,member,locked,save}:{roomId:string;member:TeamMember;locked:boolean;save:(model:string|null)=>void}){
+ const [open,setOpen]=useState(false),toggle=useRef<HTMLButtonElement>(null);
+ const close=()=>{setOpen(false);toggle.current?.focus()};
+ const label=member.model||(member.thread?'跟随对话':'默认模型');
+ return <div><dt>模型</dt><dd onKeyDown={event=>{if(open&&event.key==='Escape'){event.stopPropagation();close()}}}>
+  <button className="team-model" ref={toggle} disabled={locked} aria-label={'对话模型：'+label} aria-expanded={open} onClick={()=>setOpen(!open)}>{label}<ChevronRight size={14}/></button>
+  {open&&<><small>{member.agentName}{(member.thread||memberBusy(member))&&' · 下一轮生效'}</small>
+   <ModelChoices roomId={roomId} member={member} locked={locked} pick={model=>{close();if(model!==(member.model??null))save(model)}}/>
+  </>}
+ </dd></div>;
 }
 const han=(mark:string)=>mark.charCodeAt(0)>127?'han':'';
 const place=(x:number,index=0)=>({'--x':`${x}px`,'--d':`${-index*.9}s`,'--s':`${-(index%2)*2}s`}) as CSSProperties;
@@ -108,13 +144,20 @@ export function TeamsPanel({disabled=false}:{disabled?:boolean}){
   const next=editing;
   void run(async()=>{await invoke('team_members',{roomId:room.id,members:withBrief(await latest(room),next.member,next.brief)});if(alive.current)setEditing(null)},'分工没有保存，请稍后再试。');
  };
+ const saveModel=(room:TeamRoom,member:TeamMember,model:string|null)=>void run(async()=>{
+  const parts=withModel(await latest(room),member,model);
+  await invoke('team_members',{roomId:room.id,members:parts});
+ },'对话模型没有保存，请稍后再试。');
  const rule=(room:TeamRoom,change:Partial<TeamRules>)=>{
+  // A change already on its way keeps the control as it is, rather than flashing to the new value and back.
+  if(busy.current)return;
   setDraft({room:room.id,rules:withRules(room,change)});
   void run(async()=>{const found=await latest(room);await invoke('team_members',{roomId:room.id,members:roles(found),rules:withRules(found,change)})},'规则没有保存，请稍后再试。')
    .finally(()=>{if(alive.current)setDraft(null)});
  };
  const unqueue=(room:TeamRoom,member:string,id?:string)=>void run(()=>invoke('team_unqueue',{roomId:room.id,member,id:id??null}),'没能拿掉，请稍后再试。');
  const putAside=(room:TeamRoom,id?:string)=>void run(()=>invoke('team_held_forget',{roomId:room.id,id:id??null}),'没能放下，请稍后再试。');
+ const turnDown=(room:TeamRoom,id:string)=>void run(()=>invoke('team_proposal_decline',{roomId:room.id,id}),'没能拒绝，请稍后再试。');
  const forget=(id:string)=>void run(()=>invoke('team_template_delete',{id}),'没能删除，请稍后再试。');
  const locked=disabled||working;
  const rooms=roomsByActivity(data?.rooms??[]),templates=data?.templates??[];
@@ -140,6 +183,8 @@ export function TeamsPanel({disabled=false}:{disabled?:boolean}){
          <button className="team-x" aria-label="不用做了" title="不用做了" disabled={locked} onClick={()=>unqueue(room,member.name,wait.id)}><Close size={14}/></button>
         </li>)}</ul>
         {member.queued.length>1&&<button className="team-more" disabled={locked} onClick={()=>unqueue(room,member.name)}>都不用做了</button>}</dd></div>}
+       {data?.modelSelection?<MemberModel key={JSON.stringify([member.agent,member.store,member.thread])} roomId={room.id} member={member} locked={locked} save={model=>saveModel(room,member,model)}/>
+        :member.model&&<div><dt>模型</dt><dd><p>{member.model}</p></dd></div>}
        <div className="part"><dt>分工</dt>{open?<dd className="team-brief-edit">
          <textarea aria-label={`${member.name} 的分工`} value={editing.brief} maxLength={2000} rows={3} onChange={e=>setEditing({...editing,brief:e.target.value})}/>
          <div><Button primary disabled={locked} onClick={()=>saveBrief(room)}>保存</Button><Button disabled={working} onClick={()=>setEditing(null)}>取消</Button></div>
@@ -152,6 +197,15 @@ export function TeamsPanel({disabled=false}:{disabled?:boolean}){
      </div>}
     </li>;
    })}</ul>
+   {room.proposed.length>0&&<div className="team-held team-proposed" role="group" aria-label="主持提议加入的成员">
+    <h3>主持提议加入<span className="count">{room.proposed.length}</span></h3>
+    <ul>{room.proposed.map(one=><li key={one.id}>
+     <p><b>{one.name}</b>（{one.agentName}{one.model&&` · ${one.model}`}）{one.brief&&`：${one.brief}`}</p>
+     <small>{one.task?`加入后先做：${one.task}`:'加入后不派活'}{one.at>0&&` · ${ago(one.at,now)}`}</small>
+     <Button disabled={locked} onClick={()=>turnDown(room,one.id)}>不要</Button>
+    </li>)}</ul>
+    <p className="team-notice">让它加入要在手机上确认；这里只能拒绝。</p>
+   </div>}
    {room.held.length>0&&<div className="team-held" role="group" aria-label="没有开始的请求">
     <h3>没有开始的请求<span className="count">{room.held.length}</span>{room.held.length>1&&<button className="team-more" disabled={locked} onClick={()=>putAside(room)}>都不用了</button>}</h3>
     <ul>{room.held.map(ask=><li key={ask.id}>
@@ -172,7 +226,7 @@ export function TeamsPanel({disabled=false}:{disabled?:boolean}){
   </article>;
  };
  return <>
-  <p className="teams-note">小组在手机上发起：打开一条对话，从菜单里选「小组」加成员，发消息时用 @ 叫谁，谁就开工。这里可以看每个成员在做什么、让它停下、改它的分工和小组的规则。</p>
+  <p className="teams-note">小组在手机上发起：打开一条对话，从菜单里选「小组」加成员，发消息时用 @ 叫谁，谁就开工。这里可以看每个成员在做什么、让它停下、改它的分工{data?.modelSelection&&'和对话模型'}，也能调整小组规则。</p>
   {error&&<div className="notice error" role="alert"><span>{error}</span></div>}
   {rooms.length?<div className="team-rooms"><div className="team-heading"><h2>对话里的小组</h2><span className="count">{rooms.length}</span></div>{rooms.map(card)}</div>
    :<Section title="对话里的小组" action={<span className="count">0</span>}>

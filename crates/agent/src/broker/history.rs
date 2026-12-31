@@ -157,7 +157,10 @@ impl Broker {
                 let owner=directory.resolve_write(&ThreadKey{computer_id:self.config.computer_id.clone(),config_store_id:store.clone(),native_thread_id:id.into()});
                 // The Android reader uses the history route for an unowned thread. An unrelated online runtime in the same profile cannot claim it.
                 let runtime=owner.as_ref().ok().map(|o|o.runtime_id.clone());
+                // A desktop follower holds the thread's live status; the disk index only knows it is not loaded here.
+                let live=runtime.as_ref().and_then(|id|s.runtimes.get(id)).and_then(|r|r.rpc.desktop_status());
                 let mut row=thread.clone();
+                if let Some(status)=live { row["status"]=status; }
                 row["runtimeId"]=json!(runtime.unwrap_or_else(||format!("history:{store}")));
                 row["configStoreId"]=json!(store);row["nativeSource"]=thread["source"].clone();
                 row["source"]=json!(if thread["source"]=="cli"{"cli"}else{"desktop"});

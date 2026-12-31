@@ -12,7 +12,9 @@ fn safe_failure(bytes:&[u8],exit_code:Option<i32>)->CommandFailure{
     let code=match value["error"]["code"].as_str(){
         Some("invalid_params")=>"control_invalid_params",Some("version_conflict")=>"control_version_conflict",
         Some("unauthorized")=>"control_unauthorized",Some("unsupported_method"|"unsupported_protocol")=>"control_protocol_unsupported",
-        Some("rejected")=>"control_rejected",_=>"control_failed"};
+        Some("rejected")=>"control_rejected",Some("unsupported")=>"control_unsupported",Some("not_found")=>"control_not_found",
+        Some("agent_not_installed")=>"agent_not_installed",Some("agent_adapter_missing")=>"agent_adapter_missing",
+        Some("agent_start_failed")=>"agent_start_failed",Some("agent_auth_required")=>"agent_auth_required",_=>"control_failed"};
     CommandFailure{code,exit_code}
 }
 pub fn hidden(command:&mut Command){#[cfg(windows)]{use std::os::windows::process::CommandExt;command.creation_flags(0x08000000);}}
@@ -54,9 +56,13 @@ impl ChildJob{
 /// Current-user authenticated broker control. Never dispatches a native model request.
 pub fn local_control(state:&std::path::Path,method:&str,params:serde_json::Value)->Result<serde_json::Value>{
     use std::io::Write;
-    if !["status","diagnostics","devices","routes/read","assistant/status","assistant/prepare","assistant/storage/read","assistant/storage/clean","session/preferences/read","session/preferences/update","runtime/ensure","team/list","team/stop","team/members","team/unqueue","team/held","team/template/save","team/template/delete"].contains(&method){bail!("Unsupported desktop control method")}
+    if !["status","diagnostics","devices","routes/read","assistant/status","assistant/prepare","assistant/storage/read","assistant/storage/clean","session/preferences/read","session/preferences/update","runtime/ensure","team/list","team/models","team/stop","team/members","team/unqueue","team/held","team/proposal","team/template/save","team/template/delete","agents/history/agents","agents/history/list","agents/history/import"].contains(&method){bail!("Unsupported desktop control method")}
     // An ask that was not started is only ever forgotten from here: starting it is decided on a phone.
     if method=="team/held"&&params.get("start")!=Some(&serde_json::Value::Bool(false)){bail!("Unsupported desktop control method")}
+    // So is a member the lead proposed: it is turned down from here, and let in on a phone.
+    if method=="team/proposal"&&params.get("accept")!=Some(&serde_json::Value::Bool(false)){bail!("Unsupported desktop control method")}
+    // An agent's sessions are read by the agent itself, which may first have to be started, and one is brought in whole.
+    let wait=if method.starts_with("agents/history/"){130}else{12};
     let mut file=crate::supervisor::maintenance::open_agent_private(&state.join("control.json"))?;
     let mut endpoint=Vec::new();Read::by_ref(&mut file).take(4097).read_to_end(&mut endpoint)?;
     if endpoint.len()>4096{bail!("Control endpoint exceeds limit")}
@@ -65,7 +71,7 @@ pub fn local_control(state:&std::path::Path,method:&str,params:serde_json::Value
     let port=control["port"].as_u64().filter(|p|*p>0&&*p<=65535).context("Invalid control port")? as u16;
     let token=control["token"].as_str().filter(|t|!t.is_empty()&&t.len()<=256).context("Missing local authentication")?;
     let mut socket=std::net::TcpStream::connect_timeout(&std::net::SocketAddr::from(([127,0,0,1],port)),Duration::from_secs(2))?;
-    socket.set_read_timeout(Some(Duration::from_secs(12)))?;socket.set_write_timeout(Some(Duration::from_secs(2)))?;
+    socket.set_read_timeout(Some(Duration::from_secs(wait)))?;socket.set_write_timeout(Some(Duration::from_secs(2)))?;
     let bytes=serde_json::to_vec(&serde_json::json!({"token":token,"method":method,"params":params}))?;
     if bytes.len()>65536{bail!("Control request exceeds limit")}
     socket.write_all(&(bytes.len() as u32).to_be_bytes())?;socket.write_all(&bytes)?;
@@ -94,10 +100,15 @@ pub fn local_control(state:&std::path::Path,method:&str,params:serde_json::Value
   for start in [json!({"roomId":"r","start":true}),json!({"roomId":"r"}),json!({"roomId":"r","start":"false"})]{
    assert_eq!(local_control(state.path(),"team/held",start).unwrap_err().to_string(),"Unsupported desktop control method");
   }
+  // A member the lead proposed is turned down from here and never let in.
+  for accept in [json!({"roomId":"r","id":"p-1","accept":true}),json!({"roomId":"r","id":"p-1"}),json!({"roomId":"r","id":"p-1","accept":"false"})]{
+   assert_eq!(local_control(state.path(),"team/proposal",accept).unwrap_err().to_string(),"Unsupported desktop control method");
+  }
   let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();
   crate::storage::atomic(&state.path().join("control.json"),&json!({"protocol":1,"port":listener.local_addr().unwrap().port(),"token":"fixture-secret"})).unwrap();
-  let worker=thread::spawn(move||for _ in 0..2{let(mut socket,_)=listener.accept().unwrap();let mut n=[0;4];socket.read_exact(&mut n).unwrap();let mut bytes=vec![0;u32::from_be_bytes(n) as usize];socket.read_exact(&mut bytes).unwrap();let request:serde_json::Value=serde_json::from_slice(&bytes).unwrap();let reply=serde_json::to_vec(&json!({"result":{"method":request["method"],"params":request["params"]}})).unwrap();socket.write_all(&(reply.len() as u32).to_be_bytes()).unwrap();socket.write_all(&reply).unwrap();});
-  for(allowed,params) in [("team/unqueue",json!({"roomId":"r","member":"前端","id":"a-1"})),("team/held",json!({"roomId":"r","start":false}))]{
+  let worker=thread::spawn(move||for _ in 0..6{let(mut socket,_)=listener.accept().unwrap();let mut n=[0;4];socket.read_exact(&mut n).unwrap();let mut bytes=vec![0;u32::from_be_bytes(n) as usize];socket.read_exact(&mut bytes).unwrap();let request:serde_json::Value=serde_json::from_slice(&bytes).unwrap();let reply=serde_json::to_vec(&json!({"result":{"method":request["method"],"params":request["params"]}})).unwrap();socket.write_all(&(reply.len() as u32).to_be_bytes()).unwrap();socket.write_all(&reply).unwrap();});
+  for(allowed,params) in [("team/models",json!({"roomId":"r","member":"前端","agent":"claude"})),("team/unqueue",json!({"roomId":"r","member":"前端","id":"a-1"})),("team/held",json!({"roomId":"r","start":false})),
+   ("team/proposal",json!({"roomId":"r","id":"p-1","accept":false})),("agents/history/list",json!({"agent":"claude"})),("agents/history/import",json!({"agent":"claude","sessionId":"s-1","cwd":"D:/work"}))]{
    assert_eq!(local_control(state.path(),allowed,params.clone()).unwrap(),json!({"method":allowed,"params":params}));
   }
   worker.join().unwrap();

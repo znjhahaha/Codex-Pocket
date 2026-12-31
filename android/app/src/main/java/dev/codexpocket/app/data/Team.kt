@@ -6,6 +6,13 @@ import kotlinx.serialization.json.*
 const val TeamCapability = "team.v1"
 /** The computer also keeps a team's rules and what was not started, tells what each member is at, and takes more from a phone (`team/retry`, `team/unqueue`, `team/reset`, `team/held`). */
 const val TeamOpsCapability = "team.v2"
+/** The member's own catalog, and per-turn model selection even in a conversation already begun. */
+const val TeamModelsCapability = "team/models"
+/**
+ * The lead also sums up what the reader asked of members directly and is told whom the reader stopped; it proposes
+ * members (`proposed`, `team/proposal`), and what it asks again of a member the reader stopped is held (`stopped`).
+ */
+const val TeamProposalsCapability = "team.v3"
 const val TeamChanged = "team/changed"
 const val TeamTemplatesChanged = "team/templates/changed"
 
@@ -66,11 +73,35 @@ data class TeamSaid(val text: String, val at: Long)
 /** Something asked of a member that waits for it to be free. */
 data class TeamQueued(val id: String, val by: String, val text: String)
 
+/** How much the computer keeps waiting for one member at work. More from the reader is refused (`team_queue_full`). */
+const val TeamQueueLimit = 4
+
 /**
  * Something one of the team asked of a member that was not started: work had been passed on far enough
- * (`chain_limit`), or the team's rules say the lead (`delegate_off`) or members (`relay_off`) start nobody by themselves.
+ * (`chain_limit`), the team's rules say the lead (`delegate_off`) or members (`relay_off`) start nobody by themselves,
+ * the member already had as much waiting as it can take (`queue_full`), the member could not be started or was still
+ * waiting when the helper restarted (`start_failed`), or the lead, summing up, asked again a member the reader had
+ * stopped (`stopped`).
  */
 data class TeamHeld(val id: String, val by: String, val to: String, val text: String, val reason: String)
+
+/**
+ * A member the team's lead would have join, and what it would ask of it first ([task]): the reader's to let join, as
+ * it is or changed, or to turn down. Only one whose agent is on the computer is told of.
+ */
+data class TeamProposal(val id: String, val name: String, val agent: String, val agentName: String, val model: String?, val brief: String, val task: String?) {
+    val role get() = TeamRole(name, agent, model, brief)
+    companion object {
+        fun from(raw: JsonElement?): TeamProposal? {
+            val o = raw as? JsonObject ?: return null
+            val id = o.string("id").takeIf(String::isNotBlank) ?: return null
+            val name = o.string("name").takeIf(String::isNotBlank) ?: return null
+            val agent = o.string("agent").ifBlank { CodexAgent }
+            return TeamProposal(id, name, agent, o.string("agentName").ifBlank { agentDisplayName(agent) }, o.string("model").takeIf(String::isNotBlank), o.string("brief"),
+                o.string("task").takeIf(String::isNotBlank))
+        }
+    }
+}
 
 /**
  * One member of a conversation's team, as the computer keeps it. Its own conversation ([store], [thread]) is begun the
@@ -107,7 +138,8 @@ data class TeamMember(val name: String, val agent: String, val agentName: String
  * `chain_limit` when members were not started because work had been passed on far enough without the reader.
  */
 data class TeamRoom(val id: String, val leadStore: String, val leadThread: String, val leadAgent: String, val leadName: String, val cwd: String, val title: String,
-    val members: List<TeamMember>, val notice: String? = null, val updatedAt: Long = 0, val rules: TeamRules = TeamRules(), val held: List<TeamHeld> = emptyList()) {
+    val members: List<TeamMember>, val notice: String? = null, val updatedAt: Long = 0, val rules: TeamRules = TeamRules(), val held: List<TeamHeld> = emptyList(),
+    val proposed: List<TeamProposal> = emptyList()) {
     fun leads(chat: ChatEntity?) = chat != null && chat.key.nativeId == leadThread && chat.key.configStoreId == leadStore
     fun member(name: String) = members.firstOrNull { it.name == name }
     val working get() = members.filter { it.busy }
@@ -126,7 +158,7 @@ data class TeamRoom(val id: String, val leadStore: String, val leadThread: Strin
                 (o["members"] as? JsonArray).orEmpty().mapNotNull(TeamMember::from).distinctBy { it.name }, o.string("notice").takeIf(String::isNotBlank), o.number("updatedAt"),
                 TeamRules.from(o["rules"]), (o["held"] as? JsonArray).orEmpty().mapNotNull { row ->
                     (row as? JsonObject)?.let { TeamHeld(it.string("id"), it.string("by"), it.string("to"), it.string("text"), it.string("reason")) }?.takeIf { it.id.isNotBlank() && it.to.isNotBlank() }
-                })
+                }, (o["proposed"] as? JsonArray).orEmpty().mapNotNull(TeamProposal::from).distinctBy { it.id })
         }
         fun list(raw: JsonElement?): List<TeamRoom> = (raw as? JsonArray).orEmpty().mapNotNull(::from).distinctBy { it.id }
     }
@@ -159,6 +191,9 @@ val PocketState.teams get() = TeamCapability in capabilities && hostsAgents
 
 /** Whether the computer keeps a team's rules and takes the rest of what a phone can ask about a member. */
 val PocketState.teamOps get() = teams && TeamOpsCapability in capabilities
+
+/** Whether the lead sums up all the members' work by itself, is told of whom the reader stopped, and proposes members. */
+val PocketState.teamProposals get() = teamOps && TeamProposalsCapability in capabilities
 
 /** The team in [chat], where it has one. */
 fun PocketState.teamFor(chat: ChatEntity? = selected): TeamRoom? = chat?.let { open -> teamRooms.firstOrNull { it.leads(open) } }
@@ -207,7 +242,27 @@ fun PocketState.canTeam(chat: ChatEntity? = selected): Boolean {
  * ever tell of it, so it stays, saying so, until it is said again or taken away.
  */
 data class TeamOutgoing(val id: String, val lead: ThreadKey, val text: String, val at: Long, val members: List<String>, val dispatch: String? = null,
-    val failed: Boolean = false)
+    val failed: Boolean = false,
+    /** How many turns of each member had ended when the computer answered: one more says a turn ran since. */
+    val turns: Map<String, Int> = emptyMap(),
+    /** The members the page chose rather than the words, and what the page asked of them: said again as they were on a retry. */
+    val to: List<String> = emptyList(), val intent: String? = null, val of: List<String> = emptyList())
+
+/**
+ * Whether what the reader said to members is still on its way: some member it was for has it waiting, is at work on it,
+ * or has had a turn end since (which tells of it, or will once read). Stopped before any turn of it, or taken out of
+ * what waits, it never will be, and it would say "正在叫" until it was too old to keep. Only a `team.v2` computer says
+ * what a member was asked and what waits for it; with an older one it stays as before.
+ */
+internal fun PocketState.teamOnItsWay(sent: TeamOutgoing): Boolean {
+    val dispatch = sent.dispatch ?: return true
+    if (!teamOps) return true
+    val room = teamRooms.firstOrNull { it.leadStore == sent.lead.configStoreId && it.leadThread == sent.lead.nativeId } ?: return true
+    return sent.members.any { name ->
+        val member = room.member(name) ?: return@any false
+        member.queued.any { it.id == dispatch } || (member.asked?.id == dispatch && (member.busy || member.turns > (sent.turns[name] ?: -1)))
+    }
+}
 
 object TeamMentions {
     /**
@@ -278,8 +333,24 @@ data class TeamAsk(val dispatch: String, val by: String, val member: String, val
 data class TeamVerdict(val pass: Boolean?, val findings: Int) {
     companion object {
         private val line = Regex("""(?m)^ {0,3}::review\{\s*verdict\s*=\s*"(pass|changes)"\s*\}[ \t]*$""")
+        private val fenceMarker = Regex("^(`{3,}|~{3,})")
+        /** [text] without what stands inside code fences: a verdict quoted there as an example says nothing of the review. */
+        private fun outsideCode(text: String): String {
+            var fence: String? = null
+            val kept = StringBuilder()
+            for (row in text.lineSequence()) {
+                val marker = fenceMarker.find(row.trimStart())?.value
+                val open = fence
+                when {
+                    marker != null -> fence = if (open == null) marker else if (marker.startsWith(open)) null else open
+                    open == null -> kept.append(row)
+                }
+                kept.append('\n')
+            }
+            return kept.toString()
+        }
         fun of(text: String): TeamVerdict? {
-            val said = line.findAll(text).lastOrNull()?.groupValues?.get(1)
+            val said = line.findAll(outsideCode(text)).lastOrNull()?.groupValues?.get(1)
             val findings = CodeComments.split(text)?.sumOf { (it as? CodeCommentPart.Group)?.comments?.size ?: 0 } ?: 0
             return if (said == null && findings == 0) null else TeamVerdict(said?.let { it == "pass" }, findings)
         }

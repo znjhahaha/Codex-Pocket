@@ -24,6 +24,7 @@ pub enum Code {
     AgentStartFailed,
     AgentAuthRequired,
     AgentBusy,
+    TeamQueueFull,
 }
 impl Code {
     pub fn as_str(self) -> &'static str {
@@ -51,6 +52,7 @@ impl Code {
             Self::AgentStartFailed => "agent_start_failed",
             Self::AgentAuthRequired => "agent_auth_required",
             Self::AgentBusy => "agent_busy",
+            Self::TeamQueueFull => "team_queue_full",
         }
     }
     pub fn message(self) -> &'static str {
@@ -78,6 +80,7 @@ impl Code {
             Self::AgentStartFailed => "The agent could not be started on the computer",
             Self::AgentAuthRequired => "Nobody is signed in to this agent on the computer; sign in there first",
             Self::AgentBusy => "The agent is at work; it can be stopped once its turns have ended",
+            Self::TeamQueueFull => "That member already has as much waiting for it as it can take",
         }
     }
 }

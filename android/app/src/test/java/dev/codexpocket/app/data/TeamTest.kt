@@ -216,6 +216,11 @@ class TeamTest {
         assertEquals(TeamVerdict(true, 0), TeamVerdict.of("没有问题。\n\n::review{verdict=\"pass\"}"))
         assertEquals("findings and no verdict: it did not say, and is not said to have passed", TeamVerdict(null, 1), TeamVerdict.of(finding))
         assertNull(TeamVerdict.of("做完了，没什么要说的。")); assertNull(TeamVerdict.of("`::review{verdict=\"pass\"}` is how a review ends"))
+        // A verdict quoted in a code block is an example, whatever fence it stands in; one after the block is the verdict.
+        val example = "结尾应当这样写：\n\n```text\n::review{verdict=\"pass\"}\n```\n\n还没看完。"
+        assertNull(TeamVerdict.of(example)); assertNull(TeamVerdict.of(example.replace("```", "~~~~")))
+        assertEquals(TeamVerdict(false, 0), TeamVerdict.of("$example\n\n::review{verdict=\"changes\"}"))
+        assertNull("a longer fence is closed only by one as long", TeamVerdict.of("````\n```\n::review{verdict=\"pass\"}\n````"))
         // The verdict's own line is read, not shown; the findings stay as the cards they are.
         val shown = AnswerDirectives.parse("看过了。\n\n$finding\n\n::review{verdict=\"changes\"}")
         assertFalse(shown.text.contains("::review")); assertTrue(shown.text.contains("看过了")); assertTrue(shown.text.contains("按钮不发请求"))

@@ -47,6 +47,9 @@ pub const METHODS: &[(&str, &[&str])] = &[
     ("thread/fork", &["threadId", "attachToSource", "beforeTurnId", "excludeTurns"]),
     ("thread/compact/start", &["threadId"]),
     ("model/list", &["cursor", "limit", "includeHidden"]),
+    // The agent's own sessions, begun anywhere, and one of them brought in as a thread.
+    ("thread/import/list", &["cwd", "cursor"]),
+    ("thread/import", &["sessionId", "cwd", "title", "updatedAt"]),
 ];
 
 fn field(name: &str) -> Value {

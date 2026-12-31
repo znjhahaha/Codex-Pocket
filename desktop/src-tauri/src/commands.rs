@@ -618,6 +618,18 @@ fn team_rules(rules:&Value)->bool{
         _=>false,
     }))
 }
+/// The catalog for an existing member. The helper resolves the runtime; no arbitrary native method or runtime is accepted.
+#[tauri::command]
+pub async fn team_models(context:State<'_,Context>,room_id:String,member:String,agent:String)->Result<Value,OperationError>{
+    let c=context.inner().clone();
+    tauri::async_runtime::spawn_blocking(move||{
+        if !team_id(&room_id)||!team_name(&member)||agent.is_empty()||agent.len()>32||!agent.bytes().all(|v|v.is_ascii_lowercase()||v.is_ascii_digit()||v==b'-'){
+            return Err(OperationError::new("teams","invalid_params",false));
+        }
+        preflight(&c)?;
+        process::local_control(&c.state,"team/models",json!({"roomId":room_id,"member":member,"agent":agent})).map_err(|e|fail("teams",e))
+    }).await.map_err(join_error)?
+}
 /// The members of a room as they now are, and its rules when they are given. Seating is the same request on the
 /// helper, so the list goes back whole even when only a rule changed.
 #[tauri::command]
@@ -656,6 +668,61 @@ pub async fn team_held_forget(context:State<'_,Context>,room_id:String,id:Option
         let mut params=json!({"roomId":room_id,"start":false});
         if let Some(id)=id{params["id"]=json!(id);}
         process::local_control(&c.state,"team/held",params).map_err(|e|fail("teams",e))
+    }).await.map_err(join_error)?
+}
+/// Turns down a member the lead proposed. Letting one join is done on a phone: this command has no way to ask for
+/// that (`accept` is never anything but false).
+#[tauri::command]
+pub async fn team_proposal_decline(context:State<'_,Context>,room_id:String,id:String)->Result<Value,OperationError>{
+    let c=context.inner().clone();
+    tauri::async_runtime::spawn_blocking(move||{
+        if !team_id(&room_id)||!team_ref(&id){return Err(OperationError::new("teams","invalid_params",false))}
+        preflight(&c)?;
+        process::local_control(&c.state,"team/proposal",json!({"roomId":room_id,"id":id,"accept":false})).map_err(|e|fail("teams",e))
+    }).await.map_err(join_error)?
+}
+fn history_agent(agent:&str)->bool{!agent.is_empty()&&agent.len()<=32&&agent.bytes().all(|v|v.is_ascii_lowercase()||v.is_ascii_digit()||v==b'-')}
+/// The agents installed on this computer, whose own sessions can be looked through.
+#[tauri::command]
+pub async fn agent_history_agents(context:State<'_,Context>)->Result<Value,OperationError>{
+    let c=context.inner().clone();
+    tauri::async_runtime::spawn_blocking(move||{
+        preflight(&c)?;
+        process::local_control(&c.state,"agents/history/agents",json!({})).map_err(|e|fail("history",e))
+    }).await.map_err(join_error)?
+}
+fn history_text(value:&str,most:usize)->bool{!value.is_empty()&&value.len()<=most&&!value.chars().any(char::is_control)}
+/// A page of the sessions another agent keeps of its own, begun with Pocket or in its command line, newest first;
+/// each says whether it is a conversation here already, and in which team.
+#[tauri::command]
+pub async fn agent_history_list(context:State<'_,Context>,agent:String,cwd:Option<String>,cursor:Option<String>)->Result<Value,OperationError>{
+    let c=context.inner().clone();
+    tauri::async_runtime::spawn_blocking(move||{
+        if !history_agent(&agent)||cwd.as_deref().is_some_and(|cwd|!history_text(cwd,4096))||cursor.as_deref().is_some_and(|cursor|!history_text(cursor,4096)){
+            return Err(OperationError::new("history","invalid_params",false));
+        }
+        preflight(&c)?;
+        let mut params=json!({"agent":agent});
+        if let Some(cwd)=cwd{params["cwd"]=json!(cwd);}
+        if let Some(cursor)=cursor{params["cursor"]=json!(cursor);}
+        process::local_control(&c.state,"agents/history/list",params).map_err(|e|fail("history",e))
+    }).await.map_err(join_error)?
+}
+/// Brings one of those sessions in as a conversation here, with what was said in it. One brought in already is
+/// answered as the conversation it is.
+#[tauri::command]
+pub async fn agent_history_import(context:State<'_,Context>,agent:String,session_id:String,cwd:String,title:Option<String>,updated_at:Option<i64>)->Result<Value,OperationError>{
+    let c=context.inner().clone();
+    tauri::async_runtime::spawn_blocking(move||{
+        if !history_agent(&agent)||!history_text(&session_id,256)||!history_text(&cwd,4096)||title.as_deref().is_some_and(|title|!history_text(title,1024))
+            ||updated_at.is_some_and(|at|at<=0){
+            return Err(OperationError::new("history","invalid_params",false));
+        }
+        preflight(&c)?;
+        let mut params=json!({"agent":agent,"sessionId":session_id,"cwd":cwd});
+        if let Some(title)=title{params["title"]=json!(title);}
+        if let Some(at)=updated_at{params["updatedAt"]=json!(at);}
+        process::local_control(&c.state,"agents/history/import",params).map_err(|e|fail("history",e))
     }).await.map_err(join_error)?
 }
 #[tauri::command]

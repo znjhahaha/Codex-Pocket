@@ -365,6 +365,87 @@ class TeamUiTest {
         assertFalse(exists("team-verdict:评审")); assertTrue(said("正在评审")); assertTrue(said("大家的改动"))
     }
 
+    private fun model(id: String, name: String) = NativeModel(id, id, name, "", emptyList(), "", false, false)
+    private fun picture(name: String) = compose.runOnIdle {
+        val image = android.graphics.Bitmap.createBitmap(view.width, view.height, android.graphics.Bitmap.Config.ARGB_8888)
+        view.draw(android.graphics.Canvas(image))
+        java.io.File("build/reports/team/$name.png").also { it.parentFile.mkdirs() }.outputStream().use {
+            image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)
+        }
+        image.recycle()
+    }
+
+    @Test fun aNewMemberChoosesFromItsOwnAgentsModelsAndSwitchingAgentDropsThePin() {
+        var saved: List<TeamRole>? = null
+        val asked = mutableListOf<String>()
+        val s = state().let { it.copy(capabilities = it.capabilities + TeamModelsCapability) }
+        content { TeamPanel(s, null, {}, TeamActions(save = { roles, _ -> saved = roles }, models = { agent, name ->
+            assertNull(name); asked += agent
+            if (agent == CodexAgent) listOf(model("gpt", "Codex model")) else listOf(model("opus", "Opus"))
+        })) }
+        fun tap(tag: String) = compose.onNodeWithTag(tag).performScrollTo().performClick()
+        tap("team-quick:前端"); tap("team-role:前端")
+        compose.runOnIdle { assertTrue(asked.isEmpty()) }
+        tap("team-role-model"); tap("team-model:gpt")
+        compose.onNodeWithTag("team-role-model").assertTextContains("gpt")
+        tap("team-role-agent:claude")
+        compose.onNodeWithTag("team-role-model").assertTextContains("默认模型")
+        tap("team-role-model"); assertFalse(exists("team-model:gpt")); tap("team-model:opus")
+        picture("editor")
+        tap("team-role-done"); tap("team-save")
+        compose.runOnIdle {
+            assertEquals(listOf("codex", "claude"), asked)
+            assertEquals(TeamRole("前端", "claude", "opus", TeamPresets.first().brief), saved?.single())
+        }
+    }
+
+    @Test fun changingAWorkingMembersModelCanBeRetriedAndDoesNotTouchOtherMembers() {
+        val front = member("前端", status = "running").copy(model = "sonnet")
+        val other = member("后端", "codex", "b").copy(model = "gpt")
+        val original = state(listOf(room(front, other)))
+        var s by mutableStateOf(original.copy(capabilities = original.capabilities + TeamModelsCapability))
+        var reads = 0
+        val saved = mutableListOf<List<TeamRole>>()
+        content { TeamPanel(s, "前端", {}, TeamActions(save = { roles, _ -> saved += roles }, models = { agent, name ->
+            assertEquals("claude", agent); assertEquals("前端", name)
+            if (++reads == 1) throw AgentUnavailableException("Claude Code", AgentUnavailableException.AuthRequired)
+            listOf(model("sonnet", "Sonnet"), model("opus", "Opus"))
+        })) }
+        fun tap(tag: String) = compose.onNodeWithTag(tag).performScrollTo().performClick()
+        tap("team-member-model")
+        compose.onNodeWithTag("team-model-retry").assertTextContains("Claude Code 还没有登录，请先在电脑上登录")
+        assertTrue(saved.isEmpty()); tap("team-model-retry")
+        compose.onNodeWithTag("team-model:sonnet").assertIsSelected().assertIsDisplayed()
+        assertTrue(said("下一轮生效")); picture("member-menu")
+        tap("team-model:opus")
+        compose.runOnIdle { assertEquals(listOf(front.role.copy(model = "opus"), other.role), saved.single()) }
+        tap("team-member-model"); tap("team-model-auto")
+        compose.runOnIdle { assertEquals(listOf(front.role.copy(model = null), other.role), saved.last()); s = s.copy(online = false) }
+        compose.onNodeWithTag("team-member-model").assertIsNotEnabled()
+        compose.runOnIdle { s = original }
+        compose.onNodeWithTag("team-member-model").assertIsNotEnabled()
+        assertEquals(3, reads)
+    }
+
+    @Test fun aMemberBeingEditedIsFollowedByNameWhileTheRosterChangesElsewhere() {
+        val front = member("前端"); val back = member("后端", "codex", "b")
+        var s by mutableStateOf(state(listOf(room(front, back))))
+        val saved = mutableListOf<List<TeamRole>>()
+        content { TeamPanel(s, "后端", {}, TeamActions(save = { roles, _ -> saved += roles })) }
+        compose.onNodeWithTag("team-member-part").performScrollTo().performClick()
+        compose.onNodeWithTag("team-role-brief").performScrollTo().performTextReplacement("出接口")
+        // Another phone puts someone ahead of it: what is saved is still 后端's, and 前端 is left as it was.
+        compose.runOnIdle { s = state(listOf(room(member("测试", "codex", ""), front, back))) }
+        compose.onNodeWithTag("team-role-done").performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(listOf(TeamRole("测试", "codex", null, "只改 web/ 目录"), front.role, back.role.copy(brief = "出接口")), saved.single()) }
+        // Taken out elsewhere while it is being edited, there is nothing left to change, and nothing is saved over the roster.
+        compose.onNodeWithTag("team-member-part").performScrollTo().performClick()
+        compose.onNodeWithTag("team-role-editor").assertIsDisplayed()
+        compose.runOnIdle { s = state(listOf(room(front))) }
+        compose.waitUntil(5_000) { !exists("team-role-editor") }
+        assertEquals(1, saved.size)
+    }
+
     @Test fun aTeamIsSeatedFromThePartsATeamOftenHasOrNamedFreely() {
         var saved: List<TeamRole>? = null
         var forgotten: String? = null
@@ -417,7 +498,7 @@ class TeamUiTest {
         var kept: Triple<String, List<String>, String?>? = null
         var saved: List<TeamRole>? = null
         var s by mutableStateOf(state(listOf(team)))
-        content { TeamPanel(s, null, { asked += "dismiss" }, TeamActions(save = { members, _ -> saved = members }, rules = { rules = it },
+        content { TeamPanel(s, null, { asked += "dismiss" }, TeamActions(save = { members, _ -> saved = members }, rules = { rules = it; null },
             keep = { name, roles, cwd -> kept = Triple(name, roles.map { it.name }, cwd) }, stop = { asked += "stop:$it" }, held = { id, start -> asked += "held:$id:$start" })) }
         compose.onNodeWithTag("team-sheet").assertIsDisplayed()
         // Each member says what it is at: what it was asked, what it last said, or that it has not been called.

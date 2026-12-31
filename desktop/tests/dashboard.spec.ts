@@ -15,7 +15,7 @@ test('desktop pages, themes, pair countdown and explicit stop', async ({ page },
   });
   await page.goto('/',{waitUntil:'domcontentloaded'});
   await expect(page.getByRole('heading', {name:'一切就绪，接着聊。'})).toBeVisible();
-  await expect(page.getByRole('navigation').getByRole('button')).toHaveText(['概览','设备与连接','小组','更新与修复','设置']);
+  await expect(page.getByRole('navigation').getByRole('button')).toHaveText(['概览','设备与连接','小组','历史会话','更新与修复','设置']);
   await page.screenshot({path:testInfo.outputPath('overview-light.png'),fullPage:true});
   await page.getByRole('button',{name:'切换明暗主题'}).click();
   await expect(page.locator('html')).toHaveAttribute('data-theme','dark');

@@ -192,7 +192,7 @@ internal fun TeamDock(room: TeamRoom, chat: ChatEntity, modifier: Modifier = Mod
     val open = when (choice) { "open" -> true; "shut" -> false; else -> auto }
     val fold = animateFloatAsState(if (open) 0f else 1f, PocketMotion.fold<Float>().orSnap(motion), label = "team-dock-fold")
     val scroll = rememberScrollState()
-    LaunchedEffect(open) { if (!open) scroll.animateScrollTo(0) }
+    LaunchedEffect(open) { if (!open) { if (motion) scroll.animateScrollTo(0) else scroll.scrollTo(0) } }
     // What changed since the members were last told of sends something on its way.
     val before = remember { HashMap<String, TeamMember>() }
     LaunchedEffect(room.members) {
@@ -411,19 +411,26 @@ internal fun TeamRoundHead(round: TeamRound, lead: String, shut: Boolean, fresh:
  */
 @Composable
 internal fun TeamBlockView(block: TeamBlock, timeline: NativeTimeline?, expansions: Set<String>, online: Boolean, onExpand: (String) -> Unit, onDetail: (TimelineItem) -> Unit,
-    onMember: (TeamMember) -> Unit, modifier: Modifier = Modifier, round: TeamRound? = null, nested: Boolean = false) {
+    onMember: (TeamMember) -> Unit, modifier: Modifier = Modifier, round: TeamRound? = null, nested: Boolean = false, onStop: ((TeamMember) -> Unit)? = null,
+    onOpen: ((TeamMember) -> Unit)? = null) {
     val c = Pocket.colors
     val motion = rememberPocketMotion()
     val scope = block.thread.encoded
     val tint = teamTint(block.member.agent)
     val shut = teamFolded(block, round, expansions)
     val waiting = block.running && block.member.status == "waiting"
-    val flow = rememberGlyphLoop(block.running && !waiting, 1700)
+    // While it works, a drop slides down its line and melts at the foot (`drawTeamRail`): it is seen to be at it
+    // however little it says.
     val lit by animateFloatAsState(if (block.running && motion) 1f else 0f, PocketMotion.state<Float>().orSnap(motion), label = "team-rail")
+    val signal = rememberRailSignal(block.running && !waiting && motion)
+    val halt by animateFloatAsState(if (waiting) 1f else 0f, PocketMotion.state<Float>().orSnap(motion), label = "team-halt")
+    val alert = c.warning
     var done by remember(block.key) { mutableIntStateOf(0) }
     val was = remember(block.key) { booleanArrayOf(block.running) }
     LaunchedEffect(block.running) { if (was[0] && !block.running) done++; was[0] = block.running }
-    val verdict = remember(block.key, block.running, block.rows.size) { if (block.review && !block.running) TeamVerdict.of(block.answer) else null }
+    // Keyed by the answer itself: once a turn is read back whole, its last answer can change with no row added.
+    val answer = if (block.review && !block.running) block.answer else null
+    val verdict = remember(block.key, answer) { answer?.let(TeamVerdict::of) }
     val branch = remember { Path() }
     Column(modifier.fillMaxWidth().testTag(block.key)) {
         if (round == null && block.leads && block.said != null) Box(Modifier.padding(top = 16.dp)) {
@@ -440,18 +447,10 @@ internal fun TeamBlockView(block: TeamBlock, timeline: NativeTimeline?, expansio
                 branch.moveTo(from, -8.dp.toPx()); branch.cubicTo(from, 10.dp.toPx(), from, 18.dp.toPx(), 1.dp.toPx(), 18.dp.toPx())
                 drawPath(branch, tint.copy(alpha = .4f), style = Stroke(2.dp.toPx(), cap = StrokeCap.Round))
             }
-            if (bottom <= top) return@drawBehind
-            drawLine(tint.copy(alpha = .36f + .12f * lit), Offset(x, top), Offset(x, bottom), 2.dp.toPx(), StrokeCap.Round)
-            if (lit > 0f) {
-                // What the member is doing runs down its line: a bead that draws out as it goes and is taken up at the foot.
-                val p = flow.value
-                val y = top + (bottom - top) * p
-                val long = min(26.dp.toPx(), (bottom - top) * .5f) * sin(PI * p).toFloat()
-                val glow = lit * sin(PI * p).toFloat().coerceIn(0f, 1f)
-                drawLine(tint.copy(alpha = .85f * glow), Offset(x, (y - long).coerceAtLeast(top)), Offset(x, y), 3.dp.toPx(), StrokeCap.Round)
-                drawCircle(tint.copy(alpha = glow), 2.6.dp.toPx(), Offset(x, y))
-            }
-        }) {
+            // The member's drop heads its line: while it works a signal runs from the drop to the foot and back, and a
+            // still ring stands round the drop while it waits for the reader.
+            drawTeamRail(x, Offset(x, 18.dp.toPx()), 13.dp.toPx(), top, bottom, tint, alert, lit, halt, signal)
+        }.testTag("team-rail:${block.member.name}")) {
             Row(Modifier.fillMaxWidth().heightIn(min = 36.dp), verticalAlignment = Alignment.CenterVertically) {
                 Row(Modifier.weight(1f).heightIn(min = 36.dp).clip(PocketRadii.control).pocketPressable(role = Role.Button, pressedScale = .98f, highlight = false) { onMember(block.member) }
                     .testTag("team-speaker:${block.member.name}").semantics(mergeDescendants = true) { stateDescription = tr(if (block.running) "进行中" else "已完成") },
@@ -467,6 +466,11 @@ internal fun TeamBlockView(block: TeamBlock, timeline: NativeTimeline?, expansio
                     // Read in full, a turn with steps says how long it took where its steps are folded: it is not said twice.
                     !block.running && block.elapsedMs != null && (shut || block.rows.none { it.kind == TranscriptKind.Process }) ->
                         PText(teamTook(block.elapsedMs), Modifier.padding(horizontal = 4.dp), style = Pocket.type.caption, color = c.inkFaint, maxLines = 1)
+                }
+                // The member's own conversation, whole and apart from this one, is a tap away.
+                if (onOpen != null && block.member.begun) Box(Modifier.size(40.dp).clip(CircleShape).pocketPressable(role = Role.Button, pressedScale = .88f, highlight = false) { onOpen(block.member) }
+                    .testTag("team-open:${block.member.name}").semantics { contentDescription = tr("打开 ${block.member.name} 的对话") }, contentAlignment = Alignment.Center) {
+                    PIcon(PocketIcons.ChatBubbleOutline, null, Modifier.size(16.dp), tint = c.inkFaint)
                 }
                 val turn by animateFloatAsState(if (shut) -90f else 0f, PocketMotion.state<Float>().orSnap(motion), label = "team-block-turn")
                 Box(Modifier.size(40.dp).clip(CircleShape).pocketPressable(role = Role.Button, pressedScale = .88f, highlight = false) { teamFold(block, round, expansions, onExpand) }
@@ -513,12 +517,68 @@ internal fun TeamBlockView(block: TeamBlock, timeline: NativeTimeline?, expansio
                 PIcon(if (failed) PocketIcons.ErrorOutline else PocketIcons.StopCircle, null, Modifier.size(14.dp), tint = if (failed) c.danger else c.inkMuted)
                 PText(if (failed) "没有完成" else "已停止", style = Pocket.type.bodySmall, color = if (failed) c.danger else c.inkMuted)
             }
-            // Nothing to show of it yet, or nothing new: it is still at it.
-            if (block.running && block.rows.none { it.kind == TranscriptKind.Answer }) Row(Modifier.padding(start = 26.dp, top = 6.dp, bottom = 2.dp).testTag("team-working:${block.member.name}"),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                PText(if (waiting) "等你确认" else "正在工作", style = Pocket.type.bodySmall, color = if (waiting) c.warning else c.inkMuted)
-                if (!waiting) PDots(dot = 4.dp, color = c.inkMuted)
+            // What it is at now, folded or not, and whether that has gone quiet for too long.
+            if (block.running) TeamWorkingLine(block, waiting, onStop?.let { stop -> { stop(block.member) } })
+        }
+    }
+}
+
+/** How long a member's step may go on saying nothing new before it is said to have stalled. */
+internal const val TeamStall = 3 * 60_000L
+
+/** What a member at work is at, in a few words, from the last thing its turn shows: [doing] is that thing's own line where it is a step under way. */
+internal fun teamDoing(row: TranscriptRow?, waiting: Boolean, doing: () -> String): String {
+    val item = row?.items?.lastOrNull()
+    return when {
+        waiting -> "等你确认"
+        item == null -> "正在工作"
+        row.kind == TranscriptKind.Answer -> "正在回答"
+        item.type == "reasoning" -> "正在思考"
+        item.type == "agentMessage" -> "正在说明"
+        item.complete -> "正在想下一步"
+        else -> doing().ifBlank { "正在工作" }
+    }
+}
+
+/**
+ * What a member at work is at now, in one line under its turn: the step under way as that step's own row says it
+ * ("正在调用 browser_evaluate", "正在编辑 index.html"), thinking, answering, or simply at work, and how long that step
+ * has gone on. A step that has said nothing new for [TeamStall] is said to have stalled, with a way to stop the member.
+ */
+@Composable
+internal fun TeamWorkingLine(block: TeamBlock, waiting: Boolean, onStop: (() -> Unit)?, modifier: Modifier = Modifier) {
+    val c = Pocket.colors
+    val row = block.rows.lastOrNull()
+    val item = row?.items?.lastOrNull()
+    // When what it shows last changed, as this phone saw it; a step its agent timed says itself when it began.
+    val stamp = item?.let { listOf(it.key, it.text.length, it.complete, it.status) }
+    var changed by remember(block.key) { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(block.key, stamp) { changed = System.currentTimeMillis() }
+    val timed = item?.takeUnless { it.complete }?.raw?.get("startedAtMs")?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content?.toLongOrNull() }
+    val began = timed?.takeIf { it in 1..changed } ?: changed
+    var clock by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(block.key) { while (true) { clock = System.currentTimeMillis(); delay(1000) } }
+    val quiet = (clock - began).coerceAtLeast(0)
+    val stalled = !waiting && quiet >= TeamStall
+    val step = if (item != null && !item.complete && row.kind != TranscriptKind.Answer && item.type !in setOf("reasoning", "agentMessage")) activityLine(item) else ""
+    val doing = teamDoing(row, waiting) { step }
+    Column(modifier.fillMaxWidth().padding(start = 26.dp, top = 6.dp, bottom = 2.dp).testTag("team-working:${block.member.name}")
+        .semantics(mergeDescendants = true) { stateDescription = tr(if (stalled) "可能卡住了" else doing) }, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            when {
+                waiting -> PText(doing, style = Pocket.type.bodySmall, color = c.warning, maxLines = 1)
+                stalled -> {
+                    PIcon(PocketIcons.ErrorOutline, null, Modifier.size(14.dp), tint = c.warning)
+                    PText(doing, Modifier.weight(1f, fill = false), style = Pocket.type.bodySmall, color = c.warning, maxLines = 1, overflow = TextOverflow.Ellipsis, translate = step.isEmpty())
+                }
+                else -> ShimmerText(doing, Pocket.type.bodySmall, Modifier.weight(1f, fill = false))
             }
+            if (!waiting && quiet >= 10_000) PText(teamTook(quiet), style = Pocket.type.caption.copy(fontFeatureSettings = "tnum"), color = if (stalled) c.warning else c.inkFaint, maxLines = 1)
+        }
+        if (stalled) Row(Modifier.testTag("team-stalled:${block.member.name}"), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            PText(tr("${teamTook(quiet)}没有新动静，可能卡住了"), Modifier.weight(1f, fill = false), style = Pocket.type.caption, color = c.inkMuted, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                translate = false)
+            if (onStop != null) PTextAction("停止", onStop, Modifier.testTag("team-stalled-stop:${block.member.name}"), tint = c.danger, leading = PocketIcons.StopCircle)
         }
     }
 }
@@ -547,7 +607,8 @@ internal fun teamNext(s: PocketState, room: TeamRoom, round: TeamRound, lead: St
         }
     }
     // The lead was not there for what the reader gave the members directly: it sums up when asked, which is the reader's to send.
-    if (round.shared && round.by != "lead") add(TeamNext(tr("让 $lead 汇总"), PocketIcons.AutoAwesome, "team-next-sum", translate = false) {
+    // A computer that has the lead sum up by itself does so once they are done.
+    if (round.shared && round.by != "lead" && !(s.teamProposals && room.rules.conclude)) add(TeamNext(tr("让 $lead 汇总"), PocketIcons.AutoAwesome, "team-next-sum", translate = false) {
         repo.editDraft(tr("汇总一下 ${names.joinToString("、")} 刚才做的：结果怎样，还差什么。"))
     })
 }

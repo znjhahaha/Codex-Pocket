@@ -2497,7 +2497,8 @@ impl Broker {
         );
         // Other agents are spoken of only by an installation that has the adapter they run through.
         if cfg!(test) || Self::agent_adapter().is_some() {
-            capabilities.extend([crate::agents::CAPABILITY, "agents/list", "agents/stop", "collab.v1", "team.v1", "team.v2", "threads.search.agents"].into_iter().map(str::to_owned));
+            capabilities.extend([crate::agents::CAPABILITY, "agents/list", "agents/stop", "agents.history.import", "collab.v1", "team.v1", "team.v2", "team.v3", "team/models",
+                "threads.search.agents"].into_iter().map(str::to_owned));
         }
         #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
         capabilities.insert("runtime.ensure.cli".to_owned());
@@ -3786,9 +3787,12 @@ impl Broker {
             }
             "agents/list" => return self.agents_list(&p).await,
             "agents/stop" => return self.agents_stop(&p).await,
+            "agents/history/list" => return self.agents_history_list(&p).await,
+            "agents/history/import" => return self.agents_history_import(&p).await,
             "collab/list" => return self.collab_list(&p),
             "collab/start" => return self.collab_start(device, &p).await,
             "team/list" => return self.team_list(&p),
+            "team/models" => return self.team_models(Some(device), &p).await,
             "team/save" => return self.team_save(device, &p).await,
             "team/send" => return self.team_send(device, &p).await,
             "team/stop" => return self.team_stop(device, &p).await,
@@ -3796,6 +3800,7 @@ impl Broker {
             "team/unqueue" => return self.team_unqueue(&p),
             "team/reset" => return self.team_reset(device, &p).await,
             "team/held" => return self.team_held(Some(device), &p).await,
+            "team/proposal" => return self.team_proposal(Some(device), &p).await,
             "team/template/save" => return self.team_template_save(&p),
             "team/template/delete" => return self.team_template_delete(&p),
             "usage/read" | "usage/sources" | "usage/dashboard/read" | "usage/requests/read" => return self.usage_request(device, method, &p).await,
@@ -5161,6 +5166,10 @@ impl Broker {
                 if let Some(agent) = &agent {
                     row["agent"] = json!(agent);
                     row["preferredMode"] = json!("cli");
+                    // Brought in from a session the agent kept of a conversation begun elsewhere.
+                    if thread["imported"] == true {
+                        row["imported"] = json!(true);
+                    }
                 }
                 data.push(row);
             }

@@ -27,6 +27,8 @@ use tokio::sync::mpsc;
 // Nothing an agent is asked before a turn may hang the request that asked it.
 const INITIALIZE: Duration = Duration::from_secs(20);
 const SESSION: Duration = Duration::from_secs(60);
+/// A session brought in is replayed whole as it loads: a long one takes a while, though less than the helper waits.
+const IMPORT: Duration = Duration::from_secs(80);
 const SETTING: Duration = Duration::from_secs(30);
 /// How long an agent has to end a turn it was told to cancel before the turn is ended for it.
 const CANCEL_GRACE: Duration = Duration::from_secs(10);
@@ -136,6 +138,33 @@ fn begun(turn: &str) -> Value {
     json!({"turn":{"id":turn,"items":[],"status":"inProgress","error":null}})
 }
 
+/// Whether an agent's capability is offered: present, and not `false`.
+fn offered(capability: &Value) -> bool {
+    !capability.is_null() && *capability != false
+}
+
+/// An ISO 8601 moment in UTC (`2026-12-22T07:46:31.449Z`, as ACP says when a session was last changed) in seconds.
+fn seconds(moment: &str) -> Option<i64> {
+    let (date, time) = moment.split_once('T')?;
+    let mut day = date.splitn(3, '-').map(|part| part.parse::<i64>().ok());
+    let (year, month, date) = (day.next()??, day.next()??, day.next()??);
+    let time = time.strip_suffix('Z')?;
+    let time = time.split_once('.').map_or(time, |(whole, _)| whole);
+    let mut clock = time.splitn(3, ':').map(|part| part.parse::<i64>().ok());
+    let (hour, minute, second) = (clock.next()??, clock.next()??, clock.next()??);
+    if !(1..=12).contains(&month) || !(1..=31).contains(&date) || hour > 23 || minute > 59 || second > 60 {
+        return None;
+    }
+    // Days from the civil date (Howard Hinnant's algorithm).
+    let year = if month <= 2 { year - 1 } else { year };
+    let era = year.div_euclid(400);
+    let of_era = year - era * 400;
+    let of_year = (153 * (month + if month > 2 { -3 } else { 9 }) + 2) / 5 + date - 1;
+    let of_cycle = of_era * 365 + of_era / 4 - of_era / 100 + of_year;
+    let days = era * 146_097 + of_cycle - 719_468;
+    Some(days * 86_400 + hour * 3600 + minute * 60 + second)
+}
+
 fn file_uri(path: &str) -> String {
     let path = path.replace('\\', "/").replace('%', "%25").replace(' ', "%20").replace('#', "%23").replace('?', "%3F");
     if path.starts_with('/') { format!("file://{path}") } else { format!("file:///{path}") }
@@ -214,6 +243,8 @@ impl Adapter {
             "thread/queue/update" | "thread/queue/delete" | "thread/queue/reorder" => self.queue_edit(method, &params),
             "thread/fork" => self.thread_fork(&params).await,
             "model/list" => self.model_list(&params).await,
+            "thread/import/list" => self.import_list(&params).await,
+            "thread/import" => self.import(&params).await,
             _ => Err(RpcError::new(-32601, format!("Method not found: {method}"))),
         };
         self.reply(&id, result);
@@ -436,7 +467,14 @@ impl Adapter {
             let (acp, session, config) = {
                 let state = self.state();
                 let Some(live) = state.live.get(thread) else { return Ok(()) };
-                let Some(selector) = live.session.selector(what) else { continue };
+                let Some(selector) = live.session.selector(what) else {
+                    // A fixed-model agent lists just "default". A stale pin from a different
+                    // catalog must not silently run a prompt with a different model.
+                    if what == What::Model && wanted != "default" {
+                        return Err(RpcError::invalid(format!("{} has no model named {wanted}", self.name())));
+                    }
+                    continue;
+                };
                 if selector.current.as_deref() == Some(wanted) {
                     continue;
                 }
@@ -633,6 +671,92 @@ impl Adapter {
         let data: Vec<Value> =
             rows.iter().take(limit).map(|(_, meta)| state.thread(&meta.id, Vec::new())).collect();
         Ok(json!({"data":data,"nextCursor":next}))
+    }
+
+    /// Whether the agent keeps its sessions where they can be listed and loaded again: what bringing one in takes.
+    fn imports(&self) -> Result<(), RpcError> {
+        let state = self.state();
+        let capabilities = &state.capabilities;
+        if offered(&capabilities["sessionCapabilities"]["list"]) && offered(&capabilities["loadSession"]) {
+            return Ok(());
+        }
+        Err(RpcError::agent("unsupported", format!("{} keeps no sessions that can be brought in", self.name())))
+    }
+
+    /// `thread/import/list {cwd?, cursor?}`: a page of the sessions the agent keeps, newest first, begun here or
+    /// anywhere else (`cwd` for those of one folder), each with the thread it already is here where it is one.
+    async fn import_list(&self, params: &Value) -> Result<Value, RpcError> {
+        let acp = self.agent().await?;
+        self.imports()?;
+        let mut asked = json!({});
+        for key in ["cwd", "cursor"] {
+            if let Some(value) = text(params, key) {
+                asked[key] = json!(value);
+            }
+        }
+        let answer = match acp.request("session/list", asked, Some(SESSION)).await {
+            Ok(answer) => answer,
+            Err(error) => return Err(self.explain(&error, &acp).await),
+        };
+        let state = self.state();
+        let rows: Vec<Value> = answer["sessions"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|row| {
+                let session = row["sessionId"].as_str().filter(|id| !id.is_empty())?;
+                let cwd = row["cwd"].as_str().filter(|cwd| !cwd.is_empty())?;
+                let thread = state.store.metas.values().find(|meta| meta.session_id.as_deref() == Some(session)).map(|meta| meta.id.clone());
+                // A title is often the first thing said, line breaks and all: it is shown, and sent back, on one line.
+                let title: String = row["title"].as_str().unwrap_or("").chars().map(|c| if c.is_control() { ' ' } else { c }).collect::<String>()
+                    .split_whitespace().collect::<Vec<_>>().join(" ").chars().take(200).collect();
+                Some(json!({"sessionId":session,"cwd":cwd,"title":title,"updatedAt":row["updatedAt"].as_str().and_then(seconds),"threadId":thread}))
+            })
+            .collect();
+        Ok(json!({"data":rows,"nextCursor":answer["nextCursor"].as_str()}))
+    }
+
+    /// `thread/import {sessionId, cwd, title?, updatedAt?}`: a session the agent keeps, of a conversation begun
+    /// elsewhere, becomes a thread here. The agent replays it as it loads it, and what it says is the thread's
+    /// turns; the thread goes on in that same session, which knows all of it. One that is a thread here already
+    /// is answered with that thread (`imported` false).
+    async fn import(&self, params: &Value) -> Result<Value, RpcError> {
+        let session = text(params, "sessionId").ok_or_else(|| RpcError::invalid("sessionId is required"))?.to_owned();
+        let cwd = text(params, "cwd").ok_or_else(|| RpcError::invalid("cwd is required"))?.to_owned();
+        let known = |state: &State| state.store.metas.values().find(|meta| meta.session_id.as_deref() == Some(session.as_str())).map(|meta| meta.id.clone());
+        let existing = known(&self.state());
+        if let Some(id) = existing {
+            return Ok(json!({"thread":self.state().thread(&id, Vec::new()),"imported":false}));
+        }
+        let acp = self.agent().await?;
+        self.imports()?;
+        // What the agent says of the session as it loads it is gathered for the thread, not shown as a turn of anything.
+        self.state().importing.insert(session.clone(), Vec::new());
+        let loaded = acp.request("session/load", json!({"sessionId":session,"cwd":cwd,"mcpServers":[]}), Some(IMPORT)).await;
+        let updates = self.state().importing.remove(&session).unwrap_or_default();
+        let answer = match loaded {
+            Ok(answer) => answer,
+            Err(error) => return Err(self.explain(&error, &acp).await),
+        };
+        // Nothing is kept running for it: its next turn takes the session up again as any thread's does.
+        if offered(&self.state().capabilities["sessionCapabilities"]["close"]) {
+            let _ = acp.request("session/close", json!({"sessionId":session}), Some(SETTING)).await;
+        }
+        let at = params["updatedAt"].as_i64().filter(|at| *at > 0).unwrap_or_else(now);
+        let opened = Session::new(&session, &answer);
+        let title = text(params, "title").map(|title| title.chars().take(200).collect::<String>());
+        let mut state = self.state();
+        // Brought in meanwhile by another request: that one is the thread.
+        if let Some(id) = known(&state) {
+            return Ok(json!({"thread":state.thread(&id, Vec::new()),"imported":false}));
+        }
+        let id = uuid::Uuid::new_v4().to_string();
+        let meta = Meta { id: id.clone(), cwd, created_at: at, updated_at: at, name: title, session_id: Some(session), model: Some(opened.model()),
+            effort: opened.effort(), mode: opened.mode(), imported: true, ..Meta::default() };
+        state.import(meta, &updates).map_err(|error| RpcError::new(-32603, format!("The conversation could not be kept: {error:#}")))?;
+        let thread = state.thread(&id, Vec::new());
+        state.emit("thread/started", json!({"thread":thread}));
+        Ok(json!({"thread":thread,"imported":true}))
     }
 
     fn loaded_list(&self) -> Value {

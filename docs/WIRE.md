@@ -438,16 +438,28 @@ characters, no white space, none of ``@`"'<>,，、：:;；()（）[]``, not `le
 regard to case), `agent` is `"codex"` or an agent's id, `brief` is its part in the reader's words (at most 2,000
 bytes). Each member has a conversation of its own in the lead's folder, begun the first time it is addressed.
 
-- `team/list {}` -> `{rooms:[room], templates:[template]}`. `room`: `{id, lead:{store, thread, agent, name}, cwd,
+- `team/list {}` -> `{rooms:[room], templates:[template], modelSelection?:true}`. `modelSelection` is present when the
+  helper accepts the management window's model catalog calls. The optional field keeps older helpers readable.
+  `room`: `{id, lead:{store, thread, agent, name}, cwd,
   title, members:[member], notice:string|null, createdAt, updatedAt}`; `member`: the role with `agentName, store,
   thread` (both empty until it is first addressed), `status` (`idle`, `starting`, `running`, `waiting` for an
   approval or an answer, `failed`), `turn:string|null`, `error:string|null` (a refusal's code, or `turn_failed`) and
   `waiting`, the number of things asked of it that wait for it to be free (at most four). `notice` is `chain_limit`
-  after members were not started because work had been passed on far enough.
+  after members were not started because work had been passed on far enough. `model` is the saved model pin, or is
+  absent when the member follows the conversation's settings.
+- `team/models {agent}` -> `{agent, data:[{model, displayName, isDefault}]}` lists that agent's available models for
+  seating a new member. `team/models {roomId, member, agent}` lists the catalog for an existing member. The helper
+  checks the room, member name and current Agent, hides catalog entries marked `hidden`, removes duplicates, and
+  paginates without starting a conversation or spending a turn. A phone may use the first form only before seating;
+  the management window may use the second form only for a member in a local room. A stale model remains visible to
+  the reader until it is replaced, and is rejected by the adapter rather than silently changed to a default.
 - `team/save {runtimeId, threadId, members:[role]}` -> `{room}`: the team of that conversation as it is to be from
   now on, at most eight members. A member of the same name played by the same agent keeps its conversation. With no
   members the room is removed (`{room:{id, lead, removed:true}}`) and its members' conversations stay as ordinary
   ones. A member's own conversation cannot have a team (`rejected`).
+- A member's `model` is applied to `thread/start` when its conversation is first created and to each later
+  `turn/start`. Removing the field makes later turns follow the conversation's own setting; changing a saved role
+  takes effect on the next member turn and does not alter the lead.
 - `team/send {runtimeId, threadId, text, commandId?}` -> `{room, dispatch, members:[name]}`: what the reader says to
   the members it addresses. A member is addressed by `@name` anywhere in `text` outside code (fenced or inline),
   where the `@` does not follow a letter, a digit or one of `._-/\`; the longest name that fits is the one meant, and
@@ -455,6 +467,8 @@ bytes). Each member has a conversation of its own in the lead's folder, begun th
   message is the lead's and is sent with `turn/start`. Each member addressed is started in turn (its conversation
   begun and named `<title> · <name>` if it has none), or, where it is at work, given the message when its turn
   ends. The same `commandId` asked again is answered as it was. Allow more than the usual time for the reply.
+  Where a member addressed is at work with four things already waiting for it, the whole message is refused with
+  `team_queue_full` before anything is kept or started, for none of the members it addresses.
 - What a member is started with is `<pocket-context kind="team" dispatch="<id>" by="user"|"lead"|"<member>"
   member="<name>" from="…" agent="…" title="<room title>">` … `</pocket-context>`, a blank line, then what is asked:
   the reader's message as written, or `「<name>」 asks you:` (`The lead (<agent>) asks you:`) and the paragraph that
@@ -469,7 +483,8 @@ bytes). Each member has a conversation of its own in the lead's folder, begun th
   the room. From one thing the reader said, work is passed on at most two steps deep and ten members are started in
   all; past that nothing is started and `notice` says `chain_limit` until the reader speaks again.
 - `team/stop {roomId, member?}` -> `{room}` interrupts the turn of that member, or of every member, and forgets what
-  waited for them.
+  waited for them. A member still `starting` is `idle` at once: the start under way begins no conversation or turn
+  after that, and a turn it had already asked for is interrupted as soon as it is there. It is no failure.
 - `team/template/save {id?, name, cwd?, roles:[role]}` -> `{template, templates}` and `team/template/delete {id}` ->
   `{templates}` keep teams to be used again (at most 40), for any project or for the one at `cwd`.
 - Notifications: `team/changed {room}` whenever a member's `status`, `turn` or `waiting` changes, a member answers,
@@ -485,7 +500,9 @@ member is at. Everything above stays as it is, and what follows is nothing an ol
   to 3): how many steps deep work is passed on from one thing the reader said, ten starts in all as before;
   `conclude`: see below. An ask that a rule or the bound kept from being started is held: `by` is `lead` or a
   member's name, `to` a member's name, `text` what was asked (at most 400 characters), `reason` one of
-  `delegate_off`, `relay_off` and `chain_limit` (with which `notice` is `chain_limit` as before), `at` milliseconds.
+  `delegate_off`, `relay_off`, `chain_limit` (with which `notice` is `chain_limit` as before), `queue_full` (the
+  member already had four things waiting for it; an older client shows it as not started) and `start_failed` (the
+  member could not be started, or the helper restarted while it was at work or had asks waiting), `at` milliseconds.
   At most eight are kept, the oldest going first, and one whose member leaves the room goes with it. All are
   forgotten where `notice` is: when the reader next speaks in the room (`team/send`, or a turn of the lead begun by
   a phone).
@@ -546,4 +563,62 @@ conversation's) and sets them among the lead's by when each began; approvals a m
 rewrites a room's roles and its rules (`team/members {roomId, members, rules?}`), forgets what waits for a member
 (`team/unqueue`) or was not started (`team/held` with `start: false`) and keeps templates over the helper's local
 control channel. It has no way to say anything to a member or to start one: `team/held` with `start: true`,
-`team/send`, `team/save`, `team/retry` and `team/reset` are `unsupported` there.
+  `team/send`, `team/save`, `team/retry` and `team/reset` are `unsupported` there. It may call `team/models` for a
+  seated member and rewrite that member's `model` through `team/members`; the catalog is read from the already
+  attached Agent runtime and is not a task or a new Pocket thread.
+
+### Members the lead proposes, and the lead taking a turn after the reader's own asks (team.v3, 2026-12-22)
+
+A helper that also advertises `team.v3` changes three things.
+
+- **The lead concludes what the reader asked too.** A chain the reader began by addressing members directly
+  (`team/send`) is concluded like one the lead began, under the same `rules.conclude`. The context opens with "The
+  members the user addressed directly have finished." instead of "The members you asked have finished." This
+  replaces "No such turn is begun for work the reader asked of members directly" above.
+- **A member the reader stopped is told to the lead.** Stopping one member (`team/stop {roomId, member}`) or taking
+  what waited for it (`team/unqueue`) no longer drops the chain. The chain is concluded once nothing of it is at work,
+  if a member answered or one was stopped. The context names each member stopped while at work, with the first 200
+  characters of what it was asked, says that it should look at what they changed so far, names those stopped before
+  they began, and says not to ask them again unless the user does. Stopping a member that is still `starting`
+  counts as stopping it before it began. In that conclusion turn, an ask of a stopped member is not started. It is
+  held with the new reason `stopped`, and `team/held` with `start: true` still starts it. Stopping every member
+  (`team/stop` without `member`) still concludes nothing.
+- **The lead proposes members.** The lead is told which agents it may propose (`agents/list` ids that are installed
+  or running, and Codex). A line of its final answer of its own, outside fenced code, of the form
+  `::team-member{name="测试" agent="claude" model="haiku" brief="its part" task="what to ask it first"}` (`model` and
+  `task` optional) is a proposal. A name valid as a member's and not seated already, and an agent the helper can run,
+  make it one. A proposal of the same name replaces the earlier one, and the room keeps at most four. `room` gains
+  `proposed: [{id, name, agent, agentName, model:string|null, brief, task:string|null, at}]`. Proposals go when the
+  lead's next turn begins.
+  - `team/proposal {roomId, id, accept, role?, task?}` -> `{room}`. With `accept: true` the member is seated as
+    proposed, or as `role {name, agent, model?, brief}` where the reader changed it. With `task`, or else the
+    proposal's own `task`, it is asked that in the lead's name in a new chain, which the lead concludes. With
+    `accept: false` the proposal is forgotten.
+  - Errors: `not_found` (no such proposal), `invalid_params`, `rejected` (the team is full or the name is taken).
+  - The management window may only turn one down: over the local control channel `team/proposal` is refused unless
+    `accept` is `false`.
+
+The answer directive `::team-member{…}` is a proposal and is not shown as text; a client that knows `team.v3` shows
+`room.proposed` instead.
+
+## Bringing in an agent's own sessions (2026-12-22)
+
+Helpers advertising `agents.history.import` list the sessions another agent keeps of its own, begun with Pocket or in
+the agent's command line, and bring one in as a conversation, for a connection that declared `agents.v1`
+(`unsupported` for any other). The agent's adapter must offer listing and loading sessions; one that does not is
+`unsupported`.
+
+- `agents/history/list {agent, cwd?, cursor?}` -> `{agent, runtimeId, configStoreId, data:[{sessionId, cwd, title,
+  updatedAt:seconds|null, threadId:string|null, team?, member?}], nextCursor:string|null}`. Newest first, as the agent
+  pages them. `title` is on one line. `threadId` is the conversation the session already is here. Where that
+  conversation is in a team, `team` is the room's title and `member` the member's name (null for the lead's).
+- `agents/history/import {agent, sessionId, cwd, title?, updatedAt?}` -> `{agent, runtimeId, configStoreId, threadId,
+  imported, thread:{id, name, preview, cwd, updatedAt}}`. The agent replays the session as it loads it, and that
+  becomes the conversation's turns, one for each message of the reader's. The conversation goes on in the same
+  session, which the agent's command line can also go on in (not both at once). A session brought in already is
+  answered with its conversation and `imported: false`. `title`, `sessionId` and `cwd` carry no control characters.
+- A `threads/list` row of a conversation brought in this way carries `imported: true`.
+- The adapter answers the helper's `thread/import/list {cwd?, cursor?}` and `thread/import {sessionId, cwd, title?,
+  updatedAt?}` with the same shapes, from ACP `session/list`, `session/load` and, where offered, `session/close`.
+- The management window reads the agents it may look through with `agents/history/agents {}` -> `{data:[…]}` (the
+  installed rows of `agents/list`) and calls the two methods above over the local control channel.

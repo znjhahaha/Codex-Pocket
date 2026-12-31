@@ -39,6 +39,8 @@ pub struct Meta {
     /// The agent's session knows nothing of the conversation so far (a fork, a session the
     /// agent lost, a compaction done here): the next prompt is led by what was said.
     pub carry: bool,
+    /// Brought in from a session the agent kept of a conversation begun elsewhere (`thread/import`).
+    pub imported: bool,
 }
 
 /// A message waiting for the running turn to end. One that steers goes first, and goes

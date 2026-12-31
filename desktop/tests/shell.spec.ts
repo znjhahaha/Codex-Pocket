@@ -33,7 +33,7 @@ const calls=(page:Page,cmd:string)=>page.evaluate(name=>(window as any).calls.fi
 test('the sidebar names the page, the state and what Codex is doing',async({page})=>{
  await open(page);
  const nav=page.getByRole('navigation',{name:'主导航'});
- await expect(nav.getByRole('button')).toHaveText(['概览','设备与连接','小组','更新与修复','设置']);
+ await expect(nav.getByRole('button')).toHaveText(['概览','设备与连接','小组','历史会话','更新与修复','设置']);
  // The count beside an entry is drawn, not said: the entry keeps its own name.
  await expect(nav.getByRole('button',{name:'设备与连接',exact:true})).toHaveAttribute('data-count','1');
  await expect(page.locator('.side-status')).toContainText('已连接');
@@ -44,7 +44,8 @@ test('the sidebar names the page, the state and what Codex is doing',async({page
  expect(await pill()).toBe(0);
  await nav.getByRole('button',{name:'设置',exact:true}).click();
  await expect(page.getByRole('heading',{name:'偏好设置',exact:true})).toBeVisible();
- await expect.poll(pill).toBe(184);
+ // 设置 is the sixth entry, 46 px each.
+ await expect.poll(pill).toBe(230);
  // The sidebar does not scroll away with a long page.
  await page.getByRole('region',{name:'Pocket 存储管理'}).scrollIntoViewIfNeeded();
  await expect(page.locator('.side-status')).toBeInViewport();

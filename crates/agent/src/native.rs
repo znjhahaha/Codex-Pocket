@@ -254,6 +254,12 @@ impl Rpc {
             .map_err(|_|RpcFailure::Timeout)?.map_err(|_|RpcFailure::Disconnected)?
     }
 
+    /// The live status of a desktop follower's thread, when this runtime is one.
+    pub fn desktop_status(&self) -> Option<Value> {
+        #[cfg(any(windows, target_os = "macos"))]
+        if let Some(client)=&self.desktop_ipc { return client.live_status(); }
+        None
+    }
     /// The broker calls this after storing Connected, so replay cannot race registration.
     pub fn activate_events(&self) {
         #[cfg(any(windows, target_os = "macos"))]

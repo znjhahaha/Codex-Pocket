@@ -1,12 +1,13 @@
 <div align="center">
   <img src="docs/images/v071-app-icon.png" width="88" alt="Codex Pocket" />
   <h1>Codex Pocket</h1>
-  <p><strong>把电脑上的 Codex 任务装进口袋。</strong><br />用 Android 手机随手记下灵感、一键交给 Codex 实施，实时看进度、审代码 Diff、审批命令、调整模型与方向；项目代码与模型凭据始终留在你的设备上。</p>
+  <p><strong>把电脑上的 Codex 任务装进口袋。</strong><br />用 Android 手机随手记下灵感、一键交给 Codex 实施，实时看进度、审代码 Diff、审批命令、调整模型与方向；下一版起还能带上 Claude Code 等其他编程 Agent，在一条对话里组成小组分工干活。项目代码与模型凭据始终留在你的设备上。</p>
   <p>
     <a href="README.en.md">English</a> ·
     <a href="https://codex-pocket.pages.dev">官网</a> ·
     <a href="https://github.com/znjhahaha/Codex-Pocket/releases/latest">下载安装</a> ·
     <a href="#功能一览">功能一览</a> ·
+    <a href="#下一版即将发布">下一版</a> ·
     <a href="#近期版本新增">近期新增</a> ·
     <a href="#2-灵感想到就记交给-codex-实施">灵感</a> ·
     <a href="#三步快速连接">三步连接</a> ·
@@ -38,6 +39,7 @@
 - **灵感随手记，一键交给 Codex**：「灵感」页写一句就存好，不用起标题、离线也能记；待办、标签、桌面小组件和其他 App 的「分享」都能直接记。选中一条点「实施」，Pocket 就新开一个带着它的会话，做完的结果回填到这条灵感上。
 - **源码与 API 凭据不离开你的设备**：手机不接收也不保存模型密钥，所有命令执行与代码改动都在你的电脑或自有主机上完成；走公网中转时仅传输端到端 TLS 加密后的字节流。
 - **不止连接 Windows 电脑**：除 Windows（桌面端 / 独立 CLI）外，还支持直连 **Linux SSH 服务器**（自动部署经签名校验的静态运行时）以及 **Android 本机运行**。
+- **不止 Codex（下一版）**：Claude Code、Gemini CLI、OpenCode 等支持 ACP 协议的编程 Agent 也能在手机上新建对话、审批、切模式；几个 Agent 还能在同一条对话里组成小组，用 `@` 分工、并行干活，做完由主持人汇总。
 - **全自研无 Material 移动端体验**：Android 客户端基于 Jetpack Compose 自研 `ui.kit` 与物理弹簧动效体系（会话从列表行展开、消息从输入框飞入对话、手势跟手滑块、原位气泡编辑、66 个交互微动效图标与 10 章动效引导教程）。
 
 ---
@@ -109,6 +111,59 @@
 </p>
 
 > 以上移动端预览取自宣传片 v4：在 MuMu 模拟器上对演示项目 `pocket-demo` 录制的真实浅色界面，电脑名与本机路径已作模糊处理。灵感待办、助理概览与执行权限等部分画面来自主分支开发版本，将随下一个版本发布。
+
+---
+
+## 下一版即将发布
+
+以下功能已在开发分支完成并在 MuMu 模拟器上实测，**尚未进入正式版**（当前最新正式版为 1.0.10），将随下一个版本发布。手机端与电脑端需要同时升级到新版本才能使用。
+
+### 其他编程 Agent
+
+- **新建对话时选「由谁来做」**：Codex 之外，电脑上装了哪个 Agent 就列出哪个。内置识别 23 个支持 [Agent Client Protocol](https://agentclientprotocol.com)（ACP）的 Agent：Claude Code、Gemini CLI、OpenCode、Qwen Code、GitHub Copilot、Cursor Agent、Goose、Kiro、Kimi、Cline、Factory Droid 等；没装的折叠在下面并写明原因。也可以在电脑上用 `agents.json` 自己添加。目前只有 Windows 电脑端带 ACP 适配器，Linux SSH 与 macOS 暂不支持其他 Agent。
+- **用起来和 Codex 的对话一样**：流式回复、命令与文件改动、审批和逐题作答都走手机；能排队、引导、分支、压缩。Agent 自己的模式（动手前要不要先问你）在输入框旁边切换，「全部放行」类模式用警示色标出；Agent 自己的斜杠命令出现在 `/` 菜单里。
+- **每个 Agent 有自己的图标和动效**：首页、对话头部和菜单里都看得出这条对话是谁在做，Claude 工作时是它的火花。首页列表可以按 Agent 筛选。
+- **对话之间协作**：对话菜单里的「交给其他 Agent」把当前上下文交给另一个 Agent 接着做；「派一个任务」让另一个 Agent 去做一件事，输入框上方能看到它的进度，做完可以一键把结果带回草稿。Agent 自己也能通过 Pocket 提供的协作工具派任务给别的对话。
+- 只出现 Agent 真正支持的功能：编辑已发送的消息、目标（goal）这类 ACP 里没有对应的功能不会显示，Codex 专有的权限、扩展、额度等也不会出现在其他 Agent 的对话里。
+
+### 小组：一条对话里的多个成员
+
+- 在对话里建一个小组，比如前端、后端、评审、测试，每个成员是由某个 Agent 扮演的角色，可以分别选模型（例如前端用 Claude Code · haiku，后端用 Codex）。对话本身的 Agent 是主持人。
+- 用 `@前端` 叫成员；一条消息 `@` 几个成员，他们就同时开工。成员之间能在回答里 `@` 对方接力（有层数上限），也能请评审成员审某个成员的改动，评审结论和逐条意见卡片显示在对话里。
+- **主持人自动收尾**：你或主持人派出去的活全部结束后，主持人自动接一轮，汇总谁做了什么；你中途停掉某个成员，主持人也会接着处理，并且不会再自己叫回被停掉的成员。
+- **主持人提议新成员**：主持人觉得需要一个测试员时，会在回答下方给出提议卡（例如「测试 · Claude Code · haiku：负责…」），你点「加入」才会入座，也可以先改一下再加入。
+- **看得出成员正在做什么**：每个成员的块里实时显示当前动作（「正在运行 Terminal」「正在编辑 index.html」）和用时；超过 3 分钟没有新动静会变成警示色，提示可能卡住了，旁边就是「停止」。成员工作时，左侧的线会分成两条轨道，信号沿一条下行、在底部转向、沿另一条回到成员头像。
+- 规则可以随时开关：主持人派活、成员互叫、做完汇总、接力层数。被规则拦下的请求放在「等你决定」里，由你决定是否开始。
+- 每个成员都有自己完整的会话，点块头上的图标就能打开；Windows 管理窗口的「小组」页（Ctrl+5）可以查看成员在做什么、停止成员、改分工和规则。
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/images/v11-team-working.png" alt="小组成员正在工作：实时动作与双轨信号线" /></td>
+    <td width="50%"><img src="docs/images/v11-team-proposal.png" alt="主持人提议新成员，点加入才入座" /></td>
+  </tr>
+</table>
+
+### 导入 Claude Code 的历史会话
+
+- 直接在命令行里开的 Claude Code 会话，现在可以导入 Pocket：按 Agent、标题或目录关键字、时间（今天 / 7 天 / 30 天 / 全部）和项目筛选，可以多选或全选，逐条导入并显示进度。
+- 已经在 Pocket 里的默认隐藏；导入的对话在列表里带「导入」标记，打开就是完整的历史，可以接着聊。导入后在 Pocket 和命令行都能继续，但不要同时在两边聊。
+- 入口在新建对话页（选了 Claude Code 等其他 Agent 之后）和首页按 Agent 筛选后的列表顶部；Windows 管理窗口新增「历史会话」页（Ctrl+6），同样可以筛选和导入。
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/images/v11-history-import.png" alt="导入历史会话：按时间与项目筛选、多选" /></td>
+    <td width="50%"><img src="docs/images/v11-imported-conversation.png" alt="导入的会话在手机上接着聊" /></td>
+  </tr>
+</table>
+
+### 找回说过的话与回来看一眼
+
+- **全文搜索**：首页搜索框除了匹配标题，还会在电脑上搜所有对话里你和 Agent 说过的话，结果点开直接跳到那条消息；对话菜单里的「在对话中查找」在当前对话里逐条定位。
+- **回来看一眼**：离开一条对话 3 分钟以上再回来，顶部会告诉你这段时间发生了什么：离开多久、改了哪些文件、跑了多少命令（几条失败）、完成了几轮、有什么在等你；「从这里看起」跳到第一条没看过的消息。统计在手机本地完成，不请求电脑也不调用模型。
+- **界面变化**：在手机上预览页面时，每一轮改了文件之后预览会给页面拍一张图；对话菜单里的「界面变化」按时间排列这些图，选两张就能拖动对比。
+- **App 内反馈**：设置 › 关于 › 反馈问题，直接带上 App 版本和连接状态打开 GitHub Issue，不会带电脑名、路径或对话内容。
+
+> 以上「下一版」截图为开发中版本在 MuMu 模拟器上的真实画面，导入列表里的项目名与会话标题已作模糊处理。
 
 ---
 
@@ -198,12 +253,13 @@
 
 | 模块目录 | 技术栈 | 核心职责 |
 | --- | --- | --- |
-| `android/app` | Kotlin · Jetpack Compose（零 Material 自研 `ui.kit`）· Room · OkHttp · Markwon | 移动端界面与物理动效、会话与子代理阅读、Diff 审阅、灵感与桌面小组件、用量图表、口袋助理、本机与 SSH 执行位置 |
+| `android/app` | Kotlin · Jetpack Compose（零 Material 自研 `ui.kit`）· Room · OkHttp · Markwon | 移动端界面与物理动效、会话与子代理阅读、Diff 审阅、灵感与桌面小组件、用量图表、口袋助理、本机与 SSH 执行位置、其他 Agent 与小组、历史会话导入、全文搜索 |
 | `android/wire` | Kotlin | WSS、端到端 TLS、设备配对、SSH Linux 运行时对接与消息同步协议 |
-| `crates/agent` · `bridge` · `cli-adapter` | Rust (Edition 2024) · Tokio | Windows/Linux 后台助手、Codex 桌面 stdio 桥接、双端审批仲裁、原生 CLI daemon 适配与用量采集 |
+| `crates/agent` · `bridge` · `cli-adapter` | Rust (Edition 2024) · Tokio | Windows/Linux 后台助手、Codex 桌面 stdio 桥接、双端审批仲裁、原生 CLI daemon 适配与用量采集；托管其他 Agent、协调小组成员、对话之间的协作与全文搜索 |
+| `crates/acp-adapter` | Rust · Tokio | 把 Claude Code 等 ACP Agent 包装成 Codex app-server 的协议：一条 Pocket 对话对应一个 ACP 会话，处理审批、模式、排队、压缩与历史会话导入 |
 | `crates/core` · `tunnel` · `network` · `relay` | Rust | 会话状态机、端到端 TLS 隧道、多线路竞速切换与密文中转服务 |
 | `crates/runtime-host` · `runtime-ipc` · `p2p` & `native/p2p` | Rust · C++ · CMake | 独立运行时宿主、IPC 协议与 P2P DataChannel 底层适配 |
-| `desktop` | Tauri 2 · React 19 · TypeScript · Vite | Windows 管理端界面、三步连接引导、系统托盘、监督进程与可恢复升级器 |
+| `desktop` | Tauri 2 · React 19 · TypeScript · Vite | Windows 管理端界面、三步连接引导、系统托盘、监督进程与可恢复升级器、小组与历史会话页 |
 | `deploy` · `scripts` | Docker · Caddy · PowerShell · Python | 自建中转容器模板、签名打包发布、跨平台构建与端到端测试脚本 |
 
 ---
@@ -244,6 +300,24 @@ Fast 需要同时满足三个条件：原生运行时开放了对应设置接口
 <summary><strong>需要交出 API Key 或放开额外权限吗？</strong></summary>
 
 不需要。Pocket 复用你电脑上现有的 Codex 配置与权限体系，手机端不接收 API Key，中转只转发端到端加密字节。配对二维码包含设备授权信息，请勿公开或发给他人。
+</details>
+
+<details>
+<summary><strong>（下一版）怎么让 Claude Code 出现在「由谁来做」里？</strong></summary>
+
+先在电脑上装好 Claude Code 并登录，再安装它的 ACP 适配器：`npm install -g @agentclientprotocol/claude-agent-acp`。电脑端升级到新版本后，在手机上新建对话时就能选 Claude Code。其他 Agent 装好各自的命令行即可：Pocket 会在 `PATH` 以及 npm、pnpm、Bun、Scoop 等常见安装目录里找，不会为了查找而运行任何程序。没有内置的 Agent 可以写进电脑上的 `%LOCALAPPDATA%\CodexPocket\agent\agents.json`（数组，每项含 `id`、`name`、`command`、`args`），手机端不能添加或修改。
+</details>
+
+<details>
+<summary><strong>（下一版）用其他 Agent 或小组会花谁的额度？</strong></summary>
+
+用的都是你自己在电脑上登录的账号和额度，Pocket 不提供模型。小组里每个成员都是一条独立的会话，几个成员同时干活就同时消耗各自 Agent 的额度；主持人自动汇总也会多跑一轮，不需要时可以在小组规则里关掉「做完汇总」。
+</details>
+
+<details>
+<summary><strong>（下一版）导入的 Claude Code 会话，还能在命令行里继续吗？</strong></summary>
+
+能。导入只是让 Pocket 读到这条会话，原会话仍在 Claude Code 里，两边都可以接着聊；但不要同时在两边聊，否则两边会各自写入同一条会话。同一条会话再次导入时，打开的是 Pocket 里已有的那条对话。
 </details>
 
 ---

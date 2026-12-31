@@ -58,7 +58,7 @@ class AgentMigrationTest {
         } finally { helper.close() }
         database = PocketDatabase.create(application)
         // Room's real open, migration and schema validation; no SQL of the test's own.
-        assertEquals(6, database.openHelper.writableDatabase.version)
+        assertEquals(7, database.openHelper.writableDatabase.version)
     }
 
     @After fun close() {
@@ -69,6 +69,8 @@ class AgentMigrationTest {
     @Test fun everyConversationKeptFromBeforeIsCodexsAndNothingElseOfItChanges() = runBlocking {
         val db = database.openHelper.writableDatabase
         assertEquals(listOf("TEXT", "1", "'codex'"), columns(db)["agent"])
+        // None of them was brought in from an agent's own sessions: those come only with a helper that says so.
+        assertEquals(listOf("INTEGER", "1", "0"), columns(db)["imported"])
         db.query("SELECT agent FROM chats").use {
             assertEquals(3, it.count)
             while (it.moveToNext()) assertEquals(CodexAgent, it.getString(0))
@@ -76,7 +78,7 @@ class AgentMigrationTest {
         val dao = database.dao()
         val kept = dao.allChats().associateBy { it.key }
         assertEquals(setOf(desktop, cli, child), kept.keys)
-        assertTrue(kept.values.all { it.isCodex && it.agent == CodexAgent })
+        assertTrue(kept.values.all { it.isCodex && it.agent == CodexAgent && !it.imported })
         assertEquals(ChatEntity(desktop, "runtime-0", "desktop", "迁移标题 0", "保留预览", "D:/中文项目", 1794040000000L, "idle", false, archived = false, pinned = true), kept[desktop])
         assertEquals(ChatEntity(child, "runtime-2", "cli", "迁移标题 2", "保留预览", "D:/中文项目", 1794040000002L, "idle", false, archived = false, pinned = true,
             isSubagent = true, parentThreadId = cli.nativeId, relationSource = "native"), kept[child])
@@ -85,7 +87,8 @@ class AgentMigrationTest {
 
     @Test fun anotherAgentsConversationIsKeptWithItsAgentBesideTheMigratedOnes() = runBlocking {
         val dao = database.dao()
-        val theirs = ChatEntity(ThreadKey(desktop.computerId, "claude-store", "agent-thread"), "claude-rt", "cli", "Claude 的对话", "", "D:/work", 5, "idle", false, agent = "claude")
+        val theirs = ChatEntity(ThreadKey(desktop.computerId, "claude-store", "agent-thread"), "claude-rt", "cli", "Claude 的对话", "", "D:/work", 5, "idle", false, agent = "claude",
+            imported = true)
         dao.putChat(theirs)
         assertEquals(theirs, dao.chat(theirs.key))
         assertFalse(dao.chat(theirs.key)!!.isCodex)

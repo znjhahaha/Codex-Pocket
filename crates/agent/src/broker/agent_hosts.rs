@@ -110,7 +110,8 @@ impl Broker {
     /// conversation to Codex Desktop: none of that is an agent's.
     pub(super) fn agent_gate(&self, method: &str, p: &Value, agents: bool) -> Result<()> {
         let unsupported = || Err(classify(anyhow::anyhow!("Not available for an agent"), Code::Unsupported));
-        if matches!(method, "agents/list" | "agents/stop") || method.starts_with("collab/") || method.starts_with("team/") || (method == "runtime/ensure" && p.get("agent").is_some()) {
+        if matches!(method, "agents/list" | "agents/stop" | "agents/history/list" | "agents/history/import") || method.starts_with("collab/") || method.starts_with("team/")
+            || (method == "runtime/ensure" && p.get("agent").is_some()) {
             return if agents { Ok(()) } else { unsupported() };
         }
         let named = ["runtimeId", "sourceRuntimeId"].iter().filter_map(|key| p[*key].as_str())
@@ -209,6 +210,117 @@ impl Broker {
         let installation = Installation::new(adapter.parent().context("Missing installation")?, generation)?;
         let registry = Registry::existing(self.state_dir.join("managed-runtimes"))?;
         self.stop_agent_with(id, &home, &adapter, &Controller::new(installation, registry)).await
+    }
+    /// The running Host of `agent`, started where it has to be, and the connection to it.
+    async fn agent_rpc(&self, agent: &str) -> Result<(String, String, crate::native::Rpc)> {
+        let ready = self.ensure_agent(agent).await?;
+        let runtime = ready["runtimeId"].as_str().context("Agent runtime unavailable")?.to_owned();
+        let state = self.state.lock().await;
+        let r = state.runtimes.get(&runtime).filter(|r| r.rpc.online()).ok_or_else(|| classify(anyhow::anyhow!("Runtime offline"), Code::RuntimeOffline))?;
+        Ok((runtime, r.store.clone(), r.rpc.clone()))
+    }
+    /// What an agent's adapter answered to bringing in its sessions, or why it would not.
+    async fn agent_history_call(&self, runtime: &str, rpc: &crate::native::Rpc, method: &str, params: Value) -> Result<Value> {
+        match rpc.call(method, params).await {
+            Ok(answer) => Ok(answer),
+            Err(RpcFailure::Native(refused)) if refused["data"]["reason"] == "unsupported" || refused["code"] == -32601 => {
+                Err(classify(anyhow::anyhow!("The agent keeps no sessions that can be brought in"), Code::Unsupported))
+            }
+            Err(error) => Err(self.agent_refusal(runtime, error.into())),
+        }
+    }
+    /// `method` asked of `agent`'s adapter, with the Host it was asked of. A Host started before this helper was
+    /// updated keeps running across the update with the adapter it began with, which knows nothing of bringing sessions
+    /// in (`-32601`): that Host is stopped where nothing runs in it and the agent started again, once, with this
+    /// installation's adapter. One at work is left alone (`agent_busy`).
+    async fn agent_history(&self, agent: &str, method: &str, params: Value) -> Result<(String, String, Value)> {
+        let (runtime, store, rpc) = self.agent_rpc(agent).await?;
+        match rpc.call(method, params.clone()).await {
+            Ok(answer) => return Ok((runtime, store, answer)),
+            Err(RpcFailure::Native(refused)) if refused["code"] == -32601 => {}
+            Err(RpcFailure::Native(refused)) if refused["data"]["reason"] == "unsupported" => {
+                return Err(classify(anyhow::anyhow!("The agent keeps no sessions that can be brought in"), Code::Unsupported));
+            }
+            Err(error) => return Err(self.agent_refusal(&runtime, error.into())),
+        }
+        match self.agents_stop(&json!({"agent":agent})).await {
+            Ok(_) => {}
+            Err(busy) if crate::error::classification(&busy) == Some(Code::AgentBusy) => return Err(busy),
+            // A Host that cannot be started anew from here is the one there is, and it has no way to do this.
+            Err(_) => return Err(classify(anyhow::anyhow!("The agent keeps no sessions that can be brought in"), Code::Unsupported)),
+        }
+        let (runtime, store, rpc) = self.agent_rpc(agent).await?;
+        let answer = self.agent_history_call(&runtime, &rpc, method, params).await?;
+        Ok((runtime, store, answer))
+    }
+    /// What the computer's own window asks of the sessions agents keep: which agents there are to look through (those
+    /// installed, as `agents/list` gives them), a page of one's sessions, and one brought in.
+    pub async fn history_local(self: &Arc<Self>, method: &str, p: &Value) -> Result<Value> {
+        match method {
+            "agents/history/agents" => {
+                if p.as_object().is_some_and(|o| !o.is_empty()) {
+                    return Err(classify(anyhow::anyhow!("Invalid history request"), Code::InvalidParams));
+                }
+                let mut listed = self.agents_list(&json!({})).await?;
+                if let Some(rows) = listed["data"].as_array_mut() {
+                    rows.retain(|row| row["installed"] == true);
+                }
+                Ok(listed)
+            }
+            "agents/history/list" => self.agents_history_list(p).await,
+            "agents/history/import" => self.agents_history_import(p).await,
+            _ => Err(classify(anyhow::anyhow!("Unsupported history request"), Code::Unsupported)),
+        }
+    }
+    /// `{agent, cwd?, cursor?}`: a page of the sessions an agent keeps of its own, begun with Pocket or anywhere
+    /// else (`cwd` for those of one folder), newest first. One that is a conversation here already says which
+    /// (`threadId`), and, where it is in a team, which team and whose it is there (`team`, `member`).
+    pub(super) async fn agents_history_list(&self, p: &Value) -> Result<Value> {
+        let invalid = || classify(anyhow::anyhow!("Invalid history request"), Code::InvalidParams);
+        let known = p.as_object().is_some_and(|o| o.keys().all(|key| matches!(key.as_str(), "agent" | "cwd" | "cursor")));
+        let agent = p["agent"].as_str().filter(|agent| known && crate::agents::valid_id(agent)).ok_or_else(invalid)?;
+        let mut params = json!({});
+        for key in ["cwd", "cursor"] {
+            match &p[key] {
+                Value::Null => {}
+                Value::String(value) if !value.is_empty() && value.len() <= 4096 && !value.chars().any(char::is_control) => params[key] = json!(value),
+                _ => return Err(invalid()),
+            }
+        }
+        let (runtime, store, mut answer) = self.agent_history(agent, "thread/import/list", params).await?;
+        for row in answer["data"].as_array_mut().into_iter().flatten() {
+            if let Some(place) = row["threadId"].as_str().and_then(|thread| self.teams.place(&store, thread)) {
+                row["team"] = place["team"].clone();
+                row["member"] = place["member"].clone();
+            }
+        }
+        Ok(json!({"agent":agent,"runtimeId":runtime,"configStoreId":store,"data":answer["data"],"nextCursor":answer["nextCursor"]}))
+    }
+    /// `{agent, sessionId, cwd, title?, updatedAt?}`: a session the agent keeps, of a conversation begun outside
+    /// Pocket, becomes one of its conversations here with what was said in it, and goes on in that same session.
+    /// One brought in already is answered as the conversation it is (`imported` false).
+    pub(super) async fn agents_history_import(&self, p: &Value) -> Result<Value> {
+        let invalid = || classify(anyhow::anyhow!("Invalid history request"), Code::InvalidParams);
+        let known = p.as_object().is_some_and(|o| o.keys().all(|key| matches!(key.as_str(), "agent" | "sessionId" | "cwd" | "title" | "updatedAt")));
+        fn plain(raw: &Value, most: usize) -> Option<&str> {
+            raw.as_str().filter(|value| !value.is_empty() && value.len() <= most && !value.chars().any(char::is_control))
+        }
+        let agent = p["agent"].as_str().filter(|agent| known && crate::agents::valid_id(agent)).ok_or_else(invalid)?;
+        let (session, cwd) = plain(&p["sessionId"], 256).zip(plain(&p["cwd"], 4096)).ok_or_else(invalid)?;
+        let mut params = json!({"sessionId":session,"cwd":cwd});
+        match &p["title"] {
+            Value::Null => {}
+            title => params["title"] = json!(plain(title, 1024).ok_or_else(invalid)?),
+        }
+        match &p["updatedAt"] {
+            Value::Null => {}
+            at => params["updatedAt"] = json!(at.as_i64().filter(|at| *at > 0).ok_or_else(invalid)?),
+        }
+        self.check_write_fence()?;
+        let (runtime, store, answer) = self.agent_history(agent, "thread/import", params).await?;
+        let thread = answer["thread"]["id"].as_str().filter(|id| crate::settings::valid_thread(id)).context("The agent brought in no conversation")?;
+        Ok(json!({"agent":agent,"runtimeId":runtime,"configStoreId":store,"threadId":thread,"imported":answer["imported"] == true,
+            "thread":{"id":thread,"name":answer["thread"]["name"],"preview":answer["thread"]["preview"],"cwd":answer["thread"]["cwd"],"updatedAt":answer["thread"]["updatedAt"]}}))
     }
     pub(super) async fn stop_agent_with(&self, id: &str, home: &Path, adapter: &Path, controller: &Controller) -> Result<Value> {
         if !controller.retire_idle(&SelectedProfile::component(home, adapter)?).await? {
