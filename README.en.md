@@ -1,13 +1,13 @@
 <div align="center">
   <img src="docs/images/v071-app-icon.png" width="88" alt="Codex Pocket" />
   <h1>Codex Pocket</h1>
-  <p><strong>The Codex tasks on your computer, in your pocket.</strong><br />Note an idea on your Android phone and hand it to Codex, follow the work as it happens, review diffs, approve commands, and change the model or the direction. From the next version, Claude Code and other coding agents come along too, and several of them can work as a team in one conversation. Your code and your model credentials stay on your own devices.</p>
+  <p><strong>The Codex tasks on your computer, in your pocket.</strong><br />Note an idea on your Android phone and hand it to Codex, follow the work as it happens, review diffs, approve commands, and change the model or the direction. Claude Code and other coding agents come along too, and several of them can work as a team in one conversation. Your code and your model credentials stay on your own devices.</p>
   <p>
     <a href="README.md">简体中文</a> ·
     <a href="https://codex-pocket.pages.dev">Website</a> ·
     <a href="https://github.com/znjhahaha/Codex-Pocket/releases/latest">Download</a> ·
     <a href="#features">Features</a> ·
-    <a href="#coming-in-the-next-version">Next version</a> ·
+    <a href="#new-in-1011">New in 1.0.11</a> ·
     <a href="#added-in-recent-versions">Recently added</a> ·
     <a href="#connect-in-three-steps">Connect</a> ·
     <a href="#where-codex-runs">Where Codex runs</a> ·
@@ -39,7 +39,7 @@ When Codex is refactoring, debugging or running a long multi-agent task on your 
 - **Note an idea, hand it to Codex.** In Ideas, one line is enough: no title needed, and it works offline. To-dos, tags, home-screen widgets and other apps' Share menu all save notes. Choose a note and tap Implement, and Pocket opens a new conversation that carries it; the result is written back to the note.
 - **Code and API credentials stay on your devices.** The phone never receives or stores model keys. Commands and file changes run on your computer or your own host. Over a public relay, only end-to-end TLS-encrypted bytes are forwarded.
 - **Not only a Windows computer.** Besides Windows (Codex Desktop or a standalone CLI), Pocket can connect to a **Linux server over SSH** (it deploys a signed, verified static runtime) and can run Codex **on the Android phone itself**.
-- **Not only Codex (next version).** Claude Code, Gemini CLI, OpenCode and other coding agents that speak ACP can be started, approved and switched between modes from the phone. Several agents can also form a team in one conversation: you address members with `@`, they work in parallel, and the lead sums up when they are done.
+- **Not only Codex.** Claude Code, Gemini CLI, OpenCode and other coding agents that speak ACP can be started, approved and switched between modes from the phone. Several agents can also form a team in one conversation: you address members with `@`, they work in parallel, and the lead sums up when they are done.
 - **Its own mobile interface, without Material.** The Android app is built with Jetpack Compose on its own `ui.kit` and spring-based motion: a conversation opens out of its row, a message flies from the field into the transcript, controls follow the finger, messages are edited in place, and a ten-chapter animated tour introduces the app.
 
 ---
@@ -114,9 +114,9 @@ When Codex is refactoring, debugging or running a long multi-agent task on your 
 
 ---
 
-## Coming in the next version
+## New in 1.0.11
 
-The features below are finished on the development branch and were tried on the MuMu emulator. **They are not in a release yet** (the latest release is 1.0.10) and ship with the next version. The phone and the computer both have to be upgraded to it.
+The features below ship with 1.0.11. The phone and the computer both have to be upgraded to it.
 
 ### Other coding agents
 
@@ -163,7 +163,7 @@ The features below are finished on the development branch and were tried on the 
 - **The page across turns.** While you preview a page on the phone, the preview takes a picture of it after each turn that changed files. "Page changes" in the conversation menu lists these pictures in order; choose two to compare them side by side with a slider.
 - **Feedback from the app.** Settings › About › Report a problem opens a GitHub issue with the app's version and the connection's state. It never includes a computer's name, a path or anything said in a conversation.
 
-> The "next version" screenshots are real screens of the development build on the MuMu emulator. Project names and session titles in the import list are blurred. They show the Chinese interface.
+> The screenshots above are real screens of 1.0.11 on the MuMu emulator. Project names and session titles in the import list are blurred. They show the Chinese interface.
 
 ---
 
@@ -301,19 +301,19 @@ No. Pocket uses the Codex configuration and permissions already on your computer
 </details>
 
 <details>
-<summary><strong>(Next version) How do I get Claude Code into "Who does the work"?</strong></summary>
+<summary><strong>How do I get Claude Code into "Who does the work"?</strong></summary>
 
 Install Claude Code on the computer and sign in, then install its ACP adapter: `npm install -g @agentclientprotocol/claude-agent-acp`. Once the computer side is on the new version, Claude Code can be chosen when you start a conversation on the phone. Other agents only need their own command-line program. Pocket looks for them on `PATH` and in the usual install folders of npm, pnpm, Bun, Scoop and others, and it never runs a program just to find one. An agent Pocket does not know can be added in `%LOCALAPPDATA%\CodexPocket\agent\agents.json` on the computer (an array whose entries have `id`, `name`, `command` and `args`). The phone cannot add or change an entry.
 </details>
 
 <details>
-<summary><strong>(Next version) Whose quota do other agents and teams use?</strong></summary>
+<summary><strong>Whose quota do other agents and teams use?</strong></summary>
 
 Yours: the accounts you signed in with on the computer. Pocket provides no model. Each team member is a conversation of its own, so members working at the same time each use their agent's quota at the same time, and the lead's summary is one more turn. If you do not want it, turn off the summary in the team's rules.
 </details>
 
 <details>
-<summary><strong>(Next version) Can I still continue an imported Claude Code session in the terminal?</strong></summary>
+<summary><strong>Can I still continue an imported Claude Code session in the terminal?</strong></summary>
 
 Yes. Importing lets Pocket read the session; the session stays in Claude Code, and you can go on from either side. Just do not talk in both at the same time, or both will write to the same session. Importing the same session again opens the conversation Pocket already has.
 </details>
