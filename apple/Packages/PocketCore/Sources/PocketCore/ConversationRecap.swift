@@ -250,9 +250,9 @@ public enum ConversationRecaps {
         guard item.kind == "turn/diff/updated" else { return [] }
         let source = item.raw["params"]["diff"].string
         guard !source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
-        let lines = source.split(separator: "\n", omittingEmptySubsequences: false).map { part -> String in
-            var line = String(part); if line.hasSuffix("\r") { line.removeLast() }; return line
-        }
+        // Swift reads "\r\n" as one Character, so a Windows diff is split only after both endings are one "\n".
+        let normalized = source.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+        let lines = normalized.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
         var starts: [Int] = []
         for (index, line) in lines.enumerated() where line.hasPrefix("diff --git ") { starts.append(index) }
         if starts.isEmpty {
