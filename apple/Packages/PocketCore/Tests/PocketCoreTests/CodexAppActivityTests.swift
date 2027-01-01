@@ -4,7 +4,7 @@ import XCTest
 /// Port of the Android Up Next cases (`CodexAppActivityUiTest`, `NativeActivityPresentation` label/state).
 final class CodexAppActivityTests: XCTestCase {
     private func call(_ id: String, tool: String, namespace: String = "codex_app", arguments: JSON = [:], status: String? = nil, complete: Bool = true) -> TimelineItem {
-        var raw: JSON = ["id": id, "type": "mcpToolCall", "server": .string(namespace), "tool": .string(tool), "arguments": arguments]
+        var raw: JSON = ["id": .string(id), "type": "mcpToolCall", "server": .string(namespace), "tool": .string(tool), "arguments": arguments]
         if let status { raw["status"] = .string(status) }
         return TimelineItem(turnID: "t", raw: raw, complete: complete)
     }

@@ -145,17 +145,17 @@ final class AssistantActionsTests: XCTestCase {
         XCTAssertTrue(isGpt63("gpt-6.3-2026-12"))
         XCTAssertFalse(isGpt63("gpt-6.30"))
         XCTAssertFalse(isGpt63("gpt-6.3-pro"))
-        let gpt: JSON = ["model": "gpt", "supportedReasoningEfforts": ["low", "high", persistentEffort]]
-        let other: JSON = ["model": "other", "supportedReasoningEfforts": ["low", persistentEffort]]
+        let gpt: JSON = ["model": "gpt", "supportedReasoningEfforts": ["low", "high", .string(persistentEffort)]]
+        let other: JSON = ["model": "other", "supportedReasoningEfforts": ["low", .string(persistentEffort)]]
         XCTAssertEqual(AssistantModels.effortChoices(gpt), ["low", "high", persistentEffort])
         XCTAssertEqual(AssistantModels.effortChoices(other), ["low"])
         XCTAssertTrue(AssistantModels.supportsEffort(gpt, persistentEffort))
         XCTAssertFalse(AssistantModels.supportsEffort(other, persistentEffort))
-        XCTAssertTrue(NativeModel(["model": "openai/gpt-6.3", "supportedReasoningEfforts": [["reasoningEffort": persistentEffort]]]).supportsEffort(persistentEffort))
-        XCTAssertFalse(NativeModel(["model": "gpt-6.30", "supportedReasoningEfforts": [["reasoningEffort": persistentEffort]]]).supportsEffort(persistentEffort))
+        XCTAssertTrue(NativeModel(["model": "openai/gpt-6.3", "supportedReasoningEfforts": [["reasoningEffort": .string(persistentEffort)]]]).supportsEffort(persistentEffort))
+        XCTAssertFalse(NativeModel(["model": "gpt-6.30", "supportedReasoningEfforts": [["reasoningEffort": .string(persistentEffort)]]]).supportsEffort(persistentEffort))
         let settings: JSON = ["model": "other", "coordinator_model": "gpt"]
         let models: [JSON] = [gpt.merging(["model": "gpt-6.3"]), other]
-        XCTAssertEqual(try AssistantModels.patch(settings: settings, models: models, coordinator: true, effort: persistentEffort, selectingEffort: true), ["coordinator_effort": persistentEffort])
+        XCTAssertEqual(try AssistantModels.patch(settings: settings, models: models, coordinator: true, effort: persistentEffort, selectingEffort: true), ["coordinator_effort": .string(persistentEffort)])
         XCTAssertThrowsError(try AssistantModels.patch(settings: settings, models: models, coordinator: false, effort: persistentEffort, selectingEffort: true))
     }
 }
