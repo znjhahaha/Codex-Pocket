@@ -40,6 +40,17 @@ final class PocketModel: ObservableObject {
     /// The followed task the composer's next message continues, when one was chosen in the task center.
     @Published var taskNext: Follow?
     @Published var taskCenterOpen = false
+    /// The other coding agents this computer knows (`agents/list`); empty with a helper that hosts none.
+    @Published var agents: [AgentInfo] = []
+    /// What each conversation with another agent offers as modes, as read or told on this connection.
+    @Published var agentModes: [ThreadKey: AgentModes] = [:]
+    @Published var agentModePending: Set<ThreadKey> = []
+    /// What each conversation with another agent takes after a slash, as read or told on this connection.
+    @Published var agentCommands: [ThreadKey: [AgentCommand]] = [:]
+    /// Conversations handed on to, or given a task by, another (`collab/list`), in the order they were begun.
+    @Published var collab: [CollabLink] = []
+    /// A hand-over or a task asked for from this phone is being begun on the computer.
+    @Published var collabPending = false
     @Published var approvals: [PendingApproval] = []
     @Published var outbox: [OutboxEntry] = []
     @Published var assistant = AssistantState()
@@ -168,6 +179,7 @@ final class PocketModel: ObservableObject {
         await saveDrafts()
         selection &+= 1
         computer = next; selected = nil; timeline = Timeline(); assistant = AssistantState(); access = [:]; devices = []
+        agents = []; agentModes = [:]; agentModePending = []; agentCommands = [:]; collab = []; collabPending = false
         edit = nil; liveTurns = []; bufferedEvents = []; historyLoading = false
         draft = ""; draftReferences = []; draftRevision = 0; assistantDraft = ""; assistantDraftRevision = 0
         attachmentDraft = AttachmentDraft()
@@ -211,6 +223,7 @@ final class PocketModel: ObservableObject {
             computer = nil; chats = []; selected = nil; timeline = Timeline(); assistant = AssistantState(); devices = []
             edit = nil; draft = ""; draftReferences = []; assistantDraft = ""; outbox = []; capabilities = []; liveTurns = []
             follows = []; taskNext = nil
+            agents = []; agentModes = [:]; agentModePending = []; agentCommands = [:]; collab = []; collabPending = false
             attachmentDraft = AttachmentDraft(); historyLoading = false
             if let next = remaining.first { try await chooseComputer(next) }
         }
@@ -258,7 +271,11 @@ final class PocketModel: ObservableObject {
                 try persistRouteDirectory(hello, computerID: paired.id); routesReadAt = Date()
                 runtimes = hello["runtimes"].array.map(Runtime.init)
                 capabilities = Set(hello["capabilities"].array.map(\.string)); access = [:]
+                agentModes = [:]; agentModePending = []; agentCommands = [:]; collabPending = false
+                if !capabilities.contains(CodingAgents.capability) { agents = [] }
                 try await synchronize(); online = true; connectingSince = nil; attempts = 0
+                // Other agents, their conversations' links: read after the first sync, never holding event delivery.
+                Task { [weak self] in await self?.refreshAgents(); await self?.refreshCollab() }
                 await sendPresence()
                 activeRoute = await client.routeKind(); routeFallback = nil; nextDirectAttempt = .distantPast
                 guard generation == ticket, connection === client, foreground else { throw CancellationError() }
@@ -277,6 +294,7 @@ final class PocketModel: ObservableObject {
             catch {
                 if generation != ticket { await client.disconnect(); return }
                 online = false; activeRoute = nil; routeFallback = nil; access = [:]; approvals = []; connectingSince = connectingSince ?? Date()
+                agentModes = [:]; agentModePending = []; agentCommands = [:]; collabPending = false
                 pollingTask?.cancel(); pollingTask = nil
                 await connection?.disconnect()
             }
@@ -349,7 +367,21 @@ final class PocketModel: ObservableObject {
         case "assistant/changed": try await loadAssistant()
         case "session/preferences/changed": publishSessionPreferencesChanged()
         case "pocket/resync": try await synchronize(refreshHistory: true)
-        case "runtimes/changed": runtimes = notification["params"]["data"].array.map(Runtime.init); access = [:]; try await loadChats()
+        case "runtimes/changed":
+            let before = runtimes.map { "\($0.id)|\($0.online)|\($0.agent)" }
+            runtimes = notification["params"]["data"].array.map(Runtime.init); access = [:]
+            // Which agents are running is read off the runtimes; a conversation merely loaded changes none of it.
+            if before != runtimes.map({ "\($0.id)|\($0.online)|\($0.agent)" }) {
+                Task { [weak self] in await self?.refreshAgents(); await self?.refreshCollab() }
+            }
+            try await loadChats()
+        case Collab.changed:
+            if let link = CollabLink(raw: notification["params"]["link"]) {
+                let known = collab.contains { $0.id == link.id && $0.to.begun }
+                collab = collab.holding(link)
+                // A conversation begun on the computer (an agent gave the task itself) is one the list has yet to tell of.
+                if !known && link.to.begun { try await loadChats() }
+            }
         case "thread/access/changed": access = [:]; if selected != nil { try await refreshAccess() }
         case "devices/revoked": try await deviceRevoked(notification["params"]["deviceId"].string)
         default: break
@@ -385,6 +417,15 @@ final class PocketModel: ObservableObject {
             if event["method"].string == "thread/queue/changed" { try await loadQueue() }
             if event["method"].string == "thread/goal/updated" { goal = params["goal"].object.isEmpty ? nil : params["goal"] }
             if event["method"].string == "thread/goal/cleared" { goal = nil }
+        }
+        // Said after a change asked for from a phone, and whenever the agent changes its own mode (leaving a plan, say).
+        // An agent lists what it takes after a slash once a session is open, and again whenever that changes.
+        let eventMethod = event["method"].string, eventThread = params["threadId"].string
+        if event["id"].isNull, !eventThread.isEmpty, eventMethod == CodingAgents.modeUpdated || eventMethod == Collab.agentCommandsUpdated,
+           let chat = chats.first(where: { $0.key.thread == eventThread && $0.runtimeID == runtime })
+               ?? (selected?.key.thread == eventThread && selected?.runtimeID == runtime ? selected : nil) {
+            if eventMethod == CodingAgents.modeUpdated { agentModes = agentModes.holding(chat, AgentModes(raw: params["agentModes"])) }
+            else { agentCommands = agentCommands.holding(chat, AgentCommand.list(params["agentCommands"])) }
         }
         // Several conversations can run at once: each directory row follows its own thread's status.
         let thread = ThreadStatus.thread(params)

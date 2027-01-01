@@ -227,6 +227,9 @@ struct SessionsView: View {
     private func chatRow(_ chat: Chat) -> some View {
         let status = SessionsPresentation.status(chat, pending: pending)
         let preview = SessionsPresentation.preview(chat.preview)
+        // Another agent's conversation carries its agent's mark, at work while the conversation is; it says so in the spinner's stead.
+        let agent = model.agentMark(chat)
+        let marked = agent != nil && agentHasMark(chat.agent)
         let line = [status == "inProgress" ? "运行中" : status == "pending" ? "等待确认" : status == "failed" ? "没能完成" : "", preview].filter { !$0.isEmpty }.joined(separator: " · ")
         return Button {
             opening = chat.id
@@ -234,11 +237,15 @@ struct SessionsView: View {
         } label: {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
-                    if status != "idle" || model.pinned.contains(chat.id) {
+                    if (status != "idle" || model.pinned.contains(chat.id)) && !(marked && status == "inProgress") {
                         PocketGlyph(icon: status == "inProgress" ? "PlayCircle" : status == "pending" ? "PendingActions" : status == "failed" ? "ErrorOutline" : "PushPin", size: 15, working: status == "inProgress")
                             .foregroundStyle(status == "failed" ? PColor.danger : status == "pending" ? PColor.accent : PColor.muted)
                     }
-                    if chat.raw["source"].string == "cli" { PocketGlyph(icon: "CliOrigin", size: 14).foregroundStyle(PColor.muted.opacity(0.65)) }
+                    // Another agent's runtime says "cli" too, and its conversation is not Codex CLI's: it carries its agent's mark instead.
+                    if let agent {
+                        AgentTag(agent: chat.agent, name: agent, working: status == "inProgress")
+                            .accessibilityIdentifier("home-agent-" + chat.id)
+                    } else if chat.raw["source"].string == "cli" { PocketGlyph(icon: "CliOrigin", size: 14).foregroundStyle(PColor.muted.opacity(0.65)) }
                     Text(chat.title).font(PFont.body.weight(.medium)).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
                     if opening == chat.id { QuietWorking() }
                     if let time = SessionsPresentation.relativeTime(SessionsPresentation.updated(chat)) { Text(time).font(PFont.labelSmall).foregroundStyle(PColor.muted).lineLimit(1) }

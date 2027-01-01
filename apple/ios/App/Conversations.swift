@@ -103,6 +103,7 @@ extension PocketModel {
         if edit != nil { try await reconcileEdit() }
         if models.isEmpty { try await loadCatalog() }
         try await loadQueue()
+        if !chat.isCodex { await loadAgentMeta(chat) }
     }
     func loadHistory(older: Bool = false, refresh: Bool = false) async throws {
         guard let chat = selected, let transport = connection, !historyLoading else { return }
@@ -299,6 +300,7 @@ extension PocketModel {
             })
         try check()
         let chat = Chat(key: ThreadKey(computer: owner, store: runtime.storeID, thread: thread["id"].string), runtimeID: runtime.id, raw: thread)
+        applyAgentMeta(chat, ["thread": thread])
         chats.insert(chat, at: 0); try await open(chat)
     }
     func projects(runtime: Runtime) async throws -> [JSON] {
