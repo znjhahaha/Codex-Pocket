@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import PocketCore
 import WidgetKit
 
@@ -167,6 +168,7 @@ final class PocketModel: ObservableObject {
         UserDefaults.standard.set(next.id, forKey: "selected-computer")
         if let store {
             chats = try await store.get([Chat].self, bucket: "chats", key: next.id) ?? []
+            publishConversationShortcuts()
             pinned = try await store.get(Set<String>.self, bucket: "pins", key: next.id) ?? []
             cursors = try await store.get([String: EventCursor].self, bucket: "cursors", key: next.id) ?? [:]
             assistant = try await store.get(AssistantState.self, bucket: "assistant", key: next.id) ?? AssistantState()
@@ -375,6 +377,24 @@ final class PocketModel: ObservableObject {
         if event["method"].string == "serverRequest/resolved" || event["method"].string == "request/resolved" { try await synchronize() }
         // The cursor is committed after its visible effects, never ahead of the cache.
         if let computer, let store { try await store.put(cursors, bucket: "cursors", key: computer.id) }
+    }
+    /// The launcher's long-press menu lists the conversations worked in last; a tap opens one the way a notification does.
+    func publishConversationShortcuts() {
+        guard !testFixture else { return }
+        let picked = ConversationShortcuts.pick(chats: chats, computer: computer?.id ?? "")
+        UIApplication.shared.shortcutItems = picked.enumerated().map { slot, item in
+            UIApplicationShortcutItem(type: "dev.codexpocket.ios.chat", localizedTitle: item.label, localizedSubtitle: item.long,
+                                      icon: UIApplicationShortcutIcon(systemImageName: "bubble.left"),
+                                      userInfo: ["pocketChat": item.key as NSString, "slot": NSNumber(value: slot + 1)])
+        }
+    }
+    func openShortcut(_ encoded: String) async {
+        guard let key = ThreadKey(encoded: encoded) else { return }
+        if let chat = chats.first(where: { $0.key == key }) { try? await open(chat); tab = 0; return }
+        if online { try? await loadChats() }
+        if let chat = chats.first(where: { $0.key == key }) { try? await open(chat); tab = 0 }
+        else { error = "这段对话已不在电脑上，快捷方式已更新。" }
+        publishConversationShortcuts()
     }
     func consumeIntentDestination() {
         let defaults = UserDefaults(suiteName: AppStorageLocation.group)

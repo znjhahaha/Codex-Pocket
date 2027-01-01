@@ -19,6 +19,7 @@ extension PocketModel {
         else { chats = incoming }
         nextChats = reply["nextCursor"]
         if query.isEmpty, !archive, let store { try await store.put(chats, bucket: "chats", key: computer.id) }
+        if query.isEmpty, !archive { publishConversationShortcuts() }
     }
     func open(_ chat: Chat) async throws {
         await saveDrafts(); selection &+= 1; let ticket = selection

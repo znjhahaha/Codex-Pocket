@@ -6,6 +6,13 @@ public struct ThreadKey: Codable, Hashable, Sendable {
     public var thread: String
     public init(computer: String, store: String, thread: String) { self.computer = computer; self.store = store; self.thread = thread }
     public var encoded: String { (try? JSON.array([.string(computer), .string(store), .string(thread)]).encoded()) ?? "" }
+    /// Reads the form `encoded` writes, as a launcher shortcut or a notification carries it.
+    public init?(encoded: String) {
+        guard let value = try? JSON(text: encoded) else { return nil }
+        let parts = value.array
+        guard parts.count == 3, !parts[0].string.isEmpty, !parts[1].string.isEmpty, !parts[2].string.isEmpty else { return nil }
+        computer = parts[0].string; store = parts[1].string; thread = parts[2].string
+    }
     public var selector: JSON { ["computerId": .string(computer), "configStoreId": .string(store), "threadId": .string(thread)] }
 }
 

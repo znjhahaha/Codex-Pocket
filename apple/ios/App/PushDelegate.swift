@@ -17,6 +17,15 @@ final class PushDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCen
         pending.receiveToken(token); flushPending()
     }
     func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) { model?.error = "系统未能注册通知，请稍后在设置中重试。" }
+    func application(_ application: UIApplication, performActionFor shortcutItem: UIApplicationShortcutItem, completionHandler: @escaping (Bool) -> Void) {
+        guard shortcutItem.type == "dev.codexpocket.ios.chat", let key = shortcutItem.userInfo?["pocketChat"] as? String, let model else {
+            completionHandler(false); return
+        }
+        Task { @MainActor in
+            await model.openShortcut(key)
+            completionHandler(true)
+        }
+    }
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
         if notification.request.content.categoryIdentifier == ReminderService.category { return [.banner, .sound] }
         return [.list]
