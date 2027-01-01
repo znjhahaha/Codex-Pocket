@@ -55,7 +55,7 @@ final class PocketModel: ObservableObject {
     @Published var teamRooms: [TeamRoom] = []
     @Published var teamTemplates: [TeamTemplate] = []
     /// What each member of the open conversation's team says and does, by its own conversation, kept beside the lead's.
-    @Published var memberTimelines: [ThreadKey: Timeline] = [:]
+    @Published var memberTimelines: [ThreadKey: PocketCore.Timeline] = [:]
     /// What the reader said to members that their own conversations have yet to tell of.
     @Published var teamOutgoing: [TeamOutgoing] = []
     /// A team change asked for from this phone is being made on the computer.
