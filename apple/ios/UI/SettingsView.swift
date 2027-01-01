@@ -22,6 +22,7 @@ struct SettingsView: View {
     @State private var notificationState = UNAuthorizationStatus.notDetermined
     @State private var versionInfo = false
     @State private var stashHelp = false
+    @State private var feedback = false
     @StateObject private var connectionSettings = SettingsConnectionState()
     private var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0.1" }
     private var notificationLabel: String {
@@ -60,6 +61,9 @@ struct SettingsView: View {
             .fullScreenCover(isPresented: $tutorial) { TutorialView() }
             .pocketDialog("版本信息", isPresented: $versionInfo, confirm: "知道了", message: "Codex Pocket \(version)\n\n请通过最初安装本应用的渠道获取新版本。", dismissLabel: nil, onConfirm: {})
             .stashPlacementHelp(.homeScreen, isPresented: $stashHelp)
+            .pocketSheet(isPresented: $feedback, fraction: 0.7) {
+                NavigationStack { FeedbackSheet(report: FeedbackSource.report(model: model)) { report in if let url = URL(string: FeedbackReport.url(report: report)) { openURL(url) } } .pocketNavigation(title: "反馈问题") }
+            }
             .pocketDialog("移除配对", isPresented: Binding(get: { forget != nil }, set: { if !$0 { forget = nil } }), confirm: "移除配对",
                 message: "移除配对后，需要电脑上的新配对码才能重新连接。", destructive: true) {
                     if let computer = forget { model.run("forget") { try await model.forget(computer) } }; forget = nil
@@ -196,6 +200,8 @@ struct SettingsView: View {
             PSection("关于") {
                 Button { versionInfo = true } label: { PRow(title: "版本信息", subtitle: "现在是 \(version)", icon: "Download") }
                 PRow(title: "更新方式", subtitle: "由安装渠道提供新版本", icon: "Wifi", chevron: false)
+                Button { feedback = true } label: { PRow(title: "反馈问题", subtitle: "到 GitHub 提交，附带版本信息，不含对话内容", icon: "ChatBubbleOutline") }
+                    .accessibilityIdentifier("settings-feedback")
             }
             if let computer = model.computer {
                 PSection("本机数据") {
