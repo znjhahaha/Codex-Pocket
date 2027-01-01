@@ -11,7 +11,8 @@ final class ConversationGoalTests: XCTestCase {
 
     func testTheObjectiveIsTrimmedAndAPausedGoalSaysSo() {
         let active: JSON = ["objective": "  把登录页修好 ", "status": "active"]
-        XCTAssertEqual(ConversationGoal.shown(active)?.string, "")
+        XCTAssertNotNil(ConversationGoal.shown(active))
+        XCTAssertEqual(ConversationGoal.shown(active)?["objective"].string, "  把登录页修好 ")
         XCTAssertEqual(ConversationGoal.objective(active), "把登录页修好")
         XCTAssertFalse(ConversationGoal.paused(active))
         XCTAssertTrue(ConversationGoal.paused(["objective": "把登录页修好", "status": "paused"]))
