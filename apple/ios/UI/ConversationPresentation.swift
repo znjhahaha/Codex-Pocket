@@ -177,6 +177,7 @@ enum ConversationPresentation {
         }
     }
     static func icon(_ item: TimelineItem) -> String {
+        if let label = CodexAppActivity.label(item) { return label.icon }
         if computerStep(item) {
             let browser = item.raw["result"]["_meta"]["codex/browserUse"]
             return !browser.isNull && browser != false ? "PointerFrame" : "Computer"
@@ -193,6 +194,7 @@ enum ConversationPresentation {
         }
     }
     static func title(_ item: TimelineItem) -> String {
+        if let label = CodexAppActivity.label(item) { return label.text }
         if computerStep(item) { return item.raw["arguments"]["title"].optionalString ?? "操作电脑" }
         return item.activityTitle
     }

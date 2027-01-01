@@ -22,7 +22,7 @@ struct AssistantModelDock: View {
             HStack(spacing: 6) {
                 PocketGlyph(icon: "Settings", size: 16, trigger: taps).foregroundStyle(PColor.muted)
                 Text(label).pocketText(PType.labelSmall).lineLimit(1)
-                Text("· " + AssistantModelPresentation.effortLabel(effort)).pocketText(PType.labelSmall).foregroundStyle(PColor.muted).lineLimit(1)
+                Text("· " + AssistantModelPresentation.effortLabel(effort)).pocketText(PType.labelSmall).foregroundStyle(effort == persistentEffort ? PColor.persistentInk : PColor.muted).lineLimit(1)
                 PocketGlyph(icon: "ExpandMore", size: 14).foregroundStyle(PColor.muted)
             }.padding(.horizontal, 14).padding(.vertical, 8).frame(minHeight: 44)
                 .pocketGlass(in: Capsule(), interactive: true).accessibilityHidden(true)
@@ -89,7 +89,7 @@ private struct AssistantModelPopup: View {
                         if !choices.isEmpty {
                             Rectangle().fill(PColor.line).frame(height: 1).padding(.top, 4)
                             HStack(spacing: 0) {
-                                Text("思考强度 · " + AssistantModelPresentation.effortLabel(effort)).pocketText(PType.labelSmall).foregroundStyle(PColor.muted).padding(.leading, 12).frame(maxWidth: .infinity, alignment: .leading)
+                                Text("思考强度 · " + AssistantModelPresentation.effortLabel(effort)).pocketText(PType.labelSmall).foregroundStyle(effort == persistentEffort && choices.contains(persistentEffort) ? PColor.persistentInk : PColor.muted).padding(.leading, 12).frame(maxWidth: .infinity, alignment: .leading)
                                 Button(coordinator ? "跟随工作" : "默认") { select(effort: nil, selectingEffort: true) }.pocketText(PType.labelSmall).frame(minHeight: 48).padding(.horizontal, 12).disabled(!enabled)
                             }
                             AssistantEffortTrack(choices: choices, selected: effort) { select(effort: $0, selectingEffort: true) }.disabled(!enabled)

@@ -8,12 +8,12 @@ enum AssistantModelPresentation {
         return matches.count == 1 ? matches[0] : nil
     }
     static func efforts(_ model: JSON?) -> [String] {
-        let supported = model.map(AssistantModels.efforts) ?? []
-        return ["low", "medium", "high", "xhigh", "max"].filter(supported.contains)
+        model.map(AssistantModels.effortChoices) ?? []
     }
     static func effortLabel(_ value: String?) -> String {
         guard let value else { return "继承强度" }
-        return ["low": "低", "medium": "中", "high": "高", "xhigh": "很高", "max": "最高"][value] ?? value
+        return ["none": "无", "minimal": "最低", "low": "低", "medium": "中", "high": "高", "xhigh": "很高", "max": "最高",
+                persistentEffort: "持续", "ultra": "超高"][value] ?? value
     }
     /// PocketModelMenu.kt modelMenuBounds, measured in the usable viewport.
     static func bounds(viewport: CGRect, anchor: CGRect, width: CGFloat = 320) -> CGRect {
@@ -41,7 +41,8 @@ struct AssistantEffortTrack: View {
         self.choices = choices; self.selected = selected; self.choose = choose
     }
     private var index: Int? { selected.flatMap { choices.firstIndex(of: $0) } }
-    private var accent: Color { PColor.adaptive(0x4F8EF7, 0x6AA2F8) }
+    private var persistent: Bool { index != nil && selected == persistentEffort }
+    private var accent: Color { persistent ? PColor.persistentGlow : PColor.adaptive(0x4F8EF7, 0x6AA2F8) }
     var body: some View {
         GeometryReader { geometry in
             let fraction = index.map { choices.count < 2 ? CGFloat(0) : CGFloat($0) / CGFloat(choices.count - 1) } ?? 0

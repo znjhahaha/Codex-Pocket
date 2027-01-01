@@ -663,17 +663,20 @@ struct ConversationControls: View {
             }
             if let selected = model.models.first(where: { $0.id == model.settings.model }) {
                 if !selected.raw["description"].string.isEmpty { Text(selected.raw["description"].string).font(PFont.bodySmall).foregroundStyle(PColor.muted) }
-                if !selected.efforts.isEmpty {
+                let efforts = effortChoices(selected)
+                if !efforts.isEmpty {
                     PSection("思考强度") {
-                        if !selected.efforts.contains(model.settings.effort ?? "") {
-                            PRow(title: model.settings.effort ?? "沿用会话设置", chevron: false).foregroundStyle(PColor.muted)
+                        if let current = model.settings.effort, !efforts.contains(current) {
+                            PRow(title: AssistantModelPresentation.effortLabel(current), chevron: false).foregroundStyle(PColor.muted)
                         }
-                        ForEach(selected.efforts, id: \.self) { effort in
+                        ForEach(efforts, id: \.self) { effort in
                             Button {
                                 model.pendingSettings = true; model.settings.effort = effort; model.settings.effortKnown = true
                             } label: {
-                                PRow(title: effort, icon: model.settings.effort == effort ? "checkmark.circle" : "circle", chevron: false)
+                                PRow(title: AssistantModelPresentation.effortLabel(effort), icon: model.settings.effort == effort ? "checkmark.circle" : "circle", chevron: false)
+                                    .foregroundStyle(effort == persistentEffort ? PColor.persistentInk : PColor.ink)
                             }.accessibilityAddTraits(model.settings.effort == effort ? [.isSelected] : [])
+                                .accessibilityIdentifier("conversation-effort-" + effort)
                         }
                     }
                 }
@@ -703,10 +706,14 @@ struct ConversationControls: View {
             }
             .task { do { try await model.loadCatalog() } catch { model.error = PocketModel.friendly(error) } }
     }
+    private func effortChoices(_ item: NativeModel) -> [String] {
+        let ordinary = ["low", "medium", "high", "xhigh", "max"].filter(item.efforts.contains)
+        return item.supportsEffort(persistentEffort) ? ordinary + [persistentEffort] : ordinary
+    }
     private func chooseModel(_ id: String?) {
         guard let item = model.models.first(where: { $0.id == id }) else { return }
         model.pendingSettings = true; model.settings.model = item.id
-        if !item.efforts.contains(model.settings.effort ?? "") { model.settings.effort = item.defaultEffort }
+        if let effort = model.settings.effort, !item.supportsEffort(effort) { model.settings.effort = item.defaultEffort }
         if !item.fast { model.settings.fast = false; model.settings.serviceTierKnown = true }
     }
     private func changeMode(_ mode: String, chat: Chat) {

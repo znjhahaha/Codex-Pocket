@@ -131,6 +131,8 @@ struct ConversationToolRow: View {
     @State private var expanded = false
     private var motion = PocketMotionPolicy()
     init(item: TimelineItem, chat: Chat?) { self.item = item; self.chat = chat }
+    /// Up Next's own status text is a sentence the reader wrote, shown whole rather than cut to one line.
+    private var verbatim: Bool { CodexAppActivity.label(item)?.verbatim == true }
     private var failed: Bool {
         item.raw["status"].string == "failed" || item.raw["result"]["isError"].bool ||
         (item.kind == "commandExecution" && !item.raw["exitCode"].isNull && item.raw["exitCode"].int != 0)
@@ -138,10 +140,11 @@ struct ConversationToolRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Button { withAnimation(motion.animation(PocketMotion.unfold)) { expanded.toggle() } } label: {
-                HStack(spacing: 6) {
+                HStack(alignment: verbatim ? .top : .center, spacing: 6) {
                     PocketGlyph(icon: ConversationPresentation.icon(item), size: 16, working: !item.complete)
                     Text((failed ? "没成功 · " : "") + ConversationPresentation.title(item))
-                        .font(.custom(PocketFontFace.regular.rawValue, size: 14, relativeTo: .body)).lineLimit(1)
+                        .font(.custom(PocketFontFace.regular.rawValue, size: 14, relativeTo: .body))
+                        .lineLimit(verbatim ? 4 : 1).multilineTextAlignment(.leading)
                     PocketGlyph(icon: "ChevronRight", size: 14).rotationEffect(.degrees(expanded ? 90 : 0))
                     Spacer(minLength: 0)
                 }.foregroundStyle(expanded ? PColor.ink : PColor.muted)

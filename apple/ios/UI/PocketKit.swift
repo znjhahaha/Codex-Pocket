@@ -32,6 +32,9 @@ enum PColor {
     static let onDangerSoft = adaptive(0x8C1D18, 0xF9DEDC)
     static let warning = adaptive(0x96600A, 0xEFC06A)
     static let warningSoft = adaptive(0xFBF0DC, 0x3D3220)
+    static let persistentInk = adaptive(0x5D2DA9, 0xC9ACFF)
+    static let persistentNight = adaptive(0x2D1A61, 0x392573)
+    static let persistentGlow = adaptive(0x7952B3, 0x9364D3)
 }
 extension UIColor {
     convenience init(rgb: UInt32) { self.init(red: CGFloat((rgb >> 16) & 255) / 255, green: CGFloat((rgb >> 8) & 255) / 255, blue: CGFloat(rgb & 255) / 255, alpha: 1) }

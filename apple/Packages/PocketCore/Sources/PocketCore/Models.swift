@@ -55,6 +55,15 @@ public struct Chat: Codable, Hashable, Identifiable, Sendable {
     }
 }
 
+/// GPT-6.3 offers a Persistent effort the provider lists beside the ordinary levels.
+public let persistentEffort = "persistent"
+
+/// Match the provider's wire slug, never a display name or an arbitrary substring (6.30, 16.3).
+public func isGpt63(_ model: String) -> Bool {
+    let slug = (model.components(separatedBy: "/").last ?? model).lowercased()
+    return slug == "gpt-6.3" || slug.hasPrefix("gpt-6.3-")
+}
+
 public struct NativeModel: Codable, Hashable, Identifiable, Sendable {
     public let raw: JSON
     public init(_ raw: JSON) { self.raw = raw }
@@ -63,6 +72,8 @@ public struct NativeModel: Codable, Hashable, Identifiable, Sendable {
     public var efforts: [String] { raw["supportedReasoningEfforts"].array.compactMap { $0["reasoningEffort"].optionalString } }
     public var defaultEffort: String { raw["defaultReasoningEffort"].string }
     public var fast: Bool { (raw["serviceTiers"].array + raw["additionalSpeedTiers"].array).contains { $0.string == "fast" || $0["id"].string == "fast" || $0["serviceTier"].string == "fast" || $0["speedTier"].string == "fast" } }
+    /// Persistent is offered only by GPT-6.3, however the catalog lists it.
+    public func supportsEffort(_ value: String) -> Bool { efforts.contains(value) && (value != persistentEffort || isGpt63(id)) }
 }
 
 public struct PendingApproval: Codable, Identifiable, Hashable, Sendable {

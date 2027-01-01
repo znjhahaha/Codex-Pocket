@@ -162,11 +162,19 @@ public enum AssistantModels {
         return values.compactMap { $0.optionalString ?? $0["reasoningEffort"].optionalString ?? $0["reasoning_effort"].optionalString ?? $0["effort"].optionalString }
             .filter { !$0.isEmpty && $0.trimmingCharacters(in: .whitespacesAndNewlines) == $0 && $0.utf8.count <= 64 && $0.rangeOfCharacter(from: .controlCharacters) == nil && seen.insert($0).inserted }
     }
+    /// The levels the model menu offers: the ordinary track, then Persistent for GPT-6.3 when the provider lists it.
+    public static func effortChoices(_ model: JSON) -> [String] {
+        let ordinary = ["low", "medium", "high", "xhigh", "max"].filter(efforts(model).contains)
+        return supportsEffort(model, persistentEffort) ? ordinary + [persistentEffort] : ordinary
+    }
+    public static func supportsEffort(_ model: JSON, _ value: String) -> Bool {
+        efforts(model).contains(value) && (value != persistentEffort || isGpt63(name(model)))
+    }
     public static func patch(settings: JSON, models: [JSON], coordinator: Bool, model: String? = nil, effort: String? = nil, selectingEffort: Bool) throws -> JSON {
         let modelKey = coordinator ? "coordinator_model" : "model", effortKey = coordinator ? "coordinator_effort" : "effort"
         if selectingEffort {
             if let effort {
-                guard let chosen = effective(settings: settings, models: models, coordinator: coordinator), efforts(chosen).contains(effort) else { throw PocketError.unavailable("当前模型未提供这项思考强度。") }
+                guard let chosen = effective(settings: settings, models: models, coordinator: coordinator), supportsEffort(chosen, effort) else { throw PocketError.unavailable("当前模型未提供这项思考强度。") }
             }
             let patch: JSON = .object([effortKey: effort.map(JSON.string) ?? .null])
             try validateChanged(settings: settings, patch: patch, models: models)
@@ -176,7 +184,7 @@ public enum AssistantModels {
         var patch: JSON = .object([modelKey: model.map(JSON.string) ?? .null])
         var next = settings; next[modelKey] = patch[modelKey]
         if let explicit = settings[effortKey].optionalString,
-           let chosen = effective(settings: next, models: models, coordinator: coordinator), !efforts(chosen).contains(explicit) { patch[effortKey] = .null }
+           let chosen = effective(settings: next, models: models, coordinator: coordinator), !supportsEffort(chosen, explicit) { patch[effortKey] = .null }
         try validateChanged(settings: settings, patch: patch, models: models)
         return patch
     }
@@ -188,7 +196,7 @@ public enum AssistantModels {
             let priorEffort = coordinator ? settings["coordinator_effort"].optionalString ?? settings["effort"].optionalString : settings["effort"].optionalString
             let nextEffort = coordinator ? next["coordinator_effort"].optionalString ?? next["effort"].optionalString : next["effort"].optionalString
             if nextModel != beforeModel || nextEffort != priorEffort, let nextEffort {
-                guard let nextModel, efforts(nextModel).contains(nextEffort) else { throw PocketError.unavailable(coordinator ? "助理模型不支持继承的思考强度，请先选择它支持的强度。" : "任务模型未提供这项思考强度。") }
+                guard let nextModel, supportsEffort(nextModel, nextEffort) else { throw PocketError.unavailable(coordinator ? "助理模型不支持继承的思考强度，请先选择它支持的强度。" : "任务模型未提供这项思考强度。") }
             }
         }
     }
