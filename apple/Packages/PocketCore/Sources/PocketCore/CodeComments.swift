@@ -330,8 +330,8 @@ public enum CodeComments {
         }
 
         for row in rows {
-            if let open = fence {
-                if let run = fenceRun(row), run.ch == open.ch, run.count >= open.count, run.rest.trimmingCharacters(in: .whitespaces).isEmpty { fence = nil }
+            if let opened = fence {
+                if let run = fenceRun(row), run.ch == opened.ch, run.count >= opened.count, run.rest.trimmingCharacters(in: .whitespaces).isEmpty { fence = nil }
                 continue
             }
             if let run = fenceRun(row), !(run.ch == "`" && run.rest.contains("`")) {

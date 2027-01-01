@@ -497,7 +497,7 @@ public struct TeamVerdict: Codable, Hashable, Sendable {
             let trimmed = String(row.drop { $0 == " " || $0 == "\t" })
             let marker = firstMatch(fencePattern, in: trimmed)
             if let marker {
-                if let open { fence = marker.hasPrefix(open) ? nil : open } else { fence = marker }
+                if let opened = fence { fence = marker.hasPrefix(opened) ? nil : opened } else { fence = marker }
             } else if fence == nil {
                 kept += row
             }
