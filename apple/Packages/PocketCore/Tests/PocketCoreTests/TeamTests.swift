@@ -3,7 +3,7 @@ import XCTest
 
 /// Port of Android `Team.kt`: teams in a conversation as the phone reads them, mentions, verdicts and outgoing words.
 final class TeamTests: XCTestCase {
-    private func member(_ name: String, agent: String = "claude", thread: String = "", status: String = "idle", waiting: Int = 0) -> JSON {
+    private func member(_ name: String, _ agent: String = "claude", thread: String = "", status: String = "idle", waiting: Int = 0) -> JSON {
         let store = thread.isEmpty ? "" : (agent == "claude" ? "claude-store" : "store")
         return [
             "name": .string(name), "agent": .string(agent), "agentName": .string(agent == "claude" ? "Claude Code" : "Codex"), "model": .null,

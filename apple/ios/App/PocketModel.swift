@@ -51,6 +51,15 @@ final class PocketModel: ObservableObject {
     @Published var collab: [CollabLink] = []
     /// A hand-over or a task asked for from this phone is being begun on the computer.
     @Published var collabPending = false
+    /// The teams as the computer keeps them (`team/list`), one per lead conversation, and the ones kept to be used again.
+    @Published var teamRooms: [TeamRoom] = []
+    @Published var teamTemplates: [TeamTemplate] = []
+    /// What each member of the open conversation's team says and does, by its own conversation, kept beside the lead's.
+    @Published var memberTimelines: [ThreadKey: Timeline] = [:]
+    /// What the reader said to members that their own conversations have yet to tell of.
+    @Published var teamOutgoing: [TeamOutgoing] = []
+    /// A team change asked for from this phone is being made on the computer.
+    @Published var teamPending = false
     @Published var approvals: [PendingApproval] = []
     @Published var outbox: [OutboxEntry] = []
     @Published var assistant = AssistantState()
@@ -180,6 +189,7 @@ final class PocketModel: ObservableObject {
         selection &+= 1
         computer = next; selected = nil; timeline = Timeline(); assistant = AssistantState(); access = [:]; devices = []
         agents = []; agentModes = [:]; agentModePending = []; agentCommands = [:]; collab = []; collabPending = false
+        teamRooms = []; teamTemplates = []; memberTimelines = [:]; teamOutgoing = []; teamPending = false
         edit = nil; liveTurns = []; bufferedEvents = []; historyLoading = false
         draft = ""; draftReferences = []; draftRevision = 0; assistantDraft = ""; assistantDraftRevision = 0
         attachmentDraft = AttachmentDraft()
@@ -224,6 +234,7 @@ final class PocketModel: ObservableObject {
             edit = nil; draft = ""; draftReferences = []; assistantDraft = ""; outbox = []; capabilities = []; liveTurns = []
             follows = [:]; taskNext = nil
             agents = []; agentModes = [:]; agentModePending = []; agentCommands = [:]; collab = []; collabPending = false
+            teamRooms = []; teamTemplates = []; memberTimelines = [:]; teamOutgoing = []; teamPending = false
             attachmentDraft = AttachmentDraft(); historyLoading = false
             if let next = remaining.first { try await chooseComputer(next) }
         }
@@ -272,10 +283,11 @@ final class PocketModel: ObservableObject {
                 runtimes = hello["runtimes"].array.map(Runtime.init)
                 capabilities = Set(hello["capabilities"].array.map(\.string)); access = [:]
                 agentModes = [:]; agentModePending = []; agentCommands = [:]; collabPending = false
+                teamPending = false; memberTimelines = [:]
                 if !capabilities.contains(CodingAgents.capability) { agents = [] }
                 try await synchronize(); online = true; connectingSince = nil; attempts = 0
-                // Other agents, their conversations' links: read after the first sync, never holding event delivery.
-                Task { [weak self] in await self?.refreshAgents(); await self?.refreshCollab() }
+                // Other agents, their conversations' links and teams: read after the first sync, never holding event delivery.
+                Task { [weak self] in await self?.refreshAgents(); await self?.refreshCollab(); await self?.refreshTeams() }
                 await sendPresence()
                 activeRoute = await client.routeKind(); routeFallback = nil; nextDirectAttempt = .distantPast
                 guard generation == ticket, connection === client, foreground else { throw CancellationError() }
@@ -294,7 +306,7 @@ final class PocketModel: ObservableObject {
             catch {
                 if generation != ticket { await client.disconnect(); return }
                 online = false; activeRoute = nil; routeFallback = nil; access = [:]; approvals = []; connectingSince = connectingSince ?? Date()
-                agentModes = [:]; agentModePending = []; agentCommands = [:]; collabPending = false
+                agentModes = [:]; agentModePending = []; agentCommands = [:]; collabPending = false; teamPending = false
                 pollingTask?.cancel(); pollingTask = nil
                 await connection?.disconnect()
             }
@@ -372,7 +384,7 @@ final class PocketModel: ObservableObject {
             runtimes = notification["params"]["data"].array.map(Runtime.init); access = [:]
             // Which agents are running is read off the runtimes; a conversation merely loaded changes none of it.
             if before != runtimes.map({ "\($0.id)|\($0.online)|\($0.agent)" }) {
-                Task { [weak self] in await self?.refreshAgents(); await self?.refreshCollab() }
+                Task { [weak self] in await self?.refreshAgents(); await self?.refreshCollab(); await self?.refreshTeams() }
             }
             try await loadChats()
         case Collab.changed:
@@ -382,6 +394,11 @@ final class PocketModel: ObservableObject {
                 // A conversation begun on the computer (an agent gave the task itself) is one the list has yet to tell of.
                 if !known && link.to.begun { try await loadChats() }
             }
+        case Team.changed:
+            teamRooms = teamRooms.holding(notification["params"]["room"])
+            followTeam()
+        case Team.templatesChanged:
+            teamTemplates = TeamTemplate.list(notification["params"]["templates"])
         case "thread/access/changed": access = [:]; if selected != nil { try await refreshAccess() }
         case "devices/revoked": try await deviceRevoked(notification["params"]["deviceId"].string)
         default: break
@@ -426,6 +443,20 @@ final class PocketModel: ObservableObject {
                ?? (selected?.key.thread == eventThread && selected?.runtimeID == runtime ? selected : nil) {
             if eventMethod == CodingAgents.modeUpdated { agentModes = agentModes.holding(chat, AgentModes(raw: params["agentModes"])) }
             else { agentCommands = agentCommands.holding(chat, AgentCommand.list(params["agentCommands"])) }
+        }
+        // A member of the open conversation's team: what it does is kept beside the conversation it is a member of. What
+        // it writes is taken whole when written, not letter by letter: its conversation is read again as each turn ends.
+        let memberThread = eventThread.isEmpty ? params["thread"]["id"].string : eventThread
+        if event["id"].isNull, !memberThread.isEmpty, !eventMethod.localizedCaseInsensitiveContains("delta"),
+           let info = runtimes.first(where: { $0.id == runtime }), let computer = computer?.id {
+            let key = ThreadKey(computer: computer, store: info.storeID, thread: memberThread)
+            if var held = memberTimelines[key] {
+                held.apply(event)
+                if memberTimelines[key] != nil { memberTimelines[key] = held }
+                if eventMethod == "turn/completed", let member = teamFor()?.members.first(where: { $0.begun && $0.key(computer) == key }) {
+                    Task { [weak self] in await self?.readMember(key, member) }
+                }
+            }
         }
         // Several conversations can run at once: each directory row follows its own thread's status.
         let thread = ThreadStatus.thread(params)
