@@ -55,7 +55,7 @@ extension View {
     @Published private(set) var open = false
     /// Counts the openings: each one takes the field's focus.
     @Published private(set) var opened = 0
-    func open() { open = true; opened += 1 }
+    func show() { open = true; opened += 1 }
     func close() { open = false }
 }
 

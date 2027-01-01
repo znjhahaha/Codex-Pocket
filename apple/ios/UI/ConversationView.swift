@@ -453,7 +453,7 @@ struct ConversationView: View {
     }
     private var menuActions: [PocketMenuAction] {
         var actions = [PocketMenuAction("模型与思考", icon: "slider.horizontal.3") { controls = true }]
-        actions.append(PocketMenuAction("在对话中查找", icon: "magnifyingglass") { find.open() })
+        actions.append(PocketMenuAction("在对话中查找", icon: "magnifyingglass") { find.show() })
         if model.supports("thread/name/set") { actions.append(PocketMenuAction("重命名", icon: "pencil") { name = model.selected?.title ?? ""; rename = true }) }
         if let chat = model.selected, model.supports(chat.archived ? "thread/unarchive" : "thread/archive") {
             actions.append(PocketMenuAction(chat.archived ? "取消归档" : "归档", icon: "archivebox") { model.run("archive") { try await model.archive(chat) } })
