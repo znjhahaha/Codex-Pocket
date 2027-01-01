@@ -64,9 +64,10 @@ final class TaskCenterTests: XCTestCase {
         XCTAssertEqual(follow(turns: ["t"]).evidence(single), "修好登录\nagentMessage: " + String(repeating: "a", count: 2000))
         // Each message is cut to 2000 first; four of them overflow the 7000 kept, so the earliest is dropped.
         var whole = Timeline()
-        whole.snapshot([["id": "t", "status": "completed", "items": ["a", "b", "c", "d"].map { letter in
-            ["id": letter, "type": "agentMessage", "text": .string(String(repeating: letter, count: 9000))]
-        }]])
+        let items: [JSON] = ["a", "b", "c", "d"].map { letter -> JSON in
+            ["id": .string(letter), "type": "agentMessage", "text": .string(String(repeating: letter, count: 9000))]
+        }
+        whole.snapshot([["id": "t", "status": "completed", "items": .array(items)]])
         let evidence = follow(turns: ["t"]).evidence(whole)!
         XCTAssertEqual(evidence.count, "修好登录\n".count + 7000)
         XCTAssertTrue(evidence.hasPrefix("修好登录\nagentMessage: " + String(repeating: "a", count: 955) + "\n"))

@@ -13,7 +13,7 @@ final class CollabTests: XCTestCase {
     // MARK: Agent commands
 
     func testAgentCommandsAreTrimmedCheckedAndDistinctByName() {
-        let commands = AgentCommand.list([
+        let raw: JSON = [
             ["name": " /compact ", "description": " 压缩对话 ", "hint": " 保留要点 "],
             ["name": "compact", "description": "重复的"],
             ["name": "has space"],
@@ -22,7 +22,8 @@ final class CollabTests: XCTestCase {
             ["description": "没有名字"],
             "nope",
             ["name": "review", "hint": "  "],
-        ])
+        ]
+        let commands = AgentCommand.list(raw)
         XCTAssertEqual(commands.map(\.name), ["compact", "review"])
         XCTAssertEqual(commands[0].description, "压缩对话")
         XCTAssertEqual(commands[0].hint, "保留要点")
