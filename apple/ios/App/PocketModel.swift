@@ -34,6 +34,7 @@ final class PocketModel: ObservableObject {
     @Published var modes: [JSON] = []
     @Published var pinned: Set<String> = []
     @Published var queue: [JSON] = []
+    @Published var goal: JSON?
     @Published var approvals: [PendingApproval] = []
     @Published var outbox: [OutboxEntry] = []
     @Published var assistant = AssistantState()
@@ -372,6 +373,8 @@ final class PocketModel: ObservableObject {
             }
             if let store { try await store.put(timeline, bucket: "timeline", key: selected.id) }
             if event["method"].string == "thread/queue/changed" { try await loadQueue() }
+            if event["method"].string == "thread/goal/updated" { goal = params["goal"].object.isEmpty ? nil : params["goal"] }
+            if event["method"].string == "thread/goal/cleared" { goal = nil }
         }
         if !event["id"].isNull, let approval = PendingApproval(wrapper: envelope), !approvals.contains(where: { $0.id == approval.id }) { approvals.append(approval) }
         if event["method"].string == "serverRequest/resolved" || event["method"].string == "request/resolved" { try await synchronize() }

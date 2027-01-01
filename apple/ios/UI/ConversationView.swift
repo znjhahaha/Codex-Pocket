@@ -21,6 +21,7 @@ struct ConversationView: View {
     @State private var referenceCatalog: ReferenceContext?
     @State private var rename = false
     @State private var name = ""
+    @State private var goalEditor = false
     @State private var children = false
     @State private var workspace = false
     @State private var permissions = false
@@ -169,6 +170,7 @@ struct ConversationView: View {
             .safeAreaInset(edge: .top, spacing: 0) {
                 VStack(spacing: 0) {
                     header
+                    ConversationGoalStrip(goal: model.goal, onOpen: model.supports("thread/goal/set") ? { goalEditor = true } : nil)
                     if find.open {
                         ConversationFindBar(find: find, rows: rows, keys: ["history-control"] + rows.map(\.id),
                                            top: { position.viewID(type: String.self) },
@@ -216,6 +218,9 @@ struct ConversationView: View {
             .pocketDialog("重命名", isPresented: $rename, confirm: "保存", enabled: !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                           onConfirm: { if let chat = model.selected { model.run("rename") { try await model.rename(chat, name: name) } } }) {
                 TextField("名称", text: $name).pocketTextField()
+            }
+            .pocketSheet(isPresented: $goalEditor, fraction: 0.6) {
+                NavigationStack { ConversationGoalSheet(objective: model.goal.map(ConversationGoal.objective) ?? "").pocketNavigation(title: "目标") }
             }
             .fileImporter(isPresented: $importing, allowedContentTypes: [.image, .plainText, .sourceCode, .json, .commaSeparatedText], allowsMultipleSelection: true) { result in model.run("attachment") { for url in try result.get() { try await model.addInputAttachment(url: url) } } }
             .onDisappear {
@@ -455,6 +460,7 @@ struct ConversationView: View {
         var actions = [PocketMenuAction("模型与思考", icon: "slider.horizontal.3") { controls = true }]
         actions.append(PocketMenuAction("在对话中查找", icon: "magnifyingglass") { find.show() })
         if model.supports("thread/name/set") { actions.append(PocketMenuAction("重命名", icon: "pencil") { name = model.selected?.title ?? ""; rename = true }) }
+        if model.supports("thread/goal/set") { actions.append(PocketMenuAction("目标", icon: "checklist") { goalEditor = true }) }
         if let chat = model.selected, model.supports(chat.archived ? "thread/unarchive" : "thread/archive") {
             actions.append(PocketMenuAction(chat.archived ? "取消归档" : "归档", icon: "archivebox") { model.run("archive") { try await model.archive(chat) } })
         }
@@ -496,7 +502,7 @@ struct ConversationView: View {
     }
     private var composer: some View {
         ConversationComposer(readingHistory: !follow, transcriptScrolling: transcriptScrolling,
-                             interactionOpen: menuOpen || controls || importing || references || referenceCatalog != nil || permissions || rename || children || workspace || find.open,
+                             interactionOpen: menuOpen || controls || importing || references || referenceCatalog != nil || permissions || rename || children || workspace || find.open || goalEditor,
                              scrollEvidence: scrollEvidence.description,
                              onModels: { controls = true }, onAttach: { importing = true },
                              onNotes: { references = true }, onReferences: {

@@ -24,7 +24,7 @@ extension PocketModel {
     func open(_ chat: Chat) async throws {
         await saveDrafts(); selection &+= 1; let ticket = selection
         invalidateHistory(); historyReaderEpoch = nil
-        selected = chat; timeline = Timeline(); nextTurns = .null; queue = []; models = []; modes = []; edit = nil; historyLoading = true
+        selected = chat; timeline = Timeline(); nextTurns = .null; queue = []; goal = nil; models = []; modes = []; edit = nil; historyLoading = true
         let draftTicket = beginDraftRestoration(scope: chat.id)
         liveTurns = []; bufferedEvents = []
         pendingSettings = false
@@ -67,7 +67,7 @@ extension PocketModel {
         historyLoading = false
         if online { try await refreshSelected() }
     }
-    func closeChat() async { await saveDrafts(); selection &+= 1; invalidateHistory(); historyReaderEpoch = nil; selected = nil; timeline = Timeline(); edit = nil; historyLoading = false; bufferedEvents = []; liveTurns = [] }
+    func closeChat() async { await saveDrafts(); selection &+= 1; invalidateHistory(); historyReaderEpoch = nil; selected = nil; timeline = Timeline(); goal = nil; edit = nil; historyLoading = false; bufferedEvents = []; liveTurns = [] }
     /// Tells the computer which conversation is in front, so it holds only that one for this phone.
     func conversationShown(_ id: String) {
         visibleConversation = id
@@ -99,6 +99,7 @@ extension PocketModel {
             }
         }
         if supports("thread/access/read") { try await refreshAccess() }
+        try? await loadGoal()
         if edit != nil { try await reconcileEdit() }
         if models.isEmpty { try await loadCatalog() }
         try await loadQueue()

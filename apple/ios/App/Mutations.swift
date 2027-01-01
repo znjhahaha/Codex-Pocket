@@ -186,6 +186,21 @@ extension PocketModel {
         _ = try await mutate(Payloads.native(runtime: chat.runtimeID, method: "thread/queue/reorder", params: ["threadId": .string(chat.key.thread), "queuedSubmissionIds": .array(ordered.map { $0["id"] })]), scope: chat.id)
         try await loadQueue()
     }
+    /// The goal the conversation works towards: set, paused or resumed from this phone, or cleared.
+    func setGoal(objective: String?, paused: Bool = false) async throws {
+        guard let chat = selected else { return }
+        let owned = try await requireAccess(chat)
+        let request = ConversationGoal.request(objective: objective, paused: paused)
+        _ = try await mutate(Payloads.native(runtime: owned.runtimeID, method: request.method, params: request.params.merging(["threadId": .string(chat.key.thread)])), scope: chat.id)
+        try? await loadGoal()
+    }
+    func loadGoal() async throws {
+        guard let chat = selected, supports("thread/goal/get", runtime: runtimes.first { $0.id == chat.runtimeID }) else { return }
+        let ticket = selection
+        let result = try await native("thread/goal/get", ["threadId": .string(chat.key.thread)], runtime: chat.runtimeID)
+        guard ticket == selection else { return }
+        goal = result["goal"].object.isEmpty ? nil : result["goal"]
+    }
     func rename(_ chat: Chat, name: String) async throws {
         let owned = try await requireAccess(chat)
         _ = try await mutate(Payloads.native(runtime: owned.runtimeID, method: "thread/name/set", params: ["threadId": .string(chat.key.thread), "name": .string(name)]), scope: chat.id)
