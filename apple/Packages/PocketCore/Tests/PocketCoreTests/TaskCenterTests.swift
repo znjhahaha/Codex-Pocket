@@ -62,20 +62,22 @@ final class TaskCenterTests: XCTestCase {
         single.snapshot([["id": "t", "status": "completed", "items": [
             ["id": "a", "type": "agentMessage", "text": .string(String(repeating: "a", count: 3000))]]]])
         XCTAssertEqual(follow(turns: ["t"]).evidence(single), "修好登录\nagentMessage: " + String(repeating: "a", count: 2000))
+        // Each message is cut to 2000 first; four of them overflow the 7000 kept, so the earliest is dropped.
         var whole = Timeline()
-        whole.snapshot([["id": "t", "status": "completed", "items": [
-            ["id": "a", "type": "agentMessage", "text": .string(String(repeating: "a", count: 2000))],
-            ["id": "b", "type": "agentMessage", "text": .string(String(repeating: "b", count: 9000))]]]])
+        whole.snapshot([["id": "t", "status": "completed", "items": ["a", "b", "c", "d"].map { letter in
+            ["id": letter, "type": "agentMessage", "text": .string(String(repeating: letter, count: 9000))]
+        }]])
         let evidence = follow(turns: ["t"]).evidence(whole)!
         XCTAssertEqual(evidence.count, "修好登录\n".count + 7000)
-        XCTAssertTrue(evidence.hasPrefix("修好登录\n"))
-        XCTAssertTrue(evidence.hasSuffix(String(repeating: "b", count: 7000)))
+        XCTAssertTrue(evidence.hasPrefix("修好登录\nagentMessage: " + String(repeating: "a", count: 955) + "\n"))
+        XCTAssertTrue(evidence.hasSuffix("agentMessage: " + String(repeating: "d", count: 2000)))
+        XCTAssertFalse(evidence.contains(String(repeating: "b", count: 2001)))
         XCTAssertNil(follow(turns: ["t"]).evidence(Timeline()))
     }
 
     func testATaskIsTitledByTheRequestNotTheAttachmentWrapper() {
         let wrapped = "# Files mentioned by the user:\n\n## main.swift: /work/main.swift\nImage attachment: true\n## My request:\n把登录修好  "
-        XCTAssertEqual(Follow.request(wrapped), "把登录修好  ")
+        XCTAssertEqual(Follow.request(wrapped), "把登录修好")
         XCTAssertEqual(Follow.title(for: wrapped, chatTitle: "对话"), "把登录修好")
         XCTAssertEqual(Follow.request("直接说的话"), "直接说的话")
         XCTAssertEqual(Follow.request("# Files mentioned by the user:\nno request here"), "# Files mentioned by the user:\nno request here")
