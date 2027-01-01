@@ -106,7 +106,6 @@ private struct CollabStatusMark: View {
 /// Two agents and the way between them: who gave, who took, and whether the taker is at work.
 private struct CollabPair: View {
     let link: CollabLink
-    private var motion = PocketMotionPolicy()
     var body: some View {
         let working = link.underWay && link.status != "waiting"
         HStack(spacing: 0) {
@@ -195,6 +194,7 @@ private struct CollabQuote: View {
     let text: String
     let tag: String
     @State private var open = false
+    init(title: String, text: String, tag: String) { self.title = title; self.text = text; self.tag = tag }
     var body: some View {
         let long = text.count > 320 || text.filter { $0 == "\n" }.count > 5
         VStack(alignment: .leading, spacing: 6) {
