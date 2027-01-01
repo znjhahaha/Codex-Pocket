@@ -376,6 +376,14 @@ final class PocketModel: ObservableObject {
             if event["method"].string == "thread/goal/updated" { goal = params["goal"].object.isEmpty ? nil : params["goal"] }
             if event["method"].string == "thread/goal/cleared" { goal = nil }
         }
+        // Several conversations can run at once: each directory row follows its own thread's status.
+        let thread = ThreadStatus.thread(params)
+        if !thread.isEmpty, let index = chats.firstIndex(where: { $0.key.thread == thread && $0.runtimeID == runtime }) {
+            let current = chats[index].raw["status"]["type"].optionalString ?? chats[index].raw["status"].string
+            if let status = ThreadStatus.after(method: event["method"].string, params: params, current: current), status != current {
+                chats[index].raw["status"] = .string(status)
+            }
+        }
         if !event["id"].isNull, let approval = PendingApproval(wrapper: envelope), !approvals.contains(where: { $0.id == approval.id }) { approvals.append(approval) }
         if event["method"].string == "serverRequest/resolved" || event["method"].string == "request/resolved" { try await synchronize() }
         // The cursor is committed after its visible effects, never ahead of the cache.
