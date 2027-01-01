@@ -141,20 +141,32 @@ final class AssistantActionsTests: XCTestCase {
         XCTAssertFalse(context.matches(computer: "computer", state: switched, generation: 4))
     }
     func testPersistentEffortIsOfferedOnlyForGpt63AndNeverForOthers() throws {
-        XCTAssertTrue(isGpt63("openai/GPT-6.3"))
-        XCTAssertTrue(isGpt63("gpt-6.3-2026-12"))
-        XCTAssertFalse(isGpt63("gpt-6.30"))
-        XCTAssertFalse(isGpt63("gpt-6.3-pro"))
-        let gpt: JSON = ["model": "gpt", "supportedReasoningEfforts": ["low", "high", .string(persistentEffort)]]
-        let other: JSON = ["model": "other", "supportedReasoningEfforts": ["low", .string(persistentEffort)]]
-        XCTAssertEqual(AssistantModels.effortChoices(gpt), ["low", "high", persistentEffort])
-        XCTAssertEqual(AssistantModels.effortChoices(other), ["low"])
-        XCTAssertTrue(AssistantModels.supportsEffort(gpt, persistentEffort))
-        XCTAssertFalse(AssistantModels.supportsEffort(other, persistentEffort))
-        XCTAssertTrue(NativeModel(["model": "openai/gpt-6.3", "supportedReasoningEfforts": [["reasoningEffort": .string(persistentEffort)]]]).supportsEffort(persistentEffort))
-        XCTAssertFalse(NativeModel(["model": "gpt-6.30", "supportedReasoningEfforts": [["reasoningEffort": .string(persistentEffort)]]]).supportsEffort(persistentEffort))
-        let settings: JSON = ["model": "other", "coordinator_model": "gpt"]
-        let models: [JSON] = [gpt.merging(["model": "gpt-6.3"]), other]
+        // Port of Android PersistentEffortTest: only advertised GPT-6.3 slugs may offer or keep persistent.
+        func catalog(_ slug: String) -> JSON {
+            ["id": "alias", "model": .string(slug), "displayName": "GPT-6.3 Astra",
+             "supportedReasoningEfforts": [["reasoningEffort": "persistent"], ["reasoningEffort": "low"], ["reasoningEffort": "max"]]]
+        }
+        for slug in ["gpt-6.3", "gpt-6.3-astra", "provider/gpt-6.3-astra"] {
+            XCTAssertTrue(isGpt63(slug), slug)
+            let model = catalog(slug)
+            XCTAssertEqual(AssistantModels.effortChoices(model), ["low", "max", persistentEffort], slug)
+            XCTAssertTrue(AssistantModels.supportsEffort(model, persistentEffort), slug)
+            XCTAssertTrue(NativeModel(model).supportsEffort(persistentEffort), slug)
+            let without: JSON = ["id": "alias", "model": .string(slug), "supportedReasoningEfforts": [["reasoningEffort": "max"]]]
+            XCTAssertEqual(AssistantModels.effortChoices(without), ["max"], slug)
+            XCTAssertFalse(AssistantModels.supportsEffort(without, persistentEffort), slug)
+        }
+        for slug in ["gpt-6.2-astra", "gpt-6.30", "gpt-6.3-astra/other", "custom", "gpt-6.4"] {
+            XCTAssertFalse(isGpt63(slug), slug)
+            let model = catalog(slug)
+            XCTAssertEqual(AssistantModels.effortChoices(model), ["low", "max"], slug)
+            XCTAssertFalse(AssistantModels.supportsEffort(model, persistentEffort), slug)
+            XCTAssertFalse(NativeModel(model).supportsEffort(persistentEffort), slug)
+            XCTAssertTrue(AssistantModels.supportsEffort(model, "max"), slug)
+        }
+        let gpt = catalog("gpt-6.3"), other = catalog("other")
+        let settings: JSON = ["model": "other", "coordinator_model": "gpt-6.3"]
+        let models: [JSON] = [gpt, other]
         XCTAssertEqual(try AssistantModels.patch(settings: settings, models: models, coordinator: true, effort: persistentEffort, selectingEffort: true), ["coordinator_effort": .string(persistentEffort)])
         XCTAssertThrowsError(try AssistantModels.patch(settings: settings, models: models, coordinator: false, effort: persistentEffort, selectingEffort: true))
     }
