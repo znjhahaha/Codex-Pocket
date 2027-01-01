@@ -10,6 +10,7 @@ struct ConversationComposer: View {
     let transcriptScrolling: Bool
     let interactionOpen: Bool
     var scrollEvidence = ""
+    var permissionsOpen = false
     let onModels: () -> Void
     let onAttach: () -> Void
     let onNotes: () -> Void
@@ -22,12 +23,13 @@ struct ConversationComposer: View {
     @State private var sent = 0
     private var motion = PocketMotionPolicy()
     init(readingHistory: Bool, transcriptScrolling: Bool = false, interactionOpen: Bool = false, scrollEvidence: String = "",
+         permissionsOpen: Bool = false,
          onModels: @escaping () -> Void, onAttach: @escaping () -> Void,
          onNotes: @escaping () -> Void, onReferences: @escaping () -> Void, onPermissions: @escaping () -> Void,
          onWillSend: @escaping () -> Void = {}, onTextFrame: ((CGRect) -> Void)? = nil) {
         self.readingHistory = readingHistory; self.onModels = onModels; self.onAttach = onAttach
         self.transcriptScrolling = transcriptScrolling; self.interactionOpen = interactionOpen
-        self.scrollEvidence = scrollEvidence
+        self.scrollEvidence = scrollEvidence; self.permissionsOpen = permissionsOpen
         self.onNotes = onNotes; self.onReferences = onReferences; self.onPermissions = onPermissions
         self.onWillSend = onWillSend; self.onTextFrame = onTextFrame
     }
@@ -44,6 +46,27 @@ struct ConversationComposer: View {
         return layout
     }
     private var running: Bool { model.timeline.activeTurn != nil }
+    /// Another agent's mode, standing where Codex's permissions do; nil for Codex's conversations and where none is known.
+    private var agentMode: ComposerAgentMode? { composerAgentMode(model) }
+    /// What of the composer this conversation is offered: Codex's has all of it; another agent's only what its runtime answers.
+    private var permissionsOffered: Bool { model.offers("thread/permissions/read") }
+    private var steerOffered: Bool { model.offers("turn/steer") }
+    private var queueOffered: Bool { model.offers("thread/queue/add") }
+    private var referencesOffered: Bool { model.offers("references/list") }
+    /// The hint of the field: Codex's, or the agent that answers this conversation.
+    private var hint: String { model.agentMark(model.selected).map { "给 \($0) 发消息…" } ?? "给 Codex 发消息" }
+    /// What another agent's conversation takes after a slash, as its agent listed it.
+    private var agentCommands: [AgentCommand] { model.agentCommandsFor() }
+    /// The slash command the draft is asking for: the whole draft is one token that begins with a slash, as an agent
+    /// names its commands (some carry a colon or a dot). Nothing follows it yet, so nothing but the name is replaced.
+    private var slashQuery: String? {
+        let text = model.draft
+        guard text.hasPrefix("/"), !text.contains(where: { $0.isWhitespace }) else { return nil }
+        let query = String(text.dropFirst())
+        guard !query.contains("@"), !query.contains("$"),
+              query.allSatisfy({ $0.isLetter || $0.isNumber || "-_:.".contains($0) }) else { return nil }
+        return query
+    }
     /// The followed task this conversation's next message continues, chosen in the task center.
     private var linked: Follow? { model.taskNext.flatMap { $0.thread == model.selected?.key ? $0 : nil } }
     private var sendable: Bool { model.canSend && (!model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !model.attachmentInputs.isEmpty) && !model.busy.contains("send") }
@@ -64,6 +87,12 @@ struct ConversationComposer: View {
                 if !compact && model.draft.hasSuffix("#") {
                     NoteSuggestions { note in model.updateDraft(String(model.draft.dropLast()) + note.marker) }.padding(.bottom, 6)
                 }
+                if !compact, let query = slashQuery, !agentCommands.isEmpty {
+                    AgentCommandSuggestions(query: query, commands: agentCommands, agent: model.selected?.agent ?? CodingAgents.codex,
+                                            agentName: model.agentMark(model.selected) ?? "") { command in
+                        model.updateDraft("/" + command.name + " ")
+                    }.padding(.bottom, 6)
+                }
                 if !compact { modelChip.frame(maxWidth: .infinity, alignment: .trailing).padding(.trailing, 4).padding(.bottom, 6) }
                 ComposerSlotsLayout(compact: compact) {
                     addButton
@@ -73,11 +102,17 @@ struct ConversationComposer: View {
                     .accessibilityElement(children: .contain)
                     .accessibilityIdentifier("composer-surface")
                     .accessibilityValue(accessibilityState)
+                // Under another agent's composer the line is said only where there is something to be warned of.
                 if !compact {
-                    HStack(spacing: 5) {
-                        PocketGlyph(icon: "Lock", size: 12)
-                        Text("权限由电脑上的 Codex 管理").pocketText(PType.caption)
-                    }.foregroundStyle(PColor.muted).padding(.top, 8)
+                    let footnote = agentMode != nil ? agentMode?.warning : (permissionsOffered ? "权限由电脑上的 Codex 管理" : nil)
+                    if let footnote {
+                        let caution = agentMode?.warning != nil
+                        HStack(spacing: 5) {
+                            PocketGlyph(icon: caution ? "ErrorOutline" : "Lock", size: 12)
+                            Text(footnote).pocketText(PType.caption)
+                        }.foregroundStyle(caution ? PColor.warning : PColor.muted).padding(.top, 8)
+                            .accessibilityIdentifier("composer-footnote")
+                    }
                 }
             }
         }.padding(.horizontal, 16).padding(.vertical, 8)
@@ -108,12 +143,13 @@ struct ConversationComposer: View {
             .accessibilityLabel("模型与思考").accessibilityIdentifier("composer-model")
     }
     private var addButton: some View {
-        PocketAnchoredMenu(title: "添加与设置", identifier: "composer-add", actions: [
+        var entries = [
             PocketMenuAction("附加图片或文本", icon: "Image", perform: onAttach),
-            PocketMenuAction("引用灵感", icon: "Lightbulb", perform: onNotes),
-            PocketMenuAction("引用文件、技能或插件", icon: "AlternateEmail", perform: onReferences),
-            PocketMenuAction("模型与思考", icon: "Tune", perform: onModels)
-        ], onPresented: { presented in
+            PocketMenuAction("引用灵感", icon: "Lightbulb", perform: onNotes)
+        ]
+        if referencesOffered { entries.append(PocketMenuAction("引用文件、技能或插件", icon: "AlternateEmail", perform: onReferences)) }
+        entries.append(PocketMenuAction("模型与思考", icon: "Tune", perform: onModels))
+        return PocketAnchoredMenu(title: "添加与设置", identifier: "composer-add", actions: entries, onPresented: { presented in
             withAnimation(motion.animation(PocketMotion.state)) { adding = presented }
         }) {
             PocketToggleGlyph(name: "PlusClose", progress: adding ? 1 : 0, size: 24).frame(width: 48, height: 48)
@@ -142,7 +178,7 @@ struct ConversationComposer: View {
                         }
                     }.padding(.horizontal, 18).padding(.top, 6)
                 }
-                ReferenceEditor(text: Binding(get: { model.draft }, set: model.updateDraft), placeholder: "给 Codex 发消息",
+                ReferenceEditor(text: Binding(get: { model.draft }, set: model.updateDraft), placeholder: hint,
                                 minHeight: 48, references: model.draftReferences,
                                 onReferenceEdit: { [selection = model.selection] text, edit in
                                     guard model.selection == selection else { return }
@@ -154,7 +190,7 @@ struct ConversationComposer: View {
             }.opacity(compact ? 0 : 1).allowsHitTesting(!compact).accessibilityHidden(compact)
             if compact {
                 Button { focus.restore() } label: {
-                    Text(model.draft.isEmpty ? "给 Codex 发消息" : model.draft.replacingOccurrences(of: "\n", with: " "))
+                    Text(model.draft.isEmpty ? hint : model.draft.replacingOccurrences(of: "\n", with: " "))
                         .pocketText(PType.body).foregroundStyle(model.draft.isEmpty ? PColor.muted : PColor.ink)
                         .lineLimit(1).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).padding(.horizontal, 2)
                 }.buttonStyle(.plain).accessibilityIdentifier("composer-history-preview")
@@ -164,19 +200,30 @@ struct ConversationComposer: View {
     private var actions: some View {
         HStack(spacing: 2) {
             if !compact {
-                ChatGlyphAction(icon: "ShieldCheck", label: "会话权限", action: onPermissions)
-                Spacer(minLength: 0)
-                if running {
-                    Button { model.taskNext = nil; model.run("send") { try await model.send(steer: true) } } label: {
-                        ViewThatFits(in: .horizontal) {
-                            HStack(spacing: 5) { PocketGlyph(icon: "SubdirectoryArrowRight", size: 16); Text("引导").font(PFont.label) }.padding(.horizontal, 12)
-                            PocketGlyph(icon: "SubdirectoryArrowRight", size: 16).padding(.horizontal, 9)
-                        }.frame(height: 34).background(PColor.fillStrong.opacity(0.75), in: Capsule()).frame(minHeight: 44)
-                    }.buttonStyle(PocketRowButtonStyle()).disabled(!sendable || !model.supports("turn/steer")).accessibilityLabel("立即引导这一轮")
-                    stop
+                // The room left of the actions is the mode's: it gives way, with an ellipsis, to what a running turn adds.
+                if let mode = agentMode {
+                    AgentModePill(mode: mode, open: permissionsOpen, action: onPermissions)
+                    Spacer(minLength: 0)
+                } else if permissionsOffered {
+                    ChatGlyphAction(icon: "ShieldCheck", label: "会话权限", action: onPermissions)
+                    Spacer(minLength: 0)
+                } else {
+                    Spacer(minLength: 0)
+                }
+                if running && (steerOffered || queueOffered) {
+                    if steerOffered {
+                        Button { model.taskNext = nil; model.run("send") { try await model.send(steer: true) } } label: {
+                            ViewThatFits(in: .horizontal) {
+                                HStack(spacing: 5) { PocketGlyph(icon: "SubdirectoryArrowRight", size: 16); Text("引导").font(PFont.label) }.padding(.horizontal, 12)
+                                PocketGlyph(icon: "SubdirectoryArrowRight", size: 16).padding(.horizontal, 9)
+                            }.frame(height: 34).background(PColor.fillStrong.opacity(0.75), in: Capsule()).frame(minHeight: 44)
+                        }.buttonStyle(PocketRowButtonStyle()).disabled(!sendable || !model.supports("turn/steer")).accessibilityLabel("立即引导这一轮")
+                    }
+                    if queueOffered { stop }
                 }
             }
-            if compact && running { stop.frame(width: 48, height: 48) }
+            // Where nothing can be queued behind a running turn, the one thing to do with it is to stop it.
+            if running && (compact || !queueOffered) { stop.frame(width: 48, height: 48) }
             else {
                 Button {
                     sent += 1

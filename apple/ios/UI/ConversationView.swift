@@ -27,6 +27,7 @@ struct ConversationView: View {
     @State private var children = false
     @State private var workspace = false
     @State private var permissions = false
+    @State private var modePanel = false
     @State private var showLoading = false
     @State private var expandedProcesses = Set<String>()
     @State private var folding = false
@@ -223,6 +224,18 @@ struct ConversationView: View {
             }
             .pocketSheet(isPresented: $controls) { NavigationStack { ConversationControls() } }
             .pocketSheet(isPresented: $permissions) { NavigationStack { ConversationPermissionsView() } }
+            .pocketSheet(isPresented: $modePanel, fraction: 0.66) {
+                NavigationStack {
+                    if let chat = model.selected, let modes = model.agentModesFor(chat) {
+                        let agent = model.agentName(chat.agent)
+                        AgentModePanel(agent: agent, agentId: chat.agent, modes: modes, enabled: model.canSetAgentMode(chat),
+                                       pending: model.agentModePending.contains(chat.key), note: agentModeNote(chat, agent)) { id in
+                            modePanel = false
+                            model.run("agent-mode") { try await model.setAgentMode(id) }
+                        }.pocketNavigation(title: "模式")
+                    }
+                }
+            }
             .pocketSheet(isPresented: $references, fraction: 0.8) { NavigationStack { NoteReferencePicker { note in model.updateDraft(model.draft + (model.draft.isEmpty ? "" : " ") + note.marker); references = false } } }
             .pocketSheet(item: $referenceCatalog, fraction: 0.8) { context in NavigationStack { ReferenceCatalogPicker(context: context) } }
             .pocketDialog("重命名", isPresented: $rename, confirm: "保存", enabled: !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
@@ -485,7 +498,15 @@ struct ConversationView: View {
         }
     }
     private var menuActions: [PocketMenuAction] {
-        var actions = [PocketMenuAction("模型与思考", icon: "slider.horizontal.3") { controls = true }]
+        var actions: [PocketMenuAction] = []
+        // Another agent's background program can be stopped from here once the computer can do that; it starts again when next needed.
+        if let chat = model.selected, model.agentMark(chat) != nil, model.capabilities.contains(Collab.agentStopCapability),
+           model.online, model.agentRuntime(chat)?.id == chat.runtimeID {
+            actions.append(PocketMenuAction("停止后台", icon: "stop.circle") {
+                model.run("agent-stop") { let said = await model.stopAgent(chat.agent); announce(said) }
+            })
+        }
+        actions.append(PocketMenuAction("模型与思考", icon: "slider.horizontal.3") { controls = true })
         actions.append(PocketMenuAction("在对话中查找", icon: "magnifyingglass") { find.show() })
         if model.supports("thread/name/set") { actions.append(PocketMenuAction("重命名", icon: "pencil") { name = model.selected?.title ?? ""; rename = true }) }
         if model.supports("thread/goal/set") { actions.append(PocketMenuAction("目标", icon: "checklist") { goalEditor = true }) }
@@ -536,14 +557,26 @@ struct ConversationView: View {
     }
     private var composer: some View {
         ConversationComposer(readingHistory: !follow, transcriptScrolling: transcriptScrolling,
-                             interactionOpen: menuOpen || controls || importing || references || referenceCatalog != nil || permissions || rename || children || workspace || find.open || goalEditor || collabKind != nil || shownLink != nil,
+                             interactionOpen: menuOpen || controls || importing || references || referenceCatalog != nil || permissions || modePanel || rename || children || workspace || find.open || goalEditor || collabKind != nil || shownLink != nil,
                              scrollEvidence: scrollEvidence.description,
+                             permissionsOpen: permissions || modePanel,
                              onModels: { controls = true }, onAttach: { importing = true },
                              onNotes: { references = true }, onReferences: {
             do { referenceCatalog = try model.referenceContext() }
             catch { model.error = PocketModel.friendly(error) }
-        }, onPermissions: { permissions = true }, onWillSend: { transcriptMotion.arm(rows.map(\.id)) },
+        }, onPermissions: {
+            // Another agent's conversation has its agent's modes where Codex's has permissions.
+            if model.agentModesFor() != nil { modePanel = true } else { permissions = true }
+        }, onWillSend: { transcriptMotion.arm(rows.map(\.id)) },
                              onTextFrame: { transcriptMotion.source = $0 })
+    }
+    /// Why no other mode can be chosen just now, where that is so.
+    private func agentModeNote(_ chat: Chat, _ agent: String) -> String? {
+        if model.agentModePending.contains(chat.key) { return "正在切换模式" }
+        if !model.online { return "连接电脑后可切换模式" }
+        if model.unresolved { return "先确认上一条消息的发送结果" }
+        if !model.canSetAgentMode(chat) { return "等待 \(agent) 就绪" }
+        return nil
     }
 }
 
