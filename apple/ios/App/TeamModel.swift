@@ -116,7 +116,7 @@ extension PocketModel {
         guard online, connection != nil else { return }
         // Said plainly rather than let go: the words stay where they were written.
         if teamPending { throw PocketError.unavailable("上一条还在发出，稍后再发") }
-        if written && !attachmentDraft.isEmpty { throw PocketError.unavailable("发给成员的消息暂时不能带附件") }
+        if written && !attachmentDraft.items.isEmpty { throw PocketError.unavailable("发给成员的消息暂时不能带附件") }
         // The computer would refuse it: said here, and the words stay where they were written.
         if let full = teamFor(chat)?.members.first(where: { (members + to).contains($0.name) && $0.busy && $0.waiting >= teamQueueLimit }) {
             throw PocketError.unavailable("\(full.name) 排队的事已经满了，等它做完一件再叫")
