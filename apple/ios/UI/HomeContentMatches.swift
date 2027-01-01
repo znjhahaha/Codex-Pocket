@@ -64,6 +64,11 @@ struct ContentHomeRow: View {
             Button { onOpen(hit) } label: {
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
+                        // Found in another agent's conversation: it says whose, as its row in the list does.
+                        if match.agent != CodingAgents.codex {
+                            AgentTag(agent: match.agent, name: CodingAgents.displayName(match.agent))
+                                .accessibilityIdentifier("home-content-agent-\(match.key.encoded)")
+                        }
                         Text(title).font(PFont.body.weight(.medium)).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
                         if more > 0 {
                             Text("+\(more)").font(PFont.labelSmall).foregroundStyle(PColor.inkMuted).lineLimit(1)

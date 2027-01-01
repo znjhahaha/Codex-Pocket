@@ -77,6 +77,18 @@ final class ContentSearchTests: XCTestCase {
         XCTAssertTrue(contentMatches(reply: .object([:]), computerID: "pc").isEmpty)
     }
 
+    func testAMatchFromAnotherAgentSaysWhoseItIsAndOneWithoutAnAgentIsCodexs() {
+        var claude = row("c", hit("x", 0, 1))
+        claude["agent"] = "claude"
+        let rows = contentMatches(reply(claude, row("plain", hit("y", 0, 1))), computerID: "pc")
+        XCTAssertEqual(rows.map(\.agent), ["claude", "codex"])
+        XCTAssertEqual(rows[1].agent, CodingAgents.codex)
+        let merged = mergeContentMatches(shown: [rows[0]], next: [ContentMatch(key: rows[0].key, runtimeID: rows[0].runtimeID, source: rows[0].source, title: rows[0].title,
+            cwd: rows[0].cwd, updatedAt: rows[0].updatedAt, archived: false, hits: [ContentHit(role: "assistant", snippet: "z", start: 0, end: 1, turnID: "t2", itemID: "i2")],
+            hitCount: 1, agent: "claude")])
+        XCTAssertEqual(merged.first?.agent, "claude")
+    }
+
     private func match(_ id: String, _ items: String..., count: Int? = nil) -> ContentMatch {
         ContentMatch(key: ThreadKey(computer: "pc", store: "store", thread: id), runtimeID: "history:store", source: "desktop", title: id, cwd: "",
                      updatedAt: 0, archived: false, hits: items.map { ContentHit(role: "assistant", snippet: $0, start: 0, end: 1, turnID: "t1", itemID: $0) },

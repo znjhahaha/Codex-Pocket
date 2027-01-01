@@ -27,9 +27,12 @@ public struct ContentMatch: Codable, Hashable, Sendable {
     public var archived: Bool
     public var hits: [ContentHit]
     public var hitCount: Int
-    public init(key: ThreadKey, runtimeID: String, source: String, title: String, cwd: String, updatedAt: Int64, archived: Bool, hits: [ContentHit], hitCount: Int) {
+    /// Whose conversation it is: Codex's, or another agent's the computer read from that agent's own record.
+    public var agent: String
+    public init(key: ThreadKey, runtimeID: String, source: String, title: String, cwd: String, updatedAt: Int64, archived: Bool, hits: [ContentHit], hitCount: Int,
+                agent: String = CodingAgents.codex) {
         self.key = key; self.runtimeID = runtimeID; self.source = source; self.title = title; self.cwd = cwd
-        self.updatedAt = updatedAt; self.archived = archived; self.hits = hits; self.hitCount = hitCount
+        self.updatedAt = updatedAt; self.archived = archived; self.hits = hits; self.hitCount = hitCount; self.agent = agent
     }
 }
 
@@ -138,7 +141,8 @@ public func contentMatches(reply: JSON, computerID: String) -> [ContentMatch] {
         return ContentMatch(key: ThreadKey(computer: computerID, store: store, thread: id),
                             runtimeID: contentString(value["runtimeId"], "history:\(store)"), source: contentString(value["source"], "desktop"),
                             title: contentString(value["name"]), cwd: contentString(value["cwd"]), updatedAt: contentInteger(value["updatedAt"]),
-                            archived: contentFlag(value["archived"]), hits: hits, hitCount: Int(hitCount))
+                            archived: contentFlag(value["archived"]), hits: hits, hitCount: Int(hitCount),
+                            agent: contentBlank(contentString(value["agent"])) ? CodingAgents.codex : contentString(value["agent"]))
     }
 }
 
@@ -157,7 +161,7 @@ public func mergeContentMatches(shown: [ContentMatch], next: [ContentMatch]) -> 
         let fresh = row.hits.filter { hit in hit.itemID == nil || old.hits.allSatisfy { $0.itemID != hit.itemID || $0.turnID != hit.turnID } }
         let hits = Array((old.hits + fresh).prefix(ContentSearch.hits))
         rows[row.key] = ContentMatch(key: old.key, runtimeID: old.runtimeID, source: old.source, title: old.title, cwd: old.cwd,
-                                     updatedAt: old.updatedAt, archived: old.archived, hits: hits, hitCount: old.hitCount + row.hitCount)
+                                     updatedAt: old.updatedAt, archived: old.archived, hits: hits, hitCount: old.hitCount + row.hitCount, agent: old.agent)
     }
     return order.compactMap { rows[$0] }
 }

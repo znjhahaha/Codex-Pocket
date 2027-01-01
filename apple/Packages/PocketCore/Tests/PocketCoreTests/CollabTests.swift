@@ -17,7 +17,7 @@ final class CollabTests: XCTestCase {
             ["name": " /compact ", "description": " 压缩对话 ", "hint": " 保留要点 "],
             ["name": "compact", "description": "重复的"],
             ["name": "has space"],
-            ["name": String(repeating: "x", count: 65)],
+            ["name": .string(String(repeating: "x", count: 65))],
             ["name": "/"],
             ["description": "没有名字"],
             "nope",
