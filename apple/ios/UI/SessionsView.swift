@@ -118,6 +118,10 @@ struct SessionsView: View {
                         Button("重新读取") { refresh() }.font(PFont.labelSmall)
                     }.foregroundStyle(PColor.muted).padding(.horizontal, 20).padding(.vertical, 8)
                 }
+                if !archived && search.isEmpty {
+                    Button { model.taskCenterOpen = true } label: { PRow(title: "任务中心", icon: "Checklist") }
+                        .padding(.horizontal, 8).accessibilityIdentifier("home-task-center")
+                }
                 if shown.isEmpty && !directoryLoading && contentRows.isEmpty && !contentLoading { emptyDirectory }
                 // Each lazy identity owns exactly one interactive row. A header
                 // and its nested chat buttons must not share a lazy item's frame.

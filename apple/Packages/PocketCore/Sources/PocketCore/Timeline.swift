@@ -102,11 +102,13 @@ public struct Timeline: Codable, Sendable {
     public var cursor: EventCursor?
     public var observedTurns: Set<String>?
     public var turns: [String: TimelineTurn] = [:]
+    /// The latest native plan snapshot of each turn (`turn/plan/updated`), kept apart from the displayed items.
+    public var plans: [String: JSON] = [:]
     // Monotonic observations belong to this process, never the on-disk cache.
     private var observedStarts: [String: TimeInterval] = [:]
     public init() {}
 
-    private enum CodingKeys: String, CodingKey { case items, activeTurn, completedTurns, cursor, observedTurns, turns }
+    private enum CodingKeys: String, CodingKey { case items, activeTurn, completedTurns, cursor, observedTurns, turns, plans }
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         items = try values.decode([TimelineItem].self, forKey: .items)
@@ -115,6 +117,7 @@ public struct Timeline: Codable, Sendable {
         cursor = try values.decodeIfPresent(EventCursor.self, forKey: .cursor)
         observedTurns = try values.decodeIfPresent(Set<String>.self, forKey: .observedTurns)
         turns = try values.decodeIfPresent([String: TimelineTurn].self, forKey: .turns) ?? [:]
+        plans = try values.decodeIfPresent([String: JSON].self, forKey: .plans) ?? [:]
     }
 
     public mutating func recordConfirmedSteer(expectedTurn: String, returnedTurn: String) {
@@ -168,6 +171,7 @@ public struct Timeline: Codable, Sendable {
         let method = event["method"].string, p = event["params"]
         let turn = p["turnId"].optionalString ?? p["turn"]["id"].string
         if !turn.isEmpty { observedTurns = (observedTurns ?? []).union([turn]) }
+        if method == "turn/plan/updated", !turn.isEmpty { plans[turn] = event }
         if method == "turn/started", !turn.isEmpty, !completedTurns.contains(turn) {
             let old = turns[turn]
             if old == nil || old?.status.isEmpty == true { observedStarts[turn] = ProcessInfo.processInfo.systemUptime }

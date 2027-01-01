@@ -119,8 +119,10 @@ extension PocketModel {
             updateAssistantDraft("")
         }
     }
-    func send(steer: Bool = false) async throws {
+    func send(steer: Bool = false, task: Follow? = nil) async throws {
         guard let selected else { return }
+        // A followed task continues in its own conversation and only with a new turn, never by steering the one running.
+        if let task, task.thread != selected.key || timeline.activeTurn != nil { return }
         let ticket = selection, link = generation, text = draft, attachments = attachmentDraft, sendSettings = settings, sentRevision = draftRevision
         let references = ReferenceDraft(text: text, spans: draftReferences)
         let referenceContext = references.spans.isEmpty ? nil : try self.referenceContext(draftRevision: sentRevision)
@@ -145,8 +147,15 @@ extension PocketModel {
                 timeline.recordConfirmedSteer(expectedTurn: action.params["params"]["expectedTurnId"].string, returnedTurn: turn)
             }
             if let turn, !timeline.completedTurns.contains(turn), timeline.activeTurn == nil { timeline.activeTurn = turn }
+            if let task, let turn { try? await linkFollow(task.id, thread: chat.key, turn: turn) }
             await saveDrafts(); try await loadHistory(); try await loadQueue()
         }
+    }
+    /// The composer's send: the linked task's next turn when one is chosen, otherwise an ordinary message.
+    func sendTask() async throws {
+        guard let task = taskNext else { try await send(); return }
+        taskNext = nil
+        try await continueTask(task)
     }
     func stopTurn() async throws {
         guard let chat = selected, let turn = timeline.activeTurn else { return }

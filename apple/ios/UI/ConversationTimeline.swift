@@ -52,6 +52,7 @@ struct TimelineRow: View {
                     }
                 }.foregroundStyle(PColor.muted).modifier(ConversationSendTrail())
             }.frame(maxWidth: .infinity, alignment: .trailing).padding(.leading, 48)
+                .contextMenu { if canFollow { Button { follow() } label: { Label { Text("跟进这件事") } icon: { Image(pocket: "Checklist") } } } }
         } else if item.kind == "agentMessage" {
             VStack(alignment: .leading, spacing: 0) {
                 // What arrives while this reply is on screen is let out evenly, however unevenly it reached the phone.
@@ -79,6 +80,17 @@ struct TimelineRow: View {
         } else if !item.text.isEmpty || !item.diff.isEmpty || !item.media.isEmpty || item.kind == "mcpToolCall" {
             ConversationToolRow(item: item, chat: owner)
         }
+    }
+    /// Only a message already on the computer, in the conversation in front, can be followed as a task.
+    private var canFollow: Bool {
+        item.kind == "userMessage" && !item.turnID.isEmpty && !item.raw["_pocketOptimistic"].bool &&
+            owner?.key == model.selected?.key && !item.id.isEmpty
+    }
+    private func follow() {
+        guard let chat = owner, chat.key == model.selected?.key else { return }
+        let timeline = model.timeline
+        model.run("follow") { try await model.followMessage(item, chat: chat, timeline: timeline) }
+        model.taskCenterOpen = true
     }
     @ViewBuilder private var userBubble: some View {
         let bubble = ReferenceMessage(text: StashText.displayed(item.text)).padding(.horizontal, 16).padding(.vertical, 11)

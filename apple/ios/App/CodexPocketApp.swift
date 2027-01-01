@@ -48,6 +48,7 @@ struct PocketRoot: View {
         }.pocketScreen()
             .alert("暂时无法完成", isPresented: Binding(get: { model.error != nil }, set: { if !$0 { model.error = nil } })) { Button("好") { model.error = nil } } message: { Text(model.error ?? "") }
             .fullScreenCover(isPresented: $tutorial, onDismiss: { tutorialVersion = 1 }) { TutorialView() }
+            .pocketSheet(isPresented: $model.taskCenterOpen, fraction: 0.92) { NavigationStack { TaskCenterView() } }
             .task { if tutorialVersion < 1 && !ProcessInfo.processInfo.arguments.contains("--ui-testing") { tutorial = true } }
             .onChange(of: model.tab) { _, tab in if tab != 2 { previousHomeTab = tab } }
     }

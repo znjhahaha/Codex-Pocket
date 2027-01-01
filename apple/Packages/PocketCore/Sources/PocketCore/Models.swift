@@ -40,6 +40,9 @@ public struct Chat: Codable, Hashable, Identifiable, Sendable {
     public var project: String { raw["projectId"].optionalString ?? cwd }
     public var parent: String? { raw["parentThreadId"].optionalString }
     public var subagent: Bool { raw["isSubagent"].bool || parent != nil }
+    /// The agent that owns the conversation; conversations from before agents were named are Codex's.
+    public var agent: String { raw["agent"].string.isEmpty ? "codex" : raw["agent"].string }
+    public var isCodex: Bool { agent == "codex" }
     public var archived: Bool { raw["archived"].bool }
     public var conflict: Bool { raw["conflict"].bool }
     /// A live conversation can display pictures served by its store's history reader.

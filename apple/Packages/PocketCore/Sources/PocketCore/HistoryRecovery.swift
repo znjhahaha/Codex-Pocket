@@ -174,6 +174,7 @@ public enum HistoryMerge {
             return Result(timeline: next, liveTurns: retained, keptPrefix: true)
         }
         var next = Timeline(); next.snapshot(page.turns)
+        next.plans = current.plans
         next.retainMetadata(from: current, ids: Set(next.turns.keys), authoritative: false)
         let incomingTurns = Set(page.turns.map { $0["id"].string })
         let firstOverlap = current.items.firstIndex { incomingTurns.contains($0.turnID) }

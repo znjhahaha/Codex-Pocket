@@ -145,6 +145,7 @@ extension PocketModel {
             if older || !merged.keptPrefix || changedReader { nextTurns = page.next }
             historySource = page.source
             if let store { try await store.put(timeline, bucket: "timeline", key: chat.id) }
+            await observeFollows(chat.key, timeline: timeline)
             guard selection == ticket, generation == link, connection === transport, selected?.id == chat.id,
                   selected?.runtimeID == chat.runtimeID, historyReadRevision == revision else { throw PocketError.staleConnection }
             if !older {

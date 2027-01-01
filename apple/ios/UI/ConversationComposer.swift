@@ -44,11 +44,23 @@ struct ConversationComposer: View {
         return layout
     }
     private var running: Bool { model.timeline.activeTurn != nil }
+    /// The followed task this conversation's next message continues, chosen in the task center.
+    private var linked: Follow? { model.taskNext.flatMap { $0.thread == model.selected?.key ? $0 : nil } }
     private var sendable: Bool { model.canSend && (!model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !model.attachmentInputs.isEmpty) && !model.busy.contains("send") }
 
     var body: some View {
         ComposerWidthLayout(compact: compact) {
             VStack(spacing: 0) {
+                if let task = linked {
+                    HStack(spacing: 8) {
+                        PocketGlyph(icon: "Checklist", size: 15).foregroundStyle(PColor.accent)
+                        Text(task.title).pocketText(PType.caption).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                        Button("取消关联") { model.taskNext = nil }.font(PFont.labelSmall).foregroundStyle(PColor.muted)
+                            .buttonStyle(.plain).frame(minHeight: 40)
+                    }.padding(.leading, 14).padding(.trailing, 10).padding(.vertical, 4)
+                        .background(PColor.sunken, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                        .padding(.bottom, 6).accessibilityIdentifier("composer-task")
+                }
                 if !compact && model.draft.hasSuffix("#") {
                     NoteSuggestions { note in model.updateDraft(String(model.draft.dropLast()) + note.marker) }.padding(.bottom, 6)
                 }
@@ -155,7 +167,7 @@ struct ConversationComposer: View {
                 ChatGlyphAction(icon: "ShieldCheck", label: "会话权限", action: onPermissions)
                 Spacer(minLength: 0)
                 if running {
-                    Button { model.run("send") { try await model.send(steer: true) } } label: {
+                    Button { model.taskNext = nil; model.run("send") { try await model.send(steer: true) } } label: {
                         ViewThatFits(in: .horizontal) {
                             HStack(spacing: 5) { PocketGlyph(icon: "SubdirectoryArrowRight", size: 16); Text("引导").font(PFont.label) }.padding(.horizontal, 12)
                             PocketGlyph(icon: "SubdirectoryArrowRight", size: 16).padding(.horizontal, 9)
@@ -169,7 +181,7 @@ struct ConversationComposer: View {
                 Button {
                     sent += 1
                     if !running { onWillSend() }
-                    model.run("send") { try await model.send() }
+                    model.run("send") { try await model.sendTask() }
                 } label: {
                     Group {
                         if running { PocketGlyph(icon: "PlaylistAdd", size: 21, trigger: sent) }

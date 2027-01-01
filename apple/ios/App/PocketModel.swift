@@ -35,6 +35,11 @@ final class PocketModel: ObservableObject {
     @Published var pinned: Set<String> = []
     @Published var queue: [JSON] = []
     @Published var goal: JSON?
+    /// Followed tasks by `Follow.id`: the task center's records for the paired computer.
+    @Published var follows: [String: Follow] = [:]
+    /// The followed task the composer's next message continues, when one was chosen in the task center.
+    @Published var taskNext: Follow?
+    @Published var taskCenterOpen = false
     @Published var approvals: [PendingApproval] = []
     @Published var outbox: [OutboxEntry] = []
     @Published var assistant = AssistantState()
@@ -171,6 +176,8 @@ final class PocketModel: ObservableObject {
             chats = try await store.get([Chat].self, bucket: "chats", key: next.id) ?? []
             publishConversationShortcuts()
             pinned = try await store.get(Set<String>.self, bucket: "pins", key: next.id) ?? []
+            follows = try await store.get([String: Follow].self, bucket: "follows", key: next.id) ?? [:]
+            taskNext = nil
             cursors = try await store.get([String: EventCursor].self, bucket: "cursors", key: next.id) ?? [:]
             assistant = try await store.get(AssistantState.self, bucket: "assistant", key: next.id) ?? AssistantState()
             assistant.raw["fresh"] = false
@@ -198,10 +205,12 @@ final class PocketModel: ObservableObject {
         let remaining = computers.filter { $0.id != saved.id }
         try KeychainStore.save(remaining); computers = remaining
         await ConversationRecapController.removeRecords(computerID: saved.id, store: store)
+        await forgetFollows(computer: saved.id)
         if computer?.id == saved.id {
             await saveDrafts(); await stopConnection(); selection &+= 1
             computer = nil; chats = []; selected = nil; timeline = Timeline(); assistant = AssistantState(); devices = []
             edit = nil; draft = ""; draftReferences = []; assistantDraft = ""; outbox = []; capabilities = []; liveTurns = []
+            follows = []; taskNext = nil
             attachmentDraft = AttachmentDraft(); historyLoading = false
             if let next = remaining.first { try await chooseComputer(next) }
         }
@@ -372,6 +381,7 @@ final class PocketModel: ObservableObject {
                 timeline.cursor = incoming
             }
             if let store { try await store.put(timeline, bucket: "timeline", key: selected.id) }
+            await observeFollows(selected.key, timeline: timeline)
             if event["method"].string == "thread/queue/changed" { try await loadQueue() }
             if event["method"].string == "thread/goal/updated" { goal = params["goal"].object.isEmpty ? nil : params["goal"] }
             if event["method"].string == "thread/goal/cleared" { goal = nil }
