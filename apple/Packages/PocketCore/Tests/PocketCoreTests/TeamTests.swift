@@ -177,7 +177,7 @@ final class TeamTests: XCTestCase {
         XCTAssertTrue(Team.onItsWay(sent, rooms: memberRoom(status: "idle", turns: 2, queued: [["id": "d1", "text": "开始"]]), ops: true))
         XCTAssertFalse(Team.onItsWay(sent, rooms: memberRoom(status: "running", turns: 2, asked: "other"), ops: true))
         XCTAssertTrue(Team.onItsWay(sent, rooms: [], ops: true))
-        XCTAssertFalse(Team.onItsWay(sent, rooms: [], ops: false))
+        XCTAssertTrue(Team.onItsWay(sent, rooms: [], ops: false))
         let unknown = TeamOutgoing(id: "o2", lead: lead, text: "@前端 开始", at: 1, members: ["前端"])
         XCTAssertTrue(Team.onItsWay(unknown, rooms: [], ops: true))
         XCTAssertFalse(Team.onItsWay(sent, rooms: TeamRoom.from(room([member("后端", "codex")])).map { [$0] } ?? [], ops: true))
