@@ -70,7 +70,8 @@ final class TaskCenterTests: XCTestCase {
         whole.snapshot([["id": "t", "status": "completed", "items": .array(items)]])
         let evidence = follow(turns: ["t"]).evidence(whole)!
         XCTAssertEqual(evidence.count, "修好登录\n".count + 7000)
-        XCTAssertTrue(evidence.hasPrefix("修好登录\nagentMessage: " + String(repeating: "a", count: 955) + "\n"))
+        // The 7000 kept begin inside the first message's text, after 1045 of its 2000 letters.
+        XCTAssertTrue(evidence.hasPrefix("修好登录\n" + String(repeating: "a", count: 955) + "\n"))
         XCTAssertTrue(evidence.hasSuffix("agentMessage: " + String(repeating: "d", count: 2000)))
         XCTAssertFalse(evidence.contains(String(repeating: "b", count: 2001)))
         XCTAssertNil(follow(turns: ["t"]).evidence(Timeline()))
