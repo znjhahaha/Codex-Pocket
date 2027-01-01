@@ -67,6 +67,23 @@ extension PocketModel {
         if online { try await refreshSelected() }
     }
     func closeChat() async { await saveDrafts(); selection &+= 1; invalidateHistory(); historyReaderEpoch = nil; selected = nil; timeline = Timeline(); edit = nil; historyLoading = false; bufferedEvents = []; liveTurns = [] }
+    /// Tells the computer which conversation is in front, so it holds only that one for this phone.
+    func conversationShown(_ id: String) {
+        visibleConversation = id
+        if online { Task { await sendPresence() } }
+    }
+    func conversationHidden(_ id: String) {
+        guard visibleConversation == id else { return }
+        visibleConversation = nil
+        if online { Task { await sendPresence() } }
+    }
+    func sendPresence() async {
+        lastPresence = Date()
+        guard online, capabilities.contains("push/presence") else { return }
+        var presence: JSON = ["foreground": .bool(foreground)]
+        if foreground, let selected, selected.id == visibleConversation { presence["threadId"] = .string(selected.key.thread) }
+        _ = try? await read("push/presence", presence)
+    }
     func invalidateHistory() {
         historyReadRevision &+= 1; historyVerifiedContext = nil; historyVersion = nil
     }

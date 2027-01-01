@@ -79,11 +79,7 @@ extension PocketModel {
         guard self.computer?.id == computer.id else { throw PocketError.staleConnection }
         _ = try await mutate(WireAction("push/register", ["token": .string(token), "provider": "apns", "environment": .string(environment)]), scope: scope)
         try await store.put(PushRegistration(token: token, environment: environment, confirmedAt: now), bucket: "apnsRegistration", key: key)
-        if capabilities.contains("push/presence") {
-            var presence: JSON = ["foreground": .bool(foreground)]
-            if let selected { presence["threadId"] = .string(selected.key.thread) }
-            _ = try await read("push/presence", presence)
-        }
+        await sendPresence()
     }
     func keepPush(_ route: PendingPushRoute) {
         pendingPush = route

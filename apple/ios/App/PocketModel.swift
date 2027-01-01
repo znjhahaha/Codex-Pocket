@@ -73,6 +73,10 @@ final class PocketModel: ObservableObject {
     var historyVerifiedContext: HistoryReadContext?
     var historyReadRevision: UInt64 = 0
     var foreground = true
+    /// The conversation whose page is open. The computer keeps a conversation loaded for this phone only while
+    /// it is named in `push/presence`; one merely chosen last, with the list in front, is given back.
+    var visibleConversation: String?
+    var lastPresence = Date.distantPast
     var directoryQuery = ""
     var directoryArchived = false
     var syncing = false
@@ -213,7 +217,7 @@ final class PocketModel: ObservableObject {
             startConnection()
         } else {
             await saveDrafts()
-            if online, capabilities.contains("push/presence") { _ = try? await read("push/presence", ["foreground": false]) }
+            await sendPresence()
             await stopConnection()
         }
     }
@@ -243,6 +247,7 @@ final class PocketModel: ObservableObject {
                 runtimes = hello["runtimes"].array.map(Runtime.init)
                 capabilities = Set(hello["capabilities"].array.map(\.string)); access = [:]
                 try await synchronize(); online = true; connectingSince = nil; attempts = 0
+                await sendPresence()
                 activeRoute = await client.routeKind(); routeFallback = nil; nextDirectAttempt = .distantPast
                 guard generation == ticket, connection === client, foreground else { throw CancellationError() }
                 pollingTask?.cancel()
@@ -287,6 +292,7 @@ final class PocketModel: ObservableObject {
         while ticket == generation, foreground, !Task.isCancelled {
             do {
                 if tick % 5 == 0 { try await loadChats(); try await reconcileCommands() }
+                if Date().timeIntervalSince(lastPresence) >= 15 { await sendPresence() }
                 if Date().timeIntervalSince(routesReadAt) >= 60 { try await refreshRouteDirectory() }
                 if supports("assistant.v1") { try await loadAssistant(); try await drainAssistant() }
                 if selected != nil, !historyLoading, tick % 3 == 0 { try await refreshSelected(refresh: true) }

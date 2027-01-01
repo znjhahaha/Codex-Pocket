@@ -220,10 +220,14 @@ struct ConversationView: View {
             .fileImporter(isPresented: $importing, allowedContentTypes: [.image, .plainText, .sourceCode, .json, .commaSeparatedText], allowsMultipleSelection: true) { result in model.run("attachment") { for url in try result.get() { try await model.addInputAttachment(url: url) } } }
             .onDisappear {
                 if let key = openedKey, let jump = jumps.pending, jump.key == key { jumps.consume(jump) }
+                if let id = model.selected?.id { model.conversationHidden(id) }
                 recap.leave(now: recapNow)
                 persistReading(); Task { await model.saveDrafts() }
             }
-            .onAppear { openedKey = model.selected?.key }
+            .onAppear {
+                openedKey = model.selected?.key
+                if let id = model.selected?.id { model.conversationShown(id) }
+            }
             .task(id: model.selected?.id) {
                 guard model.selected != nil else { return }
                 await openRecap()

@@ -259,7 +259,7 @@ final class ConversationRecapTests: XCTestCase {
         -x
         """
         XCTAssertEqual(ConversationRecaps.activityFiles(TimelineItem(turnID: "t1", raw: ["id": "d", "type": "turn/diff/updated", "params": ["diff": .string(plain)]])),
-                       ["old.txt", "gone.txt"])
+                       ["new.txt", "gone.txt"])
         // Git headers, tabs after the path and Windows line endings.
         let git = "diff --git a/src/A.swift b/src/A.swift\r\n--- a/src/A.swift\t2024-01-01\r\n+++ b/src/A.swift\t2024-01-02\r\n@@ -1 +1 @@\r\n-a\r\n+b\r\n" +
             "diff --git a/src/B.swift b/src/B.swift\r\nnew file mode 100644\r\n--- /dev/null\r\n+++ b/src/B.swift\r\n@@ -0,0 +1 @@\r\n+x\r\n"

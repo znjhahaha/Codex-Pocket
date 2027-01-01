@@ -89,6 +89,37 @@ final class ConversationPresentationTests: XCTestCase {
     func testCompletionDirectiveIsRemovedWithoutRemovingAnswer() {
         XCTAssertEqual(ConversationPresentation.answer("完成\n::browser-complete{title=\"Done\"}\n"), "完成\n")
     }
+    func testAReplyOfNothingButSpaceIsNoRowAndDoesNotCutTheCommandsAroundItApart() {
+        let blanks: JSON = ["id": "t", "status": "completed", "items": [
+            ["id": "u", "type": "userMessage", "content": [["type": "text", "text": "继续"]]],
+            ["id": "c1", "type": "commandExecution", "status": "completed", "exitCode": 0, "command": "a"],
+            ["id": "msg_subfirst_1", "type": "agentMessage", "text": " "],
+            ["id": "c2", "type": "commandExecution", "status": "completed", "exitCode": 0, "command": "b"],
+            ["id": "msg_subfirst_2", "type": "agentMessage", "text": "\n"],
+            ["id": "said", "type": "agentMessage", "text": "做完了。", "phase": "final_answer"]]]
+        for fold in [true, false] {
+            var timeline = Timeline(); timeline.snapshot([blanks])
+            if !fold { timeline.turns["t"]?.status = "interrupted" }
+            let rows = ConversationPresentation.rows(timeline)
+            let shown = rows.flatMap(\.items)
+            XCTAssertFalse(shown.contains { $0.itemID.hasPrefix("msg_subfirst") })
+            XCTAssertEqual(shown.map(\.itemID), ["u", "c1", "c2", "said"])
+            XCTAssertFalse(rows.contains { ["agentMessage"].contains($0.items[0].kind) && $0.items.allSatisfy { $0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } && $0.items[0].raw["questions"].array.isEmpty })
+        }
+        var open = Timeline(); open.snapshot([blanks]); open.turns["t"]?.status = "interrupted"
+        let activity = ConversationPresentation.rows(open).filter { $0.activity }
+        XCTAssertEqual(activity.flatMap(\.items).map(\.itemID), ["c1", "c2"])
+    }
+    func testAReplyThatAsksOrShowsSomethingIsKeptEvenWithoutWords() {
+        let asking = TimelineItem(turnID: "t", raw: ["id": "q", "type": "agentMessage", "text": "", "questions": [["id": "1"]]])
+        let picture = TimelineItem(turnID: "t", raw: ["id": "p", "type": "agentMessage", "text": " ", "content": [["type": "image", "url": "x"]]])
+        let spaces = TimelineItem(turnID: "t", raw: ["id": "s", "type": "agentMessage", "text": " \n"])
+        let user = TimelineItem(turnID: "t", raw: ["id": "u", "type": "userMessage", "text": " "])
+        XCTAssertFalse(ConversationPresentation.silent(asking))
+        XCTAssertFalse(ConversationPresentation.silent(picture))
+        XCTAssertTrue(ConversationPresentation.silent(spaces))
+        XCTAssertFalse(ConversationPresentation.silent(user))
+    }
     private func item(_ id: String, _ type: String, turn: String = "turn") -> TimelineItem {
         TimelineItem(turnID: turn, raw: ["id": .string(id), "type": .string(type)])
     }

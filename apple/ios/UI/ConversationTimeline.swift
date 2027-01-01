@@ -54,7 +54,8 @@ struct TimelineRow: View {
             }.frame(maxWidth: .infinity, alignment: .trailing).padding(.leading, 48)
         } else if item.kind == "agentMessage" {
             VStack(alignment: .leading, spacing: 0) {
-                MarkdownView(text: ConversationPresentation.answer(item.text))
+                // What arrives while this reply is on screen is let out evenly, however unevenly it reached the phone.
+                StreamedAnswer(text: item.text, streaming: !item.complete)
                 ConversationImages(item: item, chat: owner)
                 if item.complete && item.raw["phase"].string != "commentary" && item.raw["channel"].string != "commentary" {
                     ConversationCopyAction(text: ConversationPresentation.answer(item.text)).padding(.top, 2).offset(x: -8)

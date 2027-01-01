@@ -14,6 +14,10 @@ struct ConversationRow: Identifiable, Sendable {
 /// with a completed root and final answer. A terminal flag alone proves no success.
 enum ConversationPresentation {
     static func rows(_ timeline: Timeline, expanded: Set<String> = [], blockedTurns: Set<String> = []) -> [ConversationRow] {
+        if timeline.items.contains(where: silent) {
+            var kept = timeline; kept.items = timeline.items.filter { !silent($0) }
+            return rows(kept, expanded: expanded, blockedTurns: blockedTurns)
+        }
         var roots: [String: String] = [:], invalid = Set<String>()
         func root(_ turn: String) -> String {
             if let cached = roots[turn] { return cached }
@@ -79,6 +83,17 @@ enum ConversationPresentation {
         let hooks: Set<String> = ["hook", "hooks", "hookprompt", "hookstarted", "hookcompleted", "hook_started", "hook_completed", "hook_prompt"]
         return item.raw["pocketContextSource"].string != "runtime-environment" &&
             ![item.kind, item.raw["method"].string].contains { !hooks.isDisjoint(with: $0.lowercased().split(separator: "/").map(String.init)) }
+    }
+    /// A reply that says nothing. Some services open every step with an assistant message of a single space; Codex
+    /// keeps it, and drawn it is a row of nothing but its copy button that also cuts the commands on either side of
+    /// it into separate groups. One that asks or shows something is a reply however short (Android `silent`).
+    static func silent(_ item: TimelineItem) -> Bool {
+        guard item.kind == "agentMessage", item.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              item.raw["questions"].array.isEmpty else { return false }
+        return !item.raw["content"].array.contains { part in
+            guard let type = part["type"].string, !type.isEmpty else { return false }
+            return !type.localizedCaseInsensitiveContains("text")
+        }
     }
     static func failed(_ item: TimelineItem) -> Bool {
         ["failed", "errored", "error", "declined", "rejected", "interrupted", "cancelled", "canceled"].contains(item.raw["status"].string.lowercased()) ||
