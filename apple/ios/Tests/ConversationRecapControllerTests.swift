@@ -147,15 +147,15 @@ final class ConversationRecapControllerTests: XCTestCase {
         }
         await controller.writesFinished()
         await ConversationRecapController.removeRecords(computerID: "c1", store: store)
-        let kept = try await store.get(String.self, bucket: ConversationRecapController.bucket, key: other.id)
+        let kept = try await store.get(String.self, bucket: ConversationRecapController.bucket, key: other.encoded)
         XCTAssertNotNil(kept)
-        let gone = try await store.get(String.self, bucket: ConversationRecapController.bucket, key: one.id)
+        let gone = try await store.get(String.self, bucket: ConversationRecapController.bucket, key: one.encoded)
         XCTAssertNil(gone)
-        let alsoGone = try await store.get(String.self, bucket: ConversationRecapController.bucket, key: two.id)
+        let alsoGone = try await store.get(String.self, bucket: ConversationRecapController.bucket, key: two.encoded)
         XCTAssertNil(alsoGone)
         let index = try await store.get([String].self, bucket: ConversationRecapController.indexBucket, key: "c1")
         XCTAssertNil(index)
         let otherIndex = try await store.get([String].self, bucket: ConversationRecapController.indexBucket, key: "c2")
-        XCTAssertEqual(otherIndex, [other.id])
+        XCTAssertEqual(otherIndex, [other.encoded])
     }
 }
