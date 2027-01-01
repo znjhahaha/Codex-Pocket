@@ -91,7 +91,8 @@ enum ConversationPresentation {
         guard item.kind == "agentMessage", item.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               item.raw["questions"].array.isEmpty else { return false }
         return !item.raw["content"].array.contains { part in
-            guard let type = part["type"].string, !type.isEmpty else { return false }
+            let type = part["type"].string
+            guard !type.isEmpty else { return false }
             return !type.localizedCaseInsensitiveContains("text")
         }
     }

@@ -21,6 +21,8 @@ private struct ConversationRowMark: ViewModifier {
     @State private var level: Double = 0
     private var motion = PocketMotionPolicy()
 
+    init(mark: TranscriptMark, key: String) { self.mark = mark; self.key = key }
+
     func body(content: Content) -> some View {
         content
             .background {
@@ -102,6 +104,12 @@ struct ConversationFindBar: View {
     @State private var lastQuery: String?
     @FocusState private var focused: Bool
     private var motion = PocketMotionPolicy()
+
+    init(find: ConversationFindState, rows: [ConversationRow], keys: [String], top: @escaping () -> String?, more: Bool, reading: Bool, exhausted: Bool,
+         onOlder: @escaping () -> Void, onGo: @escaping (String) -> Void) {
+        self.find = find; self.rows = rows; self.keys = keys; self.top = top; self.more = more; self.reading = reading
+        self.exhausted = exhausted; self.onOlder = onOlder; self.onGo = onGo
+    }
 
     private var query: String? { ConversationFinds.query(typing.text) }
     private var older: FindOlder {

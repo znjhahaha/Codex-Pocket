@@ -65,7 +65,7 @@ final class ConversationRecapController: ObservableObject {
         front = true
         let session = self.session
         var record: RecapRecord?
-        if let store, let text = try? await store.get(String.self, bucket: Self.bucket, key: chat.id) { record = RecapRecord.read(text) }
+        if let store, let text = try? await store.get(String.self, bucket: Self.bucket, key: chat.encoded) { record = RecapRecord.read(text) }
         // Another conversation may have taken over while the record was read.
         guard session == self.session, self.chat == chat, front else { return }
         knownSeen = record?.seen ?? knownSeen
@@ -194,7 +194,7 @@ final class ConversationRecapController: ObservableObject {
         let seen = ConversationRecaps.mark(timeline: latest) ?? knownSeen
         knownSeen = seen
         guard let chat, let store, let text = RecapRecord(at: now, seen: seen, span: span).text else { return }
-        let key = chat.id, computer = chat.key.computer
+        let key = chat.encoded, computer = chat.computer
         let previous = writes
         writes = Task { @MainActor in
             await previous?.value

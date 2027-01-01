@@ -12,6 +12,8 @@ struct StreamedAnswer: View {
     @State private var prefix = ""
     private var motion = PocketMotionPolicy()
 
+    init(text: String, streaming: Bool) { self.text = text; self.streaming = streaming }
+
     private struct Step: Equatable { let text: String; let streaming: Bool }
     private var step: Step { Step(text: text, streaming: streaming) }
 

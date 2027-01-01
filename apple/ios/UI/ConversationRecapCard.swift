@@ -12,6 +12,10 @@ struct ConversationRecapCard: View {
     @State private var paths = false
     private var motion = PocketMotionPolicy()
 
+    init(summary: RecapSummary, waiting: Int, onJump: (() -> Void)?, onDismiss: @escaping () -> Void) {
+        self.summary = summary; self.waiting = waiting; self.onJump = onJump; self.onDismiss = onDismiss
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 0) {
