@@ -134,6 +134,86 @@ extension PocketModel {
         agentCommands = agentCommands.holding(chat, AgentCommand.list(thread["agentCommands"]))
     }
 
+    // MARK: Creating a conversation with another agent
+
+    /// Why an agent could not take a conversation, where the computer said why, in the reader's words; the agent is
+    /// named as it is shown.
+    static func agentUnavailable(_ name: String, code: String) -> String? {
+        switch code {
+        case "agent_not_installed": return "这台电脑上没有安装 \(name)"
+        case "agent_adapter_missing": return "电脑端 Pocket 需要更新后才能运行 \(name)"
+        case "agent_auth_required": return "电脑上的 \(name) 还没有登录。请先在电脑上登录，再回来重试"
+        default: return nil
+        }
+    }
+
+    /// The sentence for an agent that did not start, where the computer gave no reason of its own.
+    static func agentNotStarted(_ name: String) -> String {
+        "电脑已连上，但 \(name) 没有启动起来。请在电脑上确认 \(name) 可用后再试"
+    }
+
+    /// The runtime of another agent, started by the computer where it is not running and waited for until it comes up.
+    /// It is never one of Codex's.
+    private func prepareAgentRuntime(_ agent: String) async throws -> Runtime {
+        guard agent != CodingAgents.codex, hostsAgents else { throw PocketError.unavailable("这台电脑不支持其他 Agent。") }
+        let name = agentName(agent)
+        let ticket = generation
+        let reply: JSON
+        do {
+            reply = try await mutate(WireAction("runtime/ensure", ["source": .string("cli"), "agent": .string(agent)]), scope: "global")
+        } catch let refused as any WireRejection {
+            if let said = Self.agentUnavailable(name, code: refused.code) { throw PocketError.unavailable(said) }
+            throw refused
+        }
+        let accepted = reply["runtimeId"].string
+        guard !accepted.isEmpty else { throw PocketError.protocolFailure("runtime_ensure") }
+        let store = reply["configStoreId"].optionalString
+        let deadline = Date().addingTimeInterval(20)
+        while Date() < deadline {
+            try Task.checkCancellation()
+            guard generation == ticket else { throw PocketError.staleConnection }
+            if let list = try? await read("runtimes/list") { runtimes = list["data"].array.map(Runtime.init) }
+            if let found = runtimes.first(where: { $0.id == accepted && $0.online && $0.agent == agent && (store == nil || $0.storeID == store) && supports("thread/start", runtime: $0) }) {
+                return found
+            }
+            try await Task.sleep(for: .milliseconds(500))
+        }
+        throw PocketError.unavailable(Self.agentNotStarted(name))
+    }
+
+    /// A conversation with another agent: it runs through Pocket on the computer, in a directory that already exists
+    /// there. The host can be running while its agent is not signed in; the thread is what finds that out.
+    func createWithAgent(_ agent: String, cwd: String) async throws {
+        guard let owner = computer?.id else { throw PocketError.staleConnection }
+        let ticket = generation
+        func check() throws {
+            try Task.checkCancellation()
+            guard generation == ticket, computer?.id == owner else { throw PocketError.staleConnection }
+        }
+        let runtime = try await prepareAgentRuntime(agent)
+        try check()
+        let name = agentName(agent)
+        var thread: JSON
+        do {
+            let created = try await mutate(Payloads.native(runtime: runtime.id, method: "thread/start", params: cwd.isEmpty ? [:] : ["cwd": .string(cwd)]), scope: "global")
+            try check()
+            let id = created["thread"]["id"].string
+            guard !id.isEmpty else { throw PocketError.protocolFailure("thread_start") }
+            let read = try await native("thread/read", ["threadId": .string(id), "includeTurns": false], runtime: runtime.id)
+            try check()
+            guard read["thread"]["id"].string == id else { throw PocketError.protocolFailure("thread_readback") }
+            thread = created["thread"].merging(read["thread"].object)
+        } catch let refused as any WireRejection {
+            if let said = Self.agentUnavailable(name, code: refused.code) { throw PocketError.unavailable(said) }
+            throw refused
+        }
+        guard !thread["id"].string.isEmpty else { throw PocketError.protocolFailure("thread_start") }
+        let chat = Chat(key: ThreadKey(computer: owner, store: runtime.storeID, thread: thread["id"].string), runtimeID: runtime.id, raw: thread)
+        applyAgentMeta(chat, ["thread": thread])
+        chats.insert(chat, at: 0); try await open(chat)
+        await refreshAgents()
+    }
+
     // MARK: Doing
 
     /// Hands the open conversation to `agent` (`handoff`), or gives `agent` a task from it (`delegate`), with `note`:

@@ -295,9 +295,10 @@ func creationAgentNote(_ info: AgentInfo?) -> String? {
     case "adapter_missing": return "电脑端 Pocket 需要更新"
     case "start_failed": return "上次没有启动起来"
     case "auth_required": return "电脑上未登录"
-    case "not_installed": return "电脑上未安装"
-    default: return info.installed ? nil : "电脑上未安装"
+    default: break
     }
+    if !info.installed { return "电脑上未安装" }
+    return info.online ? "运行中" : nil
 }
 
 func agentCaution(_ info: AgentInfo?) -> Bool {
