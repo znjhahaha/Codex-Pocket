@@ -181,11 +181,11 @@ extension PocketModel {
         var notice: String
         do {
             _ = try await read("agents/stop", ["agent": .string(agent)])
-            notice = AgentStopNotice.stopped(name: name)
+            notice = AgentStopNotice.stopped(name)
         } catch let refused as any WireRejection where refused.code == "agent_busy" {
-            notice = AgentStopNotice.busy(name: name)
+            notice = AgentStopNotice.busy(name)
         } catch {
-            notice = AgentStopNotice.failed(name: name)
+            notice = AgentStopNotice.failed(name)
         }
         await refreshAgents()
         return notice

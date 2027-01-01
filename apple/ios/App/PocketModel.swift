@@ -222,7 +222,7 @@ final class PocketModel: ObservableObject {
             await saveDrafts(); await stopConnection(); selection &+= 1
             computer = nil; chats = []; selected = nil; timeline = Timeline(); assistant = AssistantState(); devices = []
             edit = nil; draft = ""; draftReferences = []; assistantDraft = ""; outbox = []; capabilities = []; liveTurns = []
-            follows = []; taskNext = nil
+            follows = [:]; taskNext = nil
             agents = []; agentModes = [:]; agentModePending = []; agentCommands = [:]; collab = []; collabPending = false
             attachmentDraft = AttachmentDraft(); historyLoading = false
             if let next = remaining.first { try await chooseComputer(next) }
