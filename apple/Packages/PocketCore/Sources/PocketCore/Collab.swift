@@ -161,6 +161,10 @@ public struct PocketContext: Hashable, Sendable {
     }
 
     /// The turn Pocket begins for a team's lead once the members it started have finished: nobody's words.
+    public static let open = Collab.contextOpen
+    public static let close = Collab.contextClose
+
+    /// The turn Pocket begins for a team's lead once the members it started have finished: nobody's words.
     public var concludes: Bool { team && intent == "conclude" }
     public var handoff: Bool { kind == "handoff" }
     public var task: Bool { kind == "task" }
@@ -169,9 +173,9 @@ public struct PocketContext: Hashable, Sendable {
     /// The context a message is led by and the message without it; nil where it is led by none.
     public static func split(_ text: String) -> (PocketContext, String)? {
         let trimmed = String(text.drop { $0.isWhitespace })
-        guard trimmed.hasPrefix(contextOpen), let head = trimmed.firstIndex(of: ">"), let end = trimmed.range(of: contextClose),
+        guard trimmed.hasPrefix(open), let head = trimmed.firstIndex(of: ">"), let end = trimmed.range(of: close),
               end.lowerBound > head else { return nil }
-        let attributes = String(trimmed[trimmed.index(trimmed.startIndex, offsetBy: contextOpen.count)..<head])
+        let attributes = String(trimmed[trimmed.index(trimmed.startIndex, offsetBy: open.count)..<head])
         var said: [String: String] = [:]
         if let regex = try? NSRegularExpression(pattern: "(\\w+)=\"([^\"]*)\"") {
             let source = attributes as NSString
