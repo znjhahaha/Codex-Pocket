@@ -22,6 +22,8 @@ struct ConversationView: View {
     @State private var rename = false
     @State private var name = ""
     @State private var goalEditor = false
+    @State private var collabKind: String?
+    @State private var shownLink: CollabLink?
     @State private var children = false
     @State private var workspace = false
     @State private var permissions = false
@@ -162,6 +164,14 @@ struct ConversationView: View {
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 VStack(spacing: 0) {
+                    // The conversations this one works with: what it was handed on to, the tasks it gave, where it came from.
+                    if let chat = model.selected {
+                        let links = model.collabFor(chat)
+                        if !links.isEmpty, model.edit == nil {
+                            CollabStrip(links: links, chat: chat) { shownLink = $0 }.padding(.top, 2)
+                                .transition(.opacity)
+                        }
+                    }
                     if !model.queue.isEmpty { QueueView().frame(maxWidth: 720).padding(.horizontal, 16).padding(.top, 6) }
                     composer
                 }
@@ -221,6 +231,24 @@ struct ConversationView: View {
             }
             .pocketSheet(isPresented: $goalEditor, fraction: 0.6) {
                 NavigationStack { ConversationGoalSheet(objective: model.goal.map(ConversationGoal.objective) ?? "").pocketNavigation(title: "目标") }
+            }
+            .pocketSheet(isPresented: Binding(get: { collabKind != nil }, set: { if !$0 { collabKind = nil } }), fraction: 0.86) {
+                NavigationStack {
+                    CollabSheet(initialKind: collabKind ?? "handoff") { kind, agent, note in
+                        collabKind = nil
+                        model.run("collab") { try await model.collaborate(kind: kind, agent: agent, note: note) }
+                    }.pocketNavigation(title: collabKind == "delegate" ? "派一个任务" : "交给其他 Agent")
+                }
+            }
+            .pocketSheet(item: $shownLink, fraction: 0.78) { link in
+                NavigationStack {
+                    if let chat = model.selected {
+                        CollabDetailSheet(link: link, chat: chat, onDismiss: { shownLink = nil },
+                                          onOpen: { end in model.run("open-collab") { await model.openCollab(end) } },
+                                          onTakeBack: { result in model.takeBackCollab(link, result: result) })
+                            .pocketNavigation(title: collabLabel(link, chat))
+                    }
+                }
             }
             .fileImporter(isPresented: $importing, allowedContentTypes: [.image, .plainText, .sourceCode, .json, .commaSeparatedText], allowsMultipleSelection: true) { result in model.run("attachment") { for url in try result.get() { try await model.addInputAttachment(url: url) } } }
             .onDisappear {
@@ -464,6 +492,12 @@ struct ConversationView: View {
         if let chat = model.selected, model.supports(chat.archived ? "thread/unarchive" : "thread/archive") {
             actions.append(PocketMenuAction(chat.archived ? "取消归档" : "归档", icon: "archivebox") { model.run("archive") { try await model.archive(chat) } })
         }
+        // Working with another agent: the conversation handed on, or a task given out. Both begin a conversation of their own.
+        if model.collaborates, let chat = model.selected, !chat.subagent {
+            let reason: String? = model.canCollaborate(chat) ? nil : !model.online ? "连接电脑后可用" : model.collabPending ? "正在交接" : "这条对话现在不能交接"
+            actions.append(PocketMenuAction("交给其他 Agent", icon: "arrow.triangle.branch", enabled: reason == nil) { collabKind = "handoff" })
+            actions.append(PocketMenuAction("派一个任务", icon: "text.append", enabled: reason == nil) { collabKind = "delegate" })
+        }
         actions.append(PocketMenuAction("子任务", icon: "person.2") { children = true })
         actions.append(PocketMenuAction("项目文件", icon: "folder") { workspace = true })
         #if DEBUG
@@ -502,7 +536,7 @@ struct ConversationView: View {
     }
     private var composer: some View {
         ConversationComposer(readingHistory: !follow, transcriptScrolling: transcriptScrolling,
-                             interactionOpen: menuOpen || controls || importing || references || referenceCatalog != nil || permissions || rename || children || workspace || find.open || goalEditor,
+                             interactionOpen: menuOpen || controls || importing || references || referenceCatalog != nil || permissions || rename || children || workspace || find.open || goalEditor || collabKind != nil || shownLink != nil,
                              scrollEvidence: scrollEvidence.description,
                              onModels: { controls = true }, onAttach: { importing = true },
                              onNotes: { references = true }, onReferences: {

@@ -39,10 +39,15 @@ struct TimelineRow: View {
     var body: some View {
         if editable && model.edit?.item.id == item.id { InlineEditView().padding(.leading, 48) }
         else if item.kind == "userMessage" {
+            // What Pocket put ahead of the message for the agent is not the reader's words: it is where the conversation comes from.
+            // What a team's lead is told ahead of a message is Pocket's doing all along, and is not announced each time.
+            let parsed = PocketContext.split(item.text)
+            let said = parsed?.1 ?? item.text
             VStack(alignment: .trailing, spacing: 6) {
                 ConversationImages(item: item, chat: owner)
-                if !item.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    userBubble
+                if let context = parsed?.0, !context.team { PocketContextCard(context: context) }
+                if !said.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    userBubble(said)
                 }
                 HStack(spacing: 2) {
                     ConversationCopyAction(text: StashText.displayed(item.text))
@@ -92,8 +97,8 @@ struct TimelineRow: View {
         model.run("follow") { try await model.followMessage(item, chat: chat, timeline: timeline) }
         model.taskCenterOpen = true
     }
-    @ViewBuilder private var userBubble: some View {
-        let bubble = ReferenceMessage(text: StashText.displayed(item.text)).padding(.horizontal, 16).padding(.vertical, 11)
+    @ViewBuilder private func userBubble(_ text: String) -> some View {
+        let bubble = ReferenceMessage(text: StashText.displayed(text)).padding(.horizontal, 16).padding(.vertical, 11)
             .background(PColor.fillStrong, in: RoundedRectangle(cornerRadius: 22))
             .fixedSize(horizontal: false, vertical: true)
         if let sendAnimations {

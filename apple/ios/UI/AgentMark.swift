@@ -133,6 +133,10 @@ struct AgentMark: View {
     var label: String?
     private var motion = PocketMotionPolicy()
 
+    init(agent: String, size: CGFloat = 18, tint: Color? = nil, working: Bool = false, label: String? = nil) {
+        self.agent = agent; self.size = size; self.tint = tint; self.working = working; self.label = label
+    }
+
     var body: some View {
         let look = AgentLooks.of(agent)
         let ink = tint ?? look.accent ?? PColor.ink
@@ -250,6 +254,10 @@ struct AgentWell: View {
     var enabled = true
     var working = false
     @State private var tip = false
+
+    init(agent: String, selected: Bool, size: CGFloat = 38, enabled: Bool = true, working: Bool = false) {
+        self.agent = agent; self.selected = selected; self.size = size; self.enabled = enabled; self.working = working
+    }
 
     var body: some View {
         let own = AgentLooks.accent(agent)

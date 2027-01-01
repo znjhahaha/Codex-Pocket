@@ -80,9 +80,9 @@ extension PocketModel {
     }
 
     /// The agents a conversation can be handed to or given to: Codex, then every other agent the computer can run.
-    func collabAgents() -> [(id: String, name: String)] {
-        [(CodingAgents.codex, CodingAgents.displayName(CodingAgents.codex))]
-            + agents.filter { $0.installed && $0.reason != "adapter_missing" }.map { ($0.id, $0.name) }
+    func collabAgents() -> [CollabAgent] {
+        [CollabAgent(id: CodingAgents.codex, name: CodingAgents.displayName(CodingAgents.codex))]
+            + agents.filter { $0.installed && $0.reason != "adapter_missing" }.map { CollabAgent(id: $0.id, name: $0.name) }
     }
 
     // MARK: Reading what the computer keeps
@@ -149,6 +149,29 @@ extension PocketModel {
         // The conversation just begun is one more in the list, and its agent may have been started for it.
         try? await loadChats()
         await refreshAgents()
+    }
+
+    /// Opens the conversation at `end` of a link: one already listed, or one the list has yet to tell of.
+    func openCollab(_ end: CollabEnd) async {
+        guard let computer = computer?.id, end.begun else { return }
+        let key = end.key(computer)
+        var chat = chats.first { $0.key == key }
+        if chat == nil { try? await loadChats(); chat = chats.first { $0.key == key } }
+        if chat == nil {
+            // Known from the link alone until the list tells of it: it lives where its agent runs.
+            let runtime = runtimes.first { $0.online && $0.agent == end.agent && $0.storeID == end.store }
+            let raw: JSON = ["id": .string(end.thread), "configStoreId": .string(end.store), "runtimeId": .string(runtime?.id ?? "history:\(end.store)"),
+                             "source": .string(runtime?.source ?? "cli"), "name": .string(end.title.isEmpty ? "新对话" : end.title), "agent": .string(end.agent)]
+            chat = Chat(key: key, runtimeID: runtime?.id ?? "history:\(end.store)", raw: raw)
+        }
+        if let chat { try? await open(chat) }
+    }
+
+    /// What a task came to leads the next message here, for the reader to say what to do with it.
+    func takeBackCollab(_ link: CollabLink, result: String) {
+        let lead = "\(link.to.name)：\n\(result)"
+        let existing = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        updateDraft((existing.isEmpty ? lead : existing + "\n\n" + lead) + "\n\n")
     }
 
     /// Stops `agent`'s background program on the computer while nothing runs in it. Its conversations stay, and it is
