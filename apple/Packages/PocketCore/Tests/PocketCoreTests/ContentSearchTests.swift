@@ -80,7 +80,7 @@ final class ContentSearchTests: XCTestCase {
     func testAMatchFromAnotherAgentSaysWhoseItIsAndOneWithoutAnAgentIsCodexs() {
         var claude = row("c", hit("x", 0, 1))
         claude["agent"] = "claude"
-        let rows = contentMatches(reply(claude, row("plain", hit("y", 0, 1))), computerID: "pc")
+        let rows = contentMatches(reply: reply(claude, row("plain", hit("y", 0, 1))), computerID: "pc")
         XCTAssertEqual(rows.map(\.agent), ["claude", "codex"])
         XCTAssertEqual(rows[1].agent, CodingAgents.codex)
         let merged = mergeContentMatches(shown: [rows[0]], next: [ContentMatch(key: rows[0].key, runtimeID: rows[0].runtimeID, source: rows[0].source, title: rows[0].title,
