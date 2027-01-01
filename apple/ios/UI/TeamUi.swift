@@ -270,6 +270,12 @@ struct TeamDock: View {
     @State private var auto = false
     @State private var began = false
     private var motion = PocketMotionPolicy()
+    init(room: TeamRoom, chat: Chat, onOpen: @escaping (TeamMember) -> Void, onManage: @escaping () -> Void) {
+        self.room = room
+        self.chat = chat
+        self.onOpen = onOpen
+        self.onManage = onManage
+    }
     private struct Drive: Equatable { let live: Bool; let seated: [String]; let id: String }
     private var live: Bool { room.members.contains(where: \.busy) || !room.held.isEmpty }
     private var open: Bool { choice == "open" ? true : choice == "shut" ? false : auto }
