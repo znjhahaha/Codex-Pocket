@@ -190,6 +190,7 @@ final class PocketModel: ObservableObject {
     func forget(_ saved: PairedComputer) async throws {
         let remaining = computers.filter { $0.id != saved.id }
         try KeychainStore.save(remaining); computers = remaining
+        await ConversationRecapController.removeRecords(computerID: saved.id, store: store)
         if computer?.id == saved.id {
             await saveDrafts(); await stopConnection(); selection &+= 1
             computer = nil; chats = []; selected = nil; timeline = Timeline(); assistant = AssistantState(); devices = []

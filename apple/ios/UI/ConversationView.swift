@@ -4,6 +4,7 @@ import PocketCore
 
 struct ConversationView: View {
     @EnvironmentObject private var model: PocketModel
+    @EnvironmentObject private var jumps: ConversationJumpStore
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dismiss) private var dismiss
     @Environment(\.pocketBackAction) private var backAction
@@ -30,6 +31,13 @@ struct ConversationView: View {
     @State private var projectedRows: [ConversationRow] = []
     @State private var projectedInput: ConversationProjectionInput?
     @StateObject private var transcriptMotion = ConversationMotionState()
+    @StateObject private var find = ConversationFindState()
+    @StateObject private var mark = TranscriptMark()
+    @StateObject private var recap = ConversationRecapController()
+    @State private var recapBegun = false
+    @State private var notice: String?
+    @State private var noticeTask: Task<Void, Never>?
+    @State private var openedKey: ThreadKey?
     private var motion = PocketMotionPolicy()
     private var projectionInput: ConversationProjectionInput {
         let blocked = Set(model.approvals.filter { $0.runtimeID == model.selected?.runtimeID && $0.threadID == model.selected?.key.thread }.compactMap {
@@ -54,6 +62,7 @@ struct ConversationView: View {
                         } else if row.activity && row.items.count > 1 { ConversationActivityGroup(items: row.items, chat: model.selected) }
                         else { TimelineRow(item: row.items[0], sendAnimations: .android) }
                     }.padding(.top, row.top).id(row.id)
+                        .transcriptMark(mark, key: row.id)
                         .transition(folding ? .opacity : .identity)
                 }
                 if let edit = model.edit, !model.timeline.items.contains(where: { $0.id == edit.item.id }) { InlineEditView().id("message-edit") }
@@ -103,6 +112,7 @@ struct ConversationView: View {
             }
             .onChange(of: position.viewID(type: String.self)) { _, row in
                 if userScrolling { rememberReadingRow(row) }
+                observeRecap(row)
             }
             .onChange(of: model.historyLoading) { _, loading in
                 if !loading { placeTranscript() }
@@ -138,6 +148,17 @@ struct ConversationView: View {
                         .transition(.opacity).allowsHitTesting(false)
                 }
             }
+            .overlay(alignment: .bottom) {
+                if let notice {
+                    Text(notice).pocketText(PType.bodySmall).foregroundStyle(PColor.onSolid)
+                        .padding(.horizontal, 14).padding(.vertical, 8)
+                        .background(PColor.solid, in: Capsule())
+                        .padding(.bottom, 16)
+                        .transition(.opacity)
+                        .allowsHitTesting(false)
+                        .accessibilityIdentifier("conversation-notice")
+                }
+            }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 VStack(spacing: 0) {
                     if !model.queue.isEmpty { QueueView().frame(maxWidth: 720).padding(.horizontal, 16).padding(.top, 6) }
@@ -145,7 +166,26 @@ struct ConversationView: View {
                 }
             }
             .toolbar(.hidden, for: .navigationBar).pocketTransitions()
-            .safeAreaInset(edge: .top, spacing: 0) { header }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                VStack(spacing: 0) {
+                    header
+                    if find.open {
+                        ConversationFindBar(find: find, rows: rows, keys: ["history-control"] + rows.map(\.id),
+                                           top: { position.viewID(type: String.self) },
+                                           more: olderPages, reading: model.historyLoading, exhausted: model.nextTurns.isNull,
+                                           onOlder: { model.run("history") { try await model.loadHistory(older: true) } },
+                                           onGo: { goToRow($0) })
+                            .padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 8)
+                            .transition(.opacity)
+                    } else {
+                        // Where the recap lies when there is one: the two are never there together.
+                        ConversationRecapLayer(summary: transcriptMotion.settled ? recap.summary : nil, waiting: recapWaiting,
+                                               onJump: recapRow != nil ? { jumpToRecap() } : nil,
+                                               onDismiss: { dismissRecap() })
+                            .padding(.horizontal, 16).padding(.top, 4)
+                    }
+                }
+            }
             .background(ConversationAppearance(state: transcriptMotion).allowsHitTesting(false))
             .onChange(of: motion.allowed, initial: true) { _, allowed in transcriptMotion.motionAllowed = allowed }
             .onChange(of: follow, initial: true) { _, value in transcriptMotion.following = value }
@@ -178,8 +218,38 @@ struct ConversationView: View {
                 TextField("名称", text: $name).pocketTextField()
             }
             .fileImporter(isPresented: $importing, allowedContentTypes: [.image, .plainText, .sourceCode, .json, .commaSeparatedText], allowsMultipleSelection: true) { result in model.run("attachment") { for url in try result.get() { try await model.addInputAttachment(url: url) } } }
-            .onDisappear { persistReading(); Task { await model.saveDrafts() } }
-            .onChange(of: scenePhase) { _, phase in if phase == .background { persistReading() } }
+            .onDisappear {
+                if let key = openedKey, let jump = jumps.pending, jump.key == key { jumps.consume(jump) }
+                recap.leave(now: recapNow)
+                persistReading(); Task { await model.saveDrafts() }
+            }
+            .onAppear { openedKey = model.selected?.key }
+            .task(id: model.selected?.id) {
+                guard model.selected != nil else { return }
+                await openRecap()
+            }
+            .task {
+                while !Task.isCancelled {
+                    do { try await Task.sleep(for: .milliseconds(Int(ConversationRecapController.beatMilliseconds))) } catch { return }
+                    recap.beat(now: recapNow)
+                }
+            }
+            .onChange(of: recapDrive, initial: true) { _, drive in
+                recap.update(timeline: model.timeline, caughtUp: drive.caughtUp, now: recapNow)
+            }
+            .onChange(of: recapRow) { _, _ in recapBegun = false }
+            .task(id: jumpWork) {
+                guard let jump = jumpWork.jump, jumpWork.ready else { return }
+                await takeJump(jump)
+            }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .background {
+                    persistReading()
+                    recap.leave(now: recapNow)
+                } else if phase == .active {
+                    Task { await openRecap() }
+                }
+            }
             .navigationDestination(isPresented: $children) { SubagentsView() }
             .navigationDestination(isPresented: $workspace) { WorkspaceView() }
     }
@@ -206,6 +276,83 @@ struct ConversationView: View {
         if follow { position.scrollTo(edge: .bottom) }
         else if let row = saved.rowID { position.scrollTo(id: ConversationPresentation.anchor(row, in: rows), anchor: .top) }
     }
+    private var olderPages: Bool {
+        !rows.isEmpty && model.online && (model.supports("thread/turns/list") || model.historySource == .persisted) && !model.nextTurns.isNull
+    }
+    /// The jump this page has to take up: one meant for this conversation, once the transcript has settled (or is
+    /// known to be empty).
+    private struct JumpWork: Equatable {
+        let jump: ConversationJump?
+        let ready: Bool
+    }
+    private var jumpReady: Bool {
+        guard transcriptMotion.landed, projectedInput == projectionInput else { return false }
+        if transcriptMotion.settled { return true }
+        return rows.isEmpty && !model.historyLoading && (model.timeline.items.isEmpty || model.historyError != nil)
+    }
+    private var jumpWork: JumpWork {
+        let jump = jumps.pending.flatMap { $0.key == model.selected?.key ? $0 : nil }
+        return JumpWork(jump: jump, ready: jumpReady)
+    }
+    /// Takes up a jump from a content search: finds the message in what the phone holds, reading older pages if it
+    /// has to, then takes the reader to its row and tints it. A message that cannot be shown is said to be missing.
+    private func takeJump(_ jump: ConversationJump) async {
+        defer { jumps.consume(jump) }
+        guard let item = await locateJump(jump) else {
+            if !Task.isCancelled, model.selected?.key == jump.key { announce("没有找到这条消息") }
+            return
+        }
+        let deadline = Date().addingTimeInterval(3)
+        while !Task.isCancelled, Date() < deadline {
+            if model.selected?.key == jump.key, transcriptMotion.landed, projectedInput == projectionInput {
+                let findRows = rows.map { FindRow(id: $0.id, items: $0.items, folded: $0.processID != nil) }
+                if let row = ConversationFinds.row(rows: findRows, item: item.id) {
+                    goToRow(row)
+                    return
+                }
+            }
+            do { try await Task.sleep(for: .milliseconds(40)) } catch { return }
+        }
+        if !Task.isCancelled, model.selected?.key == jump.key { announce("没有找到这条消息") }
+    }
+    /// The message a jump names in what is held of the conversation; nil when the conversation is no longer the one
+    /// open, the computer is offline with more to read, or the pages run out without it.
+    private func locateJump(_ jump: ConversationJump) async -> TimelineItem? {
+        guard model.selected?.key == jump.key else { return nil }
+        if let found = jump.find(in: model.timeline) { return found }
+        for _ in 0..<12 {
+            guard !Task.isCancelled, model.selected?.key == jump.key, model.online, !model.nextTurns.isNull, model.historyError == nil else { return nil }
+            while model.historyLoading {
+                guard !Task.isCancelled else { return nil }
+                do { try await Task.sleep(for: .milliseconds(30)) } catch { return nil }
+            }
+            guard model.selected?.key == jump.key else { return nil }
+            let count = model.timeline.items.count, next = model.nextTurns
+            do { try await model.loadHistory(older: true) } catch { return nil }
+            guard model.selected?.key == jump.key else { return nil }
+            if let found = jump.find(in: model.timeline) { return found }
+            if model.timeline.items.count == count, model.nextTurns == next { return nil }
+        }
+        return nil
+    }
+    private func announce(_ text: String) {
+        noticeTask?.cancel()
+        withAnimation(motion.animation(PocketMotion.entrance)) { notice = text }
+        noticeTask = Task { @MainActor in
+            do { try await Task.sleep(for: .milliseconds(2200)) } catch { return }
+            if !Task.isCancelled { withAnimation(motion.animation(PocketMotion.exit)) { notice = nil } }
+        }
+    }
+    /// Takes the reader to the row a find or a search names: stops following, scrolls the row to the head of the
+    /// transcript and tints it for a moment.
+    private func goToRow(_ row: String) {
+        guard rows.contains(where: { $0.id == row }) else { return }
+        if let scope = model.selected?.id, readingScope == nil || readingScope == scope { readingScope = scope }
+        userScrolling = false
+        follow = false
+        position.scrollTo(id: row, anchor: .top)
+        mark.show(row)
+    }
     private func returnToLatest() {
         guard let scope = model.selected?.id, readingScope == nil || readingScope == scope else { return }
         readingScope = scope
@@ -214,6 +361,68 @@ struct ConversationView: View {
         model.readingPositions[scope] = ReadingPosition()
         position.scrollTo(edge: .bottom)
         persistReading()
+        if recapBegun, recapRow != nil { dismissRecap() }
+    }
+    // MARK: - What happened while away
+
+    private var recapNow: Int64 { ConversationRecapController.currentMilliseconds() }
+    /// What the controller is told has changed: a row arrived or a turn ended, or the conversation has been read
+    /// from the computer again. Never a character of a reply being written.
+    private struct RecapDrive: Equatable {
+        let chat: String?
+        let items: Int
+        let active: String?
+        let completed: Int
+        let last: String
+        let lastComplete: Bool
+        let caughtUp: Bool
+    }
+    private var recapCaughtUp: Bool {
+        model.online && !model.historyLoading && model.historyError == nil && model.busy.isEmpty && transcriptMotion.landed
+    }
+    private var recapDrive: RecapDrive {
+        let items = model.timeline.items
+        return RecapDrive(chat: model.selected?.id, items: items.count, active: model.timeline.activeTurn,
+                          completed: model.timeline.completedTurns.count, last: items.last?.id ?? "",
+                          lastComplete: items.last?.complete ?? false, caughtUp: recapCaughtUp)
+    }
+    /// The row to take up reading at: the one holding the earliest item not seen.
+    private var recapRow: String? {
+        guard let summary = recap.summary else { return nil }
+        return ConversationRecaps.row(rows: rows.map { RecapRow(id: $0.id, keys: $0.items.map(\.id), folded: $0.processID != nil) },
+                                      summary: summary)
+    }
+    /// What waits for the reader now: approvals of this conversation that are not hooks.
+    private var recapWaiting: Int {
+        guard let chat = model.selected else { return 0 }
+        let hooks: Set<String> = ["hook", "hooks", "hookprompt", "hookstarted", "hookcompleted", "hook_started", "hook_completed", "hook_prompt"]
+        return model.approvals.filter { approval in
+            guard approval.runtimeID == chat.runtimeID, approval.threadID == chat.key.thread else { return false }
+            return hooks.isDisjoint(with: approval.method.lowercased().split(separator: "/").map(String.init))
+        }.count
+    }
+    private func openRecap() async {
+        guard let chat = model.selected else { return }
+        await recap.open(chat: chat.key, timeline: model.timeline, store: model.store, now: recapNow)
+    }
+    private func dismissRecap() {
+        recapBegun = false
+        recap.dismiss(now: recapNow)
+    }
+    /// Takes the reader to the first row not seen, and puts the absence away.
+    private func jumpToRecap() {
+        guard let row = recapRow, rows.contains(where: { $0.id == row }) else { return }
+        recapBegun = true
+        goToRow(row)
+        recap.dismiss(now: recapNow)
+    }
+    /// Puts an absence away once its reader has read through it: the first row not seen was reached while they were
+    /// reading (a finger on the transcript, or away from its end), and the end was reached after that.
+    private func observeRecap(_ top: String?) {
+        guard !recapBegun, let first = recapRow, let top, userScrolling || !follow,
+              let at = rows.firstIndex(where: { $0.id == first }), let seen = rows.firstIndex(where: { $0.id == top }),
+              seen <= at else { return }
+        recapBegun = true
     }
     private func rememberReadingRow(_ row: String?) {
         guard let scope = readingScope, scope == model.selected?.id,
@@ -240,6 +449,7 @@ struct ConversationView: View {
     }
     private var menuActions: [PocketMenuAction] {
         var actions = [PocketMenuAction("模型与思考", icon: "slider.horizontal.3") { controls = true }]
+        actions.append(PocketMenuAction("在对话中查找", icon: "magnifyingglass") { find.open() })
         if model.supports("thread/name/set") { actions.append(PocketMenuAction("重命名", icon: "pencil") { name = model.selected?.title ?? ""; rename = true }) }
         if let chat = model.selected, model.supports(chat.archived ? "thread/unarchive" : "thread/archive") {
             actions.append(PocketMenuAction(chat.archived ? "取消归档" : "归档", icon: "archivebox") { model.run("archive") { try await model.archive(chat) } })
@@ -282,7 +492,7 @@ struct ConversationView: View {
     }
     private var composer: some View {
         ConversationComposer(readingHistory: !follow, transcriptScrolling: transcriptScrolling,
-                             interactionOpen: menuOpen || controls || importing || references || referenceCatalog != nil || permissions || rename || children || workspace,
+                             interactionOpen: menuOpen || controls || importing || references || referenceCatalog != nil || permissions || rename || children || workspace || find.open,
                              scrollEvidence: scrollEvidence.description,
                              onModels: { controls = true }, onAttach: { importing = true },
                              onNotes: { references = true }, onReferences: {

@@ -319,6 +319,7 @@ The app reconnects, re-reads and gets the assistant ready on its own. A state th
 - Inside a conversation ("在对话中查找" in its menu): `ConversationFinds` reads the rows off the main thread 150 ms after typing pauses, from two characters, the same messages the computer's search reads; ASCII letters match whatever their case. Scrolling to a match happens on the composition's coroutine. The bar is a layer over the head of the transcript and no row of it: its measured height is added to the transcript's top padding (`ConversationFindState`), and rows are held where they are on screen as it comes and goes. Where the phone has not read the whole conversation the bar offers to look further back.
 - The tint is read only while rows are drawn (`pocketTranscriptMark`): marking a row neither composes nor lays out the transcript.
 - Tests: `search_tests.rs` (helper), `ContentSearchTest`, `ConversationFindTest`, `HomeContentMatchesUiTest`, `ConversationJumpUiTest`, `ConversationFindUiTest`.
+- iOS (`apple/`, branch `codex/next`): `PocketCore/ContentSearch.swift`, `ConversationJump.swift`, `ConversationFind.swift`; `ios/App/ContentSearchModel.swift` (`ContentSearchModel`, `ConversationJumpStore`); `ios/UI/HomeContentMatches.swift`, `ConversationFindBar.swift`; `ios/UI/SessionsView.swift` and `ConversationView.swift` (the bar sits under the header in the top safe area inset rather than as a measured layer, and the jump is taken up by `.task(id: jumpWork)` once the transcript settles). Tests: `PocketCoreTests/ContentSearchTests.swift`, `ConversationFindTests.swift`, `ios/Tests/ContentSearchModelTests.swift`, `ConversationFindTests.swift`. Not compiled on Windows: verify on macOS CI.
 
 ## Coming back to a conversation (Android `ConversationRecap`)
 
@@ -327,6 +328,7 @@ The app reconnects, re-reads and gets the assistant ready on its own. A state th
 - An absence is closed only after the conversation has been read from the computer again and has been still for a moment (`caughtUp`): what a new connection replays has arrived by then. One with nothing finished in it tells nothing.
 - The card is a layer over the head of the transcript, never a row: nothing the reader is reading moves when it comes or goes. "从这里看起" goes to the first row not seen. It is put away for good once the reader has read through to the end, or by its own close button.
 - Tests: `ConversationRecapTest`, `ConversationRecapWordsTest`, `ConversationRecapUiTest`.
+- iOS: `PocketCore/ConversationRecap.swift`; `ios/App/ConversationRecapController.swift` (records in the `recap`/`recapIndex` buckets of `PocketStore`, removed by `PocketModel.forget`); `ios/UI/ConversationRecapCard.swift`; wired in `ios/UI/ConversationView.swift` (the card shares the find bar's place under the header, `transcriptMotion.settled` gates it, and reading through is judged from `position.viewID`). Tests: `PocketCoreTests/ConversationRecapTests.swift`, `ios/Tests/ConversationRecapControllerTests.swift`. Not compiled on Windows.
 
 ## The page across turns (Android `PageTimeline`)
 

@@ -1,6 +1,16 @@
 # iPhone implementation and evidence
 
-Updated December 3, 2026. Worktree: `C:\Users\82206\.codex\worktrees\apple-port\codex2`, branch `codex/apple-port`.
+Updated January 1, 2027 (1.0.8–1.0.10 port, branch `codex/next`). Earlier checkpoints below are from December 3, 2026, worktree `C:\Users\82206\.codex\worktrees\apple-port\codex2`, branch `codex/apple-port`.
+
+## Port of 1.0.8–1.0.10 features (unverified locally)
+
+The following Android features were ported to iOS on `codex/next`. No Swift toolchain is installed on this computer, so none of it has been compiled or run here: only bracket/quote balance and `git diff --check` were checked locally. Compilation and tests await macOS CI (`scripts/apple/test-ios.sh`: `swiftc -frontend -parse`, `swift test --path apple/Packages/PocketCore`, XcodeGen, simulator tests).
+
+- Full-text search across conversations: `PocketCore/ContentSearch.swift` (`ContentSearch`, `ContentMatch`, `ContentHit`, `contentHit`, `contentMatches(reply:computerID:)`, `mergeContentMatches(shown:next:)`), `PocketCore/ConversationJump.swift` (`ConversationJump.find(in:)`), `App/ContentSearchModel.swift` (`ContentSearchSource`, `ContentSearchModel`, `ConversationJumpStore`), `UI/HomeContentMatches.swift` (content-match rows on the home page), `UI/SessionsView.swift` (wiring, open a hit at its message). Tests: `PocketCoreTests/ContentSearchTests.swift`, `ios/Tests/ContentSearchModelTests.swift`.
+- Find inside a conversation: `PocketCore/ConversationFind.swift` (`ConversationFinds`, `FindRow`, `FindMatch`, `FindResult`, `FindOlder`), `UI/ConversationFindBar.swift` (`ConversationFindBar`, `ConversationFindState`, `TranscriptMark`), `UI/ConversationView.swift` ("在对话中查找" in the menu; the bar sits under the header; matches are tinted with `transcriptMark`; older pages can be read from the bar). Tests: `PocketCoreTests/ConversationFindTests.swift`, `ios/Tests/ConversationFindTests.swift`.
+- Search jump into a conversation: `ConversationView` consumes `ConversationJumpStore.pending` once the transcript has settled, reads older pages when needed, scrolls to the row, tints it, and shows "没有找到这条消息" when it cannot be found.
+- "回来看一眼" (recap): `PocketCore/ConversationRecap.swift` (`ConversationRecaps`, `RecapRecord`, `RecapSpan`, `RecapSummary`, `recapAway`, `recapLines`), `App/ConversationRecapController.swift`, `UI/ConversationRecapCard.swift` (`ConversationRecapCard`, `ConversationRecapLayer`), `UI/ConversationView.swift` (open on appear/foreground, update on timeline or caught-up changes, 15 s beat, leave on background/disappear, read-through dismiss when the end is reached after the first unseen row, "从这里看起" goes to `ConversationRecaps.row(rows:summary:)`). `PocketModel.forget` removes a computer's recap records (`ConversationRecapController.removeRecords`). Tests: `PocketCoreTests/ConversationRecapTests.swift`, `ios/Tests/ConversationRecapControllerTests.swift`.
+- Not ported from the same Android line: "界面变化 · N" page timeline (`PageTimeline`), the push-presence "visible conversation" notice (`push/presence` with `threadId` on selection change and every 15 s; iOS still reports it on push registration and on going to background only).
 
 ## Current checkpoint
 

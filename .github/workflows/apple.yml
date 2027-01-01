@@ -15,7 +15,7 @@ on:
         type: boolean
         default: false
   push:
-    branches: ['codex/apple-port']
+    branches: ['codex/apple-port', 'codex/next']
   pull_request:
     paths: ['apple/**', 'crates/**', 'desktop/**', 'native/p2p/**', 'scripts/apple/**', 'scripts/macos/**', 'deploy/push/**', '.github/workflows/apple.yml']
 permissions:

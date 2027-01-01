@@ -16,6 +16,8 @@ struct SessionsView: View {
     @State private var actionChat: Chat?
     @State private var directoryLoading = false
     @State private var directoryFailure: String?
+    @StateObject private var contentSearch = ContentSearchModel()
+    @StateObject private var jumpStore = ConversationJumpStore()
     private var motion = PocketMotionPolicy()
     @Namespace private var projectPill
     @Namespace private var scopeUnderline
@@ -27,6 +29,13 @@ struct SessionsView: View {
     }
     private var groups: [SessionsGroup] { SessionsPresentation.groups(shown, project: project, search: search, archived: archived, pinned: model.pinned, pending: pending) }
     private var canCreate: Bool { model.online && (model.capabilities.contains("runtime/ensure") || model.runtimes.contains { $0.online && $0.role != "managedHost" && $0.supports("thread/start") }) }
+    /// What was said in conversations: the computer's answer for the words in the field, under this page's filters.
+    private var contentRows: [ContentMatch] { homeContentMatches(contentSearch.state, search: search, archived: archived, computerID: model.computer?.id ?? "", project: project) }
+    private var contentShown: Bool {
+        guard let query = ContentSearch.query(search) else { return false }
+        return contentSearch.state.query == query && contentSearch.state.archived == archived
+    }
+    private var contentLoading: Bool { contentShown && contentSearch.state.loading }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -78,13 +87,16 @@ struct SessionsView: View {
                 } catch is CancellationError { }
                 catch { if !Task.isCancelled { directoryLoading = false; directoryFailure = PocketModel.friendly(error) } }
             }
+            .task(id: ContentRequest(search: search, archived: archived, computer: model.computer?.id, online: model.online, capability: model.capabilities.contains(ContentSearch.capability))) {
+                contentSearch.search(text: search, archived: archived, model: model)
+            }
             .onChange(of: model.computer?.id) { _, _ in project = nil; collapsed = [] }
             .navigationDestination(isPresented: $pairing) { PairingView() }
             .pocketSheet(isPresented: $projectsOpen) { NavigationStack { projectPicker } }
             .pocketSheet(item: $actionChat) { chat in NavigationStack { chatActions(chat) } }
             .navigationDestination(isPresented: $creation) { CreateConversationView() }
             .navigationDestination(isPresented: Binding(get: { model.selected != nil }, set: { if !$0 { Task { await model.closeChat() } } })) {
-                ConversationView().id(model.selected?.id)
+                ConversationView().id(model.selected?.id).environmentObject(jumpStore)
             }
     }
 
@@ -106,7 +118,7 @@ struct SessionsView: View {
                         Button("重新读取") { refresh() }.font(PFont.labelSmall)
                     }.foregroundStyle(PColor.muted).padding(.horizontal, 20).padding(.vertical, 8)
                 }
-                if shown.isEmpty && !directoryLoading { emptyDirectory }
+                if shown.isEmpty && !directoryLoading && contentRows.isEmpty && !contentLoading { emptyDirectory }
                 // Each lazy identity owns exactly one interactive row. A header
                 // and its nested chat buttons must not share a lazy item's frame.
                 ForEach(SessionsPresentation.directoryRows(groups, collapsed: collapsed)) { row in
@@ -119,6 +131,16 @@ struct SessionsView: View {
                     Button("更多对话") { model.run("more-chats") { try await model.loadChats(more: true) } }
                         .buttonStyle(PocketButtonStyle()).disabled(model.busy.contains("more-chats"))
                         .frame(maxWidth: .infinity).padding(.horizontal, 20).padding(.vertical, 16)
+                }
+                // Under the conversations whose titles match: those in which something said does.
+                if contentShown && (!contentRows.isEmpty || contentLoading || contentSearch.state.more) {
+                    HomeContentHeader(count: contentRows.count, loading: contentLoading)
+                    ForEach(contentRows, id: \.key.encoded) { match in
+                        ContentHomeRow(match: match) { hit in openContentMatch(match, hit: hit) }
+                    }
+                    if contentSearch.state.more {
+                        HomeContentMore(truncated: contentSearch.state.truncated, loading: contentLoading) { contentSearch.more(model: model) }
+                    }
                 }
             }.padding(.top, 2).padding(.bottom, 24).frame(maxWidth: .infinity, alignment: .leading)
         }.accessibilityIdentifier("chats-home").scrollDismissesKeyboard(.interactively)
@@ -274,6 +296,22 @@ struct SessionsView: View {
             }
         }.pocketNavigation(title: chat.title, subtitle: chat.cwd)
     }
+    /// Opens the conversation a content match names and holds the message found in it for the page to jump to.
+    private func openContentMatch(_ match: ContentMatch, hit: ContentHit?) {
+        guard match.key.computer == model.computer?.id else { return }
+        let title = match.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let chat = model.chats.first { $0.id == match.key.encoded } ?? Chat(key: match.key, runtimeID: match.runtimeID, raw: [
+            "id": .string(match.key.thread), "configStoreId": .string(match.key.store), "runtimeId": .string(match.runtimeID),
+            "name": .string(title.isEmpty ? "新对话" : title), "cwd": .string(match.cwd), "updatedAt": .integer(match.updatedAt),
+            "archived": .bool(match.archived), "source": .string(match.source)
+        ])
+        let query = contentSearch.state.query
+        if let hit, !query.isEmpty {
+            jumpStore.request(key: match.key, role: hit.role, query: query, turnID: hit.turnID, itemID: hit.itemID)
+        }
+        opening = chat.id
+        model.run("open-chat") { defer { opening = nil }; try await model.open(chat) }
+    }
     private func refresh() { model.run("directory") { do { try await model.loadChats(search: search, archived: archived); directoryFailure = nil } catch { directoryFailure = PocketModel.friendly(error) } } }
     @MainActor private func archiveFromDirectory(_ chat: Chat) async throws {
         let generation = model.generation
@@ -294,4 +332,5 @@ struct SessionsView: View {
         if model.computer?.id == chat.key.computer { try await model.loadChats(search: search, archived: archived) }
     }
     private struct DirectoryRequest: Equatable { let search: String; let archived: Bool; let computer: String?; let online: Bool }
+    private struct ContentRequest: Equatable { let search: String; let archived: Bool; let computer: String?; let online: Bool; let capability: Bool }
 }
