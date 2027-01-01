@@ -55,7 +55,8 @@ final class ConversationPresentationTests: XCTestCase {
         timeline.snapshot([task(status: "completed"), ["id": "empty", "rootTurnId": "task", "status": "failed", "items": []]])
         XCTAssertFalse(ConversationPresentation.rows(timeline).contains { $0.processID != nil })
         timeline.snapshot([task(status: "completed")])
-        timeline.items.insert(item("outside", "agentMessage", turn: "other"), at: 2)
+        // A blank agent message is silent and dropped before folding; this one is a real reply from another turn.
+        timeline.items.insert(TimelineItem(turnID: "other", raw: ["id": "outside", "type": "agentMessage", "text": "outside"]), at: 2)
         XCTAssertFalse(ConversationPresentation.rows(timeline).contains { $0.processID != nil })
     }
     private func task(status: String) -> JSON {
