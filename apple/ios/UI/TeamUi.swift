@@ -419,6 +419,9 @@ private struct TeamRail: View {
     let waiting: Bool
     let nested: Bool
     private var motion = PocketMotionPolicy()
+    init(tint: Color, running: Bool, waiting: Bool, nested: Bool) {
+        self.tint = tint; self.running = running; self.waiting = waiting; self.nested = nested
+    }
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !running || waiting || !motion.allowed)) { clock in
             Canvas { context, size in
@@ -690,7 +693,9 @@ struct TeamWorkingLine: View {
         let doing = teamDoing(row, waiting: waiting) { step }
         TimelineView(.periodic(from: .now, by: 1)) { context in
             let clock = Int64(context.date.timeIntervalSince1970 * 1000)
-            let began = timed.map { ($0 >= 1 && $0 <= changed) ? $0 : changed } ?? changed
+            // The time the step began, where the computer tells it and it is of this turn; the moment the step last changed, otherwise.
+            let since = timed ?? 0
+            let began: Int64 = since >= 1 && since <= changed ? since : changed
             let quiet = max(0, clock - began)
             let stalled = !waiting && quiet >= TeamStall
             VStack(alignment: .leading, spacing: 2) {
@@ -854,12 +859,15 @@ struct TeamConcludeMark: View {
     let lead: String
     let leadAgent: String
     init(room: TeamRoom?, lead: String, leadAgent: String) { self.room = room; self.lead = lead; self.leadAgent = leadAgent }
-    var body: some View {
-        let count = min(4, max(1, room?.members.count ?? 1))
-        var agents: [String] = [leadAgent]
+    /// The lead first, then as many of the members as the cluster holds.
+    private var agents: [String] {
+        var list: [String] = [leadAgent]
         if let members = room?.members {
-            for index in 0..<count where index < members.count { agents.append(members[index].agent) }
+            for index in 0..<min(4, max(1, members.count)) { list.append(members[index].agent) }
         }
+        return list
+    }
+    var body: some View {
         HStack(spacing: 10) {
             TeamCluster(agents: agents, size: 26, step: 19)
             Text("成员做完了，交回给 \(lead) 汇总").pocketText(PType.caption).foregroundStyle(PColor.inkMuted).lineLimit(2)
