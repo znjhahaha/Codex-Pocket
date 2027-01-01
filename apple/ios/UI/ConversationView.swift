@@ -23,6 +23,7 @@ struct ConversationView: View {
     @State private var name = ""
     @State private var goalEditor = false
     @State private var collabKind: String?
+    @State private var teamSheet: String?
     @State private var shownLink: CollabLink?
     @State private var children = false
     @State private var workspace = false
@@ -51,6 +52,82 @@ struct ConversationView: View {
     }
     private var rows: [ConversationRow] { transcriptMotion.landed ? projectedRows : [] }
     private var awaitingRows: Bool { !transcriptMotion.settled && (model.historyLoading || !model.timeline.items.isEmpty) }
+    /// The team of the open conversation, where it has one.
+    private var teamRoom: TeamRoom? { model.teamFor() }
+    private var teamLead: String { model.selected.flatMap { model.agentMark($0) } ?? "Codex" }
+    /// The rounds of several the reader folded away: each is its head alone.
+    private var shutRounds: Set<String> {
+        Set(expandedProcesses.filter { $0.hasPrefix("team-round-shut:") }.map { String($0.dropFirst("team-round-shut:".count)) })
+    }
+    /// What the conversation shows: its own rows, and the turns of its team's members set among them by when each began.
+    private struct TeamReading {
+        var entries: [TeamEntry]
+        var unsent: [TeamOutgoing]
+    }
+    private var teamReading: TeamReading {
+        guard let chat = model.selected, let room = teamRoom else {
+            return TeamReading(entries: rows.map { .row($0) }, unsent: [])
+        }
+        let computer = chat.key.computer
+        var memberRows: [ThreadKey: [ConversationRow]] = [:]
+        for member in room.members where member.begun {
+            let thread = member.key(computer)
+            guard let timeline = model.memberTimelines[thread] else { continue }
+            memberRows[thread] = ConversationPresentation.rows(timeline, expanded: expandedProcesses)
+        }
+        let blocks = TeamTranscript.blocks(room: room, computerId: computer, timelines: model.memberTimelines, rows: memberRows)
+        let entries = TeamTranscript.merge(rows: rows, lead: model.timeline, blocks: blocks, room: room, shut: shutRounds)
+        return TeamReading(entries: entries, unsent: TeamTranscript.unsent(model.teamOutgoing, lead: chat.key, blocks: blocks))
+    }
+    /// The turn Pocket begins for the lead once the members it started have finished: nobody wrote it, so it is a mark, not a message.
+    private func concludes(_ row: ConversationRow) -> Bool {
+        guard row.processID == nil, let first = row.items.first, first.kind == "userMessage", let parsed = PocketContext.split(first.text) else { return false }
+        return parsed.0.concludes && parsed.1.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+    /// The members' conversations followed while this one is open, and read again as each of their turns ends.
+    private var teamFollowKey: String {
+        guard let chat = model.selected else { return "" }
+        let members = teamRoom?.members.filter(\.begun).map(\.thread).joined(separator: ",") ?? ""
+        return "\(chat.id)|\(members)"
+    }
+    @ViewBuilder private func transcriptEntry(_ entry: TeamEntry) -> some View {
+        switch entry {
+        case .row(let row):
+            if concludes(row) {
+                TeamConcludeMark(room: teamRoom, lead: teamLead, leadAgent: model.selected?.agent ?? CodingAgents.codex)
+                    .padding(.top, row.top).id(entry.key)
+                    .transcriptMark(mark, key: entry.key)
+                    .transition(folding ? .opacity : .identity)
+            } else {
+                ConversationRowMotion(key: row.id, user: row.processID == nil && row.items[0].kind == "userMessage", tail: rows.suffix(2).contains { $0.id == row.id },
+                                      state: transcriptMotion, animations: .android) {
+                    if let process = row.processID {
+                        ConversationProcessHeader(row: row, expanded: expandedProcesses.contains(process)) { toggleProcess(process) }
+                    } else if row.activity && row.items.count > 1 { ConversationActivityGroup(items: row.items, chat: model.selected) }
+                    else { TimelineRow(item: row.items[0], sendAnimations: .android) }
+                }.padding(.top, row.top).id(row.id)
+                    .transcriptMark(mark, key: row.id)
+                    .transition(folding ? .opacity : .identity)
+            }
+        case .head(let round):
+            TeamRoundHead(round: round, lead: teamLead, shut: shutRounds.contains(round.id),
+                          onFold: { toggleProcess("team-round-shut:\(round.id)") },
+                          onStop: { model.run("team-stop") { try await model.teamStop(members: round.working) } })
+                .id(entry.key).transcriptMark(mark, key: entry.key)
+                .transition(folding ? .opacity : .identity)
+        case .block(let block, let round):
+            TeamBlockView(block: block, expansions: expandedProcesses, onExpand: { toggleProcess($0) }, onMember: { teamSheet = $0.name },
+                          round: round, nested: entry.nested,
+                          onStop: model.online ? { member in model.run("team-stop") { try await model.teamStop(member: member.name) } } : nil,
+                          onOpen: { member in model.run("open-collab") { await model.openMember(member) } })
+                .id(entry.key).transcriptMark(mark, key: entry.key)
+                .transition(folding ? .opacity : .identity)
+        case .tail(let round, let latest):
+            TeamRoundTail(round: round, next: latest && model.online && teamRoom != nil ? teamNext(model, room: teamRoom!, round: round, lead: teamLead) : [])
+                .id(entry.key).transcriptMark(mark, key: entry.key)
+                .transition(folding ? .opacity : .identity)
+        }
+    }
     private var history: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 8) {
@@ -58,16 +135,13 @@ struct ConversationView: View {
                 if model.timeline.items.isEmpty, !model.historyLoading {
                     if let failure = model.historyError { Text(failure).foregroundStyle(PColor.muted); Button("重新读取") { model.run("history") { try await model.loadHistory() } } }
                 }
-                ForEach(rows) { row in
-                    ConversationRowMotion(key: row.id, user: row.processID == nil && row.items[0].kind == "userMessage", tail: rows.suffix(2).contains { $0.id == row.id },
-                                          state: transcriptMotion, animations: .android) {
-                        if let process = row.processID {
-                            ConversationProcessHeader(row: row, expanded: expandedProcesses.contains(process)) { toggleProcess(process) }
-                        } else if row.activity && row.items.count > 1 { ConversationActivityGroup(items: row.items, chat: model.selected) }
-                        else { TimelineRow(item: row.items[0], sendAnimations: .android) }
-                    }.padding(.top, row.top).id(row.id)
-                        .transcriptMark(mark, key: row.id)
-                        .transition(folding ? .opacity : .identity)
+                let reading = teamReading
+                ForEach(reading.entries) { entry in transcriptEntry(entry) }
+                // Said to members a moment ago, and not yet told of by their own conversations.
+                ForEach(reading.unsent) { sent in
+                    TeamSendingView(outgoing: sent, room: teamRoom,
+                                    onRetry: { model.run("team-retry") { try await model.teamRetry(sent.id) } },
+                                    onForget: { model.teamForget(sent.id) })
                 }
                 if let edit = model.edit, !model.timeline.items.contains(where: { $0.id == edit.item.id }) { InlineEditView().id("message-edit") }
                 ForEach(model.outbox.filter { $0.scope == model.selected?.id && $0.state.unresolved }) { entry in
@@ -172,6 +246,46 @@ struct ConversationView: View {
                             CollabStrip(links: links, chat: chat) { shownLink = $0 }.padding(.top, 2)
                                 .transition(.opacity)
                         }
+                        // A member's own conversation says whose it is, and leads back to the one its team works in.
+                        if let memberOf = model.teamOf(chat.key), model.edit == nil {
+                            let name = memberOf.members.first { $0.begun && $0.key(chat.key.computer) == chat.key }?.name ?? ""
+                            Button {
+                                model.run("open-lead") {
+                                    await model.openCollab(CollabEnd(store: memberOf.leadStore, thread: memberOf.leadThread, agent: memberOf.leadAgent,
+                                                                     name: memberOf.leadName, title: memberOf.title))
+                                }
+                            } label: {
+                                HStack(spacing: 0) {
+                                    PocketGlyph(icon: "ArrowBack", size: 15).foregroundStyle(PColor.inkMuted).padding(.trailing, 6)
+                                    Text("这是小组成员 \(name) 的对话 · 回到主会话").pocketText(PType.caption).foregroundStyle(PColor.inkMuted).lineLimit(1)
+                                }.padding(.horizontal, 8).frame(minHeight: 36).contentShape(Rectangle())
+                            }.buttonStyle(PocketRowButtonStyle()).accessibilityIdentifier("team-member-back")
+                        }
+                        // The team of this conversation: its members, each a tap away, and the team itself at the end of the row.
+                        if let room = model.teamFor(chat), model.edit == nil {
+                            let proposals = model.teamProposals ? room.proposed : []
+                            if !proposals.isEmpty {
+                                VStack(spacing: 6) {
+                                    ForEach(proposals) { proposal in
+                                        TeamProposalCard(proposal: proposal, lead: teamLead, enabled: model.online && model.canTeam(chat) && room.members.count < 8,
+                                                         onJoin: { model.run("team-proposal") { try await model.teamProposal(proposal.id, accept: true) } },
+                                                         onEdit: { teamSheet = TeamProposalPage + proposal.id },
+                                                         onDecline: { model.run("team-proposal") { try await model.teamProposal(proposal.id, accept: false) } })
+                                    }
+                                }.padding(.horizontal, 16).padding(.vertical, 4).frame(maxWidth: 720)
+                            }
+                            // Asked by one of the team and not started: said here, decided in the team's sheet.
+                            if !room.held.isEmpty || room.notice == "chain_limit" {
+                                Button { teamSheet = "" } label: {
+                                    HStack(spacing: 0) {
+                                        PocketGlyph(icon: "PendingActions", size: 15).foregroundStyle(PColor.warning).padding(.trailing, 6)
+                                        Text(!room.held.isEmpty ? "\(room.held.count) 个请求没有开始，等你决定" : "成员之间已经接力到了上限，接下来叫谁由你来定")
+                                            .pocketText(PType.caption).foregroundStyle(PColor.inkMuted).lineLimit(1)
+                                    }.padding(.horizontal, 8).frame(minHeight: 36).contentShape(Rectangle())
+                                }.buttonStyle(PocketRowButtonStyle()).accessibilityIdentifier("team-notice")
+                            }
+                            TeamDock(room: room, chat: chat, onOpen: { member in teamSheet = member.name }, onManage: { teamSheet = "" }).padding(.top, 2)
+                        }
                     }
                     if !model.queue.isEmpty { QueueView().frame(maxWidth: 720).padding(.horizontal, 16).padding(.top, 6) }
                     composer
@@ -263,6 +377,9 @@ struct ConversationView: View {
                     }
                 }
             }
+            .pocketSheet(isPresented: Binding(get: { teamSheet != nil }, set: { if !$0 { teamSheet = nil } }), fraction: 0.92) {
+                NavigationStack { TeamPanel(initial: teamSheet, onDismiss: { teamSheet = nil }) }
+            }
             .fileImporter(isPresented: $importing, allowedContentTypes: [.image, .plainText, .sourceCode, .json, .commaSeparatedText], allowsMultipleSelection: true) { result in model.run("attachment") { for url in try result.get() { try await model.addInputAttachment(url: url) } } }
             .onDisappear {
                 if let key = openedKey, let jump = jumps.pending, jump.key == key { jumps.consume(jump) }
@@ -278,6 +395,7 @@ struct ConversationView: View {
                 guard model.selected != nil else { return }
                 await openRecap()
             }
+            .task(id: teamFollowKey) { model.followTeam() }
             .task {
                 while !Task.isCancelled {
                     do { try await Task.sleep(for: .milliseconds(Int(ConversationRecapController.beatMilliseconds))) } catch { return }
@@ -517,7 +635,13 @@ struct ConversationView: View {
         if model.collaborates, let chat = model.selected, !chat.subagent {
             let reason: String? = model.canCollaborate(chat) ? nil : !model.online ? "连接电脑后可用" : model.collabPending ? "正在交接" : "这条对话现在不能交接"
             actions.append(PocketMenuAction("交给其他 Agent", icon: "arrow.triangle.branch", enabled: reason == nil) { collabKind = "handoff" })
-            actions.append(PocketMenuAction("派一个任务", icon: "text.append", enabled: reason == nil) { collabKind = "delegate" })
+            // Where the computer keeps teams a task is given to a member, in this conversation: the way out to another one is the hand-over's.
+            if !model.teams { actions.append(PocketMenuAction("派一个任务", icon: "text.append", enabled: reason == nil) { collabKind = "delegate" }) }
+        }
+        // A team in this very conversation: members with parts of their own, addressed with an @.
+        if model.teams, let chat = model.selected, !chat.subagent, !model.teamMemberKeys().contains(chat.key) {
+            let reason: String? = model.canTeam(chat) ? nil : !model.online ? "连接电脑后可用" : model.teamPending ? "正在保存" : "这条对话现在不能带小组"
+            actions.append(PocketMenuAction("小组", icon: "person.2", enabled: reason == nil) { teamSheet = "" })
         }
         actions.append(PocketMenuAction("子任务", icon: "person.2") { children = true })
         actions.append(PocketMenuAction("项目文件", icon: "folder") { workspace = true })
@@ -539,7 +663,7 @@ struct ConversationView: View {
             }.accessibilityIdentifier("pocket-back")
             Button { controls = true } label: {
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(model.selected?.title ?? "对话").pocketText(PType.titleSmall).lineLimit(1)
+                    Text(conversationTitle).pocketText(PType.titleSmall).lineLimit(1)
                         .frame(maxWidth: .infinity, alignment: .leading).accessibilityIdentifier("conversation-title")
                     if follow {
                         HStack(spacing: 4) {
@@ -555,9 +679,16 @@ struct ConversationView: View {
         }.padding(.horizontal, 14).padding(.vertical, follow ? 14 : 6)
             .animation(motion.animation(PocketMotion.entrance), value: follow)
     }
+    /// What the header calls the open conversation: a member's own is named by its member and its team; one whose title is only
+    /// Pocket's words for an instruction has none yet.
+    private var conversationTitle: String {
+        if let member = model.memberTitle() { return member }
+        let shown = model.selected?.title.shownTitle ?? ""
+        return shown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "未命名对话" : shown
+    }
     private var composer: some View {
         ConversationComposer(readingHistory: !follow, transcriptScrolling: transcriptScrolling,
-                             interactionOpen: menuOpen || controls || importing || references || referenceCatalog != nil || permissions || modePanel || rename || children || workspace || find.open || goalEditor || collabKind != nil || shownLink != nil,
+                             interactionOpen: menuOpen || controls || importing || references || referenceCatalog != nil || permissions || modePanel || rename || children || workspace || find.open || goalEditor || collabKind != nil || shownLink != nil || teamSheet != nil,
                              scrollEvidence: scrollEvidence.description,
                              permissionsOpen: permissions || modePanel,
                              onModels: { controls = true }, onAttach: { importing = true },

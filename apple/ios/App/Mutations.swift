@@ -121,6 +121,11 @@ extension PocketModel {
     }
     func send(steer: Bool = false, task: Follow? = nil) async throws {
         guard let selected else { return }
+        // What addresses members of the conversation's team goes to them, each in its own conversation, and not to the lead.
+        if task == nil, let room = teamFor(selected) {
+            let members = TeamMentions.addressed(draft, names: room.members.map(\.name))
+            if !members.isEmpty { try await teamSend(selected, text: draft, members: members); return }
+        }
         // A followed task continues in its own conversation and only with a new turn, never by steering the one running.
         if let task, task.thread != selected.key || timeline.activeTurn != nil { return }
         let ticket = selection, link = generation, text = draft, attachments = attachmentDraft, sendSettings = settings, sentRevision = draftRevision

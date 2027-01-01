@@ -53,8 +53,13 @@ struct ConversationComposer: View {
     private var steerOffered: Bool { model.offers("turn/steer") }
     private var queueOffered: Bool { model.offers("thread/queue/add") }
     private var referencesOffered: Bool { model.offers("references/list") }
-    /// The hint of the field: Codex's, or the agent that answers this conversation.
-    private var hint: String { model.agentMark(model.selected).map { "给 \($0) 发消息…" } ?? "给 Codex 发消息" }
+    /// The hint of the field: Codex's, or the agent that answers this conversation; with a team in it, how a member is
+    /// reached, and who hears the rest.
+    private var hint: String {
+        let lead = model.agentMark(model.selected) ?? "Codex"
+        if model.teamFor() != nil { return "用 @ 叫成员，或直接说给 \(lead)…" }
+        return model.agentMark(model.selected).map { "给 \($0) 发消息…" } ?? "给 Codex 发消息"
+    }
     /// What another agent's conversation takes after a slash, as its agent listed it.
     private var agentCommands: [AgentCommand] { model.agentCommandsFor() }
     /// The slash command the draft is asking for: the whole draft is one token that begins with a slash, as an agent

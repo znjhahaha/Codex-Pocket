@@ -22,8 +22,15 @@ struct SessionsView: View {
     @Namespace private var projectPill
     @Namespace private var scopeUnderline
 
-    private var shown: [Chat] { SessionsPresentation.filtered(model.chats, computer: model.computer?.id, project: project, search: search, archived: archived) }
-    private var projects: [SessionsProject] { SessionsPresentation.projects(model.chats, computer: model.computer?.id, selected: project) }
+    /// The members' own conversations are read in the one they are members of, and are not listed.
+    private var listed: [Chat] { model.listedChats() }
+    private var shown: [Chat] { SessionsPresentation.filtered(listed, computer: model.computer?.id, project: project, search: search, archived: archived) }
+    private var projects: [SessionsProject] { SessionsPresentation.projects(listed, computer: model.computer?.id, selected: project) }
+    /// The team of the conversation a row names, where it has one.
+    private func teamOf(_ chat: Chat) -> TeamRoom? {
+        guard model.computer?.id == chat.key.computer else { return nil }
+        return model.teamRooms.first { $0.leadStore == chat.key.store && $0.leadThread == chat.key.thread }
+    }
     private var pending: Set<String> {
         Set(model.chats.filter { chat in model.approvals.contains { !$0.deliveryPending && $0.runtimeID == chat.runtimeID && $0.threadID == chat.key.thread } }.map(\.id))
     }
@@ -230,7 +237,13 @@ struct SessionsView: View {
         // Another agent's conversation carries its agent's mark, at work while the conversation is; it says so in the spinner's stead.
         let agent = model.agentMark(chat)
         let marked = agent != nil && agentHasMark(chat.agent)
-        let line = [status == "inProgress" ? "运行中" : status == "pending" ? "等待确认" : status == "failed" ? "没能完成" : "", preview].filter { !$0.isEmpty }.joined(separator: " · ")
+        let team = teamOf(chat)
+        let state = status == "inProgress" ? "运行中" : status == "pending" ? "等待确认" : status == "failed" ? "没能完成" : ""
+        // Members at work while the conversation itself rests are said where its own state would be.
+        let members = team.flatMap { teamHomeState($0) }
+        let line = [state.isEmpty ? (members ?? "") : state, preview].filter { !$0.isEmpty }.joined(separator: " · ")
+        let title = chat.title.shownTitle
+        let shownTitle = title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "未命名对话" : title
         return Button {
             opening = chat.id
             model.run("open-chat") { defer { opening = nil }; try await model.open(chat) }
@@ -246,7 +259,8 @@ struct SessionsView: View {
                         AgentTag(agent: chat.agent, name: agent, working: status == "inProgress")
                             .accessibilityIdentifier("home-agent-" + chat.id)
                     } else if chat.raw["source"].string == "cli" { PocketGlyph(icon: "CliOrigin", size: 14).foregroundStyle(PColor.muted.opacity(0.65)) }
-                    Text(chat.title).font(PFont.body.weight(.medium)).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                    Text(shownTitle).font(PFont.body.weight(.medium)).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                    if let team { TeamHomeMark(room: team).accessibilityIdentifier("home-team-" + chat.id) }
                     if opening == chat.id { QuietWorking() }
                     if let time = SessionsPresentation.relativeTime(SessionsPresentation.updated(chat)) { Text(time).font(PFont.labelSmall).foregroundStyle(PColor.muted).lineLimit(1) }
                 }

@@ -170,7 +170,8 @@ final class TeamTranscriptTests: XCTestCase {
         // Under way, a round has no tail; the turn a member asked of another is nested under the one that asked.
         let under = TeamTranscript.merge(rows: [], lead: Timeline(), blocks: running)
         XCTAssertEqual(under.map(\.key), ["team-round:c1", running[0].key, running[1].key, running[2].key, "team-round-end:c2"])
-        XCTAssertEqual(under.map(\.nested), [false, true, false, false, false])
+        // The head is not a turn; 前端's turn was asked of by the reader, and 后端's was asked of by 前端 inside the round.
+        XCTAssertEqual(under.map(\.nested), [false, false, true, false, false])
         // Over, it has one, which says how long all of it took; the round of one that follows has a tail only because nothing follows it.
         let done = TeamTranscript.blocks(room: team, computerId: "pc", timelines: timelines(true), rows: rows)
         let over = TeamTranscript.merge(rows: [], lead: Timeline(), blocks: done)
