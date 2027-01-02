@@ -4,14 +4,31 @@ import PocketCore
 
 struct MarkdownView: View {
     let text: String
+    /// Whose widget a `pocket_ui` block is drawn for; none where the text is not a reply in a conversation.
+    var widget: WidgetOwner? = nil
+    /// Whether the text is still being written, so a widget block not yet closed waits rather than showing as code.
+    var writing = false
     var body: some View {
+        let blocks = MarkdownDocument.parse(text)
         VStack(alignment: .leading, spacing: 8) {
-            ForEach(Array(MarkdownDocument.parse(text).enumerated()), id: \.offset) { _, block in
-                blockView(block)
+            ForEach(Array(blocks.enumerated()), id: \.offset) { offset, block in
+                blockView(block, index: widgetIndex(offset, in: blocks))
             }
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
-    @ViewBuilder private func blockView(_ block: MarkdownBlock) -> some View {
+    /// The widget number of the block at `offset`: how many `pocket_ui` blocks came before it.
+    private func widgetIndex(_ offset: Int, in blocks: [MarkdownBlock]) -> Int {
+        var count = 0
+        for block in blocks.prefix(offset) {
+            if case .code(let language, _) = block, language == "pocket_ui" { count += 1 }
+        }
+        return count
+    }
+    /// Whether the fence around `code` is closed: an open fence runs to the end of the text.
+    private func fenceClosed(_ code: String, in source: String) -> Bool {
+        !source.replacingOccurrences(of: "\r\n", with: "\n").hasSuffix(code)
+    }
+    @ViewBuilder private func blockView(_ block: MarkdownBlock, index: Int) -> some View {
         switch block {
         case .paragraph(let value): inline(value).pocketText(PType.body)
         case .heading(let level, let value):
@@ -22,7 +39,14 @@ struct MarkdownView: View {
                 RoundedRectangle(cornerRadius: 2).fill(PColor.accent).frame(width: 3)
                 MarkdownView(text: value).foregroundStyle(PColor.muted)
             }.fixedSize(horizontal: false, vertical: true)
-        case .code(let language, let value): CodeBlock(text: value, language: language)
+        case .code(let language, let value):
+            if language == "pocket_ui", let widget {
+                let spec = PocketWidget.parse(value)
+                let closed = fenceClosed(value, in: text)
+                if closed, let spec { PocketWidgetCard(owner: widget, index: index, spec: spec) }
+                else if closed || !writing { CodeBlock(text: value, language: language) }
+                else { WidgetSpinner() }
+            } else { CodeBlock(text: value, language: language) }
         case .list(let marker, let value, let depth, let checked):
             HStack(alignment: .firstTextBaseline, spacing: 9) {
                 if let checked {

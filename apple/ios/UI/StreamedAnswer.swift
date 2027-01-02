@@ -8,11 +8,13 @@ import PocketCore
 struct StreamedAnswer: View {
     let text: String
     let streaming: Bool
+    /// Whose widget a `pocket_ui` block in this reply is drawn for.
+    var widget: WidgetOwner? = nil
     @State private var pace: StreamPace?
     @State private var prefix = ""
     private var motion = PocketMotionPolicy()
 
-    init(text: String, streaming: Bool) { self.text = text; self.streaming = streaming }
+    init(text: String, streaming: Bool, widget: WidgetOwner? = nil) { self.text = text; self.streaming = streaming; self.widget = widget }
 
     private struct Step: Equatable { let text: String; let streaming: Bool }
     private var step: Step { Step(text: text, streaming: streaming) }
@@ -26,9 +28,9 @@ struct StreamedAnswer: View {
         let answer = AnswerDirectives.parse(displayed)
         Group {
             if let parts = answer.commentParts {
-                CodeCommentPlainText(parts: parts) { MarkdownView(text: $0) }
+                CodeCommentPlainText(parts: parts) { MarkdownView(text: $0, widget: widget, writing: streaming) }
             } else {
-                MarkdownView(text: answer.text)
+                MarkdownView(text: answer.text, widget: widget, writing: streaming)
             }
         }
         .task(id: step) { await follow(text, streaming: streaming) }

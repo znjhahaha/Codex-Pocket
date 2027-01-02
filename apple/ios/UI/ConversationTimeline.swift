@@ -71,7 +71,8 @@ struct TimelineRow: View {
             let cited = AnswerDirectives.parse(item.text).files
             VStack(alignment: .leading, spacing: 0) {
                 // What arrives while this reply is on screen is let out evenly, however unevenly it reached the phone.
-                StreamedAnswer(text: item.text, streaming: !item.complete)
+                StreamedAnswer(text: item.text, streaming: !item.complete,
+                               widget: owner.map { model.widgetOwner(thread: $0.key, message: item.id) })
                 if !cited.isEmpty { AttachmentChips(key: item.id + "/cited", files: cited, alignEnd: false).padding(.top, 6) }
                 ConversationImages(item: item, chat: owner)
                 if item.complete && item.raw["phase"].string != "commentary" && item.raw["channel"].string != "commentary" {

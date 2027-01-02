@@ -153,6 +153,7 @@ struct ConversationComposer: View {
             PocketMenuAction("引用灵感", icon: "Lightbulb", perform: onNotes)
         ]
         if referencesOffered { entries.append(PocketMenuAction("引用文件、技能或插件", icon: "AlternateEmail", perform: onReferences)) }
+        if model.supports("turn/start") { entries.append(PocketMenuAction("交互式回答", icon: "Sparkle") { model.adoptWidgetHint() }) }
         entries.append(PocketMenuAction("模型与思考", icon: "Tune", perform: onModels))
         return PocketAnchoredMenu(title: "添加与设置", identifier: "composer-add", actions: entries, onPresented: { presented in
             withAnimation(motion.animation(PocketMotion.state)) { adding = presented }
