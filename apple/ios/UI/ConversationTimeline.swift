@@ -34,9 +34,11 @@ struct TimelineRow: View {
     var chat: Chat? = nil
     var editable = true
     var sendAnimations: ConversationMotionAnimations? = nil
+    @State private var sharing = false
     private var owner: Chat? { chat ?? model.selected }
 
     var body: some View {
+        Group {
         if editable && model.edit?.item.id == item.id { InlineEditView().padding(.leading, 48) }
         else if item.kind == "userMessage" {
             // What Pocket put ahead of the message for the agent is not the reader's words: it is where the conversation comes from.
@@ -66,7 +68,10 @@ struct TimelineRow: View {
                     }
                 }.foregroundStyle(PColor.muted).modifier(ConversationSendTrail())
             }.frame(maxWidth: .infinity, alignment: .trailing).padding(.leading, 48)
-                .contextMenu { if canFollow { Button { follow() } label: { Label { Text("跟进这件事") } icon: { Image(pocket: "Checklist") } } } }
+                .contextMenu {
+                    if canFollow { Button { follow() } label: { Label { Text("跟进这件事") } icon: { Image(pocket: "Checklist") } } }
+                    Button { sharing = true } label: { Label { Text("分享为图片") } icon: { Image(pocket: "Share") } }
+                }
         } else if item.kind == "agentMessage" {
             let cited = AnswerDirectives.parse(item.text).files
             VStack(alignment: .leading, spacing: 0) {
@@ -79,6 +84,7 @@ struct TimelineRow: View {
                     ConversationCopyAction(text: ConversationPresentation.answer(item.text)).padding(.top, 2).offset(x: -8)
                 }
             }
+            .contextMenu { Button { sharing = true } label: { Label { Text("分享为图片") } icon: { Image(pocket: "Share") } } }
         } else if item.kind == "plan" {
             let plan = ProposedPlan(turnID: item.turnID, itemID: item.itemID, content: item.text)
             let live = owner?.key == model.selected?.key
@@ -99,6 +105,10 @@ struct TimelineRow: View {
             }.foregroundStyle(PColor.muted).padding(.vertical, 2)
         } else if !item.text.isEmpty || !item.diff.isEmpty || !item.media.isEmpty || item.kind == "mcpToolCall" {
             ConversationToolRow(item: item, chat: owner)
+        }
+        }
+        .pocketSheet(isPresented: $sharing, fraction: 0.94) {
+            if let owner { NavigationStack { ShareMessagesView(chat: owner, item: item, items: model.timeline.items) } }
         }
     }
     /// The card offers to bring the dock back when this very proposal is the one the conversation waits on.
