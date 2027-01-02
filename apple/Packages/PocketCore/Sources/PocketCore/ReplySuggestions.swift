@@ -91,7 +91,7 @@ public enum ReplySuggestions {
                 break
             }
             if !line.isEmpty { last = false }
-            end = max(0, lineStart - 1)
+            end = Swift.max(0, lineStart - 1)
             if lineStart == 0 { break }
         }
         // Something must be said before them; a reply of suggestions only keeps its text.

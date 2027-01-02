@@ -42,15 +42,19 @@ struct TimelineRow: View {
             // What Pocket put ahead of the message for the agent is not the reader's words: it is where the conversation comes from.
             // What a team's lead is told ahead of a message is Pocket's doing all along, and is not announced each time.
             let parsed = PocketContext.split(item.text)
-            let said = parsed?.1 ?? item.text
+            // Codex's attachment wrapper is model context, not the reader's words: show the request and the files apart.
+            let message = UserMessageParsing.parse(parsed?.1 ?? item.text)
+            let attachments = userAttachments(item, message.files)
+            let request = message.request.trimmingCharacters(in: .whitespacesAndNewlines)
             VStack(alignment: .trailing, spacing: 6) {
                 ConversationImages(item: item, chat: owner)
+                if !attachments.isEmpty { AttachmentChips(key: item.id, files: attachments, alignEnd: true) }
                 if let context = parsed?.0, !context.team { PocketContextCard(context: context) }
-                if !said.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    userBubble(said)
+                if !request.isEmpty {
+                    userBubble(request)
                 }
                 HStack(spacing: 2) {
-                    ConversationCopyAction(text: StashText.displayed(item.text))
+                    ConversationCopyAction(text: request.isEmpty ? StashText.displayed(item.text) : request)
                     if editable && model.supports("thread/edit/prepare") {
                         ChatGlyphAction(icon: "Edit", label: "编辑此消息", size: 17, target: 40) { model.run("prepare-edit") { try await model.prepareEdit(item) } }
                             .disabled(model.timeline.activeTurn != nil)
@@ -96,6 +100,19 @@ struct TimelineRow: View {
         let timeline = model.timeline
         model.run("follow") { try await model.followMessage(item, chat: chat, timeline: timeline) }
         model.taskCenterOpen = true
+    }
+    /// One list for everything the user attached: parsed "Files mentioned" entries plus desktop-only `localImage`
+    /// parts. The two sources spell the same path differently, so match by file name.
+    private func userAttachments(_ item: TimelineItem, _ files: [MentionedFile]) -> [MentionedFile] {
+        if !item.media.isEmpty { return files.filter { !$0.image && !looksLikeImage($0) } }
+        let locals = item.raw["content"].array.filter { $0["type"].string == "localImage" }.map { $0["path"].string }.filter { !$0.isEmpty }
+        var seen = Set(files.map { ($0.name.isEmpty ? attachmentBaseName($0.path) : $0.name).lowercased() })
+        var extra: [MentionedFile] = []
+        for path in locals {
+            let name = attachmentBaseName(path)
+            if seen.insert(name.lowercased()).inserted { extra.append(MentionedFile(name: name, path: path, image: true)) }
+        }
+        return files + extra
     }
     @ViewBuilder private func userBubble(_ text: String) -> some View {
         let bubble = ReferenceMessage(text: StashText.displayed(text)).padding(.horizontal, 16).padding(.vertical, 11)
