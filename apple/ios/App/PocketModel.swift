@@ -207,7 +207,7 @@ final class PocketModel: ObservableObject {
         agents = []; agentModes = [:]; agentModePending = []; agentCommands = [:]; collab = []; collabPending = false
         teamRooms = []; teamTemplates = []; memberTimelines = [:]; teamOutgoing = []; teamPending = false
         edit = nil; liveTurns = []; bufferedEvents = []; historyLoading = false
-        resolvedPlans = []; dismissedPlans = []; planFeedback = nil; planAttempts = []; planModeRevision = 0
+        resolvedPlans = []; dismissedPlans = []; planFeedback = nil; planAttempts = [:]; planModeRevision = 0
         draft = ""; draftReferences = []; draftRevision = 0; assistantDraft = ""; assistantDraftRevision = 0
         attachmentDraft = AttachmentDraft()
         UserDefaults.standard.set(next.id, forKey: "selected-computer")
@@ -256,7 +256,7 @@ final class PocketModel: ObservableObject {
             teamRooms = []; teamTemplates = []; memberTimelines = [:]; teamOutgoing = []; teamPending = false
             attachmentDraft = AttachmentDraft(); historyLoading = false
             terminals = TerminalsState(); terminalsDirty = true; stoppedTerminals = []
-            resolvedPlans = []; dismissedPlans = []; planFeedback = nil; planAttempts = []; planModeRevision = 0
+            resolvedPlans = []; dismissedPlans = []; planFeedback = nil; planAttempts = [:]; planModeRevision = 0
             if let next = remaining.first { try await chooseComputer(next) }
         }
     }

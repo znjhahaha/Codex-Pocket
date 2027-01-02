@@ -26,7 +26,7 @@ extension PocketModel {
         invalidateHistory(); historyReaderEpoch = nil
         selected = chat; timeline = Timeline(); nextTurns = .null; queue = []; goal = nil; models = []; modes = []; edit = nil; historyLoading = true
         terminals = TerminalsState(); terminalsDirty = true
-        resolvedPlans = []; dismissedPlans = []; planFeedback = nil; planAttempts = []; planModeRevision = 0
+        resolvedPlans = []; dismissedPlans = []; planFeedback = nil; planAttempts = [:]; planModeRevision = 0
         let draftTicket = beginDraftRestoration(scope: chat.id)
         liveTurns = []; bufferedEvents = []
         pendingSettings = false
@@ -76,7 +76,7 @@ extension PocketModel {
         historyLoading = false
         if online { try await refreshSelected() }
     }
-    func closeChat() async { await saveDrafts(); selection &+= 1; invalidateHistory(); historyReaderEpoch = nil; selected = nil; timeline = Timeline(); goal = nil; edit = nil; historyLoading = false; bufferedEvents = []; liveTurns = []; terminals = TerminalsState(); terminalsDirty = true; resolvedPlans = []; dismissedPlans = []; planFeedback = nil; planAttempts = []; planModeRevision = 0 }
+    func closeChat() async { await saveDrafts(); selection &+= 1; invalidateHistory(); historyReaderEpoch = nil; selected = nil; timeline = Timeline(); goal = nil; edit = nil; historyLoading = false; bufferedEvents = []; liveTurns = []; terminals = TerminalsState(); terminalsDirty = true; resolvedPlans = []; dismissedPlans = []; planFeedback = nil; planAttempts = [:]; planModeRevision = 0 }
     /// Tells the computer which conversation is in front, so it holds only that one for this phone.
     func conversationShown(_ id: String) {
         visibleConversation = id
