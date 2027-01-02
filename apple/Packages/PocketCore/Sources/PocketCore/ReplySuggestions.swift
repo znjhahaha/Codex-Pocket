@@ -52,7 +52,7 @@ public enum ReplySuggestions {
         guard let start = starts.min(), isNotBlank(ns.substring(to: start)) else { return nil }
         // Use the same Markdown grammar as the renderer: this also protects unclosed fences
         // during streaming and lazy blockquote continuation lines, without rewriting the body.
-        if protectedTail(text, start: start) { return nil }
+        if protectedTail(text) { return nil }
         return start
     }
 
@@ -99,68 +99,59 @@ public enum ReplySuggestions {
         return start
     }
 
-    /// The line holding `start` is inside a fenced or indented code block or a block quote, as CommonMark reads
-    /// the whole reply: an unclosed fence, an indented line after a blank line, or a quote (including a lazy
-    /// continuation line) keeps the tag as text.
-    private static func protectedTail(_ text: String, start: Int) -> Bool {
+    /// The reply ends inside a fenced or indented code block or a block quote, as CommonMark reads the whole
+    /// reply: an unclosed fence, an indented line after a blank line, or a quote (including a lazy continuation
+    /// line) keeps the tag as text. Trailing blank lines do not end the last block.
+    private static func protectedTail(_ text: String) -> Bool {
         let ns = text as NSString
-        var lines: [(start: Int, length: Int)] = []
+        var lines: [String] = []
         var index = 0
         while index <= ns.length {
             var end = index
             while end < ns.length, ns.character(at: end) != 10, ns.character(at: end) != 13 { end += 1 }
-            lines.append((index, end - index))
+            lines.append(ns.substring(with: NSRange(location: index, length: end - index)))
             if end >= ns.length { break }
             if ns.character(at: end) == 13, end + 1 < ns.length, ns.character(at: end + 1) == 10 { index = end + 2 } else { index = end + 1 }
         }
-        guard let target = lines.lastIndex(where: { start >= $0.start && start <= $0.start + $0.length }) else { return false }
         enum Kind { case normal, code, quote }
         var kind = Kind.normal
         var fence: (character: Character, count: Int)?
         var indented = false
         var quoteParagraph = false
         var previousBlank = true
-        for (number, line) in lines.enumerated() {
-            let raw = ns.substring(with: NSRange(location: line.start, length: line.length))
+        for raw in lines {
             let trimmed = raw.trimmingCharacters(in: .whitespaces)
             if let opened = fence {
                 if let mark = fenceMark(trimmed), mark.character == opened.character, mark.count >= opened.count, mark.rest.isEmpty {
                     fence = nil
                 }
                 kind = .code; indented = false; quoteParagraph = false; previousBlank = false
-                if number == target { return true }
                 continue
             }
             if trimmed.isEmpty {
-                kind = .normal; quoteParagraph = false; previousBlank = true
-                if number == target { return false }
+                quoteParagraph = false; previousBlank = true
                 continue
             }
             if let opened = fenceMark(trimmed) {
                 fence = (opened.character, opened.count)
                 kind = .code; indented = false; quoteParagraph = false; previousBlank = false
-                if number == target { return true }
                 continue
             }
             let leading = raw.prefix(while: { $0 == " " || $0 == "\t" }).reduce(0) { $0 + ($1 == "\t" ? 4 : 1) }
             if leading >= 4, previousBlank || indented {
                 indented = true; kind = .code; quoteParagraph = false; previousBlank = false
-                if number == target { return true }
                 continue
             }
             indented = false
             if trimmed.hasPrefix(">") {
                 kind = .quote; quoteParagraph = true; previousBlank = false
-                if number == target { return true }
                 continue
             }
             if quoteParagraph {
                 kind = .quote; previousBlank = false
-                if number == target { return true }
                 continue
             }
             kind = .normal; quoteParagraph = false; previousBlank = false
-            if number == target { return false }
         }
         return kind == .code || kind == .quote
     }

@@ -27,7 +27,9 @@ public enum UserMessageParsing {
     private static let requestHeader = "## My request:"
 
     public static func parse(_ text: String) -> UserMessage {
-        let trimmed = String(text.drop(while: { $0.isWhitespace }))
+        // Swift reads "\r\n" as one character, so line endings are folded before any search.
+        let normalized = text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+        let trimmed = String(normalized.drop(while: { $0.isWhitespace }))
         guard trimmed.hasPrefix(filesHeader) else { return UserMessage(request: text, files: []) }
         guard let requestRange = trimmed.range(of: "\n" + requestHeader, options: .backwards) else {
             return UserMessage(request: text, files: [])
@@ -59,8 +61,6 @@ public enum UserMessageParsing {
 
     /// Kotlin `lineSequence()`: lines end at \r\n, \r or \n.
     private static func lines(_ text: String) -> [String] {
-        text.replacingOccurrences(of: "\r\n", with: "\n")
-            .replacingOccurrences(of: "\r", with: "\n")
-            .components(separatedBy: "\n")
+        text.components(separatedBy: "\n")
     }
 }
