@@ -16,6 +16,7 @@ struct TerminalsCapsuleSlot: View {
     let onClick: () -> Void
     @State private var shown = 0
     private var motion = PocketMotionPolicy()
+    init(count: Int, onClick: @escaping () -> Void) { self.count = count; self.onClick = onClick }
     var body: some View {
         Group {
             if count > 0 {
@@ -55,6 +56,7 @@ struct TerminalPulse: View {
     var alive = true
     private var motion = PocketMotionPolicy()
     @State private var breathing = false
+    init(alive: Bool = true) { self.alive = alive }
     var body: some View {
         let breathingNow = alive && motion.allowed && breathing
         Circle().fill(alive ? PColor.positive : PColor.inkFaint)
