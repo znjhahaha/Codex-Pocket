@@ -7,10 +7,11 @@ struct ConversationProjectionInput: Equatable, Sendable {
     let items: [TimelineItem]
     let turns: [String: TimelineTurn]
     let activeTurn: String?
+    let completedTurns: Set<String>
     let expanded: Set<String>
     let blocked: Set<String>
     init(timeline: Timeline, expanded: Set<String>, blocked: Set<String>) {
-        items = timeline.items; turns = timeline.turns; activeTurn = timeline.activeTurn
+        items = timeline.items; turns = timeline.turns; activeTurn = timeline.activeTurn; completedTurns = timeline.completedTurns
         self.expanded = expanded; self.blocked = blocked
     }
     func rows() -> [ConversationRow] {

@@ -35,6 +35,8 @@ struct ConversationView: View {
     @State private var foldRevision = 0
     @State private var projectedRows: [ConversationRow] = []
     @State private var projectedInput: ConversationProjectionInput?
+    @State private var changeCards: [String: [TurnChangeSummary]] = [:]
+    @State private var changeDetail: TimelineItem?
     @StateObject private var transcriptMotion = ConversationMotionState()
     @StateObject private var find = ConversationFindState()
     @StateObject private var mark = TranscriptMark()
@@ -90,6 +92,12 @@ struct ConversationView: View {
         let members = teamRoom?.members.filter(\.begun).map(\.thread).joined(separator: ",") ?? ""
         return "\(chat.id)|\(members)"
     }
+    /// The change cards a row carries; a turn the fresh snapshot now reports running never keeps its terminal card.
+    private func changeCards(_ rowID: String) -> [TurnChangeSummary] {
+        (changeCards[rowID] ?? []).filter { summary in
+            summary.turnId != model.timeline.activeTurn && model.timeline.turns[summary.turnId]?.status != "inProgress"
+        }
+    }
     @ViewBuilder private func transcriptEntry(_ entry: TeamEntry) -> some View {
         switch entry {
         case .row(let row):
@@ -99,12 +107,18 @@ struct ConversationView: View {
                     .transcriptMark(mark, key: entry.key)
                     .transition(folding ? .opacity : .identity)
             } else {
-                ConversationRowMotion(key: row.id, user: row.processID == nil && row.items[0].kind == "userMessage", tail: rows.suffix(2).contains { $0.id == row.id },
-                                      state: transcriptMotion, animations: .android) {
-                    if let process = row.processID {
-                        ConversationProcessHeader(row: row, expanded: expandedProcesses.contains(process)) { toggleProcess(process) }
-                    } else if row.activity && row.items.count > 1 { ConversationActivityGroup(items: row.items, chat: model.selected) }
-                    else { TimelineRow(item: row.items[0], sendAnimations: .android) }
+                VStack(alignment: .leading, spacing: 0) {
+                    ConversationRowMotion(key: row.id, user: row.processID == nil && row.items[0].kind == "userMessage", tail: rows.suffix(2).contains { $0.id == row.id },
+                                          state: transcriptMotion, animations: .android) {
+                        if let process = row.processID {
+                            ConversationProcessHeader(row: row, expanded: expandedProcesses.contains(process)) { toggleProcess(process) }
+                        } else if row.activity && row.items.count > 1 { ConversationActivityGroup(items: row.items, chat: model.selected) }
+                        else { TimelineRow(item: row.items[0], sendAnimations: .android) }
+                    }
+                    // A finished turn's changes, summed up after the turn's final visible row.
+                    ForEach(changeCards(row.id)) { summary in
+                        TurnChangesCard(summary: summary) { item in changeDetail = item }
+                    }
                 }.padding(.top, row.top).id(row.id)
                     .transcriptMark(mark, key: row.id)
                     .transition(folding ? .opacity : .identity)
@@ -319,13 +333,18 @@ struct ConversationView: View {
             .onChange(of: transcriptMotion.landed) { _, landed in if landed { placeTranscript() } }
             .task(id: projectionInput) {
                 let input = projectionInput
-                let work = Task.detached(priority: .userInitiated) { input.rows() }
+                let timeline = model.timeline
+                let work = Task.detached(priority: .userInitiated) {
+                    let rows = input.rows()
+                    let recap = rows.map { RecapRow(id: $0.id, keys: $0.items.map(\.id), folded: $0.processID != nil) }
+                    return (rows, changeSummaryRows(timeline: timeline, rows: recap))
+                }
                 let result = await withTaskCancellationHandler(operation: { await work.value }, onCancel: { work.cancel() })
                 guard !Task.isCancelled, input == projectionInput else { return }
-                transcriptMotion.prepare(result.map(\.id))
+                transcriptMotion.prepare(result.0.map(\.id))
                 var transaction = Transaction(animation: folding ? motion.animation(PocketMotion.state) : nil)
                 transaction.disablesAnimations = !folding
-                withTransaction(transaction) { projectedRows = result; projectedInput = input; placeTranscript() }
+                withTransaction(transaction) { projectedRows = result.0; changeCards = result.1; projectedInput = input; placeTranscript() }
             }
             .task(id: awaitingRows) {
                 guard awaitingRows else { withAnimation(motion.animation(PocketMotion.entrance)) { showLoading = false }; return }
@@ -352,6 +371,9 @@ struct ConversationView: View {
             }
             .pocketSheet(isPresented: $references, fraction: 0.8) { NavigationStack { NoteReferencePicker { note in model.updateDraft(model.draft + (model.draft.isEmpty ? "" : " ") + note.marker); references = false } } }
             .pocketSheet(item: $referenceCatalog, fraction: 0.8) { context in NavigationStack { ReferenceCatalogPicker(context: context) } }
+            .pocketSheet(item: $changeDetail, fraction: 0.8) { item in
+                NavigationStack { ConversationChangeDetail(item: item) }
+            }
             .pocketDialog("重命名", isPresented: $rename, confirm: "保存", enabled: !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                           onConfirm: { if let chat = model.selected { model.run("rename") { try await model.rename(chat, name: name) } } }) {
                 TextField("名称", text: $name).pocketTextField()

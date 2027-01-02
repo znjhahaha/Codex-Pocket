@@ -16,9 +16,15 @@ struct SubagentReader: View {
     @State private var failureSince: Date?
     @State private var follow = true
     @State private var expandedProcesses = Set<String>()
+    @State private var changeDetail: TimelineItem?
     private var motion = PocketMotionPolicy()
     init(chat: Chat) { self.chat = chat }
     var body: some View {
+        let rows = ConversationPresentation.rows(timeline, expanded: expandedProcesses)
+        let cards = changeSummaryRows(timeline: timeline, rows: rows.map { RecapRow(id: $0.id, keys: $0.items.map(\.id), folded: $0.processID != nil) })
+            .mapValues { summaries in
+                summaries.filter { $0.turnId != timeline.activeTurn && timeline.turns[$0.turnId]?.status != "inProgress" }
+            }
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 8) {
@@ -30,17 +36,22 @@ struct SubagentReader: View {
                         if loaded { PocketEmpty(icon: "person.2", title: "子任务还没有消息", detail: "这里会显示它的工作进展。") }
                         else { QuietWorking().frame(maxWidth: .infinity, minHeight: 120) }
                     }
-                    ForEach(ConversationPresentation.rows(timeline, expanded: expandedProcesses)) { row in
-                        Group {
-                            if let process = row.processID {
-                                ConversationProcessHeader(row: row, expanded: expandedProcesses.contains(process)) {
-                                    withAnimation(motion.animation(PocketMotion.state)) {
-                                        if expandedProcesses.contains(process) { expandedProcesses.remove(process) }
-                                        else { expandedProcesses.insert(process) }
+                    ForEach(rows) { row in
+                        VStack(alignment: .leading, spacing: 0) {
+                            Group {
+                                if let process = row.processID {
+                                    ConversationProcessHeader(row: row, expanded: expandedProcesses.contains(process)) {
+                                        withAnimation(motion.animation(PocketMotion.state)) {
+                                            if expandedProcesses.contains(process) { expandedProcesses.remove(process) }
+                                            else { expandedProcesses.insert(process) }
+                                        }
                                     }
-                                }
-                            } else if row.activity && row.items.count > 1 { ConversationActivityGroup(items: row.items, chat: chat) }
-                            else { TimelineRow(item: row.items[0], chat: chat, editable: false) }
+                                } else if row.activity && row.items.count > 1 { ConversationActivityGroup(items: row.items, chat: chat) }
+                                else { TimelineRow(item: row.items[0], chat: chat, editable: false) }
+                            }
+                            ForEach(cards[row.id] ?? []) { summary in
+                                TurnChangesCard(summary: summary) { item in changeDetail = item }
+                            }
                         }.padding(.top, row.top).id(row.id)
                     }
                     if timeline.activeTurn != nil { ConversationLiveStatus(timeline: timeline, online: model.online).id(timeline.activeTurn) }
@@ -55,6 +66,7 @@ struct SubagentReader: View {
                     Image(pocket: "person.2").resizable().scaledToFit().frame(width: 21, height: 21).frame(width: 48, height: 48).pocketGlass(in: Circle())
                 }.accessibilityLabel("此任务的子任务")
             }
+            .pocketSheet(item: $changeDetail, fraction: 0.8) { item in NavigationStack { ConversationChangeDetail(item: item) } }
             .task(id: model.generation) {
                 #if DEBUG
                 if let fixture = model.fixtureChildHistory(chat.key.thread) { timeline = fixture; loaded = true; return }
