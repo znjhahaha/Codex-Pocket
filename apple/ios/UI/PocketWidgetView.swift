@@ -196,6 +196,7 @@ private struct WidgetChart: View {
     let data: [Float]
     @State private var selected = 0
     @State private var zoom: Double = 0
+    init(data: [Float]) { self.data = data }
 
     var body: some View {
         let current = Swift.min(Swift.max(selected, 0), Swift.max(0, data.count - 1))
@@ -239,6 +240,7 @@ private struct WidgetDemoText: View {
     @State private var playing = false
     @State private var elapsed: Int64 = 0
     private var motion = PocketMotionPolicy()
+    init(sample: String, params: [Int]) { self.sample = sample; self.params = params }
 
     private var duration: Int { Swift.min(Swift.max(params.first ?? PocketWidget.inkMillis, 40), 2000) }
     private var speed: Int { Swift.min(Swift.max(params.count > 1 ? params[1] : 42, 1), 200) }
@@ -309,6 +311,7 @@ private struct WidgetCompare: View {
     let second: UIImage
     @State private var side = false
     @State private var split: Double = 0.5
+    init(first: UIImage, second: UIImage) { self.first = first; self.second = second }
 
     private var matches: Bool { first.size == second.size }
 
