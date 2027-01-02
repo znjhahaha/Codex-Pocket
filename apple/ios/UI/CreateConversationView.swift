@@ -20,6 +20,7 @@ struct CreateConversationView: View {
     @State private var query = ""
     @State private var chosenAgent = CodingAgents.codex
     @State private var moreAgents = false
+    @State private var importingHistory = false
     private let onCreated: ((Chat) async throws -> Void)?
     private var motion = PocketMotionPolicy()
     init(initialDirectory: String = "", onCreated: ((Chat) async throws -> Void)? = nil) {
@@ -68,6 +69,18 @@ struct CreateConversationView: View {
                 }
             }
             if model.hostsAgents { agentSection }
+            // What the agent was asked in its own command line can be brought in and gone on with here.
+            if let agent, model.historyImport {
+                PSection {
+                    Button { importingHistory = true } label: {
+                        HStack(spacing: 12) {
+                            PocketGlyph(icon: "Download", size: 19)
+                            Text("导入 \(agent.name) 的历史会话").font(PFont.body).frame(maxWidth: .infinity, alignment: .leading)
+                            PocketGlyph(icon: "ChevronRight", size: 17).foregroundStyle(PColor.muted)
+                        }.padding(.horizontal, 12).padding(.vertical, 8).frame(minHeight: 50)
+                    }.accessibilityIdentifier("creation-import")
+                }
+            }
             if makeDirectory {
                 VStack(alignment: .leading, spacing: 12) {
                     pathField("新项目保存到", text: $newPath, hint: "输入完整路径")
@@ -149,6 +162,7 @@ struct CreateConversationView: View {
             }
             .pocketNavigation(title: "新建对话")
             .navigationDestination(isPresented: $pickingProject) { projectPicker }
+            .pocketSheet(isPresented: $importingHistory, fraction: 0.92) { NavigationStack { HistoryImportView(initialAgent: chosenAgent) } }
             .animation(motion.animation(PocketMotion.unfold), value: directoryKind)
             .task(id: model.computer?.id) {
                 let computer = model.computer?.id

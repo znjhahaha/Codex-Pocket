@@ -6,6 +6,8 @@ struct SessionsView: View {
     @State private var search = ""
     @State private var archived = false
     @State private var project: SessionsProject?
+    @State private var agentFilter: String?
+    @State private var importingHistory: String?
     @State private var pairing = false
     @State private var creation = false
     @State private var opening: String?
@@ -24,8 +26,21 @@ struct SessionsView: View {
 
     /// The members' own conversations are read in the one they are members of, and are not listed.
     private var listed: [Chat] { model.listedChats() }
-    private var shown: [Chat] { SessionsPresentation.filtered(listed, computer: model.computer?.id, project: project, search: search, archived: archived) }
-    private var projects: [SessionsProject] { SessionsPresentation.projects(listed, computer: model.computer?.id, selected: project) }
+    /// The agents the listed conversations are with, Codex first, then the most used: what the header filters by.
+    private var agents: [String] {
+        var counts: [String: Int] = [:]
+        for chat in listed { counts[chat.agent, default: 0] += 1 }
+        return counts.keys.sorted { left, right in
+            let leftCodex = left == CodingAgents.codex, rightCodex = right == CodingAgents.codex
+            if leftCodex != rightCodex { return leftCodex }
+            if counts[left] != counts[right] { return (counts[left] ?? 0) > (counts[right] ?? 0) }
+            return left < right
+        }
+    }
+    private var activeAgent: String? { agentFilter.flatMap { agents.contains($0) ? $0 : nil } }
+    private var byAgent: [Chat] { activeAgent.map { chosen in listed.filter { $0.agent == chosen } } ?? listed }
+    private var shown: [Chat] { SessionsPresentation.filtered(byAgent, computer: model.computer?.id, project: project, search: search, archived: archived) }
+    private var projects: [SessionsProject] { SessionsPresentation.projects(byAgent, computer: model.computer?.id, selected: project) }
     /// The team of the conversation a row names, where it has one.
     private func teamOf(_ chat: Chat) -> TeamRoom? {
         guard model.computer?.id == chat.key.computer else { return nil }
@@ -37,7 +52,10 @@ struct SessionsView: View {
     private var groups: [SessionsGroup] { SessionsPresentation.groups(shown, project: project, search: search, archived: archived, pinned: model.pinned, pending: pending) }
     private var canCreate: Bool { model.online && (model.capabilities.contains("runtime/ensure") || model.runtimes.contains { $0.online && $0.role != "managedHost" && $0.supports("thread/start") }) }
     /// What was said in conversations: the computer's answer for the words in the field, under this page's filters.
-    private var contentRows: [ContentMatch] { homeContentMatches(contentSearch.state, search: search, archived: archived, computerID: model.computer?.id ?? "", project: project) }
+    private var contentRows: [ContentMatch] {
+        let matches = homeContentMatches(contentSearch.state, search: search, archived: archived, computerID: model.computer?.id ?? "", project: project)
+        return activeAgent.map { chosen in matches.filter { $0.agent == chosen } } ?? matches
+    }
     private var contentShown: Bool {
         guard let query = ContentSearch.query(search) else { return false }
         return contentSearch.state.query == query && contentSearch.state.archived == archived
@@ -97,10 +115,13 @@ struct SessionsView: View {
             .task(id: ContentRequest(search: search, archived: archived, computer: model.computer?.id, online: model.online, capability: model.capabilities.contains(ContentSearch.capability))) {
                 contentSearch.search(text: search, archived: archived, model: model)
             }
-            .onChange(of: model.computer?.id) { _, _ in project = nil; collapsed = [] }
+            .onChange(of: model.computer?.id) { _, _ in project = nil; collapsed = []; agentFilter = nil }
             .navigationDestination(isPresented: $pairing) { PairingView() }
             .pocketSheet(isPresented: $projectsOpen) { NavigationStack { projectPicker } }
             .pocketSheet(item: $actionChat) { chat in NavigationStack { chatActions(chat) } }
+            .pocketSheet(isPresented: Binding(get: { importingHistory != nil }, set: { if !$0 { importingHistory = nil } }), fraction: 0.92) {
+                NavigationStack { HistoryImportView(initialAgent: importingHistory ?? CodingAgents.codex) }
+            }
             .navigationDestination(isPresented: $creation) { CreateConversationView() }
             .navigationDestination(isPresented: Binding(get: { model.selected != nil }, set: { if !$0 { Task { await model.closeChat() } } })) {
                 ConversationView().id(model.selected?.id).environmentObject(jumpStore)
@@ -128,6 +149,11 @@ struct SessionsView: View {
                 if !archived && search.isEmpty {
                     Button { model.taskCenterOpen = true } label: { PRow(title: "任务中心", icon: "Checklist") }
                         .padding(.horizontal, 8).accessibilityIdentifier("home-task-center")
+                }
+                // With one agent's conversations shown, what it was asked without Pocket is a tap away.
+                if let agent = activeAgent, agent != CodingAgents.codex, model.historyImport, !archived, search.isEmpty {
+                    Button { importingHistory = agent } label: { PRow(title: "导入 \(model.agentName(agent)) 的历史会话", icon: "Download") }
+                        .padding(.horizontal, 8).accessibilityIdentifier("home-import")
                 }
                 if shown.isEmpty && !directoryLoading && contentRows.isEmpty && !contentLoading { emptyDirectory }
                 // Each lazy identity owns exactly one interactive row. A header
@@ -187,9 +213,25 @@ struct SessionsView: View {
         HStack(spacing: 10) {
             scopeTab(false, title: "最近聊天")
             scopeTab(true, title: "已归档")
+            if agents.count > 1 { agentFilterRow }
             Spacer(minLength: 8)
             Text("\(shown.count) 个").font(PFont.labelSmall).foregroundStyle(PColor.muted.opacity(0.7))
         }.padding(.horizontal, 20)
+    }
+    /// One circle per agent the conversations are with: choosing one shows only its conversations, and what it was
+    /// asked without Pocket is a tap away in the directory.
+    private var agentFilterRow: some View {
+        HStack(spacing: 0) {
+            ForEach(agents, id: \.self) { id in
+                let selected = activeAgent == id
+                Button { withAnimation(motion.animation(PocketMotion.state)) { agentFilter = selected ? nil : id } } label: {
+                    AgentWell(agent: id, selected: selected, size: 30).frame(width: 40, height: 40).contentShape(Circle())
+                }.buttonStyle(PocketRowButtonStyle())
+                    .accessibilityLabel("只看 \(model.agentName(id)) 的对话")
+                    .accessibilityAddTraits(selected ? [.isSelected] : [])
+                    .accessibilityIdentifier("home-agent:\(id)")
+            }
+        }.accessibilityIdentifier("home-agent-filter")
     }
     private func scopeTab(_ value: Bool, title: String) -> some View {
         Button { withAnimation(motion.animation(PocketMotion.state)) { archived = value } } label: {
