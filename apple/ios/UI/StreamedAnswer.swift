@@ -23,8 +23,15 @@ struct StreamedAnswer: View {
     }
 
     var body: some View {
-        MarkdownView(text: ConversationPresentation.answer(displayed))
-            .task(id: step) { await follow(text, streaming: streaming) }
+        let answer = AnswerDirectives.parse(displayed)
+        Group {
+            if let parts = answer.commentParts {
+                CodeCommentPlainText(parts: parts) { MarkdownView(text: $0) }
+            } else {
+                MarkdownView(text: answer.text)
+            }
+        }
+        .task(id: step) { await follow(text, streaming: streaming) }
     }
 
     private func follow(_ target: String, streaming live: Bool) async {

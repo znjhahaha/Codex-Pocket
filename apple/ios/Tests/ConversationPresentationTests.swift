@@ -88,7 +88,7 @@ final class ConversationPresentationTests: XCTestCase {
         XCTAssertEqual(ConversationPresentation.icon(step), "PointerFrame")
     }
     func testCompletionDirectiveIsRemovedWithoutRemovingAnswer() {
-        XCTAssertEqual(ConversationPresentation.answer("完成\n::browser-complete{title=\"Done\"}\n"), "完成\n")
+        XCTAssertEqual(ConversationPresentation.answer("完成\n::browser-complete{title=\"Done\"}\n"), "完成")
     }
     func testAReplyOfNothingButSpaceIsNoRowAndDoesNotCutTheCommandsAroundItApart() {
         let blanks: JSON = ["id": "t", "status": "completed", "items": [

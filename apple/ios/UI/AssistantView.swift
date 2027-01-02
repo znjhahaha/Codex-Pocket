@@ -19,6 +19,14 @@ struct AssistantView: View {
     }
     private var motion = PocketMotionPolicy()
     private var noteQuery: Range<String.Index>? { AssistantPresentation.noteQuery(model.assistantDraft) }
+    /// Offered only once the reply is finished, and only into an empty composer: a tap fills it for editing, it never sends by itself.
+    private var replySuggestions: [String] {
+        guard model.assistant.streamOperation == nil, !model.assistant.running, model.online,
+              model.assistantDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
+        let rows = AssistantTimeline.rows(model.assistant)
+        guard let last = rows.last(where: { $0.kind == .message && $0.message?.role == "Assistant" }), let message = last.message else { return [] }
+        return ReplySuggestions.of(message.text)
+    }
     init() {}
     var body: some View {
         ScrollViewReader { proxy in
@@ -82,6 +90,10 @@ struct AssistantView: View {
                 if let query = noteQuery {
                     NoteSuggestions(query: String(model.assistantDraft[query].dropFirst())) { note in model.updateAssistantDraft(String(model.assistantDraft[..<query.lowerBound]) + note.marker + " ") }
                         .accessibilityIdentifier("assistant-note-strip")
+                }
+                let suggestions = replySuggestions
+                if !suggestions.isEmpty {
+                    AssistantReplySuggestions(suggestions: suggestions) { text in model.updateAssistantDraft(text) }
                 }
                 VStack(spacing: 0) {
                 if let note = presence.note {
@@ -171,10 +183,33 @@ private struct AssistantPocketAvatar: View {
 struct AssistantReplySurface: View {
     let text: String
     var body: some View {
-        MarkdownView(text: text).padding(.horizontal, 14).padding(.vertical, 10)
+        CodeCommentPlainText(text: ReplySuggestions.strip(text)) { MarkdownView(text: $0) }
+            .padding(.horizontal, 14).padding(.vertical, 10)
             .background(PColor.surface, in: RoundedRectangle(cornerRadius: PRadii.card))
             .overlay(RoundedRectangle(cornerRadius: PRadii.card).strokeBorder(PColor.line, lineWidth: 1).allowsHitTesting(false))
             .padding(.trailing, 36)
+    }
+}
+
+/// The assistant's suggested next messages, as chips above the composer.
+private struct AssistantReplySuggestions: View {
+    let suggestions: [String]
+    let pick: (String) -> Void
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(Array(suggestions.enumerated()), id: \.offset) { index, text in
+                    Button { pick(text) } label: {
+                        Text(text).pocketText(PType.labelSmall).foregroundStyle(PColor.ink).lineLimit(1)
+                            .padding(.horizontal, 14).padding(.vertical, 8)
+                            .background(PColor.surface, in: Capsule())
+                            .overlay(Capsule().strokeBorder(PColor.line, lineWidth: 1))
+                            .frame(minHeight: 44)
+                    }.buttonStyle(PocketRowButtonStyle()).accessibilityIdentifier("assistant-reply-suggestion:\(index)")
+                }
+            }.padding(.horizontal, 12).padding(.vertical, 2)
+        }.frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityIdentifier("assistant-reply-suggestions")
     }
 }
 

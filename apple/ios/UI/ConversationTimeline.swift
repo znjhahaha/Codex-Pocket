@@ -172,7 +172,7 @@ struct ConversationToolRow: View {
                     if !item.diff.isEmpty { CodeBlock(text: item.diff, language: "diff") }
                     else if !item.text.isEmpty {
                         if item.kind == "commandExecution" { CodeBlock(text: item.text, language: "shell") }
-                        else { MarkdownView(text: item.text) }
+                        else { CodeCommentPlainText(text: item.text) { MarkdownView(text: $0) } }
                     }
                     if let error = item.raw["error"]["message"].optionalString, !item.text.contains(error) { Text(error).pocketText(PType.bodySmall).foregroundStyle(PColor.muted) }
                     ConversationImages(item: item, chat: chat)
@@ -197,7 +197,7 @@ private struct ConversationPlan: View {
                     PocketGlyph(icon: "ChevronRight", size: 14).rotationEffect(.degrees(expanded ? 90 : 0))
                 }.padding(14)
             }.buttonStyle(PocketRowButtonStyle())
-            if expanded { MarkdownView(text: item.text).padding(.horizontal, 14).padding(.bottom, 14) }
+            if expanded { CodeCommentPlainText(text: item.text) { MarkdownView(text: $0) }.padding(.horizontal, 14).padding(.bottom, 14) }
         }.pocketPanel()
     }
 }

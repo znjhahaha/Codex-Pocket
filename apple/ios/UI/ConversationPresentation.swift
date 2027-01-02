@@ -204,7 +204,5 @@ enum ConversationPresentation {
         if items.count == 1, let first = items.first { return title(first) }
         return items.contains { !$0.complete } ? "正在处理 · \(items.count) 个步骤" : "查看 \(items.count) 个步骤"
     }
-    static func answer(_ text: String) -> String {
-        text.replacingOccurrences(of: #"(?m)^::browser-complete\{[^\n]*\}\s*$"#, with: "", options: .regularExpression)
-    }
+    static func answer(_ text: String) -> String { AnswerDirectives.parse(text).text }
 }
