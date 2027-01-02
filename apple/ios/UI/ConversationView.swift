@@ -37,6 +37,7 @@ struct ConversationView: View {
     @State private var projectedInput: ConversationProjectionInput?
     @State private var changeCards: [String: [TurnChangeSummary]] = [:]
     @State private var changeDetail: TimelineItem?
+    @State private var terminalsOpen = false
     @StateObject private var transcriptMotion = ConversationMotionState()
     @StateObject private var find = ConversationFindState()
     @StateObject private var mark = TranscriptMark()
@@ -301,6 +302,10 @@ struct ConversationView: View {
                             TeamDock(room: room, chat: chat, onOpen: { member in teamSheet = member.name }, onManage: { teamSheet = "" }).padding(.top, 2)
                         }
                     }
+                    // What the conversation left running on the computer: one capsule, and the panel behind it.
+                    let runningTerminals = ConversationTerminals.shown(model.terminals, model.timeline, model.selected?.key, model.terminals.readAt)
+                    TerminalsCapsuleSlot(count: runningTerminals.count) { terminalsOpen = true }
+                        .padding(.horizontal, 16).frame(maxWidth: 720, alignment: .trailing)
                     if !model.queue.isEmpty { QueueView().frame(maxWidth: 720).padding(.horizontal, 16).padding(.top, 6) }
                     composer
                 }
@@ -374,6 +379,7 @@ struct ConversationView: View {
             .pocketSheet(item: $changeDetail, fraction: 0.8) { item in
                 NavigationStack { ConversationChangeDetail(item: item) }
             }
+            .pocketSheet(isPresented: $terminalsOpen, fraction: 0.82) { NavigationStack { TerminalsSheet() } }
             .pocketDialog("重命名", isPresented: $rename, confirm: "保存", enabled: !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                           onConfirm: { if let chat = model.selected { model.run("rename") { try await model.rename(chat, name: name) } } }) {
                 TextField("名称", text: $name).pocketTextField()

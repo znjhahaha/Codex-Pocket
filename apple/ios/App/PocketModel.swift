@@ -62,6 +62,12 @@ final class PocketModel: ObservableObject {
     @Published var teamPending = false
     @Published var approvals: [PendingApproval] = []
     @Published var outbox: [OutboxEntry] = []
+    /// Commands the open conversation left running: Codex's own list where the computer gives one, otherwise its rows.
+    @Published var terminals = TerminalsState()
+    /// A command began or ended, or a turn did: the list of running terminals is read again on the next beat.
+    var terminalsDirty = true
+    /// Rows of the commands the reader stopped from the terminals panel, newest last; kept so they never read as failures.
+    var stoppedTerminals: [StoppedTerminalRow] = []
     @Published var assistant = AssistantState()
     @Published var notes: [StashNote] = []
     @Published var busy: Set<String> = []
@@ -206,7 +212,9 @@ final class PocketModel: ObservableObject {
             try await restoreAssistantDraft()
             try await store.recoverInterrupted(computer: next.id)
             outbox = try await store.outbox(computer: next.id)
+            stoppedTerminals = (try await store.get([String].self, bucket: "stoppedTerminals", key: next.id) ?? []).map(StoppedTerminalRow.fromPreference)
         }
+        terminals = TerminalsState(); terminalsDirty = true
         startConnection()
     }
     func pair(text: String, ssh: JSON? = nil, deviceName: String? = nil) async throws {
@@ -236,6 +244,7 @@ final class PocketModel: ObservableObject {
             agents = []; agentModes = [:]; agentModePending = []; agentCommands = [:]; collab = []; collabPending = false
             teamRooms = []; teamTemplates = []; memberTimelines = [:]; teamOutgoing = []; teamPending = false
             attachmentDraft = AttachmentDraft(); historyLoading = false
+            terminals = TerminalsState(); terminalsDirty = true; stoppedTerminals = []
             if let next = remaining.first { try await chooseComputer(next) }
         }
     }
@@ -340,6 +349,7 @@ final class PocketModel: ObservableObject {
                 if selected != nil, !historyLoading, tick % 3 == 0 { try await refreshSelected(refresh: true) }
                 if let token = notificationToken { try await registerPush(token) }
                 if pendingPush != nil { try await routePendingPush() }
+                if selected != nil { await terminalsBeat() }
                 considerDirectRoute()
             } catch is CancellationError { return }
             catch PocketError.staleConnection { if generation != ticket { return } }
@@ -429,6 +439,8 @@ final class PocketModel: ObservableObject {
                 timeline.apply(event)
                 timeline.cursor = incoming
             }
+            if ConversationTerminals.touches(event) { terminalsDirty = true }
+            timeline = stoppedTimeline(timeline, chat: selected.key)
             if let store { try await store.put(timeline, bucket: "timeline", key: selected.id) }
             await observeFollows(selected.key, timeline: timeline)
             if event["method"].string == "thread/queue/changed" { try await loadQueue() }

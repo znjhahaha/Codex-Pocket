@@ -78,7 +78,7 @@ public func changeLineCountsKnown(_ file: ChangedFile) -> Bool {
     let lines = changeLines(file.diff)
     return lines.contains { $0.hasPrefix("@@ ") } &&
         !file.diff.contains(Character("\u{0}")) &&
-        !lines.contains { $0 == "GIT binary patch" || ($0.hasPrefix("Binary files ") && $0.endsWith(" differ")) }
+        !lines.contains { $0 == "GIT binary patch" || ($0.hasPrefix("Binary files ") && $0.hasSuffix(" differ")) }
 }
 
 /// The change summary of every finished turn, in the order their first item appears in the timeline. A turn still

@@ -25,6 +25,7 @@ extension PocketModel {
         await saveDrafts(); selection &+= 1; let ticket = selection
         invalidateHistory(); historyReaderEpoch = nil
         selected = chat; timeline = Timeline(); nextTurns = .null; queue = []; goal = nil; models = []; modes = []; edit = nil; historyLoading = true
+        terminals = TerminalsState(); terminalsDirty = true
         let draftTicket = beginDraftRestoration(scope: chat.id)
         liveTurns = []; bufferedEvents = []
         pendingSettings = false
@@ -47,6 +48,7 @@ extension PocketModel {
                     timeline.cursor = EventCursor(epoch: raw["epoch"].string, sequence: raw["sequence"].int)
                 }
             }
+            timeline = stoppedTimeline(timeline, chat: chat.key)
             publishDraft(savedDraft, ticket: draftTicket); settings = savedSettings
             publishAttachments(savedAttachments, scope: chat.id)
             if attachmentDraft != savedAttachments { try await store.saveAttachmentDraft(attachmentDraft, scope: chat.id) }
@@ -67,7 +69,7 @@ extension PocketModel {
         historyLoading = false
         if online { try await refreshSelected() }
     }
-    func closeChat() async { await saveDrafts(); selection &+= 1; invalidateHistory(); historyReaderEpoch = nil; selected = nil; timeline = Timeline(); goal = nil; edit = nil; historyLoading = false; bufferedEvents = []; liveTurns = [] }
+    func closeChat() async { await saveDrafts(); selection &+= 1; invalidateHistory(); historyReaderEpoch = nil; selected = nil; timeline = Timeline(); goal = nil; edit = nil; historyLoading = false; bufferedEvents = []; liveTurns = []; terminals = TerminalsState(); terminalsDirty = true }
     /// Tells the computer which conversation is in front, so it holds only that one for this phone.
     func conversationShown(_ id: String) {
         visibleConversation = id
@@ -142,7 +144,7 @@ extension PocketModel {
             if page.notModified { return }
             let changedReader = historySource != page.source || historyReaderEpoch != page.readerEpoch
             let merged = try HistoryMerge.apply(page, to: timeline, events: bufferedEvents, liveTurns: liveTurns, older: older)
-            timeline = merged.timeline; liveTurns = merged.liveTurns
+            timeline = stoppedTimeline(merged.timeline, chat: chat.key); liveTurns = merged.liveTurns
             if older || !merged.keptPrefix || changedReader { nextTurns = page.next }
             historySource = page.source
             if let store { try await store.put(timeline, bucket: "timeline", key: chat.id) }
