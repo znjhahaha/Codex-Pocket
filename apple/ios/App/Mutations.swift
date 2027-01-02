@@ -92,6 +92,7 @@ extension PocketModel {
                 try await store.settle(entry.id, state: state, result: receipt.raw)
                 if state == .accepted { try await acknowledgeDraft(entry) }
                 if state == .accepted { await confirmTerminalStop(entry) }
+                await settlePlan(entry: entry, accepted: state == .accepted)
             }
             // not_found and unknown remain unresolved: absence is not proof of no side effects.
         }

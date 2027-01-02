@@ -307,7 +307,9 @@ struct ConversationView: View {
                     TerminalsCapsuleSlot(count: runningTerminals.count) { terminalsOpen = true }
                         .padding(.horizontal, 16).frame(maxWidth: 720, alignment: .trailing)
                     if !model.queue.isEmpty { QueueView().frame(maxWidth: 720).padding(.horizontal, 16).padding(.top, 6) }
-                    composer
+                    // A proposed plan takes the composer's place until it is implemented, answered or skipped.
+                    if let plan = dockPlan { PlanConfirmationView(plan: plan) }
+                    else { composer }
                 }
             }
             .toolbar(.hidden, for: .navigationBar).pocketTransitions()
@@ -713,6 +715,16 @@ struct ConversationView: View {
         if let member = model.memberTitle() { return member }
         let shown = model.selected?.title.shownTitle ?? ""
         return shown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "未命名对话" : shown
+    }
+    /// The plan the conversation waits on: the last native proposal, once its turn ended, that was not acted on yet.
+    private var proposedPlan: ProposedPlan? {
+        guard let latest = PlanPresentation.latest(model.timeline), !model.resolvedPlans.contains(latest.revision) else { return nil }
+        return latest
+    }
+    /// The proposal the confirmation dock shows, unless the reader skipped it or is editing an earlier message.
+    private var dockPlan: ProposedPlan? {
+        guard let plan = proposedPlan, !model.dismissedPlans.contains(plan.revision), model.edit == nil else { return nil }
+        return plan
     }
     private var composer: some View {
         ConversationComposer(readingHistory: !follow, transcriptScrolling: transcriptScrolling,

@@ -46,11 +46,15 @@ struct TimelineRow: View {
             let message = UserMessageParsing.parse(parsed?.1 ?? item.text)
             let attachments = userAttachments(item, message.files)
             let request = message.request.trimmingCharacters(in: .whitespacesAndNewlines)
+            let implementation = owner?.key == model.selected?.key ? PlanPresentation.implementedProposal(item, model.timeline) : nil
             VStack(alignment: .trailing, spacing: 6) {
                 ConversationImages(item: item, chat: owner)
                 if !attachments.isEmpty { AttachmentChips(key: item.id, files: attachments, alignEnd: true) }
                 if let context = parsed?.0, !context.team { PocketContextCard(context: context) }
-                if !request.isEmpty {
+                if let implementation {
+                    // The message that implemented a proposal is Pocket's prompt: the reader wrote the plan, not this line.
+                    ImplementedPlanBubble(plan: implementation)
+                } else if !request.isEmpty {
                     userBubble(request)
                 }
                 HStack(spacing: 2) {
@@ -75,7 +79,10 @@ struct TimelineRow: View {
                 }
             }
         } else if item.kind == "plan" {
-            ConversationPlan(item: item)
+            let plan = ProposedPlan(turnID: item.turnID, itemID: item.itemID, content: item.text)
+            let live = owner?.key == model.selected?.key
+            PlanProposalCard(plan: plan, messageKey: item.id, onReopenPlan: live ? reopenPlanFor(plan) : nil,
+                             writing: PlanPresentation.isWriting(item, live ? model.timeline : nil, online: model.online))
         } else if item.isViewedGallery {
             ViewedImageRecord(item: item, chat: owner)
         } else if ["error", "turn/error", "thread/error", "turn/failed"].contains(item.kind) {
@@ -92,6 +99,11 @@ struct TimelineRow: View {
         } else if !item.text.isEmpty || !item.diff.isEmpty || !item.media.isEmpty || item.kind == "mcpToolCall" {
             ConversationToolRow(item: item, chat: owner)
         }
+    }
+    /// The card offers to bring the dock back when this very proposal is the one the conversation waits on.
+    private func reopenPlanFor(_ plan: ProposedPlan) -> (() -> Void)? {
+        guard let latest = PlanPresentation.latest(model.timeline), latest.revision == plan.revision, model.planUnavailable(latest) == nil else { return nil }
+        return { model.run("plan-reopen") { _ = await model.reopenPlan(plan) } }
     }
     /// Only a message already on the computer, in the conversation in front, can be followed as a task.
     private var canFollow: Bool {
@@ -200,25 +212,6 @@ struct ConversationToolRow: View {
                     .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
-    }
-}
-
-private struct ConversationPlan: View {
-    let item: TimelineItem
-    @State private var expanded = true
-    private var motion = PocketMotionPolicy()
-    init(item: TimelineItem) { self.item = item }
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Button { withAnimation(motion.animation(PocketMotion.unfold)) { expanded.toggle() } } label: {
-                HStack(spacing: 10) {
-                    PocketGlyph(icon: "Checklist", size: 18, working: !item.complete)
-                    Text("计划").pocketText(PType.label).frame(maxWidth: .infinity, alignment: .leading)
-                    PocketGlyph(icon: "ChevronRight", size: 14).rotationEffect(.degrees(expanded ? 90 : 0))
-                }.padding(14)
-            }.buttonStyle(PocketRowButtonStyle())
-            if expanded { CodeCommentPlainText(text: item.text) { MarkdownView(text: $0) }.padding(.horizontal, 14).padding(.bottom, 14) }
-        }.pocketPanel()
     }
 }
 

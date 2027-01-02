@@ -68,6 +68,16 @@ final class PocketModel: ObservableObject {
     var terminalsDirty = true
     /// Rows of the commands the reader stopped from the terminals panel, newest last; kept so they never read as failures.
     var stoppedTerminals: [StoppedTerminalRow] = []
+    /// Plan revisions already acted on (implemented, or answered with changes) in the open conversation.
+    @Published var resolvedPlans: Set<String> = []
+    /// Plan revisions the reader skipped in the open conversation: the dock stays away, the card can reopen it.
+    @Published var dismissedPlans: Set<String> = []
+    /// The open conversation's feedback on its proposed plan, being written or waiting to be sent.
+    @Published var planFeedback: PlanFeedbackDraft?
+    /// Plan submissions that are journaled: revision → `{"command": id, "feedback": bool, "text": submitted words}`.
+    var planAttempts: [String: JSON] = [:]
+    /// Bumped whenever the mode changes for a plan, so leaving the feedback editor only restores its own change.
+    var planModeRevision: Int64 = 0
     @Published var assistant = AssistantState()
     @Published var notes: [StashNote] = []
     @Published var busy: Set<String> = []
@@ -197,6 +207,7 @@ final class PocketModel: ObservableObject {
         agents = []; agentModes = [:]; agentModePending = []; agentCommands = [:]; collab = []; collabPending = false
         teamRooms = []; teamTemplates = []; memberTimelines = [:]; teamOutgoing = []; teamPending = false
         edit = nil; liveTurns = []; bufferedEvents = []; historyLoading = false
+        resolvedPlans = []; dismissedPlans = []; planFeedback = nil; planAttempts = []; planModeRevision = 0
         draft = ""; draftReferences = []; draftRevision = 0; assistantDraft = ""; assistantDraftRevision = 0
         attachmentDraft = AttachmentDraft()
         UserDefaults.standard.set(next.id, forKey: "selected-computer")
@@ -245,6 +256,7 @@ final class PocketModel: ObservableObject {
             teamRooms = []; teamTemplates = []; memberTimelines = [:]; teamOutgoing = []; teamPending = false
             attachmentDraft = AttachmentDraft(); historyLoading = false
             terminals = TerminalsState(); terminalsDirty = true; stoppedTerminals = []
+            resolvedPlans = []; dismissedPlans = []; planFeedback = nil; planAttempts = []; planModeRevision = 0
             if let next = remaining.first { try await chooseComputer(next) }
         }
     }

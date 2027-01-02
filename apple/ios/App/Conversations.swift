@@ -26,6 +26,7 @@ extension PocketModel {
         invalidateHistory(); historyReaderEpoch = nil
         selected = chat; timeline = Timeline(); nextTurns = .null; queue = []; goal = nil; models = []; modes = []; edit = nil; historyLoading = true
         terminals = TerminalsState(); terminalsDirty = true
+        resolvedPlans = []; dismissedPlans = []; planFeedback = nil; planAttempts = []; planModeRevision = 0
         let draftTicket = beginDraftRestoration(scope: chat.id)
         liveTurns = []; bufferedEvents = []
         pendingSettings = false
@@ -37,9 +38,15 @@ extension PocketModel {
             let saved = try await store.get(JSON.self, bucket: "edit", key: chat.id)
             let savedDraft = try await store.readDraft(scope: chat.id)
             let savedReading = try await store.get(ReadingPosition.self, bucket: "reading", key: chat.id)
+            let savedResolved = try await store.get([String].self, bucket: "planResolved", key: chat.id) ?? []
+            let savedDismissed = try await store.get([String].self, bucket: "planDismissed", key: chat.id) ?? []
+            let savedFeedback = try await store.get(PlanFeedbackDraft.self, bucket: "planFeedback", key: chat.id)
+            let savedAttempts = try await store.get([String: JSON].self, bucket: "planAttempts", key: chat.id) ?? [:]
             guard ticket == selection else { return }
             readingPositions[chat.id] = readingPositions[chat.id] ?? savedReading
             timeline = cached ?? Timeline()
+            resolvedPlans = Set(savedResolved); dismissedPlans = Set(savedDismissed); planAttempts = savedAttempts
+            planFeedback = savedFeedback.flatMap { $0.chatKey == chat.key && $0.runtimeID == chat.runtimeID && !$0.revision.isEmpty ? $0 : nil }
             liveTurns.formUnion(timeline.observedTurns ?? Set(timeline.items.filter { !$0.complete }.map(\.turnID)))
             for envelope in bufferedEvents {
                 let raw = envelope["cursor"].isNull ? envelope : envelope["cursor"]
@@ -69,7 +76,7 @@ extension PocketModel {
         historyLoading = false
         if online { try await refreshSelected() }
     }
-    func closeChat() async { await saveDrafts(); selection &+= 1; invalidateHistory(); historyReaderEpoch = nil; selected = nil; timeline = Timeline(); goal = nil; edit = nil; historyLoading = false; bufferedEvents = []; liveTurns = []; terminals = TerminalsState(); terminalsDirty = true }
+    func closeChat() async { await saveDrafts(); selection &+= 1; invalidateHistory(); historyReaderEpoch = nil; selected = nil; timeline = Timeline(); goal = nil; edit = nil; historyLoading = false; bufferedEvents = []; liveTurns = []; terminals = TerminalsState(); terminalsDirty = true; resolvedPlans = []; dismissedPlans = []; planFeedback = nil; planAttempts = []; planModeRevision = 0 }
     /// Tells the computer which conversation is in front, so it holds only that one for this phone.
     func conversationShown(_ id: String) {
         visibleConversation = id
