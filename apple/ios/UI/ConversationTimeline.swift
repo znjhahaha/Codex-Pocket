@@ -63,9 +63,11 @@ struct TimelineRow: View {
             }.frame(maxWidth: .infinity, alignment: .trailing).padding(.leading, 48)
                 .contextMenu { if canFollow { Button { follow() } label: { Label { Text("跟进这件事") } icon: { Image(pocket: "Checklist") } } } }
         } else if item.kind == "agentMessage" {
+            let cited = AnswerDirectives.parse(item.text).files
             VStack(alignment: .leading, spacing: 0) {
                 // What arrives while this reply is on screen is let out evenly, however unevenly it reached the phone.
                 StreamedAnswer(text: item.text, streaming: !item.complete)
+                if !cited.isEmpty { AttachmentChips(key: item.id + "/cited", files: cited, alignEnd: false).padding(.top, 6) }
                 ConversationImages(item: item, chat: owner)
                 if item.complete && item.raw["phase"].string != "commentary" && item.raw["channel"].string != "commentary" {
                     ConversationCopyAction(text: ConversationPresentation.answer(item.text)).padding(.top, 2).offset(x: -8)
