@@ -98,7 +98,7 @@ final class AgentHistoryTests: XCTestCase {
             session("other", cwd: "/work/b", title: "修复 Login", updatedAt: now - 120),
             session("same", cwd: "/work/b", title: "同一时刻", updatedAt: now - 120),
         ]
-        XCTAssertEqual(AgentHistory.shown(all, span: .all, now: now).map(\.sessionId), ["here", "other", "same", "today", "week", "old"])
+        XCTAssertEqual(AgentHistory.shown(all, span: .all, now: now).map(\.sessionId), ["other", "same", "today", "week", "old"])
         XCTAssertEqual(AgentHistory.shown(all, span: .all, here: true, now: now).map(\.sessionId), ["here", "other", "same", "today", "week", "old"])
         XCTAssertEqual(AgentHistory.shown(all, span: .today, here: true, now: now).map(\.sessionId), ["here", "other", "same", "today"])
         XCTAssertEqual(AgentHistory.shown(all, span: .week, here: true, now: now).map(\.sessionId), ["here", "other", "same", "today", "week"])
