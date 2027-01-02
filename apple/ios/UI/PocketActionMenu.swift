@@ -110,7 +110,11 @@ private struct PocketMenuPanel: View {
                     .opacity(shown || !motion.allowed ? 1 : 0).offset(x: left, y: top)
                     .accessibilityElement(children: .contain).accessibilityIdentifier("pocket-menu-panel")
                     .accessibilityAddTraits(.isModal)
-            }.onAppear { withAnimation(motion.animation(PocketMotion.morph)) { shown = true } }
+            }.onAppear {
+                // UI tests tap a row as soon as it exists; a panel still morphing from the anchor would move rows under the tap.
+                if ProcessInfo.processInfo.arguments.contains("--ui-testing") { shown = true }
+                else { withAnimation(motion.animation(PocketMotion.morph)) { shown = true } }
+            }
         }.ignoresSafeArea().interactiveDismissDisabled()
     }
     private func finish(_ action: @escaping () -> Void) {
