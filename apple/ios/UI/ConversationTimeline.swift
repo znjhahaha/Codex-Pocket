@@ -54,6 +54,7 @@ struct TimelineRow: View {
                     userBubble(request)
                 }
                 HStack(spacing: 2) {
+                    if let time = messageTimestamp(item, model.timeline) { ConversationMessageTime(time: time, itemID: item.id) }
                     ConversationCopyAction(text: request.isEmpty ? StashText.displayed(item.text) : request)
                     if editable && model.supports("thread/edit/prepare") {
                         ChatGlyphAction(icon: "Edit", label: "编辑此消息", size: 17, target: 40) { model.run("prepare-edit") { try await model.prepareEdit(item) } }
@@ -266,5 +267,25 @@ private struct SkeletonFraction: View {
             Capsule().fill(PColor.fillStrong).frame(width: geometry.size.width * fraction, height: height)
                 .frame(maxWidth: .infinity, alignment: trailing ? .trailing : .leading)
         }.frame(height: height)
+    }
+}
+
+/// When the reader's message was sent: its own native time, or the turn's start for the message that began the turn.
+private struct ConversationMessageTime: View {
+    let time: MessageTimestamp
+    let itemID: String
+    private static let clock: DateFormatter = {
+        let formatter = DateFormatter(); formatter.dateStyle = .none; formatter.timeStyle = .short; return formatter
+    }()
+    private static let day: DateFormatter = {
+        let formatter = DateFormatter(); formatter.dateStyle = .medium; formatter.timeStyle = .none; return formatter
+    }()
+    var body: some View {
+        let date = Date(timeIntervalSince1970: Double(time.epochMillis) / 1000)
+        Text(Self.clock.string(from: date))
+            .pocketText(PType.caption).foregroundStyle(PColor.inkMuted)
+            .padding(.trailing, 4)
+            .accessibilityLabel((time.fromTurnStart ? "回合开始时间：" : "发送时间：") + Self.day.string(from: date) + " " + Self.clock.string(from: date))
+            .accessibilityIdentifier("message-time:" + itemID)
     }
 }
